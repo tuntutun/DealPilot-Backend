@@ -339,6 +339,7 @@ class QwenEngine:
         self._continue_demand_handoff = AgentEngine.continue_demand_handoff.__get__(self)
         self._recovery_commits = set(manifest.get('compatible_pre_cart_recovery', []))
         self._verified_source_recovery = set(manifest.get('compatible_verified_source_recovery', []))
+        self._cart_recovery = set(manifest.get('compatible_cart_recovery', []))
         self._lock, self._slots, self._active = threading.RLock(), threading.Semaphore(3), {}
         self._last_error, self._last_success = None, None
         self._research_sources = {}
@@ -373,6 +374,16 @@ class QwenEngine:
                     self.store.update_task(task_id, {'context': context, 'side': 'SOURCE',
                         'platform': context['source_platform'], 'phase': 'PLATFORM_REVIEW', 'manual_request': None})
                     return snapshot
+                side = str(runtime.get('side') or '').lower()
+                cart_continuation = (saved and saved['algorithm'].get('git_commit') in self._cart_recovery
+                    and saved['model'] == self.worker_model and task.get('status') in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
+                    and runtime.get('stage') == 'cart' and side in {'source', 'target'}
+                    and not context.get(side + '_quote'))
+                if cart_continuation:
+                    # The user's chosen product is already in the cart; only the
+                    # quote review rules changed. Keep the choice and the cart.
+                    return self._pins.continue_segment(task_id,
+                        '用户恢复购物车核价，接续新版报价复核规则；保留已选商品、加购进度与原实验快照')
                 if (not saved or saved['algorithm'].get('git_commit') not in self._recovery_commits
                         or saved['model'] != self.worker_model or task.get('status') not in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
                         or runtime.get('side') != 'SOURCE' or runtime.get('stage') not in {
