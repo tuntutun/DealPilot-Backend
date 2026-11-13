@@ -19,6 +19,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -41,6 +42,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             onPause = { MobileService.send(this, "pause") },
             onOpen = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) })
     }
+    private val screenAwake by lazy { ScreenAwake(this) }
     private var lastScreenshotAt = 0L
     private val dispatched = LinkedHashSet<String>()
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
@@ -68,7 +70,14 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
     }
     override fun onInterrupt() { pauseAfterPermissionLoss() }
-    override fun onUnbind(intent: Intent?): Boolean { reference.clear(); removeOverlay(); pauseAfterPermissionLoss(); return super.onUnbind(intent) }
+    override fun onUnbind(intent: Intent?): Boolean {
+        reference.clear(); removeOverlay(); pauseAfterPermissionLoss()
+        // Losing the service ends phone control; persist the pause in the task itself
+        // so the workflow stops instead of meeting a refused input later.
+        val controller = (application as MobileApplication).controller
+        if (controller.url != null) Thread { runCatching { controller.control("pause") } }.start()
+        return super.onUnbind(intent)
+    }
     override fun onDestroy() { if (instance === this) reference.clear(); removeOverlay(); super.onDestroy() }
     private fun pauseAfterPermissionLoss() { (application as MobileApplication).controller.bridge.owner = "PAUSED" }
     private fun applicationRoot(): AccessibilityNodeInfo? {
@@ -118,6 +127,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val allWindows = JSONArray(windows.map { window ->
             val box = Rect().also { window.getBoundsInScreen(it) }
             JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
+                .put("package", if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) window.root?.packageName?.toString() else null)
                 .put("active", window.isActive).put("focused", window.isFocused)
                 .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom))
         })
@@ -212,7 +222,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 try {
                     val after = snapshot()
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
-                    val sameLayout = ForegroundWindowPolicy.sameLayout(before.getJSONArray("targets"), after.getJSONArray("targets"))
+                    val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
                     if ((sameWindow && sameLayout) || attempt == 2) {
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -243,7 +253,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         val label = args.optString("target_text")
         val authorizedClaim = PromotionClaimPolicy.permits(label, args.optString("native_intent"),
             args.optBoolean("verified_promotion_claim"), args.optBoolean("verified_free_global_red_packet"))
-        if (CommerceControlPolicy.blocked(label) && !authorizedClaim) return receipt(false, false, "prohibited_commerce_action")
+        if (CommerceControlPolicy.blockedAction(kind, label, args.optString("native_intent")) && !authorizedClaim)
+            return receipt(false, false, "prohibited_commerce_action")
         val target = input.optJSONObject("target")
         val live = nodes(applicationRoot())
         var rebound: Node? = null
@@ -272,10 +283,19 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val inputWindows = (0 until visible.length()).map { index ->
                     val window = visible.getJSONObject(index)
                     val box = window.getJSONObject("bounds")
-                    InputWindow(window.getInt("id"), window.getInt("layer"), box.getInt("left"), box.getInt("top"), box.getInt("right"), box.getInt("bottom"))
+                    InputWindow(window.getInt("id"), window.getInt("layer"), box.getInt("left"), box.getInt("top"), box.getInt("right"), box.getInt("bottom"),
+                        window.optInt("type"), if (window.isNull("package")) null else window.optString("package"))
                 }
-                if (ForegroundWindowPolicy.pointCovered(current.getInt("windowId"), px, py, inputWindows))
+                val appWindow = current.getInt("windowId")
+                if (ForegroundWindowPolicy.pointCovered(appWindow, px, py, inputWindows, allowSameAppPopups = target == null))
                     return receipt(false, false, "input_point_obscured")
+                // The proposal's own label is the model's claim; also gate the
+                // controls actually under the point, without the tree node cap.
+                if (kind == "tap" && !authorizedClaim) {
+                    val area = current.getInt("width").toLong() * current.getInt("height") * 2 / 5
+                    if (CommerceControlPolicy.blockedControls(textsAt(applicationRoot(), px, py, area)))
+                        return receipt(false, false, "prohibited_commerce_action")
+                }
             }
             dispatched += id
             while (dispatched.size > 8192) dispatched.remove(dispatched.first())
@@ -302,20 +322,22 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
                 else -> {
                     val path = Path()
+                    var sent = false
                     val duration = if (kind == "tap") {
                         path.moveTo(args.getInt("x").toFloat(), args.getInt("y").toFloat()); 120L
                     } else {
                         path.moveTo(args.getInt("x1").toFloat(), args.getInt("y1").toFloat())
                         path.lineTo(args.getInt("x2").toFloat(), args.getInt("y2").toFloat()); args.optLong("duration_ms", 350)
                     }
-                    var sent = false
-                    val ok = withTimeout(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                    // A gesture accepted by the system but not confirmed in time may
+                    // still have been delivered: report it as possibly sent.
+                    val ok = withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
                         sent = dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build(), object : GestureResultCallback() {
                             override fun onCompleted(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(true) }
                             override fun onCancelled(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(false) }
                         }, handler)
                         if (!sent && continuation.isActive) continuation.resume(false)
-                    } }
+                    } } ?: false
                     receipt(ok, sent, if (ok) null else "gesture_not_confirmed")
                 }
             }
@@ -324,7 +346,25 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     fun showStatus(status: JSONObject) {
         taskOverlay.update(status, overlayAllowed())
+        screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
+    }
+
+    /** Texts of visible nodes containing the point, at most [maxArea] px each. */
+    private fun textsAt(root: AccessibilityNodeInfo?, x: Int, y: Int, maxArea: Long): List<String> {
+        val result = mutableListOf<String>()
+        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 60) return
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            if (!rect.contains(x, y)) return
+            if (node.isVisibleToUser && rect.width().toLong() * rect.height() <= maxArea) {
+                listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                    .filter { it.isNotBlank() }.forEach { result += it.take(300) }
+            }
+            for (index in 0 until node.childCount) node.getChild(index)?.let { visit(it, depth + 1) }
+        }
+        root?.let { visit(it, 0) }
+        return result
     }
     fun showProgress() = taskOverlay.show()
-    private fun removeOverlay() = taskOverlay.close()
+    private fun removeOverlay() { taskOverlay.close(); screenAwake.release() }
 }

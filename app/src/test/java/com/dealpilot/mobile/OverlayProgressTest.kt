@@ -59,4 +59,21 @@ class OverlayProgressTest {
         state.update("t", true)
         assertTrue(state.visible)
     }
+    @Test fun aFailedTaskStaysVisibleWithoutPauseOrScreenHold() {
+        val task = JSONObject().put("id", "t").put("status", "ERROR").put("phase", "CART").put("error", "千问请求失败")
+        val status = JSONObject().put("task", task)
+        val progress = OverlayProgress.from(status)!!
+        assertEquals("已中断", progress.state)
+        assertTrue(progress.body.contains("千问请求失败"))
+        assertFalse(progress.canPause)
+        assertFalse(OverlayProgress.keepsScreenOn(status))
+    }
+    @Test fun onlyAnAutomatedRunKeepsTheScreenOn() {
+        fun status(state: String, manual: Boolean = false) = JSONObject().put("task", JSONObject().put("id", "t").put("status", state)
+            .apply { if (manual) put("manual_request", JSONObject().put("title", "请选择")) })
+        assertTrue(OverlayProgress.keepsScreenOn(status("RUNNING")))
+        assertFalse(OverlayProgress.keepsScreenOn(status("HUMAN_WAIT", manual = true)))
+        assertFalse(OverlayProgress.keepsScreenOn(status("PAUSED")))
+        assertFalse(OverlayProgress.keepsScreenOn(JSONObject()))
+    }
 }

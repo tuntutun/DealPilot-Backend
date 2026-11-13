@@ -25,6 +25,9 @@ object KernelInstaller {
             }
         }
         File(root, "manifest.json").writeBytes(raw)
+        // Earlier app versions installed their own kernel directories; only this one is used.
+        root.parentFile?.listFiles()?.filter { it.isDirectory && it.name != id && it.name.matches(Regex("[a-f0-9]{64}")) }
+            ?.forEach { runCatching { it.deleteRecursively() } }
         return root
     }
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

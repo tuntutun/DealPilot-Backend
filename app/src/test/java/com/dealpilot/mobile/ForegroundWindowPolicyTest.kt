@@ -42,4 +42,24 @@ class ForegroundWindowPolicyTest {
         assertTrue(ForegroundWindowPolicy.sameLayout(before, ticking))
         assertFalse(ForegroundWindowPolicy.sameLayout(before, scrolled))
     }
+    @Test fun aSameShopPopupReceivesAScreenshotTapButOtherWindowsStillBlock() {
+        val base = InputWindow(10, 0, 0, 0, 1080, 2400, ForegroundWindowPolicy.APPLICATION_WINDOW, "com.taobao.taobao")
+        val popup = InputWindow(11, 1, 100, 800, 980, 1600, ForegroundWindowPolicy.APPLICATION_WINDOW, "com.taobao.taobao")
+        val keyboard = InputWindow(12, 2, 0, 1600, 1080, 2400, 2, null)
+        val otherApp = InputWindow(13, 3, 900, 300, 1080, 500, ForegroundWindowPolicy.APPLICATION_WINDOW, "com.example.chat")
+        val windows = listOf(base, popup, keyboard, otherApp)
+        assertFalse(ForegroundWindowPolicy.pointCovered(10, 500, 1200, windows, allowSameAppPopups = true))
+        assertTrue(ForegroundWindowPolicy.pointCovered(10, 500, 1200, windows))
+        assertTrue(ForegroundWindowPolicy.pointCovered(10, 500, 2000, windows, allowSameAppPopups = true))
+        assertTrue(ForegroundWindowPolicy.pointCovered(10, 950, 400, windows, allowSameAppPopups = true))
+    }
+    @Test fun aRotatingBannerDoesNotBlockInputButAScrollDoes() {
+        val still = (0 until 40).map { node("item$it", 400 + it * 40, "商品$it") }
+        val before = JSONArray(still + listOf(node("banner", 100, "a"), node("banner_dot", 300, "")))
+        val banner = JSONArray(still + listOf(node("banner", 120, "b"), node("banner_dot", 310, "")))
+        val scrolled = JSONArray((0 until 40).map { node("item$it", 380 + it * 40, "商品$it") } + listOf(node("banner", 80, "a"), node("banner_dot", 280, "")))
+        assertTrue(ForegroundWindowPolicy.layoutSettled(before, banner))
+        assertFalse(ForegroundWindowPolicy.layoutSettled(before, scrolled))
+        assertFalse(ForegroundWindowPolicy.layoutSettled(JSONArray(listOf(node("a", 0, ""))), JSONArray(listOf(node("a", 10, "")))))
+    }
 }

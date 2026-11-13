@@ -23,7 +23,7 @@ internal data class OverlayProgress(
             setOf("PLATFORM_REVIEW", "COMPARE", "DONE") to "平台策略与结果"
         )
         private val states = mapOf(
-            "QUEUED" to "排队中", "RUNNING" to "运行中", "PAUSED" to "已暂停",
+            "QUEUED" to "排队中", "RUNNING" to "运行中", "PAUSED" to "已暂停", "ERROR" to "已中断",
             "WAITING_HUMAN" to "等待你操作", "HUMAN_WAIT" to "等待你操作",
             "WAITING_USER" to "等待你操作", "NEEDS_HUMAN" to "等待你操作"
         )
@@ -47,10 +47,10 @@ internal data class OverlayProgress(
         fun from(status: JSONObject, now: Instant = Instant.now()): OverlayProgress? {
             val task = status.optJSONObject("task") ?: return null
             val id = task.text("id")
-            if (id.isEmpty() || task.text("status") in setOf("COMPLETED", "ERROR", "CANCELLED", "FAILED", "DONE")) return null
+            if (id.isEmpty() || task.text("status") in setOf("COMPLETED", "CANCELLED", "FAILED", "DONE")) return null
             val request = task.optJSONObject("manual_request")
             val rawState = task.text("status")
-            val state = if (request != null && rawState != "PAUSED") "等待你操作" else states[rawState] ?: "处理中"
+            val state = if (request != null && rawState !in setOf("PAUSED", "ERROR")) "等待你操作" else states[rawState] ?: "处理中"
             val phase = phases.indexOfFirst { task.text("phase") in it.first }
             val step = if (phase >= 0) "第 ${phase + 1}/${phases.size} 步 · ${phases[phase].second}" else "准备任务"
             val platform = when (task.text("platform")) {
@@ -92,11 +92,18 @@ internal data class OverlayProgress(
                 if (instruction.isNotEmpty()) sections += "需要你处理：\n$instruction"
             }
             if (rawState == "PAUSED") sections += "进度已保留。打开任务后可从中断处继续。"
+            if (rawState == "ERROR") sections += "任务已停止自动操作，进度已保留。点「打开任务」查看原因，可恢复后继续。"
             if (task.text("error").isNotEmpty()) sections += "中断原因：${task.text("error")}"
             val route = phases.mapIndexed { index, (_, label) -> if (index == phase) "【$label】" else label }.joinToString(" → ")
             sections += "完整流程：\n$route"
             return OverlayProgress(id, state, task.text("title").ifEmpty { "当前购物任务" }, sections.joinToString("\n\n"),
                 rawState in setOf("RUNNING", "QUEUED") && request == null)
+        }
+
+        /** Only a task that is actually driving the phone needs the screen kept on. */
+        fun keepsScreenOn(status: JSONObject): Boolean {
+            val task = status.optJSONObject("task") ?: return false
+            return task.text("status") in setOf("RUNNING", "QUEUED") && task.optJSONObject("manual_request") == null
         }
     }
 }
