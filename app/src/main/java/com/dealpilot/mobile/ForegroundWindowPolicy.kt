@@ -6,8 +6,6 @@ internal data class ObservedWindow(
     val id: Int, val application: Boolean, val focused: Boolean, val active: Boolean, val layer: Int
 )
 
-internal data class WindowBox(val left: Int, val top: Int, val right: Int, val bottom: Int)
-
 internal object ForegroundWindowPolicy {
     fun select(windows: List<ObservedWindow>): Int? = windows.filter { it.application }
         .maxWithOrNull(compareBy<ObservedWindow> { it.focused }.thenBy { it.active }.thenBy { it.layer })?.id
@@ -17,15 +15,6 @@ internal object ForegroundWindowPolicy {
         return windows.any { it.id != base.id && it.layer > base.layer &&
             x >= it.left && x < it.right && y >= it.top && y < it.bottom }
     }
-
-    /**
-     * DealPilot's own status overlay is made untouchable and invisible before
-     * every capture and dispatch, so it is never evidence of an obstruction.
-     * Other accessibility overlays (for example another service's floating
-     * button) keep counting as real obstructions.
-     */
-    fun isOwnOverlay(type: Int, box: WindowBox, overlayType: Int, own: WindowBox?): Boolean =
-        own != null && type == overlayType && box == own
 
     /**
      * Layout identity of a native snapshot: which controls exist and where.

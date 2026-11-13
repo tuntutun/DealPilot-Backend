@@ -33,13 +33,6 @@ class ForegroundWindowPolicyTest {
     @Test fun onlyOverlayNeverFallsBackToAnAppRoot() {
         assertNull(ForegroundWindowPolicy.select(listOf(ObservedWindow(20, false, true, true, 8))))
     }
-    @Test fun ownHiddenStatusOverlayIsNotAnObstructionButOtherOverlaysAre() {
-        val own = WindowBox(503, 247, 1080, 550)
-        assertTrue(ForegroundWindowPolicy.isOwnOverlay(4, WindowBox(503, 247, 1080, 550), 4, own))
-        assertFalse(ForegroundWindowPolicy.isOwnOverlay(4, WindowBox(1123, 1659, 1280, 1816), 4, own))
-        assertFalse(ForegroundWindowPolicy.isOwnOverlay(3, WindowBox(503, 247, 1080, 550), 4, own))
-        assertFalse(ForegroundWindowPolicy.isOwnOverlay(4, WindowBox(503, 247, 1080, 550), 4, null))
-    }
     private fun node(id: String, top: Int, text: String) = JSONObject().put("resourceId", id).put("className", "android.view.View")
         .put("text", text).put("bounds", JSONObject().put("left", 0).put("top", top).put("right", 100).put("bottom", top + 50))
     @Test fun countdownTextIsStableButScrolledControlsAreNot() {

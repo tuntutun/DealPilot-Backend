@@ -6,22 +6,16 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
-import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.Display
-import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -42,11 +36,12 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val epoch = UUID.randomUUID().toString()
     private var revision = 0L
     private var lastEvent = 0L
-    private var overlay: LinearLayout? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
+    private val taskOverlay by lazy {
+        TaskProgressOverlay(this,
+            onPause = { MobileService.send(this, "pause") },
+            onOpen = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) })
+    }
     private var lastScreenshotAt = 0L
-    private var statusText: TextView? = null
-    private var overlaySuppression = 0
     private val dispatched = LinkedHashSet<String>()
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
     override fun onServiceConnected() { super.onServiceConnected(); reference = java.lang.ref.WeakReference(this) }
@@ -83,28 +78,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         })
         return visible.firstOrNull { it.id == selected }?.root
     }
-    // INVISIBLE alone keeps the overlay window attached and touchable, so a
-    // gesture under it would be swallowed. Make it untouchable while hidden.
-    private fun setOverlayTouchable(touchable: Boolean) {
-        val view = overlay ?: return
-        val params = overlayParams ?: return
-        val flags = if (touchable) params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (flags == params.flags) return
-        params.flags = flags
-        runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params) }
-    }
-    private fun hideControls() { overlaySuppression++; overlay?.visibility = View.INVISIBLE; setOverlayTouchable(false) }
-    private fun restoreControls() {
-        overlaySuppression = (overlaySuppression - 1).coerceAtLeast(0)
-        overlay?.visibility = if (overlaySuppression == 0) View.VISIBLE else View.INVISIBLE
-        if (overlaySuppression == 0) setOverlayTouchable(true)
-    }
-    private fun ownOverlayBox(): WindowBox? {
-        val view = overlay?.takeIf { it.isAttachedToWindow } ?: return null
-        val origin = IntArray(2).also { view.getLocationOnScreen(it) }
-        return WindowBox(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height)
-    }
+    private fun overlayAllowed() = screenReady() && applicationRoot()?.packageName?.toString() in shops
+    private fun hideControls() = taskOverlay.suppress()
+    private fun restoreControls() = taskOverlay.restore(overlayAllowed())
     private fun screenReady() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
         !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     private data class Node(val json: JSONObject, val live: AccessibilityNodeInfo)
@@ -139,11 +115,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         val metrics = android.util.DisplayMetrics().also {
             (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
         }
-        val own = ownOverlayBox()
-        val allWindows = JSONArray(windows.mapNotNull { window ->
+        val allWindows = JSONArray(windows.map { window ->
             val box = Rect().also { window.getBoundsInScreen(it) }
-            if (ForegroundWindowPolicy.isOwnOverlay(window.type, WindowBox(box.left, box.top, box.right, box.bottom),
-                    AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, own)) return@mapNotNull null
             JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
                 .put("active", window.isActive).put("focused", window.isFocused)
                 .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom))
@@ -158,7 +131,12 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("transientSequence", transientTexts.sequence)
             .put("transientTexts", transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()))
     }
-    fun state(): JSONObject = JSONObject().put("ok", true).put("state", snapshot())
+    suspend fun state(): JSONObject {
+        // Pre-dispatch checks need the same unobscured surface as screenshots.
+        hideControls()
+        try { delay(80); return JSONObject().put("ok", true).put("state", snapshot()) }
+        finally { restoreControls() }
+    }
     fun restoreShop(platform: String): JSONObject {
         val candidates = if (platform == "JD") listOf("com.jingdong.app.mall") else listOf("com.taobao.taobao", "com.tmall.wireless")
         val current = applicationRoot()?.packageName?.toString()
@@ -345,27 +323,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     fun showStatus(status: JSONObject) {
-        val task = status.optJSONObject("task")
-        if (task == null || task.optString("status") in setOf("COMPLETED", "ERROR", "CANCELLED") || applicationRoot()?.packageName?.toString() == packageName) { removeOverlay(); return }
-        // Status polling must not create a visible overlay while capture/input
-        // is suspended waiting for an Android callback.
-        if (overlaySuppression > 0) return
-        if (overlay == null) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(12, 8, 12, 8); setBackgroundColor(0xEEF5F8F2.toInt()) }
-            statusText = TextView(this).apply { textSize = 12f; setTextColor(0xFF1C5044.toInt()); maxLines = 3 }
-            row.addView(statusText)
-            val buttons = LinearLayout(this)
-            buttons.addView(Button(this).apply { text = "暂停"; textSize = 11f; setOnClickListener { MobileService.send(this@PhoneAccessibilityService, "pause") } })
-            buttons.addView(Button(this).apply { text = "打开任务"; textSize = 11f; setOnClickListener { startActivity(Intent(this@PhoneAccessibilityService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) } })
-            row.addView(buttons)
-            val params = WindowManager.LayoutParams((210 * resources.displayMetrics.density).toInt(), WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.END; y = (90 * resources.displayMetrics.density).toInt() }
-            (getSystemService(WINDOW_SERVICE) as WindowManager).addView(row, params)
-            overlay = row
-            overlayParams = params
-        }
-        statusText?.text = "DealPilot · ${task.optString("side")} · ${task.optString("phase")}\n${task.optJSONObject("manual_request")?.optString("title") ?: task.optString("status")}"
+        taskOverlay.update(status, overlayAllowed())
     }
-    private fun removeOverlay() { overlay?.let { runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }; overlay = null; overlayParams = null; statusText = null }
+    fun showProgress() = taskOverlay.show()
+    private fun removeOverlay() = taskOverlay.close()
 }
