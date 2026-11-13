@@ -1,0 +1,60 @@
+package com.dealpilot.mobile
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.IBinder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MobileService : Service() {
+    companion object {
+        fun send(context: Context, action: String = "start") {
+            context.startForegroundService(Intent(context, MobileService::class.java).setAction(action))
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val controller get() = (application as MobileApplication).controller
+    override fun onCreate() {
+        super.onCreate()
+        val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        notifications.createNotificationChannel(NotificationChannel("mobile-task", "手机任务运行", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pause = PendingIntent.getService(this, 1, Intent(this, MobileService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        startForeground(71, Notification.Builder(this, "mobile-task").setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("DealPilot 手机测试版").setContentText("任务在手机本地运行 · 点击查看；可随时暂停")
+            .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "暂停任务", pause).build()).build())
+        scope.launch {
+            runCatching { controller.start() }
+            while (true) {
+                runCatching { controller.status() }.onSuccess { state ->
+                    withContext(Dispatchers.Main) { PhoneAccessibilityService.instance?.showStatus(state) }
+                }
+                delay(1000)
+            }
+        }
+    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action in setOf("pause", "resume", "cancel")) scope.launch {
+            runCatching { controller.control(intent!!.action!!) }
+        }
+        return START_STICKY
+    }
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onDestroy() {
+        controller.bridge.owner = "PAUSED"
+        scope.cancel()
+        // Persist the pause independently of the service job being cancelled.
+        CoroutineScope(Dispatchers.IO).launch { runCatching { controller.control("pause") } }
+        super.onDestroy()
+    }
+}
