@@ -547,8 +547,104 @@ def seed_pc_search_profiles(visual_profiles, bundle_text, serial='android-local'
         marker.write_text(json.dumps({'sha256': digest, 'profiles': count}))
 
 
+CLAIM_INTENTS = {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}
+TRANSIENT_CLAIM_FAILURE = re.compile(
+    r'失效|过期|领完|抢光|抢完|来晚了|无法领取|领取失败|领取异常|领取上限|已达上限|不符合.{0,6}条件|稍后再试|网络异常|系统繁忙|活动太火爆')
+
+
+def claim_identity(observation, page, action):
+    """Stable name for one claim entry, independent of task stage."""
+    package = observation.get('package') or ''
+    intent = action.get('native_intent') or ''
+    if intent == 'CLAIM_PROMOTION':
+        label = (page.get('promotion_claim') or {}).get('label') or action.get('target_text') or ''
+        return '|'.join([package, intent, label] + sorted(str(v) for v in page.get('promotion_identity') or []))
+    width, height = max(1, observation.get('width') or 1), max(1, observation.get('height') or 1)
+    x, y = action.get('x'), action.get('y')
+    cell = '%s,%s' % (x * 10 // width, y * 20 // height) if type(x) is int and type(y) is int else '?'
+    return '|'.join([package, intent, action.get('target_text') or '', cell])
+
+
+def page_claim_identity(observation, page):
+    if page.get('promotion_claim'):
+        claim = page['promotion_claim']
+        return claim_identity(observation, page, {'native_intent': 'CLAIM_PROMOTION', 'target_text': claim.get('label')})
+    if page.get('verified_free_red_packet') is True:
+        found = [n for n in page.get('landmarks', []) if n.get('label') == '领取免费红包']
+        if len(found) == 1:
+            return claim_identity(observation, page, {'native_intent': 'CLAIM_FREE_RED_PACKET', 'target_text': '领取免费红包',
+                                                      'x': found[0].get('x'), 'y': found[0].get('y')})
+    return None
+
+
 def mobile_runtime_type(base, bridge):
     class MobileRuntime(base):
+        def _local_operation(self, task_id, context, observation, recognized, facts):
+            identity = page_claim_identity(observation, recognized or {})
+            if identity and identity in context.get('skipped_promotion_identities', []):
+                # The same entry already failed or gave no receipt in this task.
+                # Do not offer it again in a later stage; dismiss it instead.
+                recognized = {**recognized, 'promotion_claim': None, 'verified_free_red_packet': False}
+                scopes = context.setdefault('skipped_promotion_scopes', [])
+                scope = self._promotion_scope(context)
+                if scope not in scopes:
+                    scopes.append(scope)
+                    self.store.event(task_id, 'PROMOTION_CLAIM_SKIPPED', role='runtime',
+                                     message='同一红包或优惠入口此前未领取成功，本次不再点击',
+                                     data={'scope': scope, 'identity': identity, 'received_verified': False,
+                                           'observation_id': observation.get('observation_id'),
+                                           'resume_stage': context['runtime'].get('stage')})
+            data = super()._local_operation(task_id, context, observation, recognized, facts)
+            action = (data or {}).get('action') or {}
+            if action.get('native_intent') in CLAIM_INTENTS:
+                self._claim_attempts[task_id] = claim_identity(observation, recognized or {}, action)
+            return data
+
+        @property
+        def _claim_attempts(self):
+            if '_mobile_claim_attempts' not in self.__dict__:
+                self.__dict__['_mobile_claim_attempts'] = {}
+            return self.__dict__['_mobile_claim_attempts']
+
+        @property
+        def _transient_seen(self):
+            if '_mobile_transient_seen' not in self.__dict__:
+                self.__dict__['_mobile_transient_seen'] = {}
+            return self.__dict__['_mobile_transient_seen']
+
+        def _new_transient_texts(self, observation):
+            state = observation.get('native_state') or {}
+            epoch = state.get('observerEpoch')
+            items = [i for i in state.get('transientTexts') or [] if type(i.get('seq')) is int]
+            if not epoch or not items:
+                return []
+            seen = self._transient_seen.get(epoch, 0)
+            fresh = [i for i in items if i['seq'] > seen]
+            self._transient_seen[epoch] = max(seen, max(i['seq'] for i in items))
+            return fresh
+
+        def _promotion_failure(self, observation):
+            failure = super()._promotion_failure(observation)
+            fresh = self._new_transient_texts(observation)
+            if failure:
+                return failure
+            hit = next((i for i in fresh if TRANSIENT_CLAIM_FAILURE.search(str(i.get('text') or ''))), None)
+            if hit:
+                self.store.event(observation.get('task_id'), 'TRANSIENT_FEEDBACK', role='runtime',
+                                 message='动作后出现的短暂提示：' + str(hit.get('text'))[:80],
+                                 data={'observation_id': observation.get('observation_id'), 'source': hit.get('source'),
+                                       'seq': hit.get('seq'), 'age_ms': hit.get('ageMs')})
+                return '领取后提示“%s”，跳过领取并继续原步骤' % str(hit.get('text'))[:40]
+            return None
+
+        def _skip_promotion_claim(self, task_id, context, generation, observation, reason):
+            identity = self._claim_attempts.pop(task_id, None) or page_claim_identity(observation, self._fast_page(observation) or {})
+            identities = context.setdefault('skipped_promotion_identities', [])
+            if identity and identity not in identities:
+                identities.append(identity)
+                self._save(task_id, context, generation)
+            return super()._skip_promotion_claim(task_id, context, generation, observation, reason)
+
         def _drive(self, task_id, context, generation, goal, facts=None, max_steps=8,
                    stop_at_page=None, initial_observation=None):
             facts = facts or {}
