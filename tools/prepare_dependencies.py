@@ -24,7 +24,7 @@ def prepare(allow_clone=False):
     token = git_env.pop('COMPONENTS_READ_TOKEN', '')
     if token:
         credential = base64.b64encode(('x-access-token:' + token).encode()).decode()
-        git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/FXiao-rob/.extraheader',
+        git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/tuntutun/.extraheader',
                        GIT_CONFIG_VALUE_0='AUTHORIZATION: basic ' + credential)
     staged = []
     with tempfile.TemporaryDirectory(prefix='dealpilot-components-') as directory:

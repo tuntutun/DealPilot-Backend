@@ -3,13 +3,13 @@
   "components": {
     "frontend": {
       "directory": "DealPilot-BaXianAPP-Frontend",
-      "repository": "https://github.com/FXiao-rob/DealPilot-BaXianAPP-Frontend.git",
-      "commit": "86726a1bd87047c06cfe7c13c86dbc9e5611f46d"
+      "repository": "https://github.com/tuntutun/DealPilot-BaXianAPP-Frontend.git",
+      "commit": "9761a5817bb7a51c52ff77ce5554beefc070a872"
     },
     "algorithm": {
       "directory": "DealPilot-BaXianAPP-Algorithm",
-      "repository": "https://github.com/FXiao-rob/DealPilot-BaXianAPP-Algorithm.git",
-      "commit": "63b46d30ec44e96966f6db3c28c548a721e9b288"
+      "repository": "https://github.com/tuntutun/DealPilot-BaXianAPP-Algorithm.git",
+      "commit": "567b0b446c0920df0f9386edd032ff16b7d4b276"
     }
   }
 }
