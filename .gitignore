@@ -1,0 +1,20 @@
+.gradle/
+.kotlin/
+.toolchain/
+.runtime/
+dist/
+**/build/
+local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+
+# Materialized from separately versioned repositories
+kernel/DealPilot-Frontend/
+kernel/DealPilot-Algorithm/
+dependencies/

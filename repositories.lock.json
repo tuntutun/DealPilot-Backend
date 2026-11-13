@@ -1,0 +1,15 @@
+{
+  "format_version": 1,
+  "components": {
+    "frontend": {
+      "directory": "DealPilot-BaXianAPP-Frontend",
+      "repository": "https://github.com/FXiao-rob/DealPilot-BaXianAPP-Frontend.git",
+      "commit": "45bb12bf03a8000d653fa16d26fd98fd804da552"
+    },
+    "algorithm": {
+      "directory": "DealPilot-BaXianAPP-Algorithm",
+      "repository": "https://github.com/FXiao-rob/DealPilot-BaXianAPP-Algorithm.git",
+      "commit": "7a415c0b06c80331ce950f055e60faa294e594e6"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">在你启动任务后，读取购物 App 页面并截图，执行搜索、导航和购物车核对。商品确认、规格选择和加购由你完成。可在任务通知中随时暂停。</string>
+</resources>

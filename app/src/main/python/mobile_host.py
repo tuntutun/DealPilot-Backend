@@ -1,0 +1,695 @@
+"""Android ports for an immutable PC kernel. No ADB, CLI or remote host is used."""
+import copy
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import importlib
+import json
+import os
+import re
+from pathlib import Path
+import sys
+import threading
+import time
+import uuid
+
+_host = None
+
+
+def _rpc(bridge, method, payload=None):
+    answer = json.loads(str(bridge.request(method, json.dumps(payload or {}, ensure_ascii=False))))
+    if method != 'execute' and answer.get('error') and not answer.get('ok', False):
+        raise RuntimeError(answer.get('message') or answer['error'])
+    return answer
+
+
+def _device_type(adb, targets_for_state):
+    class AndroidDevice(adb.DeviceController):
+        def __init__(self, data_dir, bridge):
+            super().__init__(data_dir, adb_path='unavailable-on-device')
+            self.bridge = bridge
+            self.default_serial = 'android-local'
+
+        def _command(self, *args, **kwargs):
+            raise adb.ADBError('desktop_transport_disabled', 'This APK uses Android accessibility, never ADB')
+
+        def devices(self):
+            info = _rpc(self.bridge, 'info')
+            if not info.get('accessibility'):
+                setup = info.get('accessibility_setup') or {}
+                if setup.get('registered') is False:
+                    detail = '系统尚未识别 DealPilot 屏幕辅助，请检查 App 安装后重新打开无障碍设置。'
+                elif setup.get('enabled'):
+                    detail = '屏幕辅助已开启但服务尚未连接。请返回系统设置检查服务状态，再回到任务重试。'
+                else:
+                    detail = '屏幕辅助未开启。请打开“屏幕辅助”，在系统“已下载的应用”中启用 DealPilot 手机端屏幕辅助，再重试原任务。'
+                raise adb.ADBError('accessibility_not_connected', detail)
+            return [{'serial': self.default_serial, 'state': 'device', 'transport': 'android_accessibility',
+                     'model': info.get('device_model', 'Android')}]
+
+        def observer_status(self):
+            return {'available': bool(_rpc(self.bridge, 'info').get('accessibility')),
+                    'transport': 'on_device', 'desktop_required': False}
+
+        def set_owner(self, serial, owner, task_id=None):
+            result = super().set_owner(serial, owner, task_id)
+            _rpc(self.bridge, 'owner', {'owner': owner, 'task_id': task_id})
+            return result
+
+        def observe(self, task_id, serial, tree=False, surface='unknown'):
+            serial = self._select_serial(serial)
+            with self._lock(serial):
+                directory = self._task_dir(task_id)
+                observation_id = uuid.uuid4().hex
+                path = directory / ('screen-' + observation_id + '.png')
+                response = _rpc(self.bridge, 'observe', {'path': str(path)})
+                state = response['state']
+                targets = targets_for_state(state)
+                foreground = {'package': state['packageName'],
+                              'window': '%s:%s' % (state['observerEpoch'], state.get('windowId')),
+                              'window_id': '%s:%s' % (state['observerEpoch'], state.get('windowId'))}
+                observation = {'ok': True, 'task_id': str(task_id), 'serial': serial,
+                    'observation_id': observation_id, 'captured_at': adb._utc_now(),
+                    'captured_at_ms': int(time.time() * 1000), 'width': state['width'], 'height': state['height'],
+                    'package': state['packageName'], 'surface': surface, 'targets': targets,
+                    'text': '\n'.join(t['text'] for t in targets if t.get('text')),
+                    'native_state': state, 'foreground': foreground,
+                    'input_allowed': bool(state.get('screenReady') and response.get('consistent')),
+                    'capture_consistency': {'status': 'stable' if response.get('consistent') else 'unstable_native_tree'},
+                    'screenshot_path': str(path), 'screenshot_url': '/artifacts/%s/%s' % (task_id, path.name),
+                    'tree': {'requested': True, 'status': 'ok', 'truncated': bool(state.get('truncated'))},
+                    'evidence_source': 'android_accessibility_and_screenshot', 'visual_status': 'CAPTURED',
+                    'timings': [], 'desktop_required': False}
+                with self._guard:
+                    self._latest[serial] = {'payload': copy.deepcopy(observation),
+                                           'monotonic': time.monotonic(), 'consumed': False}
+                return observation
+
+        def observe_visual(self, task_id, serial, surface='unknown'):
+            return self.observe(task_id, serial, surface=surface)
+
+        def ensure_visual(self, task_id, serial, observation):
+            return observation if observation.get('screenshot_path') else self.observe(task_id, serial)
+
+        def _foreground_check(self, serial, record, action, timings):
+            state = _rpc(self.bridge, 'state')['state']
+            expected = record['payload']['native_state']
+            if (state.get('observerEpoch'), state.get('windowId'), state.get('packageName'),
+                    state.get('width'), state.get('height')) != (
+                    expected.get('observerEpoch'), expected.get('windowId'), expected.get('packageName'),
+                    expected.get('width'), expected.get('height')):
+                raise adb.ADBError('page_state_changed', 'Foreground/window changed before dispatch')
+            if not state.get('screenReady'):
+                raise adb.ADBError('screen_not_ready', 'Unlock the phone before continuing')
+            return state
+
+        def execute(self, task_id, serial, proposal, observation, owner='AGENT'):
+            started = time.monotonic()
+            result = {'ok': False, 'status': 'rejected', 'sent': False,
+                      'system_accepted': False, 'effect_verified': False}
+            try:
+                serial = self._select_serial(serial)
+                with self._lock(serial):
+                    self._owner_check(serial, owner, task_id)
+                    record = self._observation_check(task_id, serial, observation)
+                    action, args = self._validate_action(proposal, record['payload'])
+                    request_id = str(proposal.get('request_id') or uuid.uuid4().hex)
+                    key = (str(task_id), serial, request_id)
+                    if key in self._sent_ids:
+                        raise adb.ADBError('action_already_sent', 'Observe again; never replay a dispatched action')
+                    result.update(action=action, serial=serial, observation_id=observation['observation_id'])
+                    if action == 'wait':
+                        time.sleep(args['duration_ms'] / 1000.0)
+                        result.update(ok=True, status='accepted', system_accepted=True, effect_verified=True)
+                    else:
+                        if not observation.get('input_allowed'):
+                            raise adb.ADBError('observation_foreground_unverified', 'Observe a stable unlocked screen first')
+                        self._foreground_check(serial, record, action, [])
+                        self._owner_check(serial, owner, task_id)
+                        # Mark before calling Android: an interrupted bridge response
+                        # must never cause a possibly delivered gesture to be replayed.
+                        record['consumed'] = True
+                        self._sent_ids[key] = time.monotonic()
+                        if len(self._sent_ids) > 8192:
+                            self._sent_ids.pop(next(iter(self._sent_ids)))
+                        target = None
+                        if args.get('target_id'):
+                            target = next((t.get('native_target') for t in observation['targets']
+                                           if t['id'] == args['target_id']), None)
+                        if action == 'type_text':
+                            editors = [t for t in observation['targets'] if t.get('editable')]
+                            focused = [t for t in editors if (t.get('native_target') or {}).get('focused')]
+                            if len(focused or editors) == 1:
+                                target = (focused or editors)[0].get('native_target')
+                        response = _rpc(self.bridge, 'execute', {'task_id': str(task_id),
+                            'request_id': request_id, 'action': action, 'args': args,
+                            'expected': observation['native_state'], 'target': target})
+                        result.update(response)
+                        result.update(status='accepted' if response.get('ok') else 'uncertain' if response.get('sent') else 'rejected',
+                                      effect_verified=False)
+            except adb.ADBError as error:
+                result.update(error=error.code, detail=error.detail)
+            except Exception:
+                # Native request IDs are also deduplicated. Only a fresh observation
+                # can recover from a missing Android receipt.
+                result.update(status='uncertain', error='android_receipt_unavailable',
+                              detail='Android receipt unavailable; reobserve without replay', sent=True)
+            result['duration_ms'] = round((time.monotonic() - started) * 1000, 3)
+            result['timings'] = []
+            result['adb_ms'] = 0
+            return result
+    return AndroidDevice
+
+
+class AndroidTextReader:
+    def __init__(self, bridge):
+        self.bridge, self.cache, self.image_cache = bridge, {}, {}
+
+    def read(self, observation):
+        path = observation.get('screenshot_path')
+        if not path:
+            return None
+        oid = observation['observation_id']
+        if oid in self.cache:
+            return {**self.cache[oid], 'cache_hit': True}
+        started = time.monotonic()
+        try:
+            image_sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            if image_sha in self.image_cache:
+                result = {**self.image_cache[image_sha], 'observation_id': oid, 'cache_hit': True,
+                          'duration_ms': round((time.monotonic() - started) * 1000, 2)}
+                self.cache[oid] = result
+                while len(self.cache) > 16:
+                    self.cache.pop(next(iter(self.cache)))
+                return result
+            result = _rpc(self.bridge, 'ocr', {'path': path})
+            result.update(engine='android_mlkit_chinese', engine_version='16.0.1', observation_id=oid,
+                          image_sha256=image_sha, cache_hit=False,
+                          duration_ms=round((time.monotonic() - started) * 1000, 2))
+            self.cache[oid] = result
+            self.image_cache[image_sha] = result
+            while len(self.image_cache) > 16:
+                self.image_cache.pop(next(iter(self.image_cache)))
+            while len(self.cache) > 16:
+                self.cache.pop(next(iter(self.cache)))
+            return result
+        except Exception:
+            return None
+
+    def close(self):
+        self.cache.clear()
+
+
+def _research_response(outer):
+    """Keep provider search sources separate from the model's own JSON claims."""
+    if outer.get('complete') is not True:
+        raise RuntimeError('联网核验输出未完成，未采用不完整结果')
+    sources, seen = [], set()
+    for source in outer.get('search_sources', []):
+        if isinstance(source, dict) and source.get('url') and source['url'] not in seen:
+            current = {'url': source['url'], 'title': source.get('title') or ''}
+            if type(source.get('index')) is int and source['index'] >= 0:
+                current['index'] = source['index']
+            sources.append(current)
+            seen.add(source['url'])
+    if not isinstance(outer.get('content'), str) or not outer['content'].strip():
+        raise RuntimeError('联网核验没有返回可读取的需求结果')
+    return outer['content'], sources
+
+
+def _map_search_refs(answer, sources):
+    """Resolve only provider-issued citation indexes; never invent a URL."""
+    by_index = {str(s['index']): s['url'] for s in sources if type(s.get('index')) is int and s.get('url')}
+    for obj in [answer] + list((answer.get('data') or {}).get('product_options') or []):
+        refs = []
+        for ref in obj.get('evidence_refs') or []:
+            match = re.fullmatch(r'\[?(?:ref[_ -]?)?(\d+)\]?', str(ref).strip(), re.I)
+            refs.append(by_index.get(match.group(1), ref) if match else ref)
+        obj['evidence_refs'] = list(dict.fromkeys(refs))
+    return answer
+
+
+def _visual_evidence_contract(input_data, schema):
+    """Give the model short, explicit aliases for this request's evidence only."""
+    data, contract = copy.deepcopy(input_data), copy.deepcopy(schema)
+    if data.get('subtask') in {'DETAIL_OFFER_ENTRY', 'CANDIDATES_SCORED', 'CART_FACTS'}:
+        # Replays of earlier requests need the same separation as new reads.
+        for key in ('selected_candidate', 'chosen_candidate'):
+            if isinstance(data.get(key), dict):
+                data[key] = {k: v for k, v in data[key].items()
+                             if k in {'title', 'shop', 'visible_attributes', 'attributes'}}
+    refs = list(dict.fromkeys(data.get('input_refs') or []))
+    aliases = {ref: ref for ref in refs}
+    data['evidence_inputs'] = []
+    for index, ref in enumerate(refs, 1):
+        alias = '[ref_%d]' % index
+        data['evidence_inputs'].append({'ref': ref, 'alias': alias})
+        for value in (alias, 'ref_%d' % index, '[%d]' % index):
+            aliases[value] = ref
+        for observation in data.get('observations') or []:
+            if observation.get('observation_id') == ref:
+                for key in ('screenshot_url', 'screenshot_path'):
+                    if observation.get(key):
+                        aliases[observation[key]] = ref
+    items = contract.get('properties', {}).get('evidence_refs', {}).get('items')
+    if items is not None:
+        if refs:
+            contract['properties']['evidence_refs']['items'] = {'type': 'string', 'enum': refs}
+        else:
+            contract['properties']['evidence_refs']['maxItems'] = 0
+    return data, contract, aliases
+
+
+def _map_visual_evidence(answer, aliases):
+    """Normalize declared aliases; unknown and historical references still fail."""
+    if isinstance(answer, dict):
+        for key, value in answer.items():
+            if key == 'evidence_refs' and isinstance(value, list):
+                answer[key] = [aliases.get(ref, ref) if isinstance(ref, str) else ref for ref in value]
+            elif key == 'evidence_ref' and isinstance(value, str):
+                answer[key] = aliases.get(value, value)
+            else:
+                _map_visual_evidence(value, aliases)
+    elif isinstance(answer, list):
+        for item in answer:
+            _map_visual_evidence(item, aliases)
+    return answer
+
+
+class QwenEngine:
+    execution_profile = 'pc_fused_v1'
+    supports_web_research = True
+    supports_goal_options = True
+    bounded_role_deadlines = True
+    role_budgets_ms = {'demand': 20000, 'navigator': 20000, 'page_info': 30000,
+                       'evidence_reviewer': 45000, 'diagnosis': 20000}
+
+    def __init__(self, store, algorithm_root, manifest, bridge):
+        from agents import AgentEngine
+        from experiments import ExperimentPins
+        self.store, self.bridge = store, bridge
+        self.worker_model = _rpc(bridge, 'info')['model']
+        self._pins = ExperimentPins(store, algorithm_root, self.worker_model)
+        self._pins.revision = manifest['commits']['DealPilot-Algorithm']
+        self._instructions = AgentEngine._instructions.__get__(self)
+        self._continue_demand_handoff = AgentEngine.continue_demand_handoff.__get__(self)
+        self._recovery_commits = set(manifest.get('compatible_pre_cart_recovery', []))
+        self._verified_source_recovery = set(manifest.get('compatible_verified_source_recovery', []))
+        self._lock, self._slots, self._active = threading.RLock(), threading.Semaphore(3), {}
+        self._last_error, self._last_success = None, None
+        self._research_sources = {}
+
+    def research_sources(self, task_id):
+        with self._lock:
+            return copy.deepcopy(self._research_sources.get(task_id, []))
+
+    def pin(self, task_id):
+        with self._lock:
+            return self._pins.pin(task_id)
+
+    def continue_demand_handoff(self, task_id):
+        try:
+            return self._continue_demand_handoff(task_id)
+        except RuntimeError:
+            with self._lock:
+                task = self.store.get_task(task_id) or {}
+                context = task.get('context') or {}
+                runtime = context.get('runtime') or {}
+                saved = self._pins.load(task_id)
+                from dealpilot_algorithm.workflow import AlgorithmWorkflow
+                valid_source = (saved and saved['algorithm'].get('git_commit') in self._verified_source_recovery
+                    and saved['model'] == self.worker_model and task.get('status') in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
+                    and runtime.get('stage') == 'side_start' and runtime.get('side') == 'TARGET'
+                    and not context.get('target_quote') and AlgorithmWorkflow._cart_quote_valid(
+                        context.get('source_quote'), task.get('input', {}).get('quantity', 1)))
+                if valid_source:
+                    snapshot = self._pins.continue_segment(task_id,
+                        '用户恢复已核实来源报价，新增单平台策略决策；保留原始复核与实验快照，不自动开始其他平台')
+                    runtime.update(stage='platform_review', side='SOURCE')
+                    self.store.update_task(task_id, {'context': context, 'side': 'SOURCE',
+                        'platform': context['source_platform'], 'phase': 'PLATFORM_REVIEW', 'manual_request': None})
+                    return snapshot
+                if (not saved or saved['algorithm'].get('git_commit') not in self._recovery_commits
+                        or saved['model'] != self.worker_model or task.get('status') not in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
+                        or runtime.get('side') != 'SOURCE' or runtime.get('stage') not in {
+                            'demand', 'side_start', 'collect_candidates', 'open_candidate', 'detail_offer'}
+                        or any(context.get(key) for key in ('source_quote', 'source_selection', 'source_cart'))):
+                    raise RuntimeError('This task belongs to another deployment/model; create a separate run')
+                return self._pins.continue_segment(task_id,
+                    '用户恢复兼容旧版的加购前任务，接续证据编号与广告处理修复；保留原实验快照、选品与进度')
+
+    def status(self):
+        info = _rpc(self.bridge, 'info')
+        with self._lock:
+            return {'name': '千问独立角色 · 手机本地运行', 'available': info['configured'],
+                    'authenticated': info['configured'], 'ready': bool(self._last_success and not self._last_error),
+                    'status': 'MODEL_UNREACHABLE' if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
+                    'last_error': self._last_error, 'last_success': self._last_success,
+                    'active_roles': list(self._active.values()), 'max_parallel': 3,
+                    'transport': 'on-device HTTPS · Qwen OpenAI-compatible', 'mock': False,
+                    'model': self.worker_model, 'algorithm_sha256': self._pins.algorithm_hash,
+                    'desktop_required': False}
+
+    def cancel(self, task_id):
+        _rpc(self.bridge, 'cancel', {'task_id': task_id})
+
+    def call(self, role, task_id, input_data, images=None, cancelled=None):
+        from agents import AgentEngine, EngineError, validate_shape
+        from dealpilot_algorithm.roles import schema_for
+        request_id = uuid.uuid4().hex
+        queued_at = time.monotonic()
+        self.store.event(task_id, 'ROLE_QUEUED', role=role, step_id=request_id,
+                         message='独立千问角色等待执行槽位', data={'request_id': request_id})
+        while not self._slots.acquire(timeout=0.25):
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+        started = time.monotonic()
+        budget_ms = self.role_budgets_ms.get(role, 30000)
+        deadline = started + budget_ms / 1000
+        try:
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+            self.pin(task_id)
+            instructions, selected = self._instructions(role, task_id, input_data)
+            proposals = role == 'demand' and input_data.get('subtask') in {'propose_purchase_goals', 'resolve_current_product'}
+            research = proposals and bool(input_data.get('web_search'))
+            if research:
+                with self._lock:
+                    self._research_sources.pop(task_id, None)
+            if input_data.get('subtask') in {'CANDIDATES', 'CANDIDATES_SCORED', 'rank_candidates', 'verify_candidate_facts'}:
+                instructions += '\n本次只处理前三候选，不输出无关的购物车、实选SKU或最终省钱章节；这些后续阶段尚未执行，不属于本次缺项。只给简短、可核对的字段依据。'
+            schema = schema_for(role, input_data.get('subtask'))
+            aliases = {}
+            if not research:
+                input_data, schema, aliases = _visual_evidence_contract(input_data, schema)
+                instructions += ('\n本次 evidence_refs 只能照抄 input_refs 中的编号，或使用 evidence_inputs 中对应的短别名。'
+                                 '历史商品编号、搜索列表截图、商品链接都不能用作当前图片证据；没有输入证据则返回空数组。')
+            directory = self.store.data_dir / 'tasks' / task_id
+            directory.mkdir(parents=True, exist_ok=True)
+            if len(images or []) > 8:
+                raise EngineError('单次角色输入最多8张图；拒绝静默丢弃证据')
+            transport, transforms = AgentEngine._transport_images(role, images, directory, request_id, input_data.get('subtask'))
+            saved = {'request_id': request_id, 'role': role, 'task_id': task_id,
+                     'input': input_data, 'image_transforms': transforms}
+            (directory / ('input-' + request_id + '.json')).write_text(json.dumps(saved, ensure_ascii=False, indent=2))
+            (directory / ('schema-' + request_id + '.json')).write_text(json.dumps(schema, ensure_ascii=False))
+            (directory / ('prompt-' + request_id + '.txt')).write_text(instructions + '\n' + json.dumps(saved, ensure_ascii=False))
+            info = {'role': role, 'task_id': task_id, 'request_id': request_id}
+            with self._lock:
+                self._active[request_id] = info
+            self.store.event(task_id, 'ROLE_START', role=role, step_id=request_id,
+                             message='手机单轮联网核实型号与官方来源' if research else '手机直连千问，独立角色已启动', data={**info, 'subtask': input_data.get('subtask'),
+                             'web_search': research,
+                             'model': self.worker_model, 'input_refs': input_data.get('input_refs', []),
+                             'budget_ms': budget_ms,
+                             'original_images': images or [], 'image_transforms': transforms,
+                             'queue_ms': round((started - queued_at) * 1000, 3)})
+            payload = {**info, 'instructions': instructions, 'input': input_data,
+                       'schema': schema, 'images': transport, 'web_search': research}
+            answer = None
+            transport_timings = []
+            local_prepare_ms = round((time.monotonic() - started) * 1000, 3)
+            for attempt in range(2):
+                if cancelled and cancelled():
+                    raise EngineError('角色请求已取消')
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if remaining_ms <= 500 or attempt and remaining_ms < 7000:
+                    raise EngineError('本次角色时间预算已用完，进度已保留；不会叠加整轮重试')
+                payload['request_budget_ms'] = remaining_ms
+                bridge_started = time.monotonic()
+                response = _rpc(self.bridge, 'model', payload)
+                timing = {'attempt': attempt + 1, 'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
+                native_timing = response.get('timings') or {}
+                for name in ('prepare_ms', 'http_wait_headers_ms', 'response_body_ms', 'response_parse_ms',
+                             'transport_total_ms', 'request_bytes', 'image_bytes'):
+                    value = native_timing.get(name)
+                    if type(value) in (int, float) and value >= 0:
+                        timing[name] = value
+                transport_timings.append(timing)
+                try:
+                    if research:
+                        content, search_sources = _research_response(response.get('research_response') or {})
+                        with self._lock:
+                            self._research_sources[task_id] = search_sources
+                    else:
+                        content = response['content']
+                    content = content.strip()
+                    if content.startswith('```'):
+                        content = content.split('\n', 1)[1].rsplit('```', 1)[0]
+                    answer = json.loads(content)
+                    if not research:
+                        answer = _map_visual_evidence(answer, aliases)
+                    validate_shape(answer, schema)
+                    if research:
+                        answer = _map_search_refs(answer, search_sources)
+                    refs = input_data.get('input_refs') or []
+                    if not research and any(ref not in refs for ref in answer.get('evidence_refs', [])):
+                        raise EngineError('evidence_refs 含本次输入以外的证据编号')
+                    break
+                except (ValueError, EngineError) as error:
+                    (directory / ('invalid-%s-%d.json' % (request_id, attempt + 1))).write_text(content)
+                    if attempt or research:
+                        raise EngineError('角色输出不符合 PC 契约：' + str(error)[:180]) from error
+                    payload['repair'] = ('上次输出未通过契约校验，请只返回完整、严格匹配 output_schema 的 JSON。'
+                                         + str(error)[:180] + '\n本次允许的证据编号：'
+                                         + json.dumps(input_data.get('input_refs') or [], ensure_ascii=False))
+                    self.store.event(task_id, 'ROLE_SCHEMA_RETRY', role=role,
+                                     message='只读角色输出校验失败，限修正一次；不重放设备动作',
+                                     data={**info, 'reason': str(error)[:180], 'budget_ms': budget_ms,
+                                           'transport_timings': list(transport_timings)})
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+            self._last_success, self._last_error = datetime.now(timezone.utc).isoformat(), None
+            elapsed = round((time.monotonic() - started) * 1000, 3)
+            answer_path = directory / ('answer-' + request_id + '.json')
+            answer_path.write_text(json.dumps(answer, ensure_ascii=False))
+            self.store.event(task_id, 'ROLE_END', role=role, step_id=request_id, status=answer['status'], duration_ms=elapsed,
+                             message=answer.get('summary', ''), data={**info, 'status': answer['status'],
+                             'output': answer, 'output_ref': str(answer_path), 'usage': response.get('usage'),
+                             'experiences': selected, 'image_transforms': transforms,
+                             'model': self.worker_model, 'process_ms': elapsed,
+                             'local_prepare_ms': local_prepare_ms, 'transport_timings': transport_timings,
+                             'web_search': research, 'search_sources': self.research_sources(task_id) if research else []})
+            return answer
+        except Exception as error:
+            interrupted = bool(cancelled and cancelled())
+            message = '任务已暂停或取消，本次只读请求已中止' if interrupted else '千问请求失败：' + str(error)[:240]
+            if not interrupted:
+                self._last_error = message
+            self.store.event(task_id, 'ROLE_END', role=role, step_id=request_id,
+                             status='CANCELLED' if interrupted else 'FAILED', message=message,
+                             data={'request_id': request_id, 'subtask': input_data.get('subtask'),
+                                   'transport_timings': locals().get('transport_timings', [])},
+                             duration_ms=(time.monotonic() - started) * 1000)
+            raise EngineError(message) from error
+        finally:
+            with self._lock:
+                self._active.pop(request_id, None)
+            self._slots.release()
+
+
+def seed_pc_search_profiles(visual_profiles, bundle_text, serial='android-local'):
+    """Import verified PC markers under the local device key; matching stays strict."""
+    import base64
+    import io
+    import re
+    from PIL import Image
+    bundle = json.loads(bundle_text)
+    if bundle.get('format') != 1:
+        raise ValueError('Unsupported PC search profile format')
+    root = visual_profiles.root
+    digest = hashlib.sha256(bundle_text.encode()).hexdigest()
+    marker = root / 'pc-seed-set.json'
+    if marker.is_file() and json.loads(marker.read_text()).get('sha256') == digest:
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    with visual_profiles.lock:
+        index = visual_profiles._index()
+        count = 0
+        for item in bundle['profiles']:
+            if item['package'] not in {'com.taobao.taobao', 'com.tmall.wireless', 'com.jingdong.app.mall'}:
+                raise ValueError('Unsupported profile app')
+            if item['page_type'] not in {'HOME', 'SEARCH_INPUT'} or len(item['markers']) < 2:
+                raise ValueError('Incomplete search control proof')
+            width, height = item['width'], item['height']
+            if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
+                raise ValueError('Invalid profile geometry')
+            x, y = item['click']['x'], item['click']['y']
+            if not (type(x) is int and type(y) is int and 0 <= x < width and 0 <= y < height):
+                raise ValueError('Invalid profile click')
+            for control in item['markers']:
+                name, box = control['image'], control['bounds']
+                if not re.fullmatch(r'[0-9a-f]{64}\.png', name) or len(box) != 4 or not all(type(v) is int for v in box):
+                    raise ValueError('Invalid control marker')
+                if not (0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height
+                        and box[2] - box[0] <= 128 and box[3] - box[1] <= 128):
+                    raise ValueError('Invalid control marker bounds')
+                packed = bundle['images'][name]
+                data = base64.b64decode(packed['data'], validate=True)
+                if hashlib.sha256(data).hexdigest() != packed['sha256']:
+                    raise ValueError('Control marker checksum mismatch')
+                with Image.open(io.BytesIO(data)) as picture:
+                    if picture.size != (box[2] - box[0], box[3] - box[1]):
+                        raise ValueError('Control marker geometry mismatch')
+                (root / name).write_bytes(data)
+            key = '|'.join(map(str, (serial, item['package'], width, height, item['page_type'])))
+            profile = {'format': 1, 'key': key, 'page_type': item['page_type'], 'platform': item['platform'],
+                       'source_observation_id': 'verified-pc-' + item['source_profile'],
+                       'markers': item['markers'], 'click': item['click']}
+            profile_id = hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest()
+            (root / (profile_id + '.json')).write_text(json.dumps(profile, ensure_ascii=False))
+            previous = index.get(key) or []
+            if isinstance(previous, str):
+                previous = [previous]
+            index[key] = (previous + ([profile_id] if profile_id not in previous else []))[:4]
+            count += 1
+        (root / 'index.json').write_text(json.dumps(index, ensure_ascii=False))
+        marker.write_text(json.dumps({'sha256': digest, 'profiles': count}))
+
+
+def mobile_runtime_type(base, bridge):
+    class MobileRuntime(base):
+        def _drive(self, task_id, context, generation, goal, facts=None, max_steps=8,
+                   stop_at_page=None, initial_observation=None):
+            facts = facts or {}
+            state = context['runtime']
+            side = state.get('side', 'SOURCE').lower()
+            prepared_key = side + '_mobile_search_entry_prepared'
+            if (state.get('stage') == 'side_start' and facts.get('navigation_intent') == 'SEARCH'
+                    and not context.get(prepared_key)):
+                observation = initial_observation or self._capture(task_id, state['serial'],
+                    'prepare_mobile_global_search', generation=generation)
+                initial_observation = self._execute(task_id, context, generation,
+                    {'type': 'open_app', 'platform': facts.get('platform') or context.get(side + '_platform'),
+                     'search_home': True, 'target_text': '打开本次平台的首页搜索入口',
+                     'expected_effect': 'The shopping home page is visible for this new global search'},
+                    observation, goal, action_facts=facts, defer_navigation_review=True)
+                for attempt in range(5):
+                    page = self._fast_page(initial_observation) or {}
+                    if page.get('page_type') == 'HOME':
+                        break
+                    if attempt == 4:
+                        self._human(task_id, context, generation, 'platform_verification', '尚未回到购物首页',
+                            '已尝试返回当前平台首页，请检查手机页面后继续本次搜索。', state['stage'])
+                    # Some shops keep chat/detail inside the launcher Activity;
+                    # CLEAR_TOP alone then restores that page. Back is local,
+                    # bounded, and applies only to a new search entry.
+                    initial_observation = self._execute(task_id, context, generation,
+                        {'type': 'back', 'native_intent': 'RETURN_SEARCH_HOME', 'target_text': '返回购物首页',
+                         'expected_effect': 'Return toward this platform home before starting the new search'},
+                        initial_observation, goal, defer_navigation_review=True)
+                context[prepared_key] = True
+                self._save(task_id, context, generation)
+            return super()._drive(task_id, context, generation, goal, facts, max_steps,
+                                  stop_at_page, initial_observation)
+
+        def control(self, task_id, payload):
+            # Restore the existing page before explicit human handoff resumes.
+            with self._condition:
+                previous = self.store.get_task(task_id) or {}
+                goal_handoff = (previous.get('manual_request') or {}).get('type') == 'choose_product_goal'
+                result = super().control(task_id, payload)
+                report_only = ((result.get('context') or {}).get('runtime') or {}).get('stage') in {'platform_review', 'finish_platform'}
+                if not goal_handoff and not report_only and payload.get('action') in {'choose', 'continue', 'resume', 'compare_next'} and result.get('status') == 'QUEUED':
+                    try:
+                        _rpc(bridge, 'restore_shop', {'platform': result.get('platform')})
+                        time.sleep(1.0)
+                    except Exception:
+                        super().control(task_id, {'action': 'pause'})
+                        raise RuntimeError('尚未回到购物平台，进度已暂停。请打开本次平台后恢复。')
+                return result
+    return MobileRuntime
+
+
+def start(kernel_path, data_path, bridge, token, search_profiles=None):
+    global _host
+    if _host:
+        return json.dumps(_host['info'])
+    kernel, data = Path(kernel_path), Path(data_path)
+    manifest = json.loads((kernel / 'manifest.json').read_text())
+    for relative, expected in manifest['files'].items():
+        if hashlib.sha256((kernel / relative).read_bytes()).hexdigest() != expected:
+            raise RuntimeError('PC kernel checksum mismatch: ' + relative)
+    algorithm = kernel / 'DealPilot-Algorithm'
+    os.environ['DEALPILOT_ALGORITHM_DIR'] = str(algorithm)
+    sys.path.insert(0, str(kernel / 'DealPilot-Backend'))
+    sys.path.insert(0, str(algorithm))
+    from store import Store
+    from runtime import Runtime
+    import adb
+    import server
+    from event_device import targets_for_state
+    store = Store(data / 'tasks', data / 'experience-library')
+    engine = QwenEngine(store, algorithm, manifest, bridge)
+    device = _device_type(adb, targets_for_state)(store.data_dir, bridge)
+    MobileRuntime = mobile_runtime_type(Runtime, bridge)
+    runtime = MobileRuntime(store, store.data_dir, engine=engine, device=device,
+                      text_reader=AndroidTextReader(bridge), execution_profile='pc_fused_v1')
+    if search_profiles:
+        seed_pc_search_profiles(runtime.visual_profiles, str(search_profiles))
+
+    class SessionHandler(server._Handler):
+        def _guard(self):
+            super()._guard()
+            cookies = dict(pair.strip().split('=', 1) for pair in self.headers.get('Cookie', '').split(';') if '=' in pair)
+            if not hmac.compare_digest(cookies.get('dp_mobile_session', ''), str(token)):
+                raise server.RequestError(403, 'mobile_session_required', 'Open this workbench inside DealPilot Mobile')
+
+    http = server.make_server(store, runtime, port=0, frontend_dir=kernel / 'DealPilot-Frontend')
+    http.RequestHandlerClass = SessionHandler
+    http.deployment = {'backend_commit': manifest['commits']['DealPilot-Backend'],
+                       'algorithm_commit': manifest['commits']['DealPilot-Algorithm'],
+                       'frontend_commit': manifest['commits']['DealPilot-Frontend'],
+                       'kernel_id': manifest['kernel_id'], 'api_version': 1,
+                       'model': engine.worker_model, 'platform': 'ANDROID', 'desktop_required': False}
+    thread = threading.Thread(target=http.serve_forever, name='mobile-loopback-ui', daemon=True)
+    thread.start()
+    info = {'url': 'http://127.0.0.1:%s' % http.server_port, 'deployment': http.deployment}
+    _host = {'info': info, 'runtime': runtime, 'store': store, 'server': http, 'engine': engine}
+    return json.dumps(info)
+
+
+def status():
+    if not _host:
+        return json.dumps({'ready': False})
+    runtime, store = _host['runtime'], _host['store']
+    current = runtime.status()
+    active = current.get('active_task_id')
+    task = store.get_task(active) if active else next((t for t in store.list_tasks() if t['status'] not in ('COMPLETED', 'ERROR', 'CANCELLED')), None)
+    return json.dumps({'ready': True, 'active_task_id': active, 'queued_task_ids': current.get('queued_task_ids', []),
+                       'task': {k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'manual_request')} if task else None})
+
+
+def control_active(action):
+    state = json.loads(status())
+    task = state.get('task')
+    if task:
+        _host['runtime'].control(task['id'], {'action': str(action)})
+    return status()
+
+
+def stop():
+    global _host
+    if _host:
+        _host['runtime'].close()
+        _host['server'].shutdown()
+        _host['server'].server_close()
+        _host['store'].close()
+        _host = None
+
+
+def self_check():
+    """Runs inside the installed APK; captures nothing and performs no phone input."""
+    from PIL import Image
+    from dealpilot_algorithm.quote_review import cart_review_feedback
+    draft = cart_review_feedback({'target_found': True, 'quantity': 1, 'total_minor': 1199900,
+                                 'selected_target_only': True, 'selected_count': 1},
+        {'status': 'SUCCESS', 'conflicts': [], 'missing_fields': ['完整实际配置', '最新款身份依据'],
+         'data': {'verdict': 'INSUFFICIENT', 'blocking': True, 'target_identity_supported': True,
+                  'quantity_supported': True, 'total_supported': True, 'selected_target_only': True,
+                  'configuration_supported': False, 'issues': ['完整配置被截断']}})
+    assert draft['category'] == 'INSUFFICIENT' and not draft['conflicts']
+    assert '购物车合计 ¥11,999.00' in draft['confirmed_facts']
+    assert Image.new('RGB', (4, 4), 'white').getpixel((0, 0)) == (255, 255, 255)
+    return json.dumps({'ok': True, 'deployment': _host['info']['deployment'],
+                       'python': sys.version, 'pillow': Image.__version__, 'desktop_required': False})
