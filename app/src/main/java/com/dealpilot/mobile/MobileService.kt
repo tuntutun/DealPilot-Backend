@@ -30,9 +30,12 @@ class MobileService : Service() {
         notifications.createNotificationChannel(NotificationChannel("mobile-task", "手机任务运行", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val pause = PendingIntent.getService(this, 1, Intent(this, MobileService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val progress = PendingIntent.getService(this, 2, Intent(this, MobileService::class.java).setAction("show_progress"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(71, Notification.Builder(this, "mobile-task").setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("DealPilot 手机测试版").setContentText("任务在手机本地运行 · 点击查看；可随时暂停")
-            .setContentIntent(open).setOngoing(true).addAction(Notification.Action.Builder(null, "暂停任务", pause).build()).build())
+            .setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "显示进度", progress).build())
+            .addAction(Notification.Action.Builder(null, "暂停任务", pause).build()).build())
         scope.launch {
             runCatching { controller.start() }
             while (true) {
@@ -44,6 +47,7 @@ class MobileService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "show_progress") PhoneAccessibilityService.instance?.showProgress()
         if (intent?.action in setOf("pause", "resume", "cancel")) scope.launch {
             runCatching { controller.control(intent!!.action!!) }
         }
