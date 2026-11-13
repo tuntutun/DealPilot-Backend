@@ -16,6 +16,15 @@ import uuid
 
 _host = None
 SCREEN_UNLOCK_WAIT_S = 20.0
+# Failures of the connection itself, not of the model's answer. A refused key
+# (401/403) or a malformed answer is never retried here.
+TRANSIENT_TRANSPORT = re.compile(
+    r'timeout|timed out|超时|HTTP (?:429|500|502|503|504)|Unable to resolve host|Failed to connect|'
+    r'connection (?:reset|abort|closed)|unexpected end of stream|stream was reset|SSLException|SSLHandshake|'
+    r'EOFException|SocketException|ConnectException|UnknownHost', re.I)
+TRANSPORT_RETRY_MIN_MS = 7000
+TRANSPORT_RETRY_FRESH_MS = 20000
+EVIDENCE_RETENTION_DAYS = 14
 
 
 def _rpc(bridge, method, payload=None):
@@ -487,8 +496,31 @@ class QwenEngine:
                 if remaining_ms <= 500 or attempt and remaining_ms < 7000:
                     raise EngineError('本次角色时间预算已用完，进度已保留；不会叠加整轮重试')
                 payload['request_budget_ms'] = remaining_ms
-                bridge_started = time.monotonic()
-                response = _rpc(self.bridge, 'model', payload)
+                transport_retries = 0
+                while True:
+                    bridge_started = time.monotonic()
+                    try:
+                        response = _rpc(self.bridge, 'model', payload)
+                        break
+                    except RuntimeError as error:
+                        # One bounded retry of a dropped connection, 429 or 5xx.
+                        # A model request is read-only; no phone action is replayed.
+                        if (transport_retries or research or not TRANSIENT_TRANSPORT.search(str(error))
+                                or (cancelled and cancelled())):
+                            raise
+                        transport_retries += 1
+                        left_ms = int((deadline - time.monotonic()) * 1000)
+                        retry_ms = left_ms if left_ms >= TRANSPORT_RETRY_MIN_MS else min(budget_ms, TRANSPORT_RETRY_FRESH_MS)
+                        deadline = max(deadline, time.monotonic() + retry_ms / 1000)
+                        payload['request_budget_ms'] = retry_ms
+                        transport_timings.append({'attempt': attempt + 1, 'transport_retry': transport_retries,
+                            'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3), 'error': str(error)[:160]})
+                        self.store.event(task_id, 'ROLE_TRANSPORT_RETRY', role=role, step_id=request_id,
+                                         message='千问连接临时失败，限重试一次；不重放设备动作',
+                                         data={**info, 'reason': str(error)[:180], 'retry_budget_ms': retry_ms})
+                        time.sleep(2.0 if 'HTTP 429' in str(error) else 0.8)
+                        if cancelled and cancelled():
+                            raise EngineError('角色请求已取消')
                 timing = {'attempt': attempt + 1, 'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
                 native_timing = response.get('timings') or {}
                 for name in ('prepare_ms', 'http_wait_headers_ms', 'response_body_ms', 'response_parse_ms',
@@ -657,6 +689,13 @@ def page_claim_identity(observation, page):
     return None
 
 
+# Phone-side refusals that sent nothing and are cleared by a fresh observation.
+MOBILE_RECOVERABLE_REJECTIONS = {'observation_foreground_unverified', 'input_target_changed', 'screen_not_ready',
+                                 'observation_not_current', 'observation_consumed', 'stale_observation',
+                                 'android_precheck_failed'}
+SHOP_PLATFORMS = {'TAOBAO_FAMILY', 'JD'}
+
+
 def mobile_runtime_type(base, bridge):
     class MobileRuntime(base):
         def _local_operation(self, task_id, context, observation, recognized, facts):
@@ -701,14 +740,57 @@ def mobile_runtime_type(base, bridge):
             return None
 
         def _execute(self, task_id, context, generation, action, observation, goal, *args, **kwargs):
-            if action.get('native_intent') in CLAIM_INTENTS:
-                # Record the dispatch time before sending: feedback can only
-                # belong to this claim if it appears after this moment.
-                pending = self._recent(self._claim_attempts.pop(task_id, None))
-                self._claim_sent[task_id] = {
-                    'identity': (pending or {}).get('identity') or claim_identity(observation, {}, action),
-                    'at_ms': time.time() * 1000}
-            return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
+            if action.get('native_intent') not in CLAIM_INTENTS:
+                return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
+            # Record the dispatch time before sending: feedback can only
+            # belong to this claim if it appears after this moment.
+            pending = self._recent(self._claim_attempts.pop(task_id, None))
+            self._claim_sent[task_id] = {
+                'identity': (pending or {}).get('identity') or claim_identity(observation, {}, action),
+                'at_ms': time.time() * 1000}
+            sequence = context['runtime'].get('sent_action_sequence', 0)
+            try:
+                return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
+            finally:
+                # A claim refused before reaching the phone owns no later feedback.
+                if context['runtime'].get('sent_action_sequence', 0) == sequence:
+                    self._claim_sent.pop(task_id, None)
+
+        def _handle_unconfirmed_action(self, task_id, context, generation, action, observation, goal, action_facts,
+                                       proposal, before, result, *args):
+            error = result.get('error')
+            stage = context['runtime'].get('stage')
+            if not result.get('sent') and error == 'manual_owner':
+                # The phone side released control (service lost, workbench opened).
+                # Persist that as a pause rather than a handoff about this action.
+                self._check(task_id, generation)
+                from runtime import _Interrupted
+                base.control(self, task_id, {'action': 'pause'})
+                raise _Interrupted()
+            if not result.get('sent') and error in MOBILE_RECOVERABLE_REJECTIONS | {'input_point_obscured'}:
+                try:
+                    fresh = self._capture(task_id, context['runtime']['serial'], 'refresh_mobile_rejected_action',
+                                          generation=generation)
+                except RuntimeError as failure:
+                    fresh = None
+                    context['last_observation_error'] = str(failure)
+                if fresh is not None:
+                    context['latest_observation'] = fresh
+                if fresh is not None and error != 'input_point_obscured':
+                    self.store.event(task_id, 'STALE_ACTION_REJECTED', role='runtime',
+                                     message='手机端发送前拦截，按新画面继续规划，未发送旧动作',
+                                     data={'sent': False, 'effect_verified': None, 'error': error,
+                                           'observation_id': fresh.get('observation_id')})
+                    return fresh
+                if error == 'input_point_obscured':
+                    self._human(task_id, context, generation, 'platform_verification', '有窗口挡住了点击位置',
+                                '本次点击未发送。点击位置被其他窗口遮挡（如系统悬浮球、输入法或其他应用的悬浮窗）。'
+                                '请收起遮挡后点击继续，将按新画面重新定位。', stage)
+                if error == 'screen_not_ready':
+                    self._human(task_id, context, generation, 'platform_verification', '请亮屏并解锁手机',
+                                '手机已锁屏或息屏，本次动作未发送。请解锁并回到购物 App 后点击继续。', stage)
+            return super()._handle_unconfirmed_action(task_id, context, generation, action, observation, goal,
+                                                      action_facts, proposal, before, result, *args)
 
         @property
         def _claim_attempts(self):
@@ -753,12 +835,28 @@ def mobile_runtime_type(base, bridge):
                 return item
             return None
 
+        def _page_text(self, observation):
+            texts = [str(t.get('text') or '') for t in observation.get('targets', [])]
+            texts.extend(str(r.get('text') or '') for r in (self.text_reader.read(observation) or {}).get('records', []))
+            return ''.join(texts)
+
         def _promotion_failure(self, observation):
             failure = super()._promotion_failure(observation)
             fresh = self._new_transient_texts(observation)
+            page = self._fast_page(observation) or {}
+            if failure:
+                # The PC check matches any page mentioning a coupon and "过期/失效",
+                # including validity notes in an offer panel and "x天后过期" in a
+                # success popup. Count it only for a recognized failure popup or
+                # right after this task's own claim, and never on a success message.
+                if page.get('promotion_received') is True or TRANSIENT_CLAIM_SUCCESS.search(self._page_text(observation)):
+                    failure = None
+                elif not (page.get('promotion_failed') is True
+                          or self._recent(self._claim_sent.get(observation.get('task_id')))):
+                    failure = None
             if failure:
                 return failure
-            if (self._fast_page(observation) or {}).get('promotion_received') is True:
+            if page.get('promotion_received') is True:
                 self._claim_sent.pop(observation.get('task_id'), None)
                 return None
             hit = self._transient_claim_failure(observation, fresh)
@@ -775,8 +873,9 @@ def mobile_runtime_type(base, bridge):
             # record must not attach this failure to a different packet.
             sent = self._recent(self._claim_sent.pop(task_id, None))
             pending = self._recent(self._claim_attempts.pop(task_id, None))
-            identity = ((sent or {}).get('identity') or (pending or {}).get('identity')
-                        or page_claim_identity(observation, self._fast_page(observation) or {}))
+            # Only an entry this task actually tried is excluded for the whole task;
+            # the kernel still skips claims for the current step.
+            identity = (sent or {}).get('identity') or (pending or {}).get('identity')
             identities = context.setdefault('skipped_promotion_identities', [])
             if identity and identity not in identities:
                 identities.append(identity)
@@ -843,8 +942,13 @@ def mobile_runtime_type(base, bridge):
                 previous = self.store.get_task(task_id) or {}
                 goal_handoff = (previous.get('manual_request') or {}).get('type') == 'choose_product_goal'
                 result = super().control(task_id, payload)
-                report_only = ((result.get('context') or {}).get('runtime') or {}).get('stage') in {'platform_review', 'finish_platform'}
-                if not goal_handoff and not report_only and payload.get('action') in {'choose', 'continue', 'resume', 'compare_next'} and result.get('status') == 'QUEUED':
+                stage = ((result.get('context') or {}).get('runtime') or {}).get('stage')
+                # Demand and reports run without the shop; a not-yet-chosen
+                # platform (AUTO) must not open Taobao by default.
+                report_only = stage in {'platform_review', 'finish_platform', 'demand'}
+                if (not goal_handoff and not report_only and result.get('platform') in SHOP_PLATFORMS
+                        and payload.get('action') in {'choose', 'continue', 'resume', 'compare_next'}
+                        and result.get('status') == 'QUEUED'):
                     try:
                         restored = _rpc(bridge, 'restore_shop', {'platform': result.get('platform')})
                         deadline = time.monotonic() + SHOP_FOREGROUND_WAIT_S
@@ -926,6 +1030,7 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
                                       json.loads(str(build_info)) if build_info else None)
     thread = threading.Thread(target=http.serve_forever, name='mobile-loopback-ui', daemon=True)
     thread.start()
+    threading.Thread(target=lambda: _prune_old_evidence(store), name='mobile-evidence-prune', daemon=True).start()
     info = {'url': 'http://127.0.0.1:%s' % http.server_port, 'deployment': http.deployment}
     _host = {'info': info, 'runtime': runtime, 'store': store, 'server': http, 'engine': engine}
     return json.dumps(info)
@@ -946,13 +1051,61 @@ def _overlay_task(task):
             'offer_stage': progress.get('stage') if state.get('stage') == 'detail_offer' else None}
 
 
+OVERLAY_RECENT_S = 30 * 60
+_overlay_cache = {'at': 0.0, 'task_id': None}
+
+
+def _recent_task_id(store, now=None):
+    """The task the user most likely needs to hear about: recently updated and not done.
+
+    A failed task stays visible so the user learns that it stopped; tasks left
+    paused long ago do not take over the overlay.
+    """
+    now = time.time() if now is None else now
+    best = None
+    for task in store.list_tasks():
+        if task['status'] in ('COMPLETED', 'CANCELLED'):
+            continue
+        try:
+            updated = datetime.fromisoformat(str(task.get('updated_at')).replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            continue
+        if now - updated <= OVERLAY_RECENT_S and (best is None or updated > best[0]):
+            best = (updated, task['id'])
+    return best[1] if best else None
+
+
+def _prune_old_evidence(store, days=EVIDENCE_RETENTION_DAYS, now=None):
+    """Drop screenshots of tasks finished more than ``days`` ago; keep their JSON records."""
+    now = time.time() if now is None else now
+    removed = 0
+    for task in store.list_tasks(archived=None):
+        if task['status'] not in ('COMPLETED', 'CANCELLED', 'ERROR'):
+            continue
+        try:
+            updated = datetime.fromisoformat(str(task.get('updated_at')).replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            continue
+        if now - updated < days * 86400:
+            continue
+        directory = store.data_dir / 'tasks' / task['id']
+        if directory.is_dir() and not directory.is_symlink():
+            for image in directory.glob('*.png'):
+                if image.is_file() and not image.is_symlink():
+                    image.unlink()
+                    removed += 1
+    return removed
+
+
 def status():
     if not _host:
         return json.dumps({'ready': False})
     runtime, store = _host['runtime'], _host['store']
     current = runtime.status()
     active = current.get('active_task_id')
-    task = store.get_task(active) if active else next((t for t in store.list_tasks() if t['status'] not in ('COMPLETED', 'ERROR', 'CANCELLED')), None)
+    if not active and time.monotonic() - _overlay_cache['at'] > 5:
+        _overlay_cache.update(at=time.monotonic(), task_id=_recent_task_id(store))
+    task = store.get_task(active or _overlay_cache['task_id']) if (active or _overlay_cache['task_id']) else None
     return json.dumps({'ready': True, 'active_task_id': active, 'queued_task_ids': current.get('queued_task_ids', []),
                        'task': _overlay_task(task),
                        'active_roles': [call for call in (current.get('engine') or {}).get('active_roles', [])
