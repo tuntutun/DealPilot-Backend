@@ -14,6 +14,7 @@ import time
 import uuid
 
 _host = None
+SCREEN_UNLOCK_WAIT_S = 20.0
 
 
 def _rpc(bridge, method, payload=None):
@@ -56,13 +57,35 @@ def _device_type(adb, targets_for_state):
             _rpc(self.bridge, 'owner', {'owner': owner, 'task_id': task_id})
             return result
 
+        def _observe_native(self, path):
+            """Transient capture failures are retried; a locked screen gets time to unlock."""
+            locked_deadline = time.monotonic() + SCREEN_UNLOCK_WAIT_S
+            failures = 0
+            while True:
+                response = json.loads(str(self.bridge.request('observe', json.dumps({'path': str(path)}))))
+                if response.get('ok'):
+                    return response
+                code = response.get('error') or 'observe_failed'
+                if code == 'screen_not_ready' and time.monotonic() < locked_deadline:
+                    time.sleep(1.0)
+                    continue
+                failures += 1
+                if code in {'screenshot_unavailable', 'MOBILE_ILLEGALSTATEEXCEPTION'} and failures < 3:
+                    time.sleep(0.5)
+                    continue
+                return response
+
         def observe(self, task_id, serial, tree=False, surface='unknown'):
             serial = self._select_serial(serial)
             with self._lock(serial):
                 directory = self._task_dir(task_id)
                 observation_id = uuid.uuid4().hex
                 path = directory / ('screen-' + observation_id + '.png')
-                response = _rpc(self.bridge, 'observe', {'path': str(path)})
+                response = self._observe_native(path)
+                if not response.get('ok'):
+                    return {'ok': False, 'task_id': str(task_id), 'serial': serial, 'error': response.get('error'),
+                            'detail': response.get('message') or response.get('error') or 'observe_failed',
+                            'desktop_required': False}
                 state = response['state']
                 targets = targets_for_state(state)
                 foreground = {'package': state['packageName'],
@@ -75,7 +98,11 @@ def _device_type(adb, targets_for_state):
                     'text': '\n'.join(t['text'] for t in targets if t.get('text')),
                     'native_state': state, 'foreground': foreground,
                     'input_allowed': bool(state.get('screenReady') and response.get('consistent')),
-                    'capture_consistency': {'status': 'stable' if response.get('consistent') else 'unstable_native_tree'},
+                    'capture_consistency': {
+                        'status': 'stable' if response.get('consistent') else
+                                  'window_changed' if response.get('window_consistent') is False else 'layout_moving',
+                        'attempt_count': response.get('capture_attempts', 1),
+                        'layout_stable': response.get('layout_stable')},
                     'screenshot_path': str(path), 'screenshot_url': '/artifacts/%s/%s' % (task_id, path.name),
                     'tree': {'requested': True, 'status': 'ok', 'truncated': bool(state.get('truncated'))},
                     'evidence_source': 'android_accessibility_and_screenshot', 'visual_status': 'CAPTURED',
@@ -107,6 +134,7 @@ def _device_type(adb, targets_for_state):
             started = time.monotonic()
             result = {'ok': False, 'status': 'rejected', 'sent': False,
                       'system_accepted': False, 'effect_verified': False}
+            dispatching = False
             try:
                 serial = self._select_serial(serial)
                 with self._lock(serial):
@@ -141,6 +169,7 @@ def _device_type(adb, targets_for_state):
                             focused = [t for t in editors if (t.get('native_target') or {}).get('focused')]
                             if len(focused or editors) == 1:
                                 target = (focused or editors)[0].get('native_target')
+                        dispatching = True
                         response = _rpc(self.bridge, 'execute', {'task_id': str(task_id),
                             'request_id': request_id, 'action': action, 'args': args,
                             'expected': observation['native_state'], 'target': target})
@@ -149,11 +178,16 @@ def _device_type(adb, targets_for_state):
                                       effect_verified=False)
             except adb.ADBError as error:
                 result.update(error=error.code, detail=error.detail)
-            except Exception:
-                # Native request IDs are also deduplicated. Only a fresh observation
-                # can recover from a missing Android receipt.
-                result.update(status='uncertain', error='android_receipt_unavailable',
-                              detail='Android receipt unavailable; reobserve without replay', sent=True)
+            except Exception as error:
+                if dispatching:
+                    # Native request IDs are also deduplicated. Only a fresh observation
+                    # can recover from a missing Android receipt.
+                    result.update(status='uncertain', error='android_receipt_unavailable',
+                                  detail='Android receipt unavailable; reobserve without replay', sent=True)
+                else:
+                    # Failed before anything reached Android: nothing was sent.
+                    result.update(status='rejected', error='android_precheck_failed',
+                                  detail=str(error)[:200], sent=False)
             result['duration_ms'] = round((time.monotonic() - started) * 1000, 3)
             result['timings'] = []
             result['adb_ms'] = 0
@@ -290,7 +324,7 @@ class QwenEngine:
         self.store, self.bridge = store, bridge
         self.worker_model = _rpc(bridge, 'info')['model']
         self._pins = ExperimentPins(store, algorithm_root, self.worker_model)
-        self._pins.revision = manifest['commits']['DealPilot-Algorithm']
+        self._pins.revision = (manifest.get('component_commits') or {}).get('algorithm') or manifest['commits']['DealPilot-Algorithm']
         self._instructions = AgentEngine._instructions.__get__(self)
         self._continue_demand_handoff = AgentEngine.continue_demand_handoff.__get__(self)
         self._recovery_commits = set(manifest.get('compatible_pre_cart_recovery', []))
@@ -550,6 +584,15 @@ def seed_pc_search_profiles(visual_profiles, bundle_text, serial='android-local'
 CLAIM_INTENTS = {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}
 TRANSIENT_CLAIM_FAILURE = re.compile(
     r'失效|过期|领完|抢光|抢完|来晚了|无法领取|领取失败|领取异常|领取上限|已达上限|不符合.{0,6}条件|稍后再试|网络异常|系统繁忙|活动太火爆')
+# A success popup often also says "x天后过期" or "有效期"; it is not a failure.
+TRANSIENT_CLAIM_SUCCESS = re.compile(r'领取成功|成功领取|已领取|已收下|收下成功|已到账|已存入|已放入|已发放')
+# Shop window text must itself be about a claim; toasts are gated by timing.
+TRANSIENT_CLAIM_CONTEXT = re.compile(r'红包|领|券|优惠|抢|活动|补贴')
+# Transient feedback is attributed to a claim only shortly after it was sent.
+CLAIM_FEEDBACK_WINDOW_MS = 20000
+SHOP_PACKAGES = {'com.taobao.taobao', 'com.tmall.wireless', 'com.jingdong.app.mall'}
+HOME_READY_WAIT_S = 1.5
+SHOP_FOREGROUND_WAIT_S = 4.0
 
 
 def claim_identity(observation, page, action):
@@ -597,8 +640,32 @@ def mobile_runtime_type(base, bridge):
             data = super()._local_operation(task_id, context, observation, recognized, facts)
             action = (data or {}).get('action') or {}
             if action.get('native_intent') in CLAIM_INTENTS:
-                self._claim_attempts[task_id] = claim_identity(observation, recognized or {}, action)
+                self._claim_attempts[task_id] = {'identity': claim_identity(observation, recognized or {}, action),
+                                                 'at_ms': time.time() * 1000}
             return data
+
+        @property
+        def _claim_sent(self):
+            if '_mobile_claim_sent' not in self.__dict__:
+                self.__dict__['_mobile_claim_sent'] = {}
+            return self.__dict__['_mobile_claim_sent']
+
+        @staticmethod
+        def _recent(record, now_ms=None):
+            now_ms = time.time() * 1000 if now_ms is None else now_ms
+            if record and now_ms - record['at_ms'] <= CLAIM_FEEDBACK_WINDOW_MS:
+                return record
+            return None
+
+        def _execute(self, task_id, context, generation, action, observation, goal, *args, **kwargs):
+            if action.get('native_intent') in CLAIM_INTENTS:
+                # Record the dispatch time before sending: feedback can only
+                # belong to this claim if it appears after this moment.
+                pending = self._recent(self._claim_attempts.pop(task_id, None))
+                self._claim_sent[task_id] = {
+                    'identity': (pending or {}).get('identity') or claim_identity(observation, {}, action),
+                    'at_ms': time.time() * 1000}
+            return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
 
         @property
         def _claim_attempts(self):
@@ -623,12 +690,35 @@ def mobile_runtime_type(base, bridge):
             self._transient_seen[epoch] = max(seen, max(i['seq'] for i in items))
             return fresh
 
+        def _transient_claim_failure(self, observation, fresh):
+            claim = self._recent(self._claim_sent.get(observation.get('task_id')))
+            if not claim:
+                # No claim was just sent: an ordinary "网络异常/稍后再试" toast or a
+                # shop banner saying "x天后过期" says nothing about a claim.
+                return None
+            captured = observation.get('captured_at_ms') or time.time() * 1000
+            for item in fresh:
+                text = str(item.get('text') or '')
+                if not TRANSIENT_CLAIM_FAILURE.search(text) or TRANSIENT_CLAIM_SUCCESS.search(text):
+                    continue
+                age = item.get('ageMs')
+                appeared = captured - age if type(age) in (int, float) else captured
+                if appeared + 300 < claim['at_ms']:
+                    continue  # shown before the claim was dispatched
+                if item.get('source') != 'toast' and not TRANSIENT_CLAIM_CONTEXT.search(text):
+                    continue
+                return item
+            return None
+
         def _promotion_failure(self, observation):
             failure = super()._promotion_failure(observation)
             fresh = self._new_transient_texts(observation)
             if failure:
                 return failure
-            hit = next((i for i in fresh if TRANSIENT_CLAIM_FAILURE.search(str(i.get('text') or ''))), None)
+            if (self._fast_page(observation) or {}).get('promotion_received') is True:
+                self._claim_sent.pop(observation.get('task_id'), None)
+                return None
+            hit = self._transient_claim_failure(observation, fresh)
             if hit:
                 self.store.event(observation.get('task_id'), 'TRANSIENT_FEEDBACK', role='runtime',
                                  message='动作后出现的短暂提示：' + str(hit.get('text'))[:80],
@@ -638,7 +728,12 @@ def mobile_runtime_type(base, bridge):
             return None
 
         def _skip_promotion_claim(self, task_id, context, generation, observation, reason):
-            identity = self._claim_attempts.pop(task_id, None) or page_claim_identity(observation, self._fast_page(observation) or {})
+            # Prefer the claim actually sent (or proposed) just now; an old
+            # record must not attach this failure to a different packet.
+            sent = self._recent(self._claim_sent.pop(task_id, None))
+            pending = self._recent(self._claim_attempts.pop(task_id, None))
+            identity = ((sent or {}).get('identity') or (pending or {}).get('identity')
+                        or page_claim_identity(observation, self._fast_page(observation) or {}))
             identities = context.setdefault('skipped_promotion_identities', [])
             if identity and identity not in identities:
                 identities.append(identity)
@@ -660,16 +755,36 @@ def mobile_runtime_type(base, bridge):
                      'search_home': True, 'target_text': '打开本次平台的首页搜索入口',
                      'expected_effect': 'The shopping home page is visible for this new global search'},
                     observation, goal, action_facts=facts, defer_navigation_review=True)
-                for attempt in range(5):
+                waits = backs = reopened = 0
+                while True:
                     page = self._fast_page(initial_observation) or {}
                     if page.get('page_type') == 'HOME':
                         break
-                    if attempt == 4:
+                    package = (initial_observation or {}).get('package')
+                    if package and package not in SHOP_PACKAGES and reopened < 1:
+                        # The app was left (for example a back on its splash
+                        # screen); open it again instead of pressing back outside.
+                        reopened += 1
+                        initial_observation = self._execute(task_id, context, generation,
+                            {'type': 'open_app', 'platform': facts.get('platform') or context.get(side + '_platform'),
+                             'search_home': True, 'target_text': '重新打开本次平台首页',
+                             'expected_effect': 'The shopping home page is visible for this new global search'},
+                            initial_observation, goal, action_facts=facts, defer_navigation_review=True)
+                        continue
+                    if page.get('page_type') in {None, 'UNKNOWN', 'SPLASH', 'LOADING'} and waits < 2:
+                        # A cold start shows a splash/ad first; back would quit the app.
+                        waits += 1
+                        time.sleep(HOME_READY_WAIT_S)
+                        initial_observation = self._capture(task_id, state['serial'], 'wait_shop_home_ready',
+                                                            generation=generation)
+                        continue
+                    if backs >= 4 or (package and package not in SHOP_PACKAGES):
                         self._human(task_id, context, generation, 'platform_verification', '尚未回到购物首页',
                             '已尝试返回当前平台首页，请检查手机页面后继续本次搜索。', state['stage'])
                     # Some shops keep chat/detail inside the launcher Activity;
                     # CLEAR_TOP alone then restores that page. Back is local,
-                    # bounded, and applies only to a new search entry.
+                    # bounded, and applies only to a known in-app page.
+                    backs += 1
                     initial_observation = self._execute(task_id, context, generation,
                         {'type': 'back', 'native_intent': 'RETURN_SEARCH_HOME', 'target_text': '返回购物首页',
                          'expected_effect': 'Return toward this platform home before starting the new search'},
@@ -688,16 +803,47 @@ def mobile_runtime_type(base, bridge):
                 report_only = ((result.get('context') or {}).get('runtime') or {}).get('stage') in {'platform_review', 'finish_platform'}
                 if not goal_handoff and not report_only and payload.get('action') in {'choose', 'continue', 'resume', 'compare_next'} and result.get('status') == 'QUEUED':
                     try:
-                        _rpc(bridge, 'restore_shop', {'platform': result.get('platform')})
-                        time.sleep(1.0)
+                        restored = _rpc(bridge, 'restore_shop', {'platform': result.get('platform')})
+                        deadline = time.monotonic() + SHOP_FOREGROUND_WAIT_S
+                        while True:
+                            time.sleep(0.5)
+                            foreground = (_rpc(bridge, 'state').get('state') or {}).get('packageName')
+                            if foreground in SHOP_PACKAGES:
+                                break
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError('shop not foreground: %s' % foreground)
+                        if restored.get('launched'):
+                            time.sleep(0.5)
                     except Exception:
                         super().control(task_id, {'action': 'pause'})
                         raise RuntimeError('尚未回到购物平台，进度已暂停。请打开本次平台后恢复。')
+                    runtime_state = ((result.get('context') or {}).get('runtime') or {})
+                    if runtime_state.get('stage') == 'open_candidate' and not runtime_state.get('restart_requires_observation'):
+                        # The user spent time in DealPilot; the shop may have been
+                        # reclaimed and relaunched at home. Re-check the result
+                        # list before opening the chosen product.
+                        context = copy.deepcopy(result['context'])
+                        context['runtime']['restart_requires_observation'] = True
+                        result = self.store.update_task(task_id, {'context': context})
                 return result
     return MobileRuntime
 
 
-def start(kernel_path, data_path, bridge, token, search_profiles=None):
+def deployment_info(manifest, model, build_info=None):
+    """Report the commits that were actually built, plus the PC kernel provenance."""
+    build_info = build_info or {}
+    components = manifest.get('component_commits') or {}
+    source = manifest['commits']
+    return {'backend_commit': build_info.get('backend_commit') or source['DealPilot-Backend'],
+            'algorithm_commit': components.get('algorithm') or source['DealPilot-Algorithm'],
+            'frontend_commit': components.get('frontend') or source['DealPilot-Frontend'],
+            'app_version': build_info.get('version_name'),
+            'kernel_source_commits': dict(source), 'kernel_local_patches': list(manifest.get('local_patches') or []),
+            'kernel_id': manifest['kernel_id'], 'api_version': 1,
+            'model': model, 'platform': 'ANDROID', 'desktop_required': False}
+
+
+def start(kernel_path, data_path, bridge, token, search_profiles=None, build_info=None):
     global _host
     if _host:
         return json.dumps(_host['info'])
@@ -733,11 +879,8 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None):
 
     http = server.make_server(store, runtime, port=0, frontend_dir=kernel / 'DealPilot-Frontend')
     http.RequestHandlerClass = SessionHandler
-    http.deployment = {'backend_commit': manifest['commits']['DealPilot-Backend'],
-                       'algorithm_commit': manifest['commits']['DealPilot-Algorithm'],
-                       'frontend_commit': manifest['commits']['DealPilot-Frontend'],
-                       'kernel_id': manifest['kernel_id'], 'api_version': 1,
-                       'model': engine.worker_model, 'platform': 'ANDROID', 'desktop_required': False}
+    http.deployment = deployment_info(manifest, engine.worker_model,
+                                      json.loads(str(build_info)) if build_info else None)
     thread = threading.Thread(target=http.serve_forever, name='mobile-loopback-ui', daemon=True)
     thread.start()
     info = {'url': 'http://127.0.0.1:%s' % http.server_port, 'deployment': http.deployment}

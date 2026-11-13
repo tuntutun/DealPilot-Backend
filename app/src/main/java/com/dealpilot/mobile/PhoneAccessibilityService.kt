@@ -43,6 +43,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var revision = 0L
     private var lastEvent = 0L
     private var overlay: LinearLayout? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
+    private var lastScreenshotAt = 0L
     private var statusText: TextView? = null
     private var overlaySuppression = 0
     private val dispatched = LinkedHashSet<String>()
@@ -81,19 +83,37 @@ class PhoneAccessibilityService : AccessibilityService() {
         })
         return visible.firstOrNull { it.id == selected }?.root
     }
-    private fun hideControls() { overlaySuppression++; overlay?.visibility = View.INVISIBLE }
+    // INVISIBLE alone keeps the overlay window attached and touchable, so a
+    // gesture under it would be swallowed. Make it untouchable while hidden.
+    private fun setOverlayTouchable(touchable: Boolean) {
+        val view = overlay ?: return
+        val params = overlayParams ?: return
+        val flags = if (touchable) params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            else params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (flags == params.flags) return
+        params.flags = flags
+        runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).updateViewLayout(view, params) }
+    }
+    private fun hideControls() { overlaySuppression++; overlay?.visibility = View.INVISIBLE; setOverlayTouchable(false) }
     private fun restoreControls() {
         overlaySuppression = (overlaySuppression - 1).coerceAtLeast(0)
         overlay?.visibility = if (overlaySuppression == 0) View.VISIBLE else View.INVISIBLE
+        if (overlaySuppression == 0) setOverlayTouchable(true)
+    }
+    private fun ownOverlayBox(): WindowBox? {
+        val view = overlay?.takeIf { it.isAttachedToWindow } ?: return null
+        val origin = IntArray(2).also { view.getLocationOnScreen(it) }
+        return WindowBox(origin[0], origin[1], origin[0] + view.width, origin[1] + view.height)
     }
     private fun screenReady() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
         !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     private data class Node(val json: JSONObject, val live: AccessibilityNodeInfo)
+    private val maxNodes = 600
     private fun nodes(root: AccessibilityNodeInfo?): List<Node> {
         if (root == null) return emptyList()
         val result = mutableListOf<Node>()
         fun visit(node: AccessibilityNodeInfo, depth: Int, parent: String?) {
-            if (depth > 35 || result.size >= 350) return
+            if (depth > 40 || result.size >= maxNodes) return
             val rect = Rect().also { node.getBoundsInScreen(it) }
             val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).distinct().joinToString(" ").take(300)
             var nextParent = parent
@@ -119,8 +139,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         val metrics = android.util.DisplayMetrics().also {
             (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
         }
-        val allWindows = JSONArray(windows.map { window ->
+        val own = ownOverlayBox()
+        val allWindows = JSONArray(windows.mapNotNull { window ->
             val box = Rect().also { window.getBoundsInScreen(it) }
+            if (ForegroundWindowPolicy.isOwnOverlay(window.type, WindowBox(box.left, box.top, box.right, box.bottom),
+                    AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, own)) return@mapNotNull null
             JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
                 .put("active", window.isActive).put("focused", window.isFocused)
                 .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom))
@@ -129,7 +152,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("packageName", root?.packageName?.toString().orEmpty()).put("windowId", root?.windowId ?: -1)
             .put("width", metrics.widthPixels).put("height", metrics.heightPixels)
             .put("targets", targets).put("windows", allWindows).put("screenReady", screenReady())
-            .put("nativeTaskOwnsDevice", false).put("truncated", targets.length() >= 350)
+            .put("nativeTaskOwnsDevice", false).put("truncated", targets.length() >= maxNodes)
             .put("stable", android.os.SystemClock.elapsedRealtime() - lastEvent >= 180)
             .put("capturedAtMs", System.currentTimeMillis())
             .put("transientSequence", transientTexts.sequence)
@@ -137,50 +160,90 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     fun state(): JSONObject = JSONObject().put("ok", true).put("state", snapshot())
     fun restoreShop(platform: String): JSONObject {
-        val pkg = if (platform == "JD") "com.jingdong.app.mall" else "com.taobao.taobao"
+        val candidates = if (platform == "JD") listOf("com.jingdong.app.mall") else listOf("com.taobao.taobao", "com.tmall.wireless")
         val current = applicationRoot()?.packageName?.toString()
-        if (current == packageName) {
-            val intent = packageManager.getLaunchIntentForPackage(pkg) ?: error("本次购物平台尚未安装")
-            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        return JSONObject().put("ok", true)
+        if (current in candidates) return JSONObject().put("ok", true).put("launched", JSONObject.NULL).put("foreground", current)
+        // Only leave DealPilot itself; never pull the shop over another app the user opened.
+        if (current != packageName) return JSONObject().put("ok", true).put("launched", JSONObject.NULL).put("foreground", current.orEmpty())
+        val pkg = candidates.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null } ?: error("本次购物平台尚未安装")
+        startActivity(packageManager.getLaunchIntentForPackage(pkg)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return JSONObject().put("ok", true).put("launched", pkg).put("foreground", current)
     }
     private fun sameSurface(a: JSONObject, b: JSONObject): Boolean =
         a.optString("observerEpoch") == b.optString("observerEpoch") && a.optString("packageName") == b.optString("packageName") &&
             a.optInt("windowId") == b.optInt("windowId") && a.optInt("width") == b.optInt("width") && a.optInt("height") == b.optInt("height")
 
+    private suspend fun awaitQuiet(maxMs: Long) {
+        val deadline = android.os.SystemClock.elapsedRealtime() + maxMs
+        delay(80)
+        while (android.os.SystemClock.elapsedRealtime() - lastEvent < 180 && android.os.SystemClock.elapsedRealtime() < deadline) delay(60)
+    }
+
+    private suspend fun screenshotOnce(): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
+        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+                val buffer = result.hardwareBuffer
+                val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                val copy = hardware?.copy(Bitmap.Config.ARGB_8888, false)
+                hardware?.recycle(); buffer.close()
+                if (continuation.isActive) {
+                    if (copy != null) continuation.resume(copy) else continuation.resumeWithException(ScreenshotFailure(-1))
+                } else copy?.recycle()
+            }
+            override fun onFailure(errorCode: Int) {
+                if (continuation.isActive) continuation.resumeWithException(ScreenshotFailure(errorCode))
+            }
+        })
+    } }
+
+    private class ScreenshotFailure(val code: Int) : IllegalStateException("系统截图暂不可用（$code）")
+
+    // Android rate-limits accessibility screenshots (about one per 333 ms).
+    private suspend fun screenshot(): Bitmap {
+        var failure: ScreenshotFailure? = null
+        repeat(3) {
+            val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
+            if (wait > 0) delay(wait)
+            try {
+                return screenshotOnce().also { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
+            } catch (error: ScreenshotFailure) {
+                lastScreenshotAt = android.os.SystemClock.elapsedRealtime()
+                failure = error
+                delay(400)
+            }
+        }
+        throw failure ?: ScreenshotFailure(-1)
+    }
+
     suspend fun observe(path: String): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
-        require(screenReady()) { "请亮屏解锁后继续任务" }
+        if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
         require(destination.path.startsWith(filesDir.canonicalPath + "/mobile-data/"))
         hideControls()
         try {
-            delay(80)
-            val before = snapshot()
-            val bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
-                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                    override fun onSuccess(result: ScreenshotResult) {
-                        val buffer = result.hardwareBuffer
-                        val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                        val copy = hardware?.copy(Bitmap.Config.ARGB_8888, false)
-                        hardware?.recycle(); buffer.close()
-                        if (continuation.isActive) {
-                            if (copy != null) continuation.resume(copy) else continuation.resumeWithException(IllegalStateException("截图转换失败"))
-                        } else copy?.recycle()
+            // Retry while the page is still scrolling or loading, so the PNG and
+            // the native tree describe the same layout. Text-only changes such
+            // as countdowns do not count as motion.
+            for (attempt in 0 until 3) {
+                awaitQuiet(600)
+                val before = snapshot()
+                val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
+                    return JSONObject().put("ok", false).put("error", "screenshot_unavailable").put("message", error.message)
+                }
+                try {
+                    val after = snapshot()
+                    val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
+                    val sameLayout = ForegroundWindowPolicy.sameLayout(before.getJSONArray("targets"), after.getJSONArray("targets"))
+                    if ((sameWindow && sameLayout) || attempt == 2) {
+                        destination.parentFile!!.mkdirs()
+                        destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        return JSONObject().put("ok", true).put("state", after).put("consistent", sameWindow && sameLayout)
+                            .put("window_consistent", sameWindow).put("layout_stable", sameLayout).put("capture_attempts", attempt + 1)
                     }
-                    override fun onFailure(errorCode: Int) {
-                        if (continuation.isActive) continuation.resumeWithException(IllegalStateException("系统截图暂不可用（$errorCode），请稍后继续"))
-                    }
-                })
-            } }
-            try {
-                val after = snapshot()
-                destination.parentFile!!.mkdirs()
-                destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                val consistent = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
-                return JSONObject().put("ok", true).put("state", after).put("consistent", consistent)
-            } finally { bitmap.recycle() }
+                } finally { bitmap.recycle() }
+            }
+            error("unreachable")
         } finally { restoreControls() }
     }
 
@@ -222,7 +285,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             delay(80)
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
-            if (kind == "tap") {
+            if (kind == "tap" || kind == "swipe") {
+                // A swipe starting under another window is delivered to that window.
+                val px = args.getInt(if (kind == "tap") "x" else "x1")
+                val py = args.getInt(if (kind == "tap") "y" else "y1")
                 val current = snapshot()
                 val visible = current.getJSONArray("windows")
                 val inputWindows = (0 until visible.length()).map { index ->
@@ -230,7 +296,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val box = window.getJSONObject("bounds")
                     InputWindow(window.getInt("id"), window.getInt("layer"), box.getInt("left"), box.getInt("top"), box.getInt("right"), box.getInt("bottom"))
                 }
-                if (ForegroundWindowPolicy.pointCovered(current.getInt("windowId"), args.getInt("x"), args.getInt("y"), inputWindows))
+                if (ForegroundWindowPolicy.pointCovered(current.getInt("windowId"), px, py, inputWindows))
                     return receipt(false, false, "input_point_obscured")
             }
             dispatched += id
@@ -297,8 +363,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                 PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.END; y = (90 * resources.displayMetrics.density).toInt() }
             (getSystemService(WINDOW_SERVICE) as WindowManager).addView(row, params)
             overlay = row
+            overlayParams = params
         }
         statusText?.text = "DealPilot · ${task.optString("side")} · ${task.optString("phase")}\n${task.optJSONObject("manual_request")?.optString("title") ?: task.optString("status")}"
     }
-    private fun removeOverlay() { overlay?.let { runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }; overlay = null; statusText = null }
+    private fun removeOverlay() { overlay?.let { runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) } }; overlay = null; overlayParams = null; statusText = null }
 }

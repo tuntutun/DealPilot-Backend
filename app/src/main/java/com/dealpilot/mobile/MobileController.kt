@@ -24,8 +24,9 @@ class MobileController(private val context: Context) {
             val kernel = KernelInstaller.install(context)
             val profiles = context.assets.open("pc-search-profiles.json").bufferedReader().use { it.readText() }
             val module = Python.getInstance().getModule("mobile_host")
+            val build = JSONObject().put("backend_commit", BuildConfig.BACKEND_COMMIT).put("version_name", BuildConfig.VERSION_NAME)
             val result = JSONObject(module.callAttr("start", kernel.absolutePath,
-                File(context.filesDir, "mobile-data").absolutePath, bridge, token, profiles).toString())
+                File(context.filesDir, "mobile-data").absolutePath, bridge, token, profiles, build.toString()).toString())
             val base = result.getString("url")
             File(context.filesDir, "runtime-check.json").writeText(checkRuntime(base))
             if (BuildConfig.DEBUG) {
