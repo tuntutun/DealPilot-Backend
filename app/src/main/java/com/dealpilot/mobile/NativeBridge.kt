@@ -26,6 +26,10 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
         .callTimeout(150, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).build()
     private val calls = ConcurrentHashMap<String, Pair<String, Call>>()
+    // Requests are registered before the HTTP call exists, so a cancel that
+    // arrives while the request is being prepared is not lost.
+    private val pending = ConcurrentHashMap<String, String>()
+    private val cancelledRequests = ConcurrentHashMap.newKeySet<String>()
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     @Volatile var owner = "NONE"
     @Volatile var ownerTask: String? = null
@@ -41,6 +45,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             }
             "cancel" -> {
                 val id = input.getString("task_id")
+                pending.filterValues { it == id }.keys.forEach { cancelledRequests += it }
                 calls.values.filter { it.first == id }.forEach { it.second.cancel() }
                 JSONObject().put("ok", true)
             }
@@ -91,6 +96,11 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         return "HTTP 200；看图与 JSON 读取检查通过。真实双平台效果需继续用购物任务验收。"
     }
     private fun model(input: JSONObject, overrideConfig: ModelConfig? = null): JSONObject {
+        val id = input.getString("request_id")
+        pending[id] = input.getString("task_id")
+        try { return modelRequest(input, overrideConfig, id) } finally { pending.remove(id); cancelledRequests.remove(id) }
+    }
+    private fun modelRequest(input: JSONObject, overrideConfig: ModelConfig?, id: String): JSONObject {
         val started = android.os.SystemClock.elapsedRealtimeNanos()
         fun elapsed(from: Long, to: Long) = (to - from) / 1_000_000.0
         var imageBytes = 0L
@@ -149,9 +159,9 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
         if (research) request.header("X-DashScope-SSE", "enable")
         val call = transport.newCall(request.build())
-        val id = input.getString("request_id")
         calls[id] = input.getString("task_id") to call
         try {
+            if (id in cancelledRequests) { call.cancel(); error("角色请求已取消") }
             val sentAt = android.os.SystemClock.elapsedRealtimeNanos()
             call.execute().use { response ->
                 val headersAt = android.os.SystemClock.elapsedRealtimeNanos()

@@ -1,4 +1,9 @@
 plugins { id("com.android.application"); kotlin("android"); id("com.chaquo.python") }
+// The backend commit actually built, reported by the phone's deployment info.
+val backendCommit: String = runCatching {
+    providers.exec { commandLine("git", "-C", rootDir.absolutePath, "rev-parse", "HEAD") }
+        .standardOutput.asText.get().trim()
+}.getOrDefault("").takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "unknown"
 android {
     namespace = "com.dealpilot.mobile"
     compileSdk = 35
@@ -6,8 +11,9 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.5.20-pc-qwen"
+        versionCode = 22
+        versionName = "0.5.21-pc-qwen"
+        buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

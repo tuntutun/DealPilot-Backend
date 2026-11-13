@@ -25,6 +25,9 @@ data class ModelConfig(val endpoint: String, val model: String, val apiKey: Stri
 class SecretVault(context: Context) {
     private val preferences = context.getSharedPreferences("qwen", Context.MODE_PRIVATE)
     private val alias = "dealpilot.mobile.qwen.v1"
+    // Status polling asks for public info every second; avoid a Keystore
+    // decryption each time. Cleared whenever the configuration is saved.
+    @Volatile private var cachedInfo: JSONObject? = null
     @Synchronized private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
@@ -49,10 +52,13 @@ class SecretVault(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val secret = Base64.encodeToString(cipher.iv + cipher.doFinal(config.apiKey.trim().toByteArray()), Base64.NO_WRAP)
         check(preferences.edit().putString("endpoint", config.endpoint.trim().trimEnd('/')).putString("model", config.model.trim()).putString("secret", secret).commit())
+        cachedInfo = null
     }
     fun publicInfo(): JSONObject {
-        val config = load()
-        return JSONObject().put("model", config.model).put("endpoint", config.endpoint)
-            .put("configured", runCatching { config.validate() }.isSuccess)
+        val info = cachedInfo ?: load().let { config ->
+            JSONObject().put("model", config.model).put("endpoint", config.endpoint)
+                .put("configured", runCatching { config.validate() }.isSuccess)
+        }.also { cachedInfo = it }
+        return JSONObject(info.toString())
     }
 }

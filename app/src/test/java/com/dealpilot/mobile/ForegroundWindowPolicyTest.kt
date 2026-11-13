@@ -1,5 +1,7 @@
 package com.dealpilot.mobile
 
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,5 +32,14 @@ class ForegroundWindowPolicyTest {
     }
     @Test fun onlyOverlayNeverFallsBackToAnAppRoot() {
         assertNull(ForegroundWindowPolicy.select(listOf(ObservedWindow(20, false, true, true, 8))))
+    }
+    private fun node(id: String, top: Int, text: String) = JSONObject().put("resourceId", id).put("className", "android.view.View")
+        .put("text", text).put("bounds", JSONObject().put("left", 0).put("top", top).put("right", 100).put("bottom", top + 50))
+    @Test fun countdownTextIsStableButScrolledControlsAreNot() {
+        val before = JSONArray(listOf(node("price", 100, "剩余 00:10"), node("buy", 900, "领券")))
+        val ticking = JSONArray(listOf(node("price", 100, "剩余 00:09"), node("buy", 900, "领券")))
+        val scrolled = JSONArray(listOf(node("price", 40, "剩余 00:09"), node("buy", 840, "领券")))
+        assertTrue(ForegroundWindowPolicy.sameLayout(before, ticking))
+        assertFalse(ForegroundWindowPolicy.sameLayout(before, scrolled))
     }
 }

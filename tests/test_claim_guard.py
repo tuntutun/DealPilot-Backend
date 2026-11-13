@@ -1,6 +1,7 @@
 """A claim that failed (even via a vanished toast) is not clicked again."""
 import os
 import sys
+import time
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT / 'app/src/main/python'))
 os.environ['DEALPILOT_ALGORITHM_DIR'] = str(ROOT / 'kernel/DealPilot-Algorithm')
 from runtime import Runtime
 from mobile_host import mobile_runtime_type, claim_identity
+import mobile_host
 
 
 def observation(oid, transient=(), epoch='e1'):
@@ -41,7 +43,11 @@ class ClaimGuardTests(unittest.TestCase):
         self.context = {'runtime': {'side': 'SOURCE', 'stage': 'detail_offer'},
                         'source_selected_candidate': {'id': 'c1'}}
 
+    def claim_sent(self, ago_ms=1000, identity='packet-a'):
+        self.runtime._claim_sent['t'] = {'identity': identity, 'at_ms': time.time() * 1000 - ago_ms}
+
     def test_vanished_toast_counts_as_claim_failure_once(self):
+        self.claim_sent()
         toast = {'seq': 3, 'ageMs': 400, 'source': 'toast', 'text': '来晚了，红包已领完'}
         first = observation('o1', [toast])
         self.assertIn('领完', self.runtime._promotion_failure(first))
@@ -51,6 +57,7 @@ class ClaimGuardTests(unittest.TestCase):
         self.assertIsNone(self.runtime._promotion_failure(observation('o1', [{'seq': 1, 'text': '领取成功'}])))
 
     def test_new_observer_epoch_reads_its_own_sequence(self):
+        self.claim_sent()
         self.runtime._promotion_failure(observation('o1', [{'seq': 5, 'text': '稍后再试'}]))
         self.assertIsNotNone(self.runtime._promotion_failure(observation('o2', [{'seq': 1, 'text': '已抢光'}], epoch='e2')))
 
@@ -73,6 +80,40 @@ class ClaimGuardTests(unittest.TestCase):
         other['promotion_identity'] = ['5元', '品类券']
         result = self.runtime._local_operation('t', self.context, observation('o1'), other, {'navigation_intent': 'HANDLE_POPUP'})
         self.assertEqual(result['action']['native_intent'], 'CLAIM_PROMOTION')
+
+
+    def test_failure_toast_without_a_recent_claim_is_not_a_claim_failure(self):
+        # An ordinary navigation toast must not disable the user's claims.
+        self.assertIsNone(self.runtime._promotion_failure(observation('o1', [{'seq': 1, 'source': 'toast', 'text': '网络异常，请稍后再试'}])))
+        self.claim_sent(ago_ms=mobile_host.CLAIM_FEEDBACK_WINDOW_MS + 5000)
+        self.assertIsNone(self.runtime._promotion_failure(observation('o2', [{'seq': 2, 'source': 'toast', 'text': '网络异常，请稍后再试'}])))
+
+    def test_feedback_shown_before_the_claim_was_sent_is_ignored(self):
+        self.claim_sent(ago_ms=1000)
+        old = {'seq': 1, 'ageMs': 5000, 'source': 'toast', 'text': '来晚了，红包已领完'}
+        self.assertIsNone(self.runtime._promotion_failure(observation('o1', [old])))
+
+    def test_success_popup_mentioning_expiry_is_not_a_failure(self):
+        self.claim_sent()
+        popup = {'seq': 1, 'ageMs': 200, 'source': 'window', 'text': '领取成功 优惠券3天后过期'}
+        self.assertIsNone(self.runtime._promotion_failure(observation('o1', [popup])))
+
+    def test_shop_window_text_must_be_about_the_claim(self):
+        self.claim_sent()
+        banner = {'seq': 1, 'ageMs': 200, 'source': 'window', 'text': '会员资格今日过期'}
+        self.assertIsNone(self.runtime._promotion_failure(observation('o1', [banner])))
+        failed = {'seq': 2, 'ageMs': 100, 'source': 'window', 'text': '红包已失效'}
+        self.assertIsNotNone(self.runtime._promotion_failure(observation('o2', [failed])))
+
+    def test_skip_records_the_claim_just_sent_not_a_stale_one(self):
+        self.runtime._claim_attempts['t'] = {'identity': 'stale', 'at_ms': time.time() * 1000 - 600000}
+        self.claim_sent(identity='packet-now')
+        self.runtime._skip_promotion_claim('t', self.context, 1, observation('o1'), 'x')
+        self.assertEqual(self.context['skipped_promotion_identities'], ['packet-now'])
+        context = {'runtime': {'side': 'SOURCE', 'stage': 'cart'}, 'source_selected_candidate': {'id': 'c1'}}
+        self.runtime._claim_attempts['t'] = {'identity': 'stale', 'at_ms': time.time() * 1000 - 600000}
+        self.runtime._skip_promotion_claim('t', context, 1, observation('o2'), 'x')
+        self.assertNotIn('stale', context.get('skipped_promotion_identities', []))
 
 
 if __name__ == '__main__':

@@ -153,13 +153,30 @@ class WorkbenchTests(unittest.TestCase):
                 request = Request(info['url'] + '/api/deployment', headers={'Cookie': 'dp_mobile_session=fixture-session'})
                 with urlopen(request) as response:
                     actual = json.load(response)
-                expected = json.loads((ROOT / 'kernel/manifest.json').read_text())['commits']
-                self.assertEqual(actual['algorithm_commit'], expected['DealPilot-Algorithm'])
-                self.assertEqual(actual['backend_commit'], expected['DealPilot-Backend'])
+                manifest = json.loads((ROOT / 'kernel/manifest.json').read_text())
+                # Deployment reports the mobile component commits actually built,
+                # and keeps the PC kernel provenance separately.
+                self.assertEqual(actual['algorithm_commit'], manifest['component_commits']['algorithm'])
+                self.assertEqual(actual['frontend_commit'], manifest['component_commits']['frontend'])
+                self.assertEqual(actual['backend_commit'], manifest['commits']['DealPilot-Backend'])
+                self.assertEqual(actual['kernel_source_commits'], manifest['commits'])
                 self.assertFalse(actual['desktop_required'])
                 self.assertTrue(json.loads(self_check())['ok'])
             finally:
                 stop()
+
+
+class DeploymentInfoTests(unittest.TestCase):
+    def test_built_commits_are_reported_and_pc_provenance_kept_separately(self):
+        from mobile_host import deployment_info
+        manifest = {'kernel_id': 'k', 'local_patches': ['p'],
+                    'commits': {'DealPilot-Backend': 'pcb', 'DealPilot-Algorithm': 'pca', 'DealPilot-Frontend': 'pcf'},
+                    'component_commits': {'algorithm': 'mobile-a', 'frontend': 'mobile-f'}}
+        info = deployment_info(manifest, 'qwen', {'backend_commit': 'mobile-b', 'version_name': '0.5.20'})
+        self.assertEqual((info['backend_commit'], info['algorithm_commit'], info['frontend_commit']),
+                         ('mobile-b', 'mobile-a', 'mobile-f'))
+        self.assertEqual(info['kernel_source_commits']['DealPilot-Backend'], 'pcb')
+        self.assertEqual(info['kernel_local_patches'], ['p'])
 
 
 class ModelAdapterTests(unittest.TestCase):
