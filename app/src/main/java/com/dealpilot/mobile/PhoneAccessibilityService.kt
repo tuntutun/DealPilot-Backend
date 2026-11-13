@@ -48,10 +48,26 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val dispatched = LinkedHashSet<String>()
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
     override fun onServiceConnected() { super.onServiceConnected(); reference = java.lang.ref.WeakReference(this) }
+    private val transientTexts = TransientTextLog()
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        recordTransient(event)
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
+        }
+    }
+    private fun recordTransient(event: AccessibilityEvent?) {
+        event ?: return
+        val pkg = event.packageName?.toString().orEmpty()
+        val now = android.os.SystemClock.elapsedRealtime()
+        when (event.eventType) {
+            // Toasts arrive as notification-state events without a Notification payload.
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ->
+                if (event.parcelableData !is android.app.Notification && (pkg in shops || pkg == "android" || pkg == "com.android.systemui"))
+                    transientTexts.record("toast", pkg, event.text, now)
+            // Short result popups in the shop apps announce their text on appearance.
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
+                if (pkg in shops) transientTexts.record("window", pkg, event.text, now)
         }
     }
     override fun onInterrupt() { pauseAfterPermissionLoss() }
@@ -116,6 +132,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("nativeTaskOwnsDevice", false).put("truncated", targets.length() >= 350)
             .put("stable", android.os.SystemClock.elapsedRealtime() - lastEvent >= 180)
             .put("capturedAtMs", System.currentTimeMillis())
+            .put("transientSequence", transientTexts.sequence)
+            .put("transientTexts", transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()))
     }
     fun state(): JSONObject = JSONObject().put("ok", true).put("state", snapshot())
     fun restoreShop(platform: String): JSONObject {
