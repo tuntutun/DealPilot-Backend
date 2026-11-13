@@ -1,4 +1,5 @@
 """Android ports for an immutable PC kernel. No ADB, CLI or remote host is used."""
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from datetime import datetime, timezone
 import hashlib
@@ -354,6 +355,30 @@ class QwenEngine:
         _rpc(self.bridge, 'cancel', {'task_id': task_id})
 
     def call(self, role, task_id, input_data, images=None, cancelled=None):
+        if role != 'page_info' or input_data.get('subtask') != 'DETAIL_OFFER_ENTRY':
+            return self._call_single(role, task_id, input_data, images, cancelled)
+        # Readers share immutable evidence; only the workflow may move the phone.
+        def read(section):
+            data = copy.deepcopy(input_data)
+            data['_parallel_section'] = section
+            return self._call_single(role, task_id, data, images, cancelled)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            identity = pool.submit(read, 'identity')
+            discount = pool.submit(read, 'discount')
+            left, right = identity.result(), discount.result()
+        result = copy.deepcopy(left)
+        result['data'].update({k: right['data'][k] for k in ('discount', 'footer_bounds')})
+        for key in ('evidence_refs', 'missing_fields', 'conflicts'):
+            result[key] = list(dict.fromkeys(left.get(key, []) + right.get(key, [])))
+        if any(left['data']['page'].get(k) != right['data']['page'].get(k)
+               for k in ('platform', 'page_type', 'page_loaded')):
+            result['conflicts'].append('同图商品与优惠读取的页面判断不一致')
+        statuses = {left['status'], right['status']}
+        result['status'] = next((s for s in ('FAILED', 'WAITING_USER', 'PARTIAL') if s in statuses), 'SUCCESS')
+        result['summary'] = left['summary'] + '；' + right['summary']
+        return result
+
+    def _call_single(self, role, task_id, input_data, images=None, cancelled=None):
         from agents import AgentEngine, EngineError, validate_shape
         from dealpilot_algorithm.roles import schema_for
         request_id = uuid.uuid4().hex
@@ -379,6 +404,16 @@ class QwenEngine:
             if input_data.get('subtask') in {'CANDIDATES', 'CANDIDATES_SCORED', 'rank_candidates', 'verify_candidate_facts'}:
                 instructions += '\n本次只处理前三候选，不输出无关的购物车、实选SKU或最终省钱章节；这些后续阶段尚未执行，不属于本次缺项。只给简短、可核对的字段依据。'
             schema = schema_for(role, input_data.get('subtask'))
+            section = input_data.get('_parallel_section')
+            if section:
+                schema = copy.deepcopy(schema)
+                fields = ('page', 'details', 'identity_bounds') if section == 'identity' else ('page', 'discount', 'footer_bounds')
+                contract = schema['properties']['data']
+                contract['properties'] = {k: v for k, v in contract['properties'].items() if k in fields}
+                contract['required'] = list(fields)
+                instructions += ('\n本请求是同图并行只读分工，只输出本次 schema 中的字段。'
+                                 + ('只核实商品身份和身份区域，不读取优惠。' if section == 'identity'
+                                    else '只读取优惠入口、条件和底部区域，不核实商品身份。'))
             aliases = {}
             if not research:
                 input_data, schema, aliases = _visual_evidence_contract(input_data, schema)
@@ -394,7 +429,9 @@ class QwenEngine:
             (directory / ('input-' + request_id + '.json')).write_text(json.dumps(saved, ensure_ascii=False, indent=2))
             (directory / ('schema-' + request_id + '.json')).write_text(json.dumps(schema, ensure_ascii=False))
             (directory / ('prompt-' + request_id + '.txt')).write_text(instructions + '\n' + json.dumps(saved, ensure_ascii=False))
-            info = {'role': role, 'task_id': task_id, 'request_id': request_id}
+            info = {'role': role, 'task_id': task_id, 'request_id': request_id,
+                    'subtask': input_data.get('subtask'), 'section': section,
+                    'started_at': datetime.now(timezone.utc).isoformat()}
             with self._lock:
                 self._active[request_id] = info
             self.store.event(task_id, 'ROLE_START', role=role, step_id=request_id,
@@ -596,6 +633,12 @@ def mobile_runtime_type(base, bridge):
                                            'resume_stage': context['runtime'].get('stage')})
             data = super()._local_operation(task_id, context, observation, recognized, facts)
             action = (data or {}).get('action') or {}
+            if ((facts or {}).get('navigation_intent') == 'CLOSE_OFFERS'
+                    and (recognized or {}).get('page_type') == 'OFFER_PANEL'
+                    and action.get('native_intent') == 'CLOSE_PANEL'):
+                data = copy.deepcopy(data)
+                data['action'] = {'type': 'back', 'native_intent': 'CLOSE_PANEL',
+                                  'target_text': '返回商品详情', 'expected_effect': 'product detail'}
             if action.get('native_intent') in CLAIM_INTENTS:
                 self._claim_attempts[task_id] = claim_identity(observation, recognized or {}, action)
             return data
@@ -745,6 +788,21 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None):
     return json.dumps(info)
 
 
+def _overlay_task(task):
+    if not task:
+        return None
+    context = task.get('context') or {}
+    state = context.get('runtime') or {}
+    side = str(state.get('side') or task.get('side') or 'SOURCE').lower()
+    candidate = context.get(side + '_selected_candidate') or {}
+    demand = context.get('demand') or {}
+    progress = context.get(side + '_detail_offer_progress') or {}
+    return {**{k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'platform', 'manual_request', 'error')},
+            'title': candidate.get('title') or demand.get('product_goal') or (task.get('input') or {}).get('text') or '当前购物任务',
+            'stage': state.get('stage'),
+            'offer_stage': progress.get('stage') if state.get('stage') == 'detail_offer' else None}
+
+
 def status():
     if not _host:
         return json.dumps({'ready': False})
@@ -753,7 +811,9 @@ def status():
     active = current.get('active_task_id')
     task = store.get_task(active) if active else next((t for t in store.list_tasks() if t['status'] not in ('COMPLETED', 'ERROR', 'CANCELLED')), None)
     return json.dumps({'ready': True, 'active_task_id': active, 'queued_task_ids': current.get('queued_task_ids', []),
-                       'task': {k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'manual_request')} if task else None})
+                       'task': _overlay_task(task),
+                       'active_roles': [call for call in (current.get('engine') or {}).get('active_roles', [])
+                                        if task and call.get('task_id') == task['id']]})
 
 
 def control_active(action):

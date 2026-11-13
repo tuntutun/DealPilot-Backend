@@ -6,8 +6,8 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.5.19-pc-qwen"
+        versionCode = 21
+        versionName = "0.5.20-pc-qwen"
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
