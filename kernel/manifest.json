@@ -64,7 +64,7 @@
     "0.5.19: promotion failures skip optional claims and resume the owning business stage"
   ],
   "component_commits": {
-    "frontend": "86726a1bd87047c06cfe7c13c86dbc9e5611f46d",
-    "algorithm": "63b46d30ec44e96966f6db3c28c548a721e9b288"
+    "frontend": "9761a5817bb7a51c52ff77ce5554beefc070a872",
+    "algorithm": "567b0b446c0920df0f9386edd032ff16b7d4b276"
   }
 }

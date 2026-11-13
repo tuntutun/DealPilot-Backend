@@ -2,7 +2,9 @@
 
 Split from DealPilot-Vision2 at `15189dc482cfae4dfe996208a9a0bbe2cc2d2dae`. The original repository retains the full history.
 
-Development and delivery branch: `test`.
+Repository: https://github.com/tuntutun/DealPilot-BaXianAPP-Backend
+
+Development and delivery branch: `test`. Publish and verify this organization branch before deploying to the test phone.
 
 The backend owns Android services, the native bridge, local HTTP API, Python runtime, state and APK build. UI and algorithm sources are imported from the other two repositories at exact commits in `repositories.lock.json`. Generated dependency trees are ignored by Git.
 
