@@ -12,6 +12,7 @@ class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.runtime = Runtime.__new__(Runtime)
         self.runtime.store = Mock()
+        self.runtime._check = Mock()
         self.runtime._drive = Mock()
         self.runtime._save = Mock()
         self.runtime._collect_candidates = Mock()

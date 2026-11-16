@@ -89,13 +89,16 @@ class RestoreShopTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.temp.name) / 'tasks', Path(self.temp.name) / 'lib')
         self.calls = []
+        self.foreground = 'com.dealpilot.mobile'
         parent = self
 
         class Bridge:
             def request(self, method, payload):
                 parent.calls.append((method, json.loads(payload)))
+                if method == 'restore_shop':
+                    parent.foreground = 'com.jingdong.app.mall'
                 if method == 'state':
-                    return json.dumps({'ok': True, 'state': {'packageName': 'com.jingdong.app.mall'}})
+                    return json.dumps({'ok': True, 'state': {'packageName': parent.foreground}})
                 return json.dumps({'ok': True, 'launched': None})
         self.runtime = bare_runtime(Bridge(), self.store)
 
@@ -118,6 +121,11 @@ class RestoreShopTests(unittest.TestCase):
         with mock.patch('mobile_host.time.sleep'):
             self.runtime.control(self.paused('collect_candidates', 'JD'), {'action': 'resume'})
         self.assertIn(('restore_shop', {'platform': 'JD'}), self.calls)
+
+    def test_resume_does_not_relaunch_a_shop_already_in_foreground(self):
+        self.foreground = 'com.jingdong.app.mall'
+        self.runtime.control(self.paused('collect_candidates', 'JD'), {'action': 'resume'})
+        self.assertNotIn('restore_shop', [method for method, _ in self.calls])
 
 
 def page_observation(oid, texts=(), task='t'):
