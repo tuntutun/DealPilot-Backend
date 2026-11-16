@@ -30,3 +30,13 @@ class ParallelDetailTests(unittest.TestCase):
         result = runtime._local_operation('task', {}, {}, {'page_type': 'OFFER_PANEL'}, {'navigation_intent': 'CLOSE_OFFERS'})
         self.assertEqual(result['action']['type'], 'back')
         self.assertNotIn('x', result['action'])
+
+    def test_offer_exit_prefers_current_panel_close(self):
+        class Base:
+            def _local_operation(self, *args):
+                return {'action': {'type': 'back', 'native_intent': 'CLOSE_PANEL'}}
+        runtime = mobile_runtime_type(Base, None)()
+        page = {'page_type': 'OFFER_PANEL', 'landmarks': [{'label': '关闭优惠面板', 'x': 1198, 'y': 587}]}
+        result = runtime._local_operation('task', {}, {}, page, {'navigation_intent': 'CLOSE_OFFERS'})
+        self.assertEqual(result['action']['type'], 'tap')
+        self.assertEqual((result['action']['x'], result['action']['y']), (1198, 587))

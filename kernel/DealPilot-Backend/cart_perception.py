@@ -19,7 +19,7 @@ def cart_activity(observation, platform):
             and (observation.get('foreground') or {}).get('activity') in CART_ACTIVITIES.get(platform, set()))
 
 
-def _close_cross(observation, minimum_y, ring_limit=160):
+def _close_cross(observation, minimum_y, ring_limit=160, region=None, dark=False):
     """Find a unique white X below the known promotional CTA, never the CTA."""
     try:
         with Image.open(observation['screenshot_path']) as image:
@@ -27,9 +27,14 @@ def _close_cross(observation, minimum_y, ring_limit=160):
                 return None
             w, h = image.size
             left, top, right, bottom = int(w * .30), max(int(h * .55), minimum_y), int(w * .70), int(h * .85)
+            if region:
+                left, top, right, bottom = region
             if top >= bottom:
                 return None
             crop = image.convert('L').crop((left, top, right, bottom))
+            if dark:
+                from PIL import ImageOps
+                crop = ImageOps.invert(crop)
         cw, ch = crop.size
         pixels = crop.load()
         seen, candidates = set(), []

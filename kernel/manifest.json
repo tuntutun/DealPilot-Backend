@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "2276a706ec226145910a946c8c69166bc587b978b4760f3792a112f5470acaf8",
+  "kernel_id": "90638fe299acb6beca4891b331d0d6cc64c0f66fefab2a187fd336cb1c8750c0",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -8,9 +8,9 @@
   },
   "files": {
     "DealPilot-Backend/adb.py": "a02a666c14f576752aaf1e752a4972068d9ca43a9964de0b649e16c70cfaa03f",
-    "DealPilot-Backend/agents.py": "3ef40b2110d0538a0b8d62e11cfe629cf8b2fc3c904bd97ff6fa01987bc86a67",
+    "DealPilot-Backend/agents.py": "ca7babcdfc1b3cb4630587b3e7bda8ccc87b92d1af4aeedfa1527e322c6e2e6f",
     "DealPilot-Backend/algorithm_loader.py": "8cd99d3f5a44ffd31eac2164ea381317e6fded9cffefd7018d1b94315f9cedab",
-    "DealPilot-Backend/cart_perception.py": "d0703e7efcabb705968950e08cd4ef689d71d7d2f68ce15228e19751e272beac",
+    "DealPilot-Backend/cart_perception.py": "e6fbfbc1f692dd95d1865faee5f790cb2ec509b8d6188a2490d756c1ad9df7d4",
     "DealPilot-Backend/cart_positions.py": "9d9e750590db5fccf8dfd89a4f41081a75366f990a5432220835d359f0096386",
     "DealPilot-Backend/cli_https_bridge.py": "efd0a2d0b3344d470ca8b26375e560c20f70c59585fb603e18bb09df99d1c4a0",
     "DealPilot-Backend/dpctl.py": "574563b7de8667c0e804bb5ff4e695b67aede55cf954cd274f95b9598bf1aa1d",
@@ -18,11 +18,11 @@
     "DealPilot-Backend/experiments.py": "3c63eddc53ad0c315d9ff7763a4ced2175f026d68b177ad27b0290cc015ced64",
     "DealPilot-Backend/native_navigation.py": "42a0693947e343a2d12b490879b698b8857923b3b0e5816a6b052a8d96e560f0",
     "DealPilot-Backend/page_facts.py": "017fc78a3f7f61a97844add570c814fc86779d00d9c12e70f59ed500c2e2051d",
-    "DealPilot-Backend/pc_navigation.py": "ca7c2715890b59ac7797e2b4c1d7b33fee5ce846ede19ea26ea4cd2d9a962442",
+    "DealPilot-Backend/pc_navigation.py": "c1ff65b50e52e5d25c95c8f1a5c6eddb4e496911b02ca82ab81465cb9aa519b9",
     "DealPilot-Backend/pc_ocr.py": "640c8084d904a2feb2a42653c2a7e62fd0d47ae000f0bee71ea78f6de7e46f7b",
     "DealPilot-Backend/replay_role.py": "904227da47beff57cf3962a00f2fa45bd177f03c75c7ff9af7228c9495607e85",
     "DealPilot-Backend/role_metrics.py": "bf8e89e1cbf864b461652dd2fff795647dcd012e018e2ad15acd3c65e7f2ebf3",
-    "DealPilot-Backend/runtime.py": "7e5718ece2c7272c87d7c3976a11bac2c525e2788952a35f12b5c9e7cf5fcade",
+    "DealPilot-Backend/runtime.py": "15fce6fecad94a79d7d5d6a9f70ec2e396edc509cb4abc900789b6366bef6021",
     "DealPilot-Backend/server.py": "cf805eabfaf2ef927f1097bf212acf1e35460f51a2fbc14a695040d70dcc8cec",
     "DealPilot-Backend/store.py": "494bfd099cc91db16070068bf674122c767d65bd5251f261ad144a2276d7db31",
     "DealPilot-Backend/target_regions.py": "3c874d792a8c9376a787997add077c25f4fc7491720bc2c6f0d9a80aaaf646c9",
@@ -33,14 +33,14 @@
     "DealPilot-Frontend/index.html": "318b65ea788fdb76227e7fad6cbf6725357da8cf7b4931d59e70fbd564db62f5",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/style.css": "a9bb543868100fd40f8afaef545b5265284f2d84a812f4534261af0ee7d81017",
-    "DealPilot-Frontend/app.js": "78737024d4db03e87bc5f302f634ad34de136a8fa9aa9d40ce4c473be6534d16",
-    "DealPilot-Algorithm/dealpilot_algorithm/roles.py": "e2221fb6c05555ff6fbec8986655632fac6b55354d0351580349516636cc4fe1",
+    "DealPilot-Frontend/app.js": "a12a32822850485a3f1584ad52363a8db3ebe31fe93cb3a4cda73fd3213560c0",
+    "DealPilot-Algorithm/dealpilot_algorithm/roles.py": "1f0fb6f22da0e06a9f209d8ef27f2bccf9a92f28fef18ddbffa12a055d184c1a",
     "DealPilot-Algorithm/dealpilot_algorithm/config.json": "d35644a135a802f65bee0b93ffffbb56850e9fd0a6e92b1367e27937052f2192",
-    "DealPilot-Algorithm/dealpilot_algorithm/fused_workflow.py": "27e0a4163020d17758d6c2b6eed606ce77c0806116c470dc5c2fadcb9b7dff65",
+    "DealPilot-Algorithm/dealpilot_algorithm/fused_workflow.py": "fa8321f274152747287574c64c1b7f61ad298c181644ef2f87221bcbc55d9a79",
     "DealPilot-Algorithm/dealpilot_algorithm/__init__.py": "32ae94297feb86088ec36d56e1fe33eeeb6b9bd6f4ba78530236228bb00f057b",
     "DealPilot-Algorithm/dealpilot_algorithm/offers.py": "bf4dfdfcec7238eac0585cb89cd4c0ad394641b2c0908c230bd573b87abe88c6",
     "DealPilot-Algorithm/dealpilot_algorithm/contracts.py": "bef62e993cb911d10c49a3097d47172053bab4f671f717a351338d0c4503425e",
-    "DealPilot-Algorithm/dealpilot_algorithm/workflow.py": "5a03fea6d14d32c82526a8223f964db8a7c185d241c12afa521cc06ec525ad1f",
+    "DealPilot-Algorithm/dealpilot_algorithm/workflow.py": "647e5959482634fab512f70ba934393f83bd520aa45d2ee98758a5266f029614",
     "DealPilot-Algorithm/dealpilot_algorithm/quote_review.py": "a462e4f438ff53c428dc4c4279b719863241f412a970cda3900bf2b377d44a4d",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/product_matcher.txt": "9cb888b4039702a282a82ceb76ec4e558e0dbc1ad6c76663ff1d67b23140fba8",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/promotion.txt": "e692af1193ebc194b91114ff5d62324905eaaf4647c74fabc19db9626cd6c6f1",
@@ -61,11 +61,12 @@
   ],
   "local_patches": [
     "0.5.18: search semantic rebinding and unavailable candidate recovery",
-    "0.5.19: promotion failures skip optional claims and resume the owning business stage"
+    "0.5.19: promotion failures skip optional claims and resume the owning business stage",
+    "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "9ef7d7567f9c444fd0ce943952a9bede82aa125e",
-    "algorithm": "ed9659a3aad09b2a79bb87fd8a7ad31dcea0ba1b"
+    "frontend": "c4cc3a3baf80568008caf30f56278c22a77cda44",
+    "algorithm": "4aab27ac564e7f76c0ecb7605661d977567239f3"
   },
   "compatible_cart_recovery": [
     "567b0b446c0920df0f9386edd032ff16b7d4b276"

@@ -24,7 +24,7 @@ from dealpilot_algorithm.fused_workflow import FusedWorkflow
 from pc_ocr import PCTextReader
 from cart_positions import remember_checkbox, matches_checkbox, cart_identity
 from cart_perception import assess_cart, cart_activity
-from pc_navigation import promotional_popup
+from pc_navigation import promotional_popup, offer_panel
 from timing import span, timed
 
 
@@ -990,8 +990,9 @@ class Runtime(FusedWorkflow):
             fresh = self._settle_page_popups(task_id, context, generation, fresh,
                                               preserve_offer_panel=action.get('native_intent') == 'CLOSE_PANEL')
             current = self._fast_page(fresh)
-            intended_panel = (action.get('native_intent') == 'CLOSE_PANEL' and any(
-                o.get('type') == 'LIMITED_TIME_SUBSIDY' for o in (current or {}).get('overlays', [])))
+            intended_panel = (action.get('native_intent') == 'CLOSE_PANEL' and (
+                (current or {}).get('page_type') == 'OFFER_PANEL' or any(
+                o.get('type') == 'LIMITED_TIME_SUBSIDY' for o in (current or {}).get('overlays', []))))
             if ((current or {}).get('evidence_source') == 'pc_promotional_overlay'
                     and not intended_panel
                     and any(o.get('blocking') for o in current.get('overlays', []))):
@@ -1111,6 +1112,7 @@ class Runtime(FusedWorkflow):
             self._check(task_id, generation)
             self._recover_unavailable_candidate(task_id, context, generation, observation)
             page = self._fast_page(observation)
+            business_panel = (page or {}).get('page_type') == 'OFFER_PANEL'
             failure = self._promotion_failure(observation)
             if failure:
                 self._skip_promotion_claim(task_id, context, generation, observation, failure)
@@ -1126,6 +1128,8 @@ class Runtime(FusedWorkflow):
                             '本轮已处理多次红包或弹窗，当前仍有遮挡。请检查后继续当前步骤。', context['runtime']['stage'])
             operation = self._local_operation(task_id, context, observation, page, {'navigation_intent': 'HANDLE_POPUP'})
             action = (operation or {}).get('action') or {}
+            if business_panel and action.get('native_intent') not in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
+                return observation
             skipping = self._promotion_scope(context) in context.get('skipped_promotion_scopes', [])
             if skipping and not action:
                 action = {'type': 'back', 'native_intent': 'DISMISS_FAILED_PROMOTION',
@@ -1146,16 +1150,28 @@ class Runtime(FusedWorkflow):
             self._recover_unavailable_candidate(task_id, context, generation, observation)
             if action.get('native_intent') in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
                 result_page = self._fast_page(observation) or {}
-                confirmed = result_page.get('promotion_received') is True
+                confirmed = self._promotion_received(observation)
                 failure = self._promotion_failure(observation)
                 still_claiming = bool(result_page.get('promotion_claim') or result_page.get('verified_free_red_packet'))
                 self.store.event(task_id, 'PROMOTION_CLAIM_RESULT', role='runtime',
                     message='当前页面确认领取成功' if confirmed else '领取未确认，保留主线任务继续',
                     data={'received_verified': confirmed, 'observation_id': observation.get('observation_id')})
+                if confirmed:
+                    self._record_promotion_received(task_id, context, generation)
                 if failure or (not confirmed and still_claiming):
                     self._skip_promotion_claim(task_id, context, generation, observation,
                                                failure or '领取结果未确认，跳过本步骤的自动领取')
+                if business_panel and not confirmed:
+                    # Read the preserved panel now. Optional additional claims
+                    # must never dismiss it or keep this read in a claim loop.
+                    return observation
         return observation
+
+    def _promotion_received(self, observation):
+        return (self._fast_page(observation) or {}).get('promotion_received') is True
+
+    def _record_promotion_received(self, task_id, context, generation):
+        pass
 
     @staticmethod
     def _promotion_scope(context):
@@ -1302,12 +1318,17 @@ class Runtime(FusedWorkflow):
         return self._prepare_cart_observation(task_id, context, generation, observation)
 
     def _fast_page(self, observation):
-        if self.fused and observation.get('screenshot_path'):
-            popup = promotional_popup(observation, self.text_reader.read(observation))
-            if popup:
-                return popup
         task = self.store.get_task(observation['task_id']) if observation.get('task_id') else None
         context = (task or {}).get('context') or {}
+        if self.fused and observation.get('screenshot_path'):
+            ocr = self.text_reader.read(observation)
+            panel = offer_panel(observation, ocr)
+            popup = promotional_popup(observation, ocr, context.get('received_promotion_identities', []))
+            if panel and (not popup or popup.get('promotion_claim')):
+                return {**panel, **(popup or {}), 'page_type': 'OFFER_PANEL',
+                        'landmarks': panel['landmarks'] + (popup or {}).get('landmarks', [])}
+            if popup:
+                return popup
         if self.fused and observation.get('observation_id') in context.get('recognitions', {}):
             return copy.deepcopy(context['recognitions'][observation['observation_id']])
         local = native_navigation.assess(observation)
