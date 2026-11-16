@@ -398,7 +398,8 @@ class QwenEngine:
         with self._lock:
             return {'name': '千问独立角色 · 手机本地运行', 'available': info['configured'],
                     'authenticated': info['configured'], 'ready': bool(self._last_success and not self._last_error),
-                    'status': 'MODEL_UNREACHABLE' if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
+                    'status': ('MODEL_OUTPUT_INVALID' if getattr(self, '_last_error_kind', None) == 'output_contract'
+                               else 'MODEL_UNREACHABLE') if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
                     'last_error': self._last_error, 'last_success': self._last_success,
                     'active_roles': list(self._active.values()), 'max_parallel': 3,
                     'transport': 'on-device HTTPS · Qwen OpenAI-compatible', 'mock': False,
@@ -433,7 +434,7 @@ class QwenEngine:
         return result
 
     def _call_single(self, role, task_id, input_data, images=None, cancelled=None):
-        from agents import AgentEngine, EngineError, validate_shape
+        from agents import AgentEngine, EngineError, ModelOutputError, validate_shape
         from dealpilot_algorithm.roles import schema_for
         request_id = uuid.uuid4().hex
         queued_at = time.monotonic()
@@ -498,13 +499,16 @@ class QwenEngine:
             payload = {**info, 'instructions': instructions, 'input': input_data,
                        'schema': schema, 'images': transport, 'web_search': research}
             answer = None
+            schema_error = None
             transport_timings = []
             local_prepare_ms = round((time.monotonic() - started) * 1000, 3)
             for attempt in range(2):
                 if cancelled and cancelled():
                     raise EngineError('角色请求已取消')
                 remaining_ms = int((deadline - time.monotonic()) * 1000)
-                if remaining_ms <= 500 or attempt and remaining_ms < 7000:
+                if remaining_ms <= 500 or attempt and remaining_ms < (2000 if research else 7000):
+                    if schema_error:
+                        raise ModelOutputError('角色输出格式异常，剩余预算不足以修正：' + str(schema_error)[:180])
                     raise EngineError('本次角色时间预算已用完，进度已保留；不会叠加整轮重试')
                 payload['request_budget_ms'] = remaining_ms
                 transport_retries = 0
@@ -541,7 +545,7 @@ class QwenEngine:
                         timing[name] = value
                 transport_timings.append(timing)
                 try:
-                    if research:
+                    if research and not attempt:
                         content, search_sources = _research_response(response.get('research_response') or {})
                         with self._lock:
                             self._research_sources[task_id] = search_sources
@@ -561,12 +565,20 @@ class QwenEngine:
                         raise EngineError('evidence_refs 含本次输入以外的证据编号')
                     break
                 except (ValueError, EngineError) as error:
+                    schema_error = error
                     (directory / ('invalid-%s-%d.json' % (request_id, attempt + 1))).write_text(content)
-                    if attempt or research:
-                        raise EngineError('角色输出不符合 PC 契约：' + str(error)[:180]) from error
+                    if attempt:
+                        raise ModelOutputError('角色输出不符合 PC 契约：' + str(error)[:180]) from error
                     payload['repair'] = ('上次输出未通过契约校验，请只返回完整、严格匹配 output_schema 的 JSON。'
                                          + str(error)[:180] + '\n本次允许的证据编号：'
-                                         + json.dumps(input_data.get('input_refs') or [], ensure_ascii=False))
+                                         + json.dumps(search_sources if research else input_data.get('input_refs') or [], ensure_ascii=False))
+                    if research:
+                        # Repair the existing research, without starting another search
+                        # or substituting unsourced model knowledge for its findings.
+                        payload['web_search'] = False
+                        payload['input'] = {**input_data, 'research_output_to_repair': content,
+                                            'verified_search_sources': search_sources}
+                        payload['repair'] += '\n只整理上述检索结果；不得增加型号、参数或来源。'
                     self.store.event(task_id, 'ROLE_SCHEMA_RETRY', role=role,
                                      message='只读角色输出校验失败，限修正一次；不重放设备动作',
                                      data={**info, 'reason': str(error)[:180], 'budget_ms': budget_ms,
@@ -588,14 +600,19 @@ class QwenEngine:
         except Exception as error:
             interrupted = bool(cancelled and cancelled())
             message = '任务已暂停或取消，本次只读请求已中止' if interrupted else '千问请求失败：' + str(error)[:240]
+            error_kind = getattr(error, 'error_kind', None) or ('output_contract' if locals().get('schema_error') else
+                    'transport' if TRANSIENT_TRANSPORT.search(str(error)) else 'request')
             if not interrupted:
                 self._last_error = message
+                self._last_error_kind = error_kind
             self.store.event(task_id, 'ROLE_END', role=role, step_id=request_id,
                              status='CANCELLED' if interrupted else 'FAILED', message=message,
-                             data={'request_id': request_id, 'subtask': input_data.get('subtask'),
+                             data={'request_id': request_id, 'subtask': input_data.get('subtask'), 'error_kind': error_kind,
                                    'transport_timings': locals().get('transport_timings', [])},
                              duration_ms=(time.monotonic() - started) * 1000)
-            raise EngineError(message) from error
+            wrapped = EngineError(message)
+            wrapped.error_kind = error_kind
+            raise wrapped from error
         finally:
             with self._lock:
                 self._active.pop(request_id, None)
@@ -711,6 +728,8 @@ def mobile_runtime_type(base, bridge):
     class MobileRuntime(base):
         def _local_operation(self, task_id, context, observation, recognized, facts):
             identity = page_claim_identity(observation, recognized or {})
+            if identity and identity in context.get('received_promotion_identities', []):
+                recognized = {**recognized, 'promotion_claim': None, 'verified_free_red_packet': False}
             if identity and identity in context.get('skipped_promotion_identities', []):
                 # The same entry already failed or gave no receipt in this task.
                 # Do not offer it again in a later stage; dismiss it instead.
@@ -730,8 +749,12 @@ def mobile_runtime_type(base, bridge):
                     and (recognized or {}).get('page_type') == 'OFFER_PANEL'
                     and action.get('native_intent') == 'CLOSE_PANEL'):
                 data = copy.deepcopy(data)
-                data['action'] = {'type': 'back', 'native_intent': 'CLOSE_PANEL',
-                                  'target_text': '返回商品详情', 'expected_effect': 'product detail'}
+                closes = [n for n in (recognized or {}).get('landmarks', []) if n.get('label') == '关闭优惠面板']
+                data['action'] = ({'type': 'tap', 'native_intent': 'CLOSE_PANEL',
+                                   'x': closes[0]['x'], 'y': closes[0]['y'],
+                                   'target_text': '关闭优惠面板', 'expected_effect': 'product detail'} if len(closes) == 1 else
+                                  {'type': 'back', 'native_intent': 'CLOSE_PANEL',
+                                   'target_text': '返回商品详情', 'expected_effect': 'product detail'})
             if action.get('native_intent') in CLAIM_INTENTS:
                 self._claim_attempts[task_id] = {'identity': claim_identity(observation, recognized or {}, action),
                                                  'at_ms': time.time() * 1000}
@@ -758,7 +781,8 @@ def mobile_runtime_type(base, bridge):
             pending = self._recent(self._claim_attempts.pop(task_id, None))
             self._claim_sent[task_id] = {
                 'identity': (pending or {}).get('identity') or claim_identity(observation, {}, action),
-                'at_ms': time.time() * 1000}
+                'at_ms': time.time() * 1000,
+                'success_was_visible': bool(TRANSIENT_CLAIM_SUCCESS.search(self._page_text(observation)))}
             sequence = context['runtime'].get('sent_action_sequence', 0)
             try:
                 return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
@@ -852,6 +876,8 @@ def mobile_runtime_type(base, bridge):
             return ''.join(texts)
 
         def _promotion_failure(self, observation):
+            if self._promotion_received(observation):
+                return None
             failure = super()._promotion_failure(observation)
             fresh = self._new_transient_texts(observation)
             page = self._fast_page(observation) or {}
@@ -867,9 +893,6 @@ def mobile_runtime_type(base, bridge):
                     failure = None
             if failure:
                 return failure
-            if page.get('promotion_received') is True:
-                self._claim_sent.pop(observation.get('task_id'), None)
-                return None
             hit = self._transient_claim_failure(observation, fresh)
             if hit:
                 self.store.event(observation.get('task_id'), 'TRANSIENT_FEEDBACK', role='runtime',
@@ -878,6 +901,31 @@ def mobile_runtime_type(base, bridge):
                                        'seq': hit.get('seq'), 'age_ms': hit.get('ageMs')})
                 return '领取后提示“%s”，跳过领取并继续原步骤' % str(hit.get('text'))[:40]
             return None
+
+        def _promotion_received(self, observation):
+            claim = self._recent(self._claim_sent.get(observation.get('task_id')))
+            if not claim:
+                return False
+            if (self._fast_page(observation) or {}).get('promotion_received') is True:
+                return True
+            if not claim.get('success_was_visible') and TRANSIENT_CLAIM_SUCCESS.search(self._page_text(observation)):
+                return True
+            captured = observation.get('captured_at_ms') or time.time() * 1000
+            for item in (observation.get('native_state') or {}).get('transientTexts') or []:
+                age = item.get('ageMs')
+                if (type(age) in (int, float) and 0 <= age <= CLAIM_FEEDBACK_WINDOW_MS
+                        and captured - age + 300 >= claim['at_ms']
+                        and TRANSIENT_CLAIM_SUCCESS.search(str(item.get('text') or ''))):
+                    return True
+            return False
+
+        def _record_promotion_received(self, task_id, context, generation):
+            claim = self._claim_sent.pop(task_id, None) or {}
+            identity = claim.get('identity')
+            received = context.setdefault('received_promotion_identities', [])
+            if identity and identity not in received:
+                received.append(identity)
+                self._save(task_id, context, generation)
 
         def _skip_promotion_claim(self, task_id, context, generation, observation, reason):
             # Prefer the claim actually sent (or proposed) just now; an old
@@ -911,6 +959,12 @@ def mobile_runtime_type(base, bridge):
                 waits = backs = reopened = 0
                 while True:
                     page = self._fast_page(initial_observation) or {}
+                    if any(o.get('blocking') for o in page.get('overlays', [])):
+                        initial_observation = self._settle_page_popups(task_id, context, generation, initial_observation)
+                        page = self._fast_page(initial_observation) or {}
+                        if any(o.get('blocking') for o in page.get('overlays', [])):
+                            self._human(task_id, context, generation, 'platform_verification', '首页弹窗尚未关闭',
+                                '尚未确认可点击的领取或关闭按钮，已停止重复返回。请处理当前弹窗后继续。', state['stage'])
                     if page.get('page_type') == 'HOME':
                         break
                     package = (initial_observation or {}).get('package')

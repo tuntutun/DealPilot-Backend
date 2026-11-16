@@ -115,6 +115,28 @@ class ClaimGuardTests(unittest.TestCase):
         self.runtime._skip_promotion_claim('t', context, 1, observation('o2'), 'x')
         self.assertNotIn('stale', context.get('skipped_promotion_identities', []))
 
+    def test_visible_success_confirms_claim_even_if_button_remains(self):
+        self.claim_sent()
+        self.runtime.text_reader.read.return_value = {'records': [{'text': '领取成功'}, {'text': '领取'}]}
+        self.assertTrue(self.runtime._promotion_received(observation('after')))
+        self.assertIsNone(self.runtime._promotion_failure(observation('after')))
+        self.runtime._record_promotion_received('t', self.context, 1)
+        self.assertEqual(self.context['received_promotion_identities'], ['packet-a'])
+        self.assertNotIn('skipped_promotion_scopes', self.context)
+
+    def test_success_toast_must_follow_current_claim(self):
+        self.claim_sent(ago_ms=1000)
+        old = {'seq': 1, 'ageMs': 5000, 'source': 'toast', 'text': '领取成功'}
+        fresh = {**old, 'seq': 2, 'ageMs': 200}
+        self.assertFalse(self.runtime._promotion_received(observation('old', [old])))
+        self.assertTrue(self.runtime._promotion_received(observation('new', [fresh])))
+
+    def test_already_visible_success_is_not_receipt_for_next_coupon(self):
+        self.claim_sent()
+        self.runtime._claim_sent['t']['success_was_visible'] = True
+        self.runtime.text_reader.read.return_value = {'records': [{'text': '领取成功'}]}
+        self.assertFalse(self.runtime._promotion_received(observation('after')))
+
 
 if __name__ == '__main__':
     unittest.main()

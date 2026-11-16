@@ -99,5 +99,14 @@ class MobileSearchEntryTests(unittest.TestCase):
         self.runtime._execute.assert_not_called()
 
 
+    def test_home_popup_is_settled_before_any_back_navigation(self):
+        self.runtime._fast_page.side_effect = [
+            {'page_type': 'UNKNOWN', 'overlays': [{'type': 'AD_PROMPT', 'blocking': True}]},
+            {'page_type': 'HOME'}]
+        self.runtime._settle_page_popups = Mock(return_value=self.home)
+        self.runtime._drive('task', self.context, 0, 'search', self.facts)
+        self.runtime._settle_page_popups.assert_called_once()
+        self.assertEqual([c.args[3]['type'] for c in self.runtime._execute.call_args_list], ['open_app'])
+
 if __name__ == '__main__':
     unittest.main()

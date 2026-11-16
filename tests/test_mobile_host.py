@@ -377,6 +377,37 @@ class ModelAdapterTests(unittest.TestCase):
         self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': ['original-frame']})
         self.assertFalse(self.requests[-1]['web_search'])
 
+    def test_research_format_repair_preserves_sources_without_second_search(self):
+        url = 'https://example.com/official-product'
+        answer = {'status': 'PARTIAL', 'summary': '方向待核实', 'evidence_refs': [url],
+                  'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '笔记本',
+                  'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [],
+                  'clarification_question': None}}
+        self.research_responses = [{'complete': True, 'content': '{"proposed_goals":[]}',
+                                   'search_sources': [{'url': url, 'title': '官方'}]}]
+        self.responses = [answer]
+        result = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
+        self.assertEqual(result, answer)
+        self.assertEqual([r['web_search'] for r in self.requests], [True, False])
+        self.assertEqual(self.requests[1]['input']['verified_search_sources'][0]['url'], url)
+        self.assertIn('research_output_to_repair', self.requests[1]['input'])
+        self.assertLessEqual(self.requests[1]['request_budget_ms'], self.requests[0]['request_budget_ms'])
+
+    def test_invalid_output_is_classified_separately_from_transport_failure(self):
+        self.responses = [{}, {}]
+        with self.assertRaises(RuntimeError) as caught:
+            self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote'})
+        self.assertEqual(caught.exception.error_kind, 'output_contract')
+        self.assertEqual(self.engine.status()['status'], 'MODEL_OUTPUT_INVALID')
+
+    def test_repair_transport_failure_does_not_reclassify_research_as_network_unavailable(self):
+        from unittest.mock import patch
+        response = {'research_response': {'complete': True, 'content': '{}', 'search_sources': []}}
+        with patch('mobile_host._rpc', side_effect=[response, RuntimeError('HTTP 503')]):
+            with self.assertRaises(RuntimeError) as caught:
+                self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
+        self.assertEqual(caught.exception.error_kind, 'output_contract')
+
     def test_missing_or_incomplete_search_cannot_be_promoted_to_actual_sources(self):
         text = '{"evidence_refs":["https://invented.example/model"]}'
         content, sources = _research_response({'complete': True, 'content': text, 'search_sources': []})
