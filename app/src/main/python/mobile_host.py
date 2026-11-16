@@ -68,22 +68,12 @@ def _device_type(adb, targets_for_state):
             return result
 
         def _observe_native(self, path):
-            """Transient capture failures are retried; a locked screen gets time to unlock."""
-            locked_deadline = time.monotonic() + SCREEN_UNLOCK_WAIT_S
-            failures = 0
-            while True:
-                response = json.loads(str(self.bridge.request('observe', json.dumps({'path': str(path)}))))
-                if response.get('ok'):
-                    return response
-                code = response.get('error') or 'observe_failed'
-                if code == 'screen_not_ready' and time.monotonic() < locked_deadline:
-                    time.sleep(1.0)
-                    continue
-                failures += 1
-                if code in {'screenshot_unavailable', 'MOBILE_ILLEGALSTATEEXCEPTION'} and failures < 3:
-                    time.sleep(0.5)
-                    continue
-                return response
+            """Android shares three attempts across screenshot and layout failures.
+
+            Do not wrap that budget in another retry loop. A locked screen is
+            returned immediately for the user's unlock handoff.
+            """
+            return json.loads(str(self.bridge.request('observe', json.dumps({'path': str(path)}))))
 
         def observe(self, task_id, serial, tree=False, surface='unknown'):
             serial = self._select_serial(serial)
@@ -447,6 +437,7 @@ class QwenEngine:
     def _call_single(self, role, task_id, input_data, images=None, cancelled=None):
         from agents import AgentEngine, EngineError, ModelOutputError, validate_shape
         from dealpilot_algorithm.roles import schema_for
+        from retry_policy import ATTEMPT_LIMIT, RetryLimit, ledger_for, model_scope, usable_model_result
         request_id = uuid.uuid4().hex
         queued_at = time.monotonic()
         self.store.event(task_id, 'ROLE_QUEUED', role=role, step_id=request_id,
@@ -512,8 +503,10 @@ class QwenEngine:
             answer = None
             schema_error = None
             transport_timings = []
+            attempt_ledger = ledger_for(self)
+            scope = model_scope(role, self.store.get_task(task_id), input_data)
             local_prepare_ms = round((time.monotonic() - started) * 1000, 3)
-            for attempt in range(2):
+            for attempt in range(ATTEMPT_LIMIT):
                 if cancelled and cancelled():
                     raise EngineError('角色请求已取消')
                 remaining_ms = int((deadline - time.monotonic()) * 1000)
@@ -526,6 +519,10 @@ class QwenEngine:
                 while True:
                     bridge_started = time.monotonic()
                     try:
+                        try:
+                            model_ticket = attempt_ledger.reserve(task_id, scope)
+                        except RetryLimit as error:
+                            raise EngineError(str(error)) from error
                         response = _rpc(self.bridge, 'model', payload)
                         break
                     except RuntimeError as error:
@@ -574,6 +571,8 @@ class QwenEngine:
                     refs = input_data.get('input_refs') or []
                     if not research and any(ref not in refs for ref in answer.get('evidence_refs', [])):
                         raise EngineError('evidence_refs 含本次输入以外的证据编号')
+                    if usable_model_result(role, input_data, answer):
+                        attempt_ledger.confirm(task_id, model_ticket)
                     break
                 except (ValueError, EngineError) as error:
                     schema_error = error
@@ -736,6 +735,7 @@ SHOP_PLATFORMS = {'TAOBAO_FAMILY', 'JD'}
 
 
 def mobile_runtime_type(base, bridge):
+    from retry_policy import ATTEMPT_LIMIT, ledger_for
     class MobileRuntime(base):
         def _local_operation(self, task_id, context, observation, recognized, facts):
             identity = page_claim_identity(observation, recognized or {})
@@ -959,7 +959,9 @@ def mobile_runtime_type(base, bridge):
             side = state.get('side', 'SOURCE').lower()
             prepared_key = side + '_mobile_search_entry_prepared'
             if (state.get('stage') == 'side_start' and facts.get('navigation_intent') == 'SEARCH'
-                    and not context.get(prepared_key)):
+                    and not context.get(prepared_key)
+                    and not ((context.get('user_guidance') or {}).get('stage') == state.get('stage')
+                             and (context.get('user_guidance') or {}).get('side') == state.get('side'))):
                 observation = initial_observation or self._capture(task_id, state['serial'],
                     'prepare_mobile_global_search', generation=generation)
                 initial_observation = self._execute(task_id, context, generation,
@@ -1026,15 +1028,26 @@ def mobile_runtime_type(base, bridge):
                         and payload.get('action') in {'choose', 'continue', 'resume', 'compare_next'}
                         and result.get('status') == 'QUEUED'):
                     try:
-                        restored = _rpc(bridge, 'restore_shop', {'platform': result.get('platform')})
+                        expected_package = 'com.jingdong.app.mall' if result.get('platform') == 'JD' else 'com.taobao.taobao'
+                        foreground = (_rpc(bridge, 'state').get('state') or {}).get('packageName')
+                        restore_ticket = None
+                        restored = {}
+                        if foreground != expected_package:
+                            restore_ticket = ledger_for(self).reserve(task_id, {'kind': 'restore_shop', 'platform': result['platform']})
+                            restored = _rpc(bridge, 'restore_shop', {'platform': result.get('platform')})
                         deadline = time.monotonic() + SHOP_FOREGROUND_WAIT_S
-                        while True:
+                        checks = 0
+                        while foreground != expected_package and checks < ATTEMPT_LIMIT:
+                            checks += 1
                             time.sleep(0.5)
                             foreground = (_rpc(bridge, 'state').get('state') or {}).get('packageName')
-                            if foreground in SHOP_PACKAGES:
+                            if foreground == expected_package:
                                 break
                             if time.monotonic() >= deadline:
                                 raise RuntimeError('shop not foreground: %s' % foreground)
+                        if foreground != expected_package:
+                            raise RuntimeError('shop not foreground: %s' % foreground)
+                        ledger_for(self).confirm(task_id, restore_ticket)
                         if restored.get('launched'):
                             time.sleep(0.5)
                     except Exception:

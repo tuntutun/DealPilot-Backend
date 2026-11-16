@@ -250,7 +250,7 @@ class AgentEngine:
         text = prompts[0]["content"] if prompts else base
         if (role, input_data.get('subtask')) in {
                 ('page_info', 'CART_FACTS'), ('product_extractor', 'CART'),
-                ('evidence_reviewer', 'verify_cart_quote')}:
+                ('evidence_reviewer', 'verify_cart_quote'), ('demand', 'interpret_supplement')}:
             # A generic on-disk prompt (or learned replacement) predates the
             # listing/SKU authority split. The cart subtask owns its scope.
             text = default

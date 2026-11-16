@@ -616,8 +616,24 @@ class _Handler(BaseHTTPRequestHandler):
                     raise RequestError(400, 'goal_required', '请选择当前显示的购买目标')
             elif not body.get('candidate_id'):
                 raise RequestError(400, 'candidate_required', '请选择站内候选商品')
+        if body.get('images'):
+            if body['action'] != 'continue' or task.get('status') != 'HUMAN_WAIT' or not task.get('manual_request'):
+                raise RequestError(409, 'supplement_not_waiting', '请在任务等待你处理时提交补充图片')
+            _, uploads = _task_input({'text': body.get('note') or '补充图片', 'images': body['images']})
+            if len(uploads) > 7:
+                raise RequestError(400, 'too_many_supplement_images', '最多补充 7 张图片，另保留 1 张当前手机截图')
+            directory = store.data_dir / 'tasks' / task['id']
+            directory.mkdir(parents=True, exist_ok=True)
+            body['images'] = []
+            for upload in uploads:
+                name = 'supplement-' + uuid.uuid4().hex + _IMAGE_TYPES[upload['type']]
+                path = directory / name
+                with path.open('xb') as output:
+                    output.write(upload['data'])
+                body['images'].append({**{k: v for k, v in upload.items() if k != 'data'},
+                                       'path': str(path), 'url': '/artifacts/%s/%s' % (task['id'], name)})
         try:
-            runtime.control(task["id"], {key: body[key] for key in ("action", "candidate_id", "product_option_id", "research_id", "search_query", "note", 'quote_id') if key in body})
+            runtime.control(task["id"], {key: body[key] for key in ("action", "candidate_id", "product_option_id", "research_id", "search_query", "note", 'quote_id', 'images') if key in body})
         except (RuntimeError, ValueError) as error:
             raise RequestError(409, "control_conflict", str(error))
         self._json(200, store.get_task(task["id"]))

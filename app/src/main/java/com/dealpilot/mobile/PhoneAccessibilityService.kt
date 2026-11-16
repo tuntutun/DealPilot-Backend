@@ -188,19 +188,9 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     // Android rate-limits accessibility screenshots (about one per 333 ms).
     private suspend fun screenshot(): Bitmap {
-        var failure: ScreenshotFailure? = null
-        repeat(3) {
-            val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
-            if (wait > 0) delay(wait)
-            try {
-                return screenshotOnce().also { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
-            } catch (error: ScreenshotFailure) {
-                lastScreenshotAt = android.os.SystemClock.elapsedRealtime()
-                failure = error
-                delay(400)
-            }
-        }
-        throw failure ?: ScreenshotFailure(-1)
+        val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
+        if (wait > 0) delay(wait)
+        return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
     }
 
     suspend fun observe(path: String): JSONObject {
@@ -217,7 +207,12 @@ class PhoneAccessibilityService : AccessibilityService() {
                 awaitQuiet(600)
                 val before = snapshot()
                 val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
-                    return JSONObject().put("ok", false).put("error", "screenshot_unavailable").put("message", error.message)
+                    if (attempt < 2) {
+                        delay(400)
+                        continue
+                    }
+                    return JSONObject().put("ok", false).put("error", "screenshot_unavailable")
+                        .put("message", error.message).put("capture_attempts", attempt + 1)
                 }
                 try {
                     val after = snapshot()

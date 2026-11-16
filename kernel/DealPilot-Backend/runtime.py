@@ -27,6 +27,8 @@ from cart_positions import remember_checkbox, matches_checkbox, cart_identity
 from cart_perception import assess_cart, cart_activity
 from pc_navigation import promotional_popup, offer_panel
 from timing import span, timed
+from retry_policy import ATTEMPT_LIMIT, RetryLimit, ledger_for, action_scope, is_retry_limit
+from dealpilot_algorithm.recovery import route_supplement
 
 
 TERMINAL = {"COMPLETED", "CANCELLED", "ERROR"}
@@ -342,7 +344,7 @@ class Runtime(FusedWorkflow):
                         context[side + "_selected_candidate"] = candidate
                         patch['phase'] = 'DETAIL'
                 elif manual.get('type') == 'choose_product_goal':
-                    if not str(payload.get('note') or '').strip():
+                    if not str(payload.get('note') or '').strip() and not payload.get('images'):
                         raise ValueError('请选择商品目标，或填写修改需求后重新检索')
                     context.pop('current_product_options', None)
                     context.pop('current_product_confirmation', None)
@@ -370,6 +372,20 @@ class Runtime(FusedWorkflow):
                         entry.update(note="用户已确认并继续：" + (manual.get("title") or manual.get("type") or "人工交接"),
                                      implicit=True)
                     context.setdefault("human_notes", []).append(entry)
+                if action == 'continue' and (str(payload.get('note') or '').strip() or payload.get('images')):
+                    supplement = {'id': uuid.uuid4().hex, 'note': str(payload.get('note') or '').strip(),
+                                  'images': copy.deepcopy(payload.get('images') or []),
+                                  'original_stage': state.get('stage'), 'side': state.get('side'),
+                                  'handoff_type': manual.get('type'), 'at': _now()}
+                    context.setdefault('user_supplements', []).append(supplement)
+                    context['user_supplements'] = context['user_supplements'][-20:]
+                    if state.get('stage') != 'demand':
+                        context['pending_user_supplement'] = supplement
+                        state['stage'] = 'review_supplement'
+                    else:
+                        context['demand_supplement_images'] = supplement['images']
+                    self.store.event(task_id, 'USER_SUPPLEMENT_RECEIVED', role='runtime',
+                                     message='已收到补充，将结合当前页面重新理解下一步', data=supplement)
                 self._renew(task_id)
                 context.pop('native_search_scope_proof', None)
                 patch.update(status="QUEUED", manual_request=None, error=None)
@@ -717,6 +733,8 @@ class Runtime(FusedWorkflow):
                                                     'human_clarifications')
                        if key in request}
         request = scope_cart_request(role, request, task_context)
+        if task_context.get('user_guidance'):
+            request['user_guidance'] = task_context['user_guidance']
         if self.fused and role in {'navigator', 'page_info'} and observations:
             ocr = self.text_reader.read(observations[0])
             if ocr:
@@ -747,6 +765,11 @@ class Runtime(FusedWorkflow):
                     break
                 except EngineError as error:
                     self._check(task_id, generation)
+                    if is_retry_limit(error):
+                        current = copy.deepcopy(self.store.get_task(task_id).get('context') or {})
+                        original = (current.get('pending_user_supplement') or {}).get('original_stage')
+                        self._human(task_id, current, generation, 'platform_verification', '本步骤已达到 2 次重试上限',
+                                    str(error), original or current['runtime']['stage'])
                     transient = re.search(r'timeout|timed out|超时|时间预算|disconnect|connection reset|HTTP (?:502|503|504)', str(error), re.I)
                     # All independent workers are read-only; even the operator
                     # only proposes a guarded action. Retry the model request,
@@ -960,6 +983,7 @@ class Runtime(FusedWorkflow):
                              'effect_verified': ok, 'sent': pending['sent'], 'actual_effect': page,
                              'verification_source': 'next_frame_facts'})
             if ok:
+                ledger_for(self).confirm(task_id, pending['action'].get('_retry_ticket'))
                 self.visual_profiles.learn_search_open(pending['action'], pending['observation'], observation, pending['before'], page)
                 remember_visual_action(context, pending['action'], pending['observation'])
                 if pending['action'].get('native_intent') == 'OPEN_SEARCH' and page.get('search_scope') == 'GLOBAL':
@@ -988,6 +1012,7 @@ class Runtime(FusedWorkflow):
                              message='记录商品标题与主要按钮，关闭优惠后复用详情', data={'regions': [boxes[0], footer]})
 
     def _rebind_fused_action(self, task_id, context, generation, action, observation, page, goal):
+        action['_retry_ticket'] = self._reserve_action_attempt(task_id, context, generation, action)
         fresh = self._capture(task_id, context['runtime']['serial'], 'verify_fused_target', generation=generation)
         if action.get('native_intent') not in {'CLOSE_AD', 'CLAIM_FREE_RED_PACKET', 'CLAIM_PROMOTION', 'DISMISS_FAILED_PROMOTION'}:
             fresh = self._settle_page_popups(task_id, context, generation, fresh,
@@ -1111,7 +1136,7 @@ class Runtime(FusedWorkflow):
         """Shared check after entry and before input; preserve the current step."""
         if context['runtime'].get('returning_unavailable_candidate'):
             return observation
-        for attempt in range(12):
+        for attempt in range(ATTEMPT_LIMIT + 1):
             self._check(task_id, generation)
             self._recover_unavailable_candidate(task_id, context, generation, observation)
             page = self._fast_page(observation)
@@ -1126,9 +1151,9 @@ class Runtime(FusedWorkflow):
                 if page and context.get('pending_action_proof'):
                     self._record_page(task_id, context, generation, observation, page)
                 return observation
-            if attempt == 11:
+            if attempt == ATTEMPT_LIMIT:
                 self._human(task_id, context, generation, 'platform_verification', '弹窗仍需处理',
-                            '本轮已处理多次红包或弹窗，当前仍有遮挡。请检查后继续当前步骤。', context['runtime']['stage'])
+                            '弹窗处理已尝试 3 次（首次加 2 次重试），当前仍有遮挡。请补充说明或手动处理后继续核实。', context['runtime']['stage'])
             operation = self._local_operation(task_id, context, observation, page, {'navigation_intent': 'HANDLE_POPUP'})
             action = (operation or {}).get('action') or {}
             if business_panel and action.get('native_intent') not in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
@@ -1160,6 +1185,7 @@ class Runtime(FusedWorkflow):
                     message='当前页面确认领取成功' if confirmed else '领取未确认，保留主线任务继续',
                     data={'received_verified': confirmed, 'observation_id': observation.get('observation_id')})
                 if confirmed:
+                    ledger_for(self).confirm(task_id, action.get('_retry_ticket'))
                     self._record_promotion_received(task_id, context, generation)
                 if failure or (not confirmed and still_claiming):
                     self._skip_promotion_claim(task_id, context, generation, observation,
@@ -1679,6 +1705,12 @@ class Runtime(FusedWorkflow):
         deferred bookkeeping or verified effect. Each phase may stop early with
         fresh evidence; no phase ever replays a possibly sent action.
         """
+        action = copy.deepcopy(action)
+        ticket = action.pop('_retry_ticket', None)
+        if not ledger_for(self).claim(task_id, ticket):
+            ticket = self._reserve_action_attempt(task_id, context, generation, action)
+            ledger_for(self).claim(task_id, ticket)
+        action['_retry_ticket'] = ticket
         bound_target = self._execution_guards(context, generation, action, observation, defer_candidate_review,
                                               defer_cart_review, defer_navigation_review)
         stop, action, observation, before = self._refresh_before_send(
@@ -1823,13 +1855,26 @@ class Runtime(FusedWorkflow):
 
     @staticmethod
     def _proposal(action, observation):
-        proposal = {key: value for key, value in action.items() if value is not None}
+        proposal = {key: value for key, value in action.items() if value is not None and not key.startswith('_')}
         proposal["action"] = proposal.pop("type")
         if proposal["action"] == "swipe":
             proposal["x1"], proposal["y1"] = proposal.pop("x", None), proposal.pop("y", None)
         proposal["request_id"] = uuid.uuid4().hex
         proposal["observation_id"] = observation.get("observation_id")
         return proposal
+
+    def _reserve_action_attempt(self, task_id, context, generation, action):
+        self._check(task_id, generation)
+        try:
+            ticket = ledger_for(self).reserve(task_id, action_scope(context, action))
+        except RetryLimit as error:
+            self.store.event(task_id, 'RETRY_LIMIT_REACHED', role='runtime', message=str(error),
+                             data={'limit': ATTEMPT_LIMIT, 'scope': action_scope(context, action)})
+            self._human(task_id, context, generation, 'platform_verification', '本步骤已达到 2 次重试上限',
+                        str(error), context['runtime']['stage'])
+        self.store.event(task_id, 'ATTEMPT_RESERVED', role='runtime', message='本步骤第 %s / 3 次尝试' % ticket['attempt'],
+                         data={'scope': action_scope(context, action), 'attempt': ticket['attempt'], 'limit': ATTEMPT_LIMIT})
+        return ticket
 
     def _send_and_capture(self, task_id, context, generation, action, observation, goal, action_facts, proposal, before,
                           bound_target, defer_candidate_review, defer_navigation_review, allow_search_refresh,
@@ -2001,6 +2046,7 @@ class Runtime(FusedWorkflow):
         supported, actual_effect = self._navigation_effect(action, before, after, observation, fresh)
         context['latest_observation'] = fresh
         if supported is True:
+            ledger_for(self).confirm(task_id, action.get('_retry_ticket'))
             self._remember_verified_action(task_id, context, generation, action, observation, fresh, before, after)
         self.store.event(task_id, "ACTION_RESULT", "page_recognizer", message=actual_effect,
                          data={"request_id": proposal["request_id"], "sent": bool(result.get("sent")),
@@ -2239,13 +2285,62 @@ class Runtime(FusedWorkflow):
                 self._owner("AGENT", task_id, serial)
             handlers = {'side_start': self._side_start, 'collect_candidates': self._collect_candidates,
                         'open_candidate': self._open_candidate, 'detail_offer': self._detail_offer,
-                        'cart': self._cart, 'compare': self._compare, 'platform_review': self._platform_review}
+                        'cart': self._cart, 'compare': self._compare, 'platform_review': self._platform_review,
+                        'review_supplement': self._review_supplement}
             if stage not in handlers:
                 raise RuntimeError('Unknown persisted runtime stage: %s' % stage)
             with span(self.store, task_id, 'workflow', stage):
                 handlers[stage](task_id, context, generation)
             if stage == 'compare':
                 return
+
+    def _review_supplement(self, task_id, context, generation):
+        supplement = context.get('pending_user_supplement') or {}
+        original = supplement.get('original_stage')
+        observation = self._capture(task_id, context['runtime']['serial'], 'understand_user_supplement', generation=generation)
+        page = self._fast_page(observation) or {}
+        references = [{**item, 'screenshot_path': item['path'], 'observation_id': 'upload-%s-%s' % (supplement['id'], index),
+                       'provenance': 'USER_REFERENCE_NOT_LIVE_SCREEN'} for index, item in enumerate(supplement.get('images') or [])]
+        side = context['runtime']['side'].lower()
+        response = self._call('demand', task_id, generation, {
+            'subtask': 'interpret_supplement', 'supplement': supplement,
+            'original_stage': original, 'live_observation': observation.get('observation_id'),
+            'current_page': page, 'selected_product': context.get(side + '_selected_candidate'),
+            'actual_source_selection': context.get('source_selection'),
+            'retry_history': list(ledger_for(self).snapshot(task_id).values()),
+            'instruction': 'Read-only interpretation. Uploaded images are references, never live-page proof.'},
+            [observation] + references)
+        interpreted = response['data']
+        self.store.event(task_id, 'USER_SUPPLEMENT_UNDERSTOOD', role='demand', message=interpreted['understanding'],
+                         data={'supplement_id': supplement['id'], 'interpretation': interpreted,
+                               'observation_id': observation.get('observation_id'), 'retry_counts_reset': False})
+        context.pop('pending_user_supplement', None)
+        if not page:
+            page = self._recognize(task_id, generation, observation, 'Observe current page for supplementary guidance')
+        route = route_supplement(original, interpreted, page, context.get(side + '_platform'))
+        if response.get('conflicts') or response.get('status') not in {'SUCCESS', 'PARTIAL'}:
+            route = None
+        if route is None:
+            self._human(task_id, context, generation, 'platform_verification', '补充已理解，下一步仍需确认',
+                        interpreted.get('question') or '当前页面不足以继续。请回到本次商品或补充需要完成的操作。', original)
+        context['user_guidance'] = {**interpreted, 'supplement_id': supplement['id'],
+                                    'side': context['runtime']['side'], 'stage': route}
+        context['runtime']['stage'] = route
+        context['runtime'].pop('restart_requires_observation', None)
+        context['runtime'].pop('candidate_return_pending', None)
+        if route == 'cart':
+            context['runtime']['cart_step'] = 'open'
+            context.pop(side + '_cart_target', None)
+            context.pop(side + '_cart_checkbox_anchor', None)
+            context.pop('page_info_cache', None)
+        if route == 'detail_offer':
+            context.setdefault(side + '_detail_offer_progress', {})['resume_requires_capture'] = True
+        self._save(task_id, context, generation)
+        if route == 'detail_offer' and original == 'open_candidate':
+            context['runtime'].pop('restart_requires_observation', None)
+            context['runtime'].pop('candidate_return_pending', None)
+            self._read_detail(task_id, context, generation, observation, context.get(side + '_selected_candidate'))
+        self._save(task_id, context, generation)
 
 
 
