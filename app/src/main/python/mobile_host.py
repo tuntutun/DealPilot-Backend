@@ -437,7 +437,7 @@ class QwenEngine:
     def _call_single(self, role, task_id, input_data, images=None, cancelled=None):
         from agents import AgentEngine, EngineError, ModelOutputError, validate_shape
         from dealpilot_algorithm.roles import schema_for
-        from retry_policy import ATTEMPT_LIMIT, RetryLimit, ledger_for, model_scope
+        from retry_policy import ATTEMPT_LIMIT, RetryLimit, ledger_for, model_scope, usable_model_result
         request_id = uuid.uuid4().hex
         queued_at = time.monotonic()
         self.store.event(task_id, 'ROLE_QUEUED', role=role, step_id=request_id,
@@ -571,7 +571,7 @@ class QwenEngine:
                     refs = input_data.get('input_refs') or []
                     if not research and any(ref not in refs for ref in answer.get('evidence_refs', [])):
                         raise EngineError('evidence_refs 含本次输入以外的证据编号')
-                    if answer.get('status') in {'SUCCESS', 'PARTIAL', 'WAITING_USER'}:
+                    if usable_model_result(role, input_data, answer):
                         attempt_ledger.confirm(task_id, model_ticket)
                     break
                 except (ValueError, EngineError) as error:

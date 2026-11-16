@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "14c12ce69d755db2575206b6b0fb20939a0cde95a3844bce1122a721e68665a1",
+  "kernel_id": "95c494f6983c49f5305a42c54f28075aec703e3584cd0e9ea403b0a06f8611d5",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -29,7 +29,7 @@
     "DealPilot-Backend/telemetry.py": "dccb8e466811d5d43433b85d768424c18f4c450146ffd76005c47da3578b5a45",
     "DealPilot-Backend/timing.py": "32917d0d1f46538a6d374f90cb191e73a62ba20bd6987e946d2fc834bca378fc",
     "DealPilot-Backend/visual_profiles.py": "4f0b243930069caec1112cff56f1e450c43a0eb2fd5ee8a76066c84bc9576955",
-    "DealPilot-Backend/retry_policy.py": "6d0320cf46be797e409c682b3f2868a0fdc75a4dffe95e9114ecc593d290eed8",
+    "DealPilot-Backend/retry_policy.py": "42940ad120b6312975342c7f644cea6f20a7d7ec08c64807b347cbfccb8ff5c1",
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
     "DealPilot-Frontend/index.html": "3039b2877c7148317b8cd50cbe7779ac650ef98a0bca9d27077e49e761d4de6f",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",

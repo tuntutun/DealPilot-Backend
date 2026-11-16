@@ -254,6 +254,18 @@ class SharedModelBudgetTests(unittest.TestCase):
     setUp = chain.TransportRetryTests.setUp
     tearDown = chain.TransportRetryTests.tearDown
     call = chain.TransportRetryTests.call
+
+    def test_valid_but_unconfirmed_reviews_still_exhaust_budget(self):
+        from agents import EngineError
+        answer = copy.deepcopy(self.answer)
+        answer['data']['target_identity_supported'] = False
+        self.replies = [{'ok': True, 'content': json.dumps(answer)} for _ in range(3)]
+        for _ in range(3): self.call()
+        with self.assertRaises(EngineError): self.call()
+        self.assertEqual(len(self.requests), 3)
+        self.store.update_task(self.task['id'], {'context': {'user_guidance': {'supplement_id': 'new-user-evidence'}}})
+        self.replies = [{'ok': True, 'content': json.dumps(self.answer)}]
+        self.assertEqual(self.call()['status'], 'SUCCESS')
     def test_transport_then_format_then_transport_cannot_make_fourth_request_even_after_resume(self):
         from agents import EngineError
         self.replies = [{'ok': False, 'error': 'X', 'message': 'timeout'},

@@ -114,9 +114,34 @@ def action_scope(context, action):
 
 
 def model_scope(role, task, request):
-    state = (task.get('context') or {}).get('runtime') or {}
+    context = task.get('context') or {}
+    state = context.get('runtime') or {}
     return {'kind': 'model', 'role': role, 'subtask': request.get('subtask'),
             'section': request.get('_parallel_section'), 'side': state.get('side'),
             'stage': state.get('stage'), 'product': ((task.get('context') or {}).get(
                 str(state.get('side', 'SOURCE')).lower() + '_selected_candidate') or {}).get('id'),
-            'supplement_id': (request.get('supplement') or {}).get('id')}
+            'supplement_id': (request.get('supplement') or {}).get('id') or
+                             (context.get('user_guidance') or {}).get('supplement_id')}
+
+
+def usable_model_result(role, request, answer):
+    """Valid JSON alone is not progress when it fails the requested page/review."""
+    if answer.get('status') not in {'SUCCESS', 'PARTIAL', 'WAITING_USER'}:
+        return False
+    data, subtask = answer.get('data') or {}, request.get('subtask')
+    if role == 'evidence_reviewer' and subtask == 'verify_cart_quote':
+        return all(data.get(key) for key in ('target_identity_supported', 'quantity_supported',
+                                             'total_supported', 'selected_target_only'))
+    if role == 'page_info':
+        page = data.get('page') or {}
+        expected = {'CART_FACTS': 'CART', 'CANDIDATES_SCORED': 'SEARCH_RESULTS',
+                    'DETAIL_OFFER_ENTRY': 'PRODUCT_DETAIL', 'READ_OFFERS': 'OFFER_PANEL'}.get(subtask)
+        if not page.get('page_loaded') or page.get('page_type') != expected:
+            return False
+        if subtask == 'CART_FACTS':
+            return bool((data.get('cart') or {}).get('target_found'))
+        if subtask == 'CANDIDATES_SCORED':
+            return page.get('search_scope') == 'GLOBAL' and bool(data.get('candidates'))
+    if role == 'navigator' and data.get('requires_user'):
+        return False
+    return True
