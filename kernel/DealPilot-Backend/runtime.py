@@ -21,6 +21,7 @@ import adb as adb_transport
 from agents import AgentEngine, EngineError, ROLE_SPECS
 from dealpilot_algorithm.roles import LEGACY_ROLE_SPECS
 from dealpilot_algorithm.fused_workflow import FusedWorkflow
+from dealpilot_algorithm.cart_selection import scope_cart_request
 from pc_ocr import PCTextReader
 from cart_positions import remember_checkbox, matches_checkbox, cart_identity
 from cart_perception import assess_cart, cart_activity
@@ -354,6 +355,7 @@ class Runtime(FusedWorkflow):
                 elif action == 'choose':
                     context.setdefault('human_notes', []).append({'at': _now(), 'side': state.get('side'),
                         'type': manual.get('type'), 'candidate_id': candidate['id'],
+                        'scope': 'PRODUCT_LISTING', 'implicit': not bool(payload.get('note')),
                         'note': payload.get('note') or ('用户已明确选择当前候选：' + candidate.get('title', candidate['id']))})
                 else:
                     # A bare Continue is still an explicit confirmation of this
@@ -714,6 +716,7 @@ class Runtime(FusedWorkflow):
             request = {key: request[key] for key in ('subtask', 'phase', 'side', 'platform', 'input_refs', 'product',
                                                     'human_clarifications')
                        if key in request}
+        request = scope_cart_request(role, request, task_context)
         if self.fused and role in {'navigator', 'page_info'} and observations:
             ocr = self.text_reader.read(observations[0])
             if ocr:

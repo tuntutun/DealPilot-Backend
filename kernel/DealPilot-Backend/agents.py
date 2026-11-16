@@ -248,6 +248,13 @@ class AgentEngine:
         prompts = [entry for entry in entries if entry.get("type") == "prompt"]
         rules = [entry for entry in entries if entry.get("type") != "prompt"][:3]
         text = prompts[0]["content"] if prompts else base
+        if (role, input_data.get('subtask')) in {
+                ('page_info', 'CART_FACTS'), ('product_extractor', 'CART'),
+                ('evidence_reviewer', 'verify_cart_quote')}:
+            # A generic on-disk prompt (or learned replacement) predates the
+            # listing/SKU authority split. The cart subtask owns its scope.
+            text = default
+            prompts = []
         if role == 'demand' and input_data.get('subtask') in {'propose_purchase_goals', 'resolve_current_product'}:
             text += '\n本次需求理解固定规则：\n' + default
         selected = prompts[:1] + rules
