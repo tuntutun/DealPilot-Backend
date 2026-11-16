@@ -74,6 +74,19 @@ class RetryLedger:
                 record['verified'] = True
                 self._save(task_id, data)
 
+    def claim(self, task_id, ticket):
+        """A reservation prepared during target rebinding can dispatch only once."""
+        if not ticket:
+            return False
+        with self._lock(task_id):
+            data = self._load(task_id)
+            record = data.get(ticket['key'])
+            if not record or record['id'] != ticket['id'] or record.get('claimed'):
+                return False
+            record['claimed'] = True
+            self._save(task_id, data)
+            return True
+
     def snapshot(self, task_id):
         with self._lock(task_id):
             return self._load(task_id)

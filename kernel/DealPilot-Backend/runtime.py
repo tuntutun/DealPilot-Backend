@@ -1706,8 +1706,11 @@ class Runtime(FusedWorkflow):
         fresh evidence; no phase ever replays a possibly sent action.
         """
         action = copy.deepcopy(action)
-        action['_retry_ticket'] = action.pop('_retry_ticket', None) or self._reserve_action_attempt(
-            task_id, context, generation, action)
+        ticket = action.pop('_retry_ticket', None)
+        if not ledger_for(self).claim(task_id, ticket):
+            ticket = self._reserve_action_attempt(task_id, context, generation, action)
+            ledger_for(self).claim(task_id, ticket)
+        action['_retry_ticket'] = ticket
         bound_target = self._execution_guards(context, generation, action, observation, defer_candidate_review,
                                               defer_cart_review, defer_navigation_review)
         stop, action, observation, before = self._refresh_before_send(

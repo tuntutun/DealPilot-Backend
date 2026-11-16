@@ -107,6 +107,18 @@ class RecoveryBudgetTests(unittest.TestCase):
         runtime.device.execute.assert_not_called()
         self.assertNotIn('_retry_ticket', Runtime._proposal({**action, '_retry_ticket': {'key': 'private'}}, {}))
 
+    def test_reusing_a_prepared_action_cannot_reuse_its_attempt_reservation(self):
+        runtime = bare_runtime()
+        runtime._check = Mock()
+        runtime._human = Mock(side_effect=RuntimeError('handoff'))
+        runtime._refresh_before_send = Mock(return_value=({'observation_id': 'fresh'}, {}, {}, {}))
+        ctx = {'runtime': {'side': 'SOURCE', 'stage': 'side_start'}, 'source_platform': 'JD'}
+        action = {'type': 'open_app', 'platform': 'JD'}
+        action['_retry_ticket'] = runtime._reserve_action_attempt('t', ctx, 0, action)
+        for _ in range(3): runtime._execute('t', ctx, 0, action, {}, 'open')
+        with self.assertRaisesRegex(RuntimeError, 'handoff'): runtime._execute('t', ctx, 0, action, {}, 'open')
+        self.assertEqual(runtime._refresh_before_send.call_count, 3)
+
 
 class SupplementRoutingTests(unittest.TestCase):
     def flow(self):
