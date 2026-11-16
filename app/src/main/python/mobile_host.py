@@ -423,11 +423,16 @@ class QwenEngine:
             left, right = identity.result(), discount.result()
         result = copy.deepcopy(left)
         result['data'].update({k: right['data'][k] for k in ('discount', 'footer_bounds')})
+        result['_section_findings'] = {name: {key: copy.deepcopy(value.get(key))
+            for key in ('status', 'summary', 'missing_fields', 'conflicts')}
+            for name, value in (('identity', left), ('discount', right))}
         for key in ('evidence_refs', 'missing_fields', 'conflicts'):
             result[key] = list(dict.fromkeys(left.get(key, []) + right.get(key, [])))
         if any(left['data']['page'].get(k) != right['data']['page'].get(k)
                for k in ('platform', 'page_type', 'page_loaded')):
             result['conflicts'].append('同图商品与优惠读取的页面判断不一致')
+            for findings in result['_section_findings'].values():
+                findings['conflicts'].append('同图商品与优惠读取的页面判断不一致')
         statuses = {left['status'], right['status']}
         result['status'] = next((s for s in ('FAILED', 'WAITING_USER', 'PARTIAL') if s in statuses), 'SUCCESS')
         result['summary'] = left['summary'] + '；' + right['summary']
