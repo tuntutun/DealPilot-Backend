@@ -20,6 +20,8 @@ class ParallelDetailTests(unittest.TestCase):
         self.assertEqual(result['missing_fields'], ['terms'])
         self.assertEqual(result['evidence_refs'], ['frame'])
         self.assertIn('discount', result['data'])
+        self.assertEqual(result['_section_findings']['discount']['missing_fields'], ['terms'])
+        self.assertEqual(result['_section_findings']['identity']['missing_fields'], [])
         self.assertNotIn('_parallel_section', source)
 
     def test_offer_exit_uses_back_without_rule_link_coordinates(self):
