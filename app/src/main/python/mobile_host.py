@@ -380,10 +380,16 @@ class QwenEngine:
                     and runtime.get('stage') == 'cart' and side in {'source', 'target'}
                     and not context.get(side + '_quote'))
                 if cart_continuation:
-                    # The user's chosen product is already in the cart; only the
-                    # quote review rules changed. Keep the choice and the cart.
-                    return self._pins.continue_segment(task_id,
-                        '用户恢复购物车核价，接续新版报价复核规则；保留已选商品、加购进度与原实验快照')
+                    snapshot = self._pins.continue_segment(task_id,
+                        '用户恢复购物车核价，重新读取实际规格；保留已选商品、加购进度与原实验快照')
+                    # Old snapshots may carry a listing-derived SKU conflict.
+                    # Re-observe once after the user resumes; never re-add/SKU-edit.
+                    runtime['cart_step'] = 'open'
+                    for key in (side + '_cart_target', side + '_cart_selection', side + '_cart_checkbox_anchor',
+                                'page_info_cache', 'pending_cart_target_tap', 'cart_target_tap_receipt'):
+                        context.pop(key, None)
+                    self.store.update_task(task_id, {'context': context})
+                    return snapshot
                 if (not saved or saved['algorithm'].get('git_commit') not in self._recovery_commits
                         or saved['model'] != self.worker_model or task.get('status') not in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
                         or runtime.get('side') != 'SOURCE' or runtime.get('stage') not in {

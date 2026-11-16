@@ -171,11 +171,19 @@ class CartContinuationTests(unittest.TestCase):
         saved['snapshot_sha256'] = digest({k: v for k, v in saved.items() if k != 'snapshot_sha256'})
         snapshot.write_text(json.dumps(saved))
         store.update_task(task['id'], {'status': 'HUMAN_WAIT', 'context': {
-            'runtime': {'stage': 'cart', 'side': 'SOURCE', 'cart_step': 'quote_review'}}})
+            'runtime': {'stage': 'cart', 'side': 'SOURCE', 'cart_step': 'select'},
+            'source_selected_candidate': {'id': 'chosen'},
+            'source_cart_target': {'condition_flags': ['CAPACITY_MISMATCH']},
+            'page_info_cache': {'old': {'conflicts': ['256GB vs 512GB']}}}})
         with self.assertRaises(RuntimeError):
             engine.pin(task['id'])
         continued = engine.continue_demand_handoff(task['id'])
         self.assertEqual(continued['algorithm']['sha256'], engine._pins.algorithm_hash)
+        context = store.get_task(task['id'])['context']
+        self.assertEqual(context['runtime']['cart_step'], 'open')
+        self.assertEqual(context['source_selected_candidate']['id'], 'chosen')
+        self.assertNotIn('source_cart_target', context)
+        self.assertNotIn('page_info_cache', context)
         self.assertTrue(any(engine._pins.path(task['id']).parent.joinpath('experiment-history').iterdir()))
 
 
