@@ -329,6 +329,143 @@ def _map_visual_evidence(answer, aliases):
     return answer
 
 
+# Facts the image collection must record so the text-only result call can
+# fill them. Only observable facts; result judgments stay with that call.
+OBSERVABLE_FIELDS = ('page_loaded', 'landmarks', 'identity_bounds', 'footer_bounds', 'details', 'configuration',
+                     'target_found', 'quantity', 'selected_count', 'selected_target_only', 'total_minor',
+                     'condition_flags', 'offers', 'source_text', 'need_open_panel', 'panel_x')
+COLLECT_POSITION_RULE = ('凡是记录位置，一律写成“名称：中心(x, y)，矩形[左, 上, 右, 下]”，均为原图像素整数；'
+                         '看不清或无法确定位置时写“位置未知”，不要估算。')
+STRUCTURE_POSITION_RULE = ('\n位置规则：坐标和矩形只能照抄已采集记录或本次输入（文字识别、原生控件）中写出的数值，'
+                           '或取其中同一个矩形的中心；记录里没有位置的控件不要列入，可为空的位置填 null，矩形填空数组。')
+POSITION_PAIRS = (('x', 'y'), ('x2', 'y2'), ('panel_x', 'panel_y'), ('target_x', 'target_y'))
+RECT_FIELDS = ('identity_bounds', 'footer_bounds')
+POSITION_TOLERANCE = 4
+# Positions from earlier frames or proposals are not evidence for the current image.
+HISTORICAL_INPUTS = {'collection_checklist', 'selected_candidate', 'chosen_candidate', 'facts', 'previous_action',
+                     'navigation_feedback', 'previous_proposal', 'previous_page_for_reference_only',
+                     'candidate_location_hint', 'output_to_repair'}
+_POSITION_TUPLE = re.compile(r'[(\[（【]\s*(-?\d{1,5})\s*[,，]\s*(-?\d{1,5})'
+                             r'(?:\s*[,，]\s*(-?\d{1,5})\s*[,，]\s*(-?\d{1,5}))?\s*[)\]）】]')
+
+
+def _collection_checklist(schema):
+    """What the image collector must look for, in words; never the field contract itself."""
+    found, keys = [], set()
+    def walk(node, key=''):
+        if key in OBSERVABLE_FIELDS and node.get('description') and node['description'] not in found:
+            found.append(node['description'])
+        keys.add(key)
+        for name, child in node.get('properties', {}).items():
+            walk(child, name)
+        if 'items' in node:
+            walk(node['items'], key)
+    walk(schema)
+    if 'candidates' in keys:
+        found.insert(0, '按屏幕从上到下的顺序，逐个记录真实商品卡片的标题原文、店铺、价格原文和卡片中心位置。')
+    if 'action' in keys:
+        found.insert(0, '记录与本次目标有关的可点击控件名称及位置，以及遮挡它们的弹窗。')
+    return {'facts_to_record': found, 'position_format': COLLECT_POSITION_RULE}
+
+
+def _position_anchors(text, input_data):
+    """Points, rectangles and coordinate values that this request actually observed."""
+    points, rects, values = [], [], set()
+    for match in _POSITION_TUPLE.finditer(text or ''):
+        numbers = [int(v) for v in match.groups() if v is not None]
+        (rects if len(numbers) == 4 else points).append(numbers)
+        values.update(numbers)
+    def walk(node):
+        if isinstance(node, dict):
+            if type(node.get('x')) is int and type(node.get('y')) is int:
+                points.append([node['x'], node['y']])
+                values.update((node['x'], node['y']))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            if len(node) == 4 and all(type(v) is int for v in node):
+                rects.append(list(node))
+                values.update(node)
+            elif len(node) == 2 and all(type(v) is int for v in node):
+                points.append(list(node))
+                values.update(node)
+            else:
+                for value in node:
+                    walk(value)
+    walk({k: v for k, v in (input_data or {}).items() if k not in HISTORICAL_INPUTS})
+    for left, top, right, bottom in rects:
+        center = [(left + right) // 2, (top + bottom) // 2]
+        points.append(center)
+        values.update(center)
+    return {'points': points, 'rects': rects, 'values': values}
+
+
+def _point_observed(x, y, anchors, max_area):
+    tolerance = POSITION_TOLERANCE
+    if any(abs(x - px) <= tolerance and abs(y - py) <= tolerance for px, py in anchors['points']):
+        return True
+    return any(left <= x <= right and top <= y <= bottom and (right - left) * (bottom - top) <= max_area
+               for left, top, right, bottom in anchors['rects'])
+
+
+def _ground_positions(answer, schema, anchors, size):
+    """Remove positions the result call could not have taken from this request's evidence.
+
+    A strict schema forces integers even when the collection recorded no
+    position; such a value would become a tap. Nullable positions become null,
+    rectangles become empty and list entries that need a position are dropped.
+    """
+    width, height = (size or {}).get('width'), (size or {}).get('height')
+    max_area = (width * height // 4) if type(width) is int and type(height) is int else 600000
+    removed = []
+
+    def nullable(node_schema, key):
+        kinds = ((node_schema or {}).get('properties', {}).get(key) or {}).get('type')
+        return kinds == 'null' or (isinstance(kinds, list) and 'null' in kinds)
+
+    def clean(node, node_schema, path):
+        """Returns False when this dict needs a position it cannot keep."""
+        if isinstance(node, list):
+            item_schema = (node_schema or {}).get('items') or {}
+            kept = []
+            for index, item in enumerate(node):
+                if clean(item, item_schema, '%s[%d]' % (path, index)) is False:
+                    removed.append('%s[%d]' % (path, index))
+                else:
+                    kept.append(item)
+            node[:] = kept
+            return True
+        if not isinstance(node, dict):
+            return True
+        for first, second in POSITION_PAIRS:
+            # A swipe is a scroll gesture, and an end point exists only for a swipe.
+            if (first, second) == ('x2', 'y2') or node.get('type') == 'swipe':
+                continue
+            x, y = node.get(first), node.get(second)
+            if type(x) is not int or type(y) is not int or _point_observed(x, y, anchors, max_area):
+                continue
+            if nullable(node_schema, first) and nullable(node_schema, second):
+                node[first] = node[second] = None
+                removed.append('%s.%s/%s' % (path, first, second))
+            else:
+                return False
+        for key in RECT_FIELDS:
+            box = node.get(key)
+            if (isinstance(box, list) and box and not all(
+                    any(abs(v - known) <= POSITION_TOLERANCE for known in anchors['values']) for v in box)):
+                node[key] = []
+                removed.append('%s.%s' % (path, key))
+        for key, value in node.items():
+            if isinstance(value, (dict, list)):
+                child_schema = ((node_schema or {}).get('properties') or {}).get(key) or {}
+                if clean(value, child_schema, path + '.' + key) is False:
+                    raise EngineError('%s.%s 的位置在本次采集记录中找不到依据' % (path, key))
+        return True
+
+    clean(answer, schema, '$')
+    return answer, removed
+
+
 class MobileModelEngine:
     execution_profile = 'pc_fused_v1'
     supports_web_research = True
@@ -513,9 +650,14 @@ class MobileModelEngine:
                              'budget_ms': budget_ms,
                              'original_images': images or [], 'image_transforms': transforms,
                              'queue_ms': round((started - queued_at) * 1000, 3)})
+            visual_collection = bool(transport) and not research
             payload = {**info, 'instructions': instructions, 'input': input_data,
                        'schema': schema, 'images': transport, 'web_search': research,
                        'response_mode': 'collect' if transport or research else 'structure'}
+            if visual_collection:
+                # The collector cannot see the result contract; tell it, in words,
+                # which observable facts and positions the result will need.
+                payload['input'] = {**input_data, 'collection_checklist': _collection_checklist(schema)}
             answer = None
             schema_error = None
             transport_timings = []
@@ -574,6 +716,8 @@ class MobileModelEngine:
                             # Search observations come from Qwen; the final text-only
                             # schema call always goes to the independent business model.
                             payload.update(response_mode='structure', images=[], web_search=False)
+                            if visual_collection:
+                                payload['instructions'] = instructions + STRUCTURE_POSITION_RULE
                             remaining_ms = int((deadline - time.monotonic()) * 1000)
                             if remaining_ms <= 500:
                                 raise EngineError('采集已完成，剩余预算不足以整理结果；未采用未经约束的输出')
@@ -628,6 +772,14 @@ class MobileModelEngine:
                     if research:
                         answer = _map_search_refs(answer, search_sources)
                     validate_shape(answer, schema)
+                    if visual_collection:
+                        anchors = _position_anchors(payload['input'].get('collected_observation'), input_data)
+                        answer, ungrounded = _ground_positions(answer, schema, anchors, input_data.get('image_size'))
+                        if ungrounded:
+                            validate_shape(answer, schema)
+                            self.store.event(task_id, 'POSITION_UNGROUNDED', role=role, step_id=request_id,
+                                             message='整理结果中有位置在本次采集记录中找不到依据，已移除，不用于点击',
+                                             data={**info, 'removed': ungrounded[:40]})
                     refs = input_data.get('input_refs') or []
                     if not research and any(ref not in refs for ref in answer.get('evidence_refs', [])):
                         raise EngineError('evidence_refs 含本次输入以外的证据编号')
