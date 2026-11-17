@@ -84,6 +84,25 @@ class HybridEvidenceTests(unittest.TestCase):
         self.assertIn('模型请求失败：豆包 HTTP 401', str(caught.exception))
         self.assertNotIn('千问请求失败', str(caught.exception))
 
+    def test_successful_search_leaves_a_full_bounded_formatting_budget(self):
+        clock = [100.0]
+        budgets = []
+        answer = {'status': 'PARTIAL', 'summary': '配置待核实', 'evidence_refs': [],
+            'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '手机',
+            'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [], 'clarification_question': None}}
+        def respond(bridge, method, payload):
+            budgets.append(payload['request_budget_ms'])
+            if payload['response_mode'] == 'collect':
+                clock[0] += 12
+                return {'research_response': {'complete': True, 'content': '当前系列', 'search_sources': []}}
+            self.assertGreaterEqual(payload['request_budget_ms'], 19000)
+            clock[0] += 9
+            return {'content': json.dumps(answer)}
+        with mock.patch('mobile_host.time.monotonic', side_effect=lambda: clock[0]), mock.patch('mobile_host._rpc', side_effect=respond):
+            self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
+        self.assertEqual(budgets, [20000, 20000])
+        self.assertNotIn('ROLE_TRANSPORT_RETRY', [e['kind'] for e in self.store.events(self.task['id'])])
+
     def test_non_research_roles_cannot_enable_search_through_input_data(self):
         self.responses = [self.answer]
         self.engine.call('evidence_reviewer', self.task['id'],

@@ -42,3 +42,14 @@ class ParallelDetailTests(unittest.TestCase):
         result = runtime._local_operation('task', {}, {}, page, {'navigation_intent': 'CLOSE_OFFERS'})
         self.assertEqual(result['action']['type'], 'tap')
         self.assertEqual((result['action']['x'], result['action']['y']), (1198, 587))
+
+    def test_verified_native_close_is_not_replaced_with_back(self):
+        class Base:
+            def _local_operation(self, *args):
+                return {'action': {'type': 'tap', 'native_intent': 'CLOSE_PANEL',
+                                   'target_id': 'close', 'x': 1198, 'y': 587}}
+        runtime = mobile_runtime_type(Base, None)()
+        observation = {'targets': [{'id': 'close', 'text': '关闭'}]}
+        result = runtime._local_operation('task', {}, observation, {'page_type': 'OFFER_PANEL'}, {'navigation_intent': 'CLOSE_OFFERS'})
+        self.assertEqual(result['action']['type'], 'tap')
+        self.assertEqual(result['action']['target_id'], 'close')

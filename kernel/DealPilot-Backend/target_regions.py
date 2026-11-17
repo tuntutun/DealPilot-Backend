@@ -57,10 +57,28 @@ def same_surface(before, after):
     return new.get('screenReady', True) and not new.get('nativeTaskOwnsDevice')
 
 
+def descendant_labels(target, observation):
+    """Current text belonging to an otherwise unnamed clickable container."""
+    by_id = {t['id']: t for t in observation.get('targets', [])}
+    result = set()
+    for child in by_id.values():
+        current = child
+        for _ in range(12):
+            if current['id'] == target['id']:
+                if label(child.get('text')):
+                    result.add(label(child['text']))
+                break
+            current = by_id.get(current.get('parent_id'))
+            if not current:
+                break
+    return sorted(result)
+
+
 def resolve_target(expected, observation):
     """Rebind a unique semantic target in its current region, ignoring tree indices."""
     if not expected or not (expected.get('text') or expected.get('resource_id')
-                            or expected.get('editable') or expected.get('semantic_label')):
+                            or expected.get('editable') or expected.get('semantic_label')
+                            or expected.get('semantic_children')):
         return None
     box = expected['bounds']
     matches = []
@@ -72,6 +90,8 @@ def resolve_target(expected, observation):
         if expected.get('semantic_label') and not any(
                 child.get('parent_id') == target.get('id') and label(child.get('text')) == label(expected['semantic_label'])
                 for child in observation.get('targets', [])):
+            continue
+        if expected.get('semantic_children') and descendant_labels(target, observation) != expected['semantic_children']:
             continue
         if any(target.get(k) != expected.get(k) for k in ('class', 'editable', 'clickable', 'checked', 'selected', 'value')):
             continue

@@ -14,7 +14,7 @@ import uuid
 from adb import DeviceController
 from event_device import EventDeviceController
 import native_navigation
-from target_regions import candidate_target, resolve_target, same_surface, target_obscured, unobscured_point, region_unchanged, region_similar, label, remember_visual_action, visual_action_anchor, detail_footer_bounds
+from target_regions import candidate_target, descendant_labels, resolve_target, same_surface, target_obscured, unobscured_point, region_unchanged, region_similar, label, remember_visual_action, visual_action_anchor, detail_footer_bounds
 from page_facts import page_matches
 from visual_profiles import VisualProfiles
 import adb as adb_transport
@@ -744,8 +744,9 @@ class Runtime(FusedWorkflow):
                 self.store.event(task_id, 'PC_OCR', role='runtime', message='PC 本地读取文字位置，作为图像判断的辅助证据',
                                  duration_ms=ocr.get('duration_ms'), data={'cache_hit': ocr.get('cache_hit'),
                                  'records': len(ocr['records']), 'observation_id': observations[0].get('observation_id')})
-        if role == 'page_operator':
-            request['navigation_feedback'] = (task.get('context') or {}).get('navigation_feedback')
+        if role in {'navigator', 'page_operator'}:
+            request['navigation_feedback'] = {k: v for k, v in (task_context.get('navigation_feedback') or {}).items()
+                                              if k != 'observation'}
             if isinstance(request.get('selected_candidate'), dict):
                 request['selected_candidate'] = {key: value for key, value in request['selected_candidate'].items()
                                                  if key not in {'x', 'y', 'x2', 'y2', 'location'}}
@@ -990,6 +991,18 @@ class Runtime(FusedWorkflow):
                     context['global_search_entry_proof'] = {'side': context['runtime'].get('side'),
                         'observation': {k: observation[k] for k in ('package', 'serial', 'width', 'height', 'foreground', 'native_state') if k in observation},
                         'evidence_ref': observation.get('observation_id')}
+                context.pop('navigation_feedback', None)
+                context['unconfirmed_navigation_targets'] = [item for item in context.get('unconfirmed_navigation_targets', [])
+                    if (item.get('previous_action') or {}).get('native_intent') != pending['action'].get('native_intent')]
+            elif pending.get('sent') and pending['action'].get('type') == 'tap':
+                context['navigation_feedback'] = {'previous_action': pending['action'], 'actual_page': page,
+                    'observation_id': observation.get('observation_id'), 'observation': observation,
+                    'effect_verified': False,
+                    'instruction': 'The tap was sent but the expected page did not open. Choose a different current control; do not repeat the same coordinates or the same summary label.'}
+                previous_failures = context.setdefault('unconfirmed_navigation_targets', [])
+                previous_failures.append({'previous_action': pending['action'], 'effect_verified': False,
+                    'observation': {k: observation[k] for k in ('package', 'width', 'height', 'native_state', 'foreground') if k in observation}})
+                context['unconfirmed_navigation_targets'] = previous_failures[-8:]
             context.pop('pending_action_proof', None)
         self._save(task_id, context, generation)
 
@@ -1032,6 +1045,20 @@ class Runtime(FusedWorkflow):
             return fresh
         valid = same_surface(observation, fresh)
         rejection_reason = 'foreground_window_changed' if not valid else 'target_region_pixels_changed'
+        failed_targets = context.get('unconfirmed_navigation_targets', []) + [context.get('navigation_feedback') or {}]
+        for feedback in failed_targets:
+            previous = feedback.get('previous_action') or {}
+            if not (valid and action.get('type') == previous.get('type') == 'tap'
+                and action.get('native_intent') == previous.get('native_intent')
+                and all(type(a.get(k)) is int for a in (action, previous) for k in ('x', 'y'))
+                and max(abs(action[k] - previous[k]) for k in ('x', 'y')) <= 12
+                and feedback.get('effect_verified') is False
+                and same_surface(feedback.get('observation') or {}, fresh)):
+                continue
+            self.store.event(task_id, 'STALE_ACTION_REJECTED', role='runtime',
+                             message='同一点击已发送但未打开目标，停止重复点击，改按当前页面重新定位',
+                             data={'sent': False, 'reason': 'repeated_unverified_target'})
+            return None
         if action.get('native_intent') == 'CLAIM_PROMOTION':
             action.pop('verified_promotion_claim', None)
             current = self._fast_page(fresh) or {}
@@ -1054,10 +1081,18 @@ class Runtime(FusedWorkflow):
                     # Tree references are local to one observation. Rebind
                     # every bound tap, including submit, before dispatch.
                     expected = next((t for t in observation.get('targets', []) if t.get('id') == action['target_id']), None)
-                    if expected and not expected.get('text') and action.get('target_text'):
-                        expected = {**expected, 'semantic_label': action['target_text']}
+                    if expected and not expected.get('text'):
+                        semantics = descendant_labels(expected, observation)
+                        if semantics:
+                            expected = {**expected, 'semantic_children': semantics}
+                        elif action.get('target_text'):
+                            expected = {**expected, 'semantic_label': action['target_text']}
                     target = resolve_target(expected, fresh)
-                    point = unobscured_point(fresh, target['bounds'], target['center']) if target else None
+                    preferred = None
+                    if target and expected:
+                        preferred = (x + target['bounds'][0] - expected['bounds'][0],
+                                     y + target['bounds'][1] - expected['bounds'][1])
+                    point = unobscured_point(fresh, target['bounds'], preferred) if target else None
                     valid = bool(target and target.get('clickable') and point
                                  and expected['bounds'][0] <= x < expected['bounds'][2]
                                  and expected['bounds'][1] <= y < expected['bounds'][3])
@@ -1367,6 +1402,19 @@ class Runtime(FusedWorkflow):
                 local = {**local, **profile}
         if local is None:
             local = self.visual_profiles.recognize(observation)
+        if local is None and context.get('runtime', {}).get('stage') == 'open_candidate':
+            side = context['runtime']['side'].lower()
+            selected = context.get(side + '_selected_candidate') or {}
+            if candidate_target(observation, selected):
+                frames = (context.get(side + '_candidate_analysis') or {}).get('observations') or []
+                for before in reversed(frames):
+                    recorded = context.get('recognitions', {}).get(before.get('observation_id')) or {}
+                    if (recorded.get('page_type') == 'SEARCH_RESULTS' and recorded.get('search_scope') == 'GLOBAL'
+                            and label(recorded.get('search_query')) == label(context.get(side + '_search_query'))
+                            and same_surface(before, observation) and region_unchanged(before, observation,
+                                [0, int(observation['height'] * .055), observation['width'], int(observation['height'] * .16)])):
+                        local = {**recorded, 'landmarks': [], 'evidence_source': 'current_card_and_verified_list_header'}
+                        break
         if local and local.get('page_type') == 'SEARCH_INPUT' and local.get('search_scope') == 'UNKNOWN':
             proof = context.get('native_search_input_proof') or {}
             before = proof.get('observation') or {}
@@ -1627,8 +1675,8 @@ class Runtime(FusedWorkflow):
             return None
         for attempt in range(scrolls + 1):
             self._check(task_id, generation)
-            page = native_navigation.assess(observation)
-            if page and (page.get('overlays') or page.get('page_type') != 'SEARCH_RESULTS'):
+            page = self._fast_page(observation)
+            if page and (any(o.get('blocking') for o in page.get('overlays', [])) or page.get('page_type') != 'SEARCH_RESULTS'):
                 return None
             query = (page or {}).get('search_query')
             if query and label(query) != label(location.get('search_query')):
@@ -1636,9 +1684,10 @@ class Runtime(FusedWorkflow):
             target = candidate_target(observation, candidate) if page else None
             if target is None and candidate.get('screenshot_path') and observation.get('native_state'):
                 self._ensure_visual(task_id, generation, observation)
-                page = native_navigation.assess(observation)
+                page = self._fast_page(observation)
                 if (native_navigation.PLATFORMS.get(observation.get('package')) != context[side + '_platform']
-                        or not page or page.get('page_type') != 'SEARCH_RESULTS' or page.get('overlays')):
+                        or not page or page.get('page_type') != 'SEARCH_RESULTS'
+                        or any(o.get('blocking') for o in page.get('overlays', []))):
                     return None
                 if page.get('search_query') and label(page['search_query']) != label(location.get('search_query')):
                     return None
