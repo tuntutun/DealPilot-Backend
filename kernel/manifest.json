@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "10eb609c9c2f29fdc27d184737e693a7262f5eb7901041a6c885c0a567a2ee49",
+  "kernel_id": "7a948a9f4848ced98da3d7f0482cc47124b7928f877a3789ff819e53bee59c71",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -18,11 +18,11 @@
     "DealPilot-Backend/experiments.py": "3c63eddc53ad0c315d9ff7763a4ced2175f026d68b177ad27b0290cc015ced64",
     "DealPilot-Backend/native_navigation.py": "b915b423923744df4c7dcbc29d7cc36e4d930e8e53cbf2c6558561f6bc6a86f8",
     "DealPilot-Backend/page_facts.py": "017fc78a3f7f61a97844add570c814fc86779d00d9c12e70f59ed500c2e2051d",
-    "DealPilot-Backend/pc_navigation.py": "c1ff65b50e52e5d25c95c8f1a5c6eddb4e496911b02ca82ab81465cb9aa519b9",
+    "DealPilot-Backend/pc_navigation.py": "3cf67ce10c85432328c5b568ca1f8317bb881cdc4ae6e0c108087178e84cfa30",
     "DealPilot-Backend/pc_ocr.py": "640c8084d904a2feb2a42653c2a7e62fd0d47ae000f0bee71ea78f6de7e46f7b",
     "DealPilot-Backend/replay_role.py": "904227da47beff57cf3962a00f2fa45bd177f03c75c7ff9af7228c9495607e85",
     "DealPilot-Backend/role_metrics.py": "bf8e89e1cbf864b461652dd2fff795647dcd012e018e2ad15acd3c65e7f2ebf3",
-    "DealPilot-Backend/runtime.py": "65fda46f56c7d5130089f5e9b10cd85a8f748e90cdcc41d7a2fc3d76aa7e3b69",
+    "DealPilot-Backend/runtime.py": "3c4fd0f1626ea6ee39e873fcd0368ba6ae86293f60175813f53fd96916038067",
     "DealPilot-Backend/server.py": "95400a9770d65b1a302125b819f1d17cc8a35bf450c18dca9a8471b68dd3e117",
     "DealPilot-Backend/store.py": "494bfd099cc91db16070068bf674122c767d65bd5251f261ad144a2276d7db31",
     "DealPilot-Backend/target_regions.py": "1f882a106983821f493f9cdb347ffbf21bde88ed69a3cbc3837a72749d6a34b5",
@@ -81,6 +81,7 @@
   "compatible_cart_recovery": [
     "567b0b446c0920df0f9386edd032ff16b7d4b276",
     "784c40875e25a68acbe16de4bb55b4e7efc127c0",
-    "159d4a86103dcc42c0476e1a334449100c17af44"
+    "159d4a86103dcc42c0476e1a334449100c17af44",
+    "ab9d61cd707869ae39d884aafd8935cbbfb34f7c"
   ]
 }
