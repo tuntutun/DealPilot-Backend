@@ -253,6 +253,8 @@ def _research_response(outer):
 
 def _map_search_refs(answer, sources):
     """Resolve only provider-issued citation indexes; never invent a URL."""
+    if not isinstance(answer, dict):
+        return answer
     by_index = {str(s['index']): s['url'] for s in sources if type(s.get('index')) is int and s.get('url')}
     for obj in [answer] + list((answer.get('data') or {}).get('product_options') or []):
         refs = []
@@ -285,13 +287,23 @@ def _visual_evidence_contract(input_data, schema):
                 for key in ('screenshot_url', 'screenshot_path'):
                     if observation.get(key):
                         aliases[observation[key]] = ref
-    items = contract.get('properties', {}).get('evidence_refs', {}).get('items')
-    if items is not None:
-        if refs:
-            contract['properties']['evidence_refs']['items'] = {'type': 'string', 'enum': refs}
-        else:
-            contract['properties']['evidence_refs']['maxItems'] = 0
+    _constrain_evidence(contract, refs)
     return data, contract, aliases
+
+
+def _constrain_evidence(schema, refs):
+    """Evidence allowlists belong in the API contract, including nested offers."""
+    for key, child in schema.get('properties', {}).items():
+        if key == 'evidence_refs':
+            if refs:
+                child['items'] = {'type': 'string', 'enum': list(refs)}
+            else:
+                child['maxItems'] = 0
+        elif key == 'evidence_ref':
+            child['enum'] = list(refs) or ['']
+        _constrain_evidence(child, refs)
+    if 'items' in schema:
+        _constrain_evidence(schema['items'], refs)
 
 
 def _map_visual_evidence(answer, aliases):
@@ -458,24 +470,11 @@ class QwenEngine:
             if research:
                 with self._lock:
                     self._research_sources.pop(task_id, None)
-            if input_data.get('subtask') in {'CANDIDATES', 'CANDIDATES_SCORED', 'rank_candidates', 'verify_candidate_facts'}:
-                instructions += '\n本次只处理前三候选，不输出无关的购物车、实选SKU或最终省钱章节；这些后续阶段尚未执行，不属于本次缺项。只给简短、可核对的字段依据。'
-            schema = schema_for(role, input_data.get('subtask'))
             section = input_data.get('_parallel_section')
-            if section:
-                schema = copy.deepcopy(schema)
-                fields = ('page', 'details', 'identity_bounds') if section == 'identity' else ('page', 'discount', 'footer_bounds')
-                contract = schema['properties']['data']
-                contract['properties'] = {k: v for k, v in contract['properties'].items() if k in fields}
-                contract['required'] = list(fields)
-                instructions += ('\n本请求是同图并行只读分工，只输出本次 schema 中的字段。'
-                                 + ('只核实商品身份和身份区域，不读取优惠。' if section == 'identity'
-                                    else '只读取优惠入口、条件和底部区域，不核实商品身份。'))
+            schema = schema_for(role, input_data.get('subtask'), section)
             aliases = {}
             if not research:
                 input_data, schema, aliases = _visual_evidence_contract(input_data, schema)
-                instructions += ('\n本次 evidence_refs 只能照抄 input_refs 中的编号，或使用 evidence_inputs 中对应的短别名。'
-                                 '历史商品编号、搜索列表截图、商品链接都不能用作当前图片证据；没有输入证据则返回空数组。')
             directory = self.store.data_dir / 'tasks' / task_id
             directory.mkdir(parents=True, exist_ok=True)
             if len(images or []) > 8:
@@ -499,10 +498,13 @@ class QwenEngine:
                              'original_images': images or [], 'image_transforms': transforms,
                              'queue_ms': round((started - queued_at) * 1000, 3)})
             payload = {**info, 'instructions': instructions, 'input': input_data,
-                       'schema': schema, 'images': transport, 'web_search': research}
+                       'schema': schema, 'images': transport, 'web_search': research,
+                       'response_mode': 'collect' if transport or research else 'structure'}
             answer = None
             schema_error = None
             transport_timings = []
+            search_sources = []
+            collection_usage = None
             attempt_ledger = ledger_for(self)
             scope = model_scope(role, self.store.get_task(task_id), input_data)
             local_prepare_ms = round((time.monotonic() - started) * 1000, 3)
@@ -523,12 +525,55 @@ class QwenEngine:
                             model_ticket = attempt_ledger.reserve(task_id, scope)
                         except RetryLimit as error:
                             raise EngineError(str(error)) from error
+                        if payload['response_mode'] == 'collect':
+                            collected = _rpc(self.bridge, 'model', payload)
+                            timing = {'attempt': attempt + 1, 'phase': 'collect',
+                                      'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
+                            for name in ('prepare_ms', 'http_wait_headers_ms', 'response_body_ms', 'response_parse_ms',
+                                         'transport_total_ms', 'request_bytes', 'image_bytes'):
+                                value = (collected.get('timings') or {}).get(name)
+                                if type(value) in (int, float) and value >= 0:
+                                    timing[name] = value
+                            transport_timings.append(timing)
+                            if research:
+                                observation, search_sources = _research_response(collected.get('research_response') or {})
+                                with self._lock:
+                                    self._research_sources[task_id] = search_sources
+                                refs = list(dict.fromkeys((input_data.get('input_refs') or [])
+                                                         + [source['url'] for source in search_sources]))
+                                _constrain_evidence(schema, refs)
+                                (directory / ('schema-' + request_id + '.json')).write_text(json.dumps(schema, ensure_ascii=False))
+                            else:
+                                observation = collected.get('content')
+                                if not isinstance(observation, str) or not observation.strip():
+                                    raise EngineError('本次图片采集未返回可读事实，未开始结构化输出')
+                            collection_usage = collected.get('usage')
+                            observation_record = {'content': observation, 'search_sources': search_sources,
+                                                  'usage': collection_usage}
+                            (directory / ('collected-' + request_id + '.json')).write_text(
+                                json.dumps(observation_record, ensure_ascii=False))
+                            payload['input'] = {**input_data, 'collected_observation': observation,
+                                                'verified_search_sources': search_sources}
+                            # Qwen silently ignores strict schemas with image input.
+                            # Only this text-only call produces a role contract.
+                            payload.update(response_mode='structure', images=[], web_search=False)
+                            remaining_ms = int((deadline - time.monotonic()) * 1000)
+                            if remaining_ms <= 500:
+                                raise EngineError('采集已完成，剩余预算不足以整理结果；未采用未经约束的输出')
+                            payload['request_budget_ms'] = remaining_ms
+                            self.store.event(task_id, 'ROLE_COLLECTION_END', role=role, step_id=request_id,
+                                             message='事实采集完成，开始严格结构化整理', data={**info,
+                                             'phase': 'collect', 'search_sources': search_sources,
+                                             'transport_timings': list(transport_timings)})
+                            if cancelled and cancelled():
+                                raise EngineError('角色请求已取消')
+                            bridge_started = time.monotonic()
                         response = _rpc(self.bridge, 'model', payload)
                         break
                     except RuntimeError as error:
-                        # One bounded retry of a dropped connection, 429 or 5xx.
-                        # A model request is read-only; no phone action is replayed.
-                        if (transport_retries or research or not TRANSIENT_TRANSPORT.search(str(error))
+                        # Transport and format failures share the same persistent
+                        # three-attempt limit. Completed collection is reused.
+                        if (transport_retries >= ATTEMPT_LIMIT - 1 or payload['web_search'] or not TRANSIENT_TRANSPORT.search(str(error))
                                 or (cancelled and cancelled())):
                             raise
                         transport_retries += 1
@@ -536,15 +581,17 @@ class QwenEngine:
                         retry_ms = left_ms if left_ms >= TRANSPORT_RETRY_MIN_MS else min(budget_ms, TRANSPORT_RETRY_FRESH_MS)
                         deadline = max(deadline, time.monotonic() + retry_ms / 1000)
                         payload['request_budget_ms'] = retry_ms
-                        transport_timings.append({'attempt': attempt + 1, 'transport_retry': transport_retries,
+                        transport_timings.append({'attempt': attempt + 1, 'phase': payload['response_mode'], 'transport_retry': transport_retries,
                             'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3), 'error': str(error)[:160]})
                         self.store.event(task_id, 'ROLE_TRANSPORT_RETRY', role=role, step_id=request_id,
-                                         message='千问连接临时失败，限重试一次；不重放设备动作',
-                                         data={**info, 'reason': str(error)[:180], 'retry_budget_ms': retry_ms})
+                                         message='千问连接临时失败，共用最多两次失败重试；复用已采集事实',
+                                         data={**info, 'reason': str(error)[:180], 'retry_budget_ms': retry_ms,
+                                               'phase': payload['response_mode'], 'retry_limit': ATTEMPT_LIMIT - 1})
                         time.sleep(2.0 if 'HTTP 429' in str(error) else 0.8)
                         if cancelled and cancelled():
                             raise EngineError('角色请求已取消')
-                timing = {'attempt': attempt + 1, 'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
+                timing = {'attempt': attempt + 1, 'phase': 'structure',
+                          'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
                 native_timing = response.get('timings') or {}
                 for name in ('prepare_ms', 'http_wait_headers_ms', 'response_body_ms', 'response_parse_ms',
                              'transport_total_ms', 'request_bytes', 'image_bytes'):
@@ -553,21 +600,16 @@ class QwenEngine:
                         timing[name] = value
                 transport_timings.append(timing)
                 try:
-                    if research and not attempt:
-                        content, search_sources = _research_response(response.get('research_response') or {})
-                        with self._lock:
-                            self._research_sources[task_id] = search_sources
-                    else:
-                        content = response['content']
+                    content = response['content']
                     content = content.strip()
                     if content.startswith('```'):
                         content = content.split('\n', 1)[1].rsplit('```', 1)[0]
                     answer = json.loads(content)
                     if not research:
                         answer = _map_visual_evidence(answer, aliases)
-                    validate_shape(answer, schema)
                     if research:
                         answer = _map_search_refs(answer, search_sources)
+                    validate_shape(answer, schema)
                     refs = input_data.get('input_refs') or []
                     if not research and any(ref not in refs for ref in answer.get('evidence_refs', [])):
                         raise EngineError('evidence_refs 含本次输入以外的证据编号')
@@ -577,21 +619,16 @@ class QwenEngine:
                 except (ValueError, EngineError) as error:
                     schema_error = error
                     (directory / ('invalid-%s-%d.json' % (request_id, attempt + 1))).write_text(content)
-                    if attempt:
+                    if attempt == ATTEMPT_LIMIT - 1:
                         raise ModelOutputError('角色输出不符合 PC 契约：' + str(error)[:180]) from error
-                    payload['repair'] = ('上次输出未通过契约校验，请只返回完整、严格匹配 output_schema 的 JSON。'
-                                         + str(error)[:180] + '\n本次允许的证据编号：'
-                                         + json.dumps(search_sources if research else input_data.get('input_refs') or [], ensure_ascii=False))
-                    if research:
-                        # Repair the existing research, without starting another search
-                        # or substituting unsourced model knowledge for its findings.
-                        payload['web_search'] = False
-                        payload['input'] = {**input_data, 'research_output_to_repair': content,
-                                            'verified_search_sources': search_sources}
-                        payload['repair'] += '\n只整理上述检索结果；不得增加型号、参数或来源。'
+                    # Prior output and its error are data, never another textual
+                    # field contract. The API schema remains the single authority.
+                    payload['input'] = {**payload['input'], 'output_to_repair': content,
+                                        'validation_failure': str(error)[:180]}
                     self.store.event(task_id, 'ROLE_SCHEMA_RETRY', role=role,
-                                     message='只读角色输出校验失败，限修正一次；不重放设备动作',
+                                     message='只读结果校验失败，复用采集事实修正；失败后最多重试两次',
                                      data={**info, 'reason': str(error)[:180], 'budget_ms': budget_ms,
+                                           'retry': attempt + 1, 'retry_limit': ATTEMPT_LIMIT - 1,
                                            'transport_timings': list(transport_timings)})
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
@@ -605,6 +642,7 @@ class QwenEngine:
                              'experiences': selected, 'image_transforms': transforms,
                              'model': self.worker_model, 'process_ms': elapsed,
                              'local_prepare_ms': local_prepare_ms, 'transport_timings': transport_timings,
+                             'output_mode': 'json_schema', 'strict': True, 'collection_usage': collection_usage,
                              'web_search': research, 'search_sources': self.research_sources(task_id) if research else []})
             return answer
         except Exception as error:

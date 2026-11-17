@@ -84,16 +84,22 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         }
         try { image.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bitmap.recycle() }
         val input = JSONObject().put("task_id", "connection-check").put("request_id", java.util.UUID.randomUUID().toString())
-            .put("instructions", "Read the two-digit number in this test image. Return only a JSON object with integer field code.")
+            .put("instructions", "读取测试图片中可见的两位数，不要推测被遮挡的数字。")
             .put("input", JSONObject().put("purpose", "vision_and_json_connection_check"))
-            .put("schema", JSONObject("""{"type":"object","properties":{"code":{"type":"integer"}},"required":["code"],"additionalProperties":false}"""))
+            .put("schema", JSONObject("""{"type":"object","properties":{"code":{"type":"integer","description":"测试图中实际可见的两位数"}},"required":["code"],"additionalProperties":false}"""))
             .put("images", JSONArray().put(image.absolutePath))
+        val collected = model(JSONObject(input.toString()).put("response_mode", "collect"), config)
+        input.put("images", JSONArray()).put("response_mode", "structure")
+        input.getJSONObject("input").put("collected_observation", collected.getString("content"))
         val result = model(input, config)
-        require(JSONObject(result.getString("content")).optInt("code", -1) == 37) { "HTTP 已返回，但看图或 JSON 检查未通过；请换用支持图片输入的千问模型" }
+        val answer = JSONObject(result.getString("content"))
+        require(answer.keys().asSequence().toSet() == setOf("code") && answer.opt("code") is Int && answer.getInt("code") == 37) {
+            "HTTP 已返回，但看图或严格结构化输出检查未通过；请检查模型能力"
+        }
         java.io.File(context.filesDir, "model-check.json").writeText(JSONObject().put("ok", true)
             .put("model", config.model).put("endpoint", config.endpoint).put("checked_at_ms", System.currentTimeMillis())
-            .put("http_status", 200).put("vision_code", 37).toString())
-        return "HTTP 200；看图与 JSON 读取检查通过。真实双平台效果需继续用购物任务验收。"
+            .put("http_status", 200).put("vision_code", 37).put("output_mode", "json_schema").put("strict", true).toString())
+        return "HTTP 200；看图采集与严格结构化输出检查通过。真实双平台效果需继续用购物任务验收。"
     }
     private fun model(input: JSONObject, overrideConfig: ModelConfig? = null): JSONObject {
         val id = input.getString("request_id")
@@ -105,8 +111,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         fun elapsed(from: Long, to: Long) = (to - from) / 1_000_000.0
         var imageBytes = 0L
         val config = (overrideConfig ?: vault.load()).also { it.validate() }
-        val content = JSONArray().put(JSONObject().put("type", "text").put("text",
-            JSONObject().put("input", input.getJSONObject("input")).put("output_schema", input.getJSONObject("schema")).toString()))
+        val content = JSONArray().put(QwenRequests.text(input))
         val images = input.optJSONArray("images") ?: JSONArray()
         for (index in 0 until images.length()) {
             val file = java.io.File(images.getString(index)).canonicalFile
@@ -120,31 +125,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP))))
         }
         val research = input.optBoolean("web_search", false)
-        val system = input.getString("instructions") + (if (research) "\n依据本次联网搜索资料核实，最终只输出 output_schema 对应的 JSON。" else "\n只输出与 output_schema 严格一致的 JSON。原始截图像素坐标，不调用工具。") + input.optString("repair")
-        val body = if (research) {
-            val researchContent = JSONArray()
-            for (index in 0 until content.length()) {
-                val part = content.getJSONObject(index)
-                researchContent.put(if (part.getString("type") == "text") {
-                    JSONObject().put("text", part.getString("text"))
-                } else JSONObject().put("image", part.getJSONObject("image_url").getString("url")))
-            }
-            JSONObject().put("model", config.model)
-                .put("parameters", JSONObject().put("enable_thinking", false).put("incremental_output", true)
-                    .put("max_tokens", 4096).put("result_format", "message").put("enable_search", true)
-                    .put("response_format", JSONObject().put("type", "json_object"))
-                    .put("search_options", JSONObject().put("forced_search", true).put("search_strategy", "turbo")
-                        .put("enable_source", true).put("enable_citation", true).put("citation_format", "[ref_<number>]")))
-                .put("input", JSONObject().put("messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", JSONArray().put(JSONObject().put("text", system))))
-                    .put(JSONObject().put("role", "user").put("content", researchContent))))
-        } else JSONObject().put("model", config.model).put("stream", false).put("enable_thinking", false)
-            .put("max_tokens", 8192).put("response_format", if (images.length() == 0) {
-                JSONObject().put("type", "json_schema").put("json_schema", JSONObject()
-                    .put("name", "dealpilot_role").put("strict", true).put("schema", input.getJSONObject("schema")))
-            } else JSONObject().put("type", "json_object"))
-            .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", system))
-                .put(JSONObject().put("role", "user").put("content", content)))
+        val body = QwenRequests.body(config.model, input, content)
         val base = config.endpoint.trimEnd('/').removeSuffix("/chat/completions")
         val endpoint = if (research) java.net.URI(base).let {
             "${it.scheme}://${it.rawAuthority}/api/v1/services/aigc/multimodal-generation/generation"
@@ -192,7 +173,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
                     JSONObject().put("content", choice.getJSONObject("message").getString("content"))
                 }
                 val parsedAt = android.os.SystemClock.elapsedRealtimeNanos()
-                return result.put("ok", true)
+                return result.put("ok", true).put("response_mode", input.optString("response_mode", "structure"))
                     .put("usage", outer.optJSONObject("usage"))
                     .put("timings", JSONObject().put("prepare_ms", elapsed(started, sentAt))
                         .put("http_wait_headers_ms", elapsed(sentAt, headersAt))

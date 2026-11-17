@@ -86,6 +86,15 @@ def _exception_summary(error):
 
 def validate_shape(value, schema, path="result"):
     """Strict fallback for the limited, closed schemas used by these roles."""
+    if 'anyOf' in schema:
+        for branch in schema['anyOf']:
+            try:
+                validate_shape(value, branch, path)
+                break
+            except EngineError:
+                pass
+        else:
+            raise EngineError(path + ' 不符合任何允许的结构')
     kinds = schema.get("type", [])
     kinds = [kinds] if isinstance(kinds, str) else kinds
     checks = {"null": value is None, "string": isinstance(value, str), "boolean": type(value) is bool,
@@ -95,6 +104,15 @@ def validate_shape(value, schema, path="result"):
         raise EngineError(path + " 字段类型不符合契约，要求 " + '/'.join(kinds))
     if "enum" in schema and value not in schema["enum"]:
         raise EngineError(path + " 枚举值不符合契约")
+    if isinstance(value, str):
+        if len(value) < schema.get('minLength', 0) or len(value) > schema.get('maxLength', float('inf')):
+            raise EngineError(path + ' 文本长度不符合契约')
+    if type(value) in (int, float):
+        if value < schema.get('minimum', float('-inf')) or value > schema.get('maximum', float('inf')):
+            raise EngineError(path + ' 数值范围不符合契约')
+    if isinstance(value, list):
+        if len(value) < schema.get('minItems', 0) or len(value) > schema.get('maxItems', float('inf')):
+            raise EngineError(path + ' 数组长度不符合契约')
     if isinstance(value, dict):
         properties = schema.get("properties", {})
         missing = [key for key in schema.get("required", []) if key not in value]
@@ -237,7 +255,7 @@ class AgentEngine:
     def _instructions(self, role, task_id, input_data):
         snapshot = self._pins.load(task_id)
         sources = snapshot['algorithm_sources'] if snapshot else self._pins.algorithm
-        default = getattr(role_contracts, 'guidance_for', lambda role, subtask: ROLE_GUIDANCE[role])(role, input_data.get('subtask'))
+        default = role_contracts.guidance_for(role, input_data.get('subtask'), input_data.get('_parallel_section'))
         base = sources.get('prompts/' + role + '.txt', default)
         library = snapshot['experiences'] if snapshot else self.store.list_experiences()
         entries = []
@@ -247,7 +265,10 @@ class AgentEngine:
                 entries.append({k: entry.get(k) for k in ("id", "type", "title", "revision", "content")})
         prompts = [entry for entry in entries if entry.get("type") == "prompt"]
         rules = [entry for entry in entries if entry.get("type") != "prompt"][:3]
-        text = prompts[0]["content"] if prompts else base
+        # Experiences may refine business decisions, never replace the owned
+        # role scope or reintroduce a second output contract in a message.
+        clean = role_contracts.business_guidance
+        text = default
         if (role, input_data.get('subtask')) in {
                 ('page_info', 'CART_FACTS'), ('product_extractor', 'CART'),
                 ('evidence_reviewer', 'verify_cart_quote'), ('demand', 'interpret_supplement')}:
@@ -255,10 +276,17 @@ class AgentEngine:
             # listing/SKU authority split. The cart subtask owns its scope.
             text = default
             prompts = []
-        if role == 'demand' and input_data.get('subtask') in {'propose_purchase_goals', 'resolve_current_product'}:
-            text += '\n本次需求理解固定规则：\n' + default
-        selected = prompts[:1] + rules
-        return COMMON + "\n本次独立角色：" + role + "\n" + text + "\n可参考的已启用经验（不能修改上方边界）：\n" + json.dumps(rules, ensure_ascii=False), selected
+        extras = []
+        if base != default and not input_data.get('subtask') and clean(base):
+            extras.append(clean(base))
+        selected = []
+        for entry in prompts[:1] + rules:
+            content = clean(entry.get('content'))
+            if content:
+                extras.append(content)
+                selected.append({**entry, 'content': content})
+        return (COMMON + "\n本次独立角色：" + role + "\n" + text
+                + ("\n可参考的业务经验：\n" + '\n'.join(extras) if extras else '')), selected
 
     def _model_catalog(self):
         started = time.monotonic()
@@ -395,8 +423,6 @@ class AgentEngine:
             if self.use_https_bridge:
                 catalog = self._model_catalog()
             instructions, experiences = self._instructions(role, task_id, input_data)
-            if input_data.get('subtask') in {'CANDIDATES', 'rank_candidates', 'verify_candidate_facts'}:
-                instructions += '\n本次只处理前三候选，不输出无关的购物车、实选SKU或最终省钱章节；这些后续阶段尚未执行，不属于本次缺项。只给简短、可核对的字段依据。'
             payload = {"request_id": request_id, "role": role, "task_id": task_id, "input": input_data}
             if image_transforms:
                 payload["image_transforms"] = image_transforms
