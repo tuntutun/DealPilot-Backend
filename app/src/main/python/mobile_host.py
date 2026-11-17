@@ -27,10 +27,17 @@ TRANSPORT_RETRY_FRESH_MS = 20000
 EVIDENCE_RETENTION_DAYS = 14
 
 
+class MobileBridgeError(RuntimeError):
+    """Preserve actionable native errors without importing the kernel at bootstrap."""
+    def __init__(self, message, error_kind=None):
+        super().__init__(message)
+        self.error_kind = error_kind
+
+
 def _rpc(bridge, method, payload=None):
     answer = json.loads(str(bridge.request(method, json.dumps(payload or {}, ensure_ascii=False))))
     if method != 'execute' and answer.get('error') and not answer.get('ok', False):
-        raise RuntimeError(answer.get('message') or answer['error'])
+        raise MobileBridgeError(answer.get('message') or answer['error'], answer.get('error_kind'))
     return answer
 
 
@@ -322,7 +329,7 @@ def _map_visual_evidence(answer, aliases):
     return answer
 
 
-class QwenEngine:
+class MobileModelEngine:
     execution_profile = 'pc_fused_v1'
     supports_web_research = True
     supports_goal_options = True
@@ -334,7 +341,9 @@ class QwenEngine:
         from agents import AgentEngine
         from experiments import ExperimentPins
         self.store, self.bridge = store, bridge
-        self.worker_model = _rpc(bridge, 'info')['model']
+        info = _rpc(bridge, 'info')
+        self.worker_model = info['model']
+        self._research_info = info.get('research') or {}
         self._pins = ExperimentPins(store, algorithm_root, self.worker_model)
         self._pins.revision = (manifest.get('component_commits') or {}).get('algorithm') or manifest['commits']['DealPilot-Algorithm']
         self._instructions = AgentEngine._instructions.__get__(self)
@@ -345,6 +354,9 @@ class QwenEngine:
         self._lock, self._slots, self._active = threading.RLock(), threading.Semaphore(3), {}
         self._last_error, self._last_success = None, None
         self._research_sources = {}
+
+    def research_configuration_required(self):
+        return self._research_info.get('configured') is False
 
     def research_sources(self, task_id):
         with self._lock:
@@ -399,19 +411,20 @@ class QwenEngine:
                         or any(context.get(key) for key in ('source_quote', 'source_selection', 'source_cart'))):
                     raise RuntimeError('This task belongs to another deployment/model; create a separate run')
                 return self._pins.continue_segment(task_id,
-                    '用户恢复兼容旧版的加购前任务，接续证据编号与广告处理修复；保留原实验快照、选品与进度')
+                    '用户恢复兼容旧版的加购前任务；保留原实验快照、选品与进度')
 
     def status(self):
         info = _rpc(self.bridge, 'info')
         with self._lock:
-            return {'name': '豆包独立角色 · 手机本地运行', 'available': info['configured'],
+            return {'name': '豆包业务 · 千问联网搜索', 'available': info['configured'],
                     'authenticated': info['configured'], 'ready': bool(self._last_success and not self._last_error),
                     'status': ('MODEL_OUTPUT_INVALID' if getattr(self, '_last_error_kind', None) == 'output_contract'
                                else 'MODEL_UNREACHABLE') if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
                     'last_error': self._last_error, 'last_success': self._last_success,
                     'active_roles': list(self._active.values()), 'max_parallel': 3,
-                    'transport': 'on-device HTTPS · Doubao Responses', 'mock': False,
+                    'transport': 'on-device HTTPS · Qwen search + Doubao Responses', 'mock': False,
                     'model': self.worker_model, 'algorithm_sha256': self._pins.algorithm_hash,
+                    'research': info.get('research') or {},
                     'desktop_required': False}
 
     def cancel(self, task_id):
@@ -453,7 +466,7 @@ class QwenEngine:
         request_id = uuid.uuid4().hex
         queued_at = time.monotonic()
         self.store.event(task_id, 'ROLE_QUEUED', role=role, step_id=request_id,
-                         message='独立千问角色等待执行槽位', data={'request_id': request_id})
+                         message='独立模型角色等待执行槽位', data={'request_id': request_id})
         while not self._slots.acquire(timeout=0.25):
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
@@ -491,8 +504,11 @@ class QwenEngine:
             with self._lock:
                 self._active[request_id] = info
             self.store.event(task_id, 'ROLE_START', role=role, step_id=request_id,
-                             message='手机单轮联网核实型号与官方来源' if research else '手机直连千问，独立角色已启动', data={**info, 'subtask': input_data.get('subtask'),
+                             message='千问联网检索，随后由豆包整理结果' if research else '豆包业务角色已启动', data={**info, 'subtask': input_data.get('subtask'),
                              'web_search': research,
+                             'collection_provider': 'qwen_search' if research else 'doubao',
+                             'research_model': self._research_info.get('model') if research else None,
+                             'result_provider': 'doubao',
                              'model': self.worker_model, 'input_refs': input_data.get('input_refs', []),
                              'budget_ms': budget_ms,
                              'original_images': images or [], 'image_transforms': transforms,
@@ -528,6 +544,7 @@ class QwenEngine:
                         if payload['response_mode'] == 'collect':
                             collected = _rpc(self.bridge, 'model', payload)
                             timing = {'attempt': attempt + 1, 'phase': 'collect',
+                                      'provider': collected.get('provider'), 'model': collected.get('model'),
                                       'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
                             for name in ('prepare_ms', 'http_wait_headers_ms', 'response_body_ms', 'response_parse_ms',
                                          'transport_total_ms', 'request_bytes', 'image_bytes'):
@@ -554,8 +571,8 @@ class QwenEngine:
                                 json.dumps(observation_record, ensure_ascii=False))
                             payload['input'] = {**input_data, 'collected_observation': observation,
                                                 'verified_search_sources': search_sources}
-                            # Qwen silently ignores strict schemas with image input.
-                            # Only this text-only call produces a role contract.
+                            # Search observations come from Qwen; the final text-only
+                            # schema call always goes to the independent business model.
                             payload.update(response_mode='structure', images=[], web_search=False)
                             remaining_ms = int((deadline - time.monotonic()) * 1000)
                             if remaining_ms <= 500:
@@ -584,13 +601,14 @@ class QwenEngine:
                         transport_timings.append({'attempt': attempt + 1, 'phase': payload['response_mode'], 'transport_retry': transport_retries,
                             'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3), 'error': str(error)[:160]})
                         self.store.event(task_id, 'ROLE_TRANSPORT_RETRY', role=role, step_id=request_id,
-                                         message='千问连接临时失败，共用最多两次失败重试；复用已采集事实',
+                                         message='模型连接临时失败，共用最多两次失败重试；复用已采集事实',
                                          data={**info, 'reason': str(error)[:180], 'retry_budget_ms': retry_ms,
                                                'phase': payload['response_mode'], 'retry_limit': ATTEMPT_LIMIT - 1})
                         time.sleep(2.0 if 'HTTP 429' in str(error) else 0.8)
                         if cancelled and cancelled():
                             raise EngineError('角色请求已取消')
                 timing = {'attempt': attempt + 1, 'phase': 'structure',
+                          'provider': response.get('provider'), 'model': response.get('model'),
                           'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3)}
                 native_timing = response.get('timings') or {}
                 for name in ('prepare_ms', 'http_wait_headers_ms', 'response_body_ms', 'response_parse_ms',
@@ -647,7 +665,7 @@ class QwenEngine:
             return answer
         except Exception as error:
             interrupted = bool(cancelled and cancelled())
-            message = '任务已暂停或取消，本次只读请求已中止' if interrupted else '千问请求失败：' + str(error)[:240]
+            message = '任务已暂停或取消，本次只读请求已中止' if interrupted else '模型请求失败：' + str(error)[:240]
             error_kind = getattr(error, 'error_kind', None) or ('output_contract' if locals().get('schema_error') else
                     'transport' if TRANSIENT_TRANSPORT.search(str(error)) else 'request')
             if not interrupted:
@@ -665,6 +683,11 @@ class QwenEngine:
             with self._lock:
                 self._active.pop(request_id, None)
             self._slots.release()
+
+
+# Compatibility for replay fixtures and earlier imports; live runtime uses the
+# provider-neutral engine name and records each transport's actual provider.
+QwenEngine = MobileModelEngine
 
 
 def seed_pc_search_profiles(visual_profiles, bundle_text, serial='android-local'):
@@ -1136,7 +1159,7 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
     import server
     from event_device import targets_for_state
     store = Store(data / 'tasks', data / 'experience-library')
-    engine = QwenEngine(store, algorithm, manifest, bridge)
+    engine = MobileModelEngine(store, algorithm, manifest, bridge)
     device = _device_type(adb, targets_for_state)(store.data_dir, bridge)
     MobileRuntime = mobile_runtime_type(Runtime, bridge)
     runtime = MobileRuntime(store, store.data_dir, engine=engine, device=device,

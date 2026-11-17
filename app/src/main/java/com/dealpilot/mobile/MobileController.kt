@@ -11,7 +11,8 @@ import java.net.URL
 
 class MobileController(private val context: Context) {
     val vault = SecretVault(context)
-    val bridge = NativeBridge(context, vault)
+    val searchVault = SecretVault(context, ModelProvider.QWEN_SEARCH)
+    val bridge = NativeBridge(context, vault, searchVault)
     val token = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     @Volatile var url: String? = null
         private set
@@ -66,15 +67,22 @@ class MobileController(private val context: Context) {
         val accepted = response(true)
         check(rejected == 403 && accepted == 200) { "手机工作台会话检查失败" }
         return report.put("loopback_without_session", rejected).put("loopback_with_session", accepted)
-            .put("accessibility", AccessibilitySetup.inspect(context)).put("api", vault.publicInfo()).toString()
+            .put("accessibility", AccessibilitySetup.inspect(context))
+            .put("api", vault.publicInfo().put("research", searchVault.publicInfo())).toString()
     }
-    @Synchronized fun reconfigure(config: ModelConfig) {
+    @Synchronized fun reconfigure(config: ModelConfig, searchConfig: ModelConfig? = null) {
         val state = status()
         require(state.isNull("active_task_id") && (state.optJSONArray("queued_task_ids")?.length() ?: 0) == 0) { "请先暂停或结束当前任务，再修改模型配置" }
         config.validate()
+        require(config.provider == ModelProvider.DOUBAO) { "业务模型使用豆包配置" }
+        searchConfig?.let {
+            require(it.provider == ModelProvider.QWEN_SEARCH) { "联网搜索使用千问配置" }
+            it.validate(requireKey = false)
+        }
         if (url != null) Python.getInstance().getModule("mobile_host").callAttr("stop")
         url = null
         vault.save(config)
+        searchConfig?.let { searchVault.save(it, allowEmptyKey = true) }
         start()
     }
 }

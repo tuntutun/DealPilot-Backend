@@ -288,7 +288,7 @@ class Runtime(FusedWorkflow):
                     raise ValueError("Unknown control actor")
                 policy = context.get("interaction_policy") or {}
                 if actor == "automation":
-                    if manual.get("type") in {"choose_candidate", "choose_product_goal", "select_spec_and_add", "clarify"}:
+                    if manual.get("type") in {"choose_candidate", "choose_product_goal", "select_spec_and_add", "clarify", "configure_search"}:
                         raise RuntimeError("This handoff requires actual user input")
                     permitted = policy.get("allow_auto_candidate_selection") if action == "choose" else policy.get("autonomous_navigation")
                     if not permitted:

@@ -5,26 +5,17 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
-import java.net.URI
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class ModelConfig(val endpoint: String, val model: String, val apiKey: String) {
-    fun validate() {
-        val uri = URI(endpoint)
-        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null) { "API 地址需为完整 HTTPS 地址" }
-        require(uri.host == "ark.cn-beijing.volces.com" && uri.path.trimEnd('/') in setOf("/api/v3", "/api/v3/responses")) { "请填写火山方舟豆包 API 地址" }
-        require(model.matches(Regex("[A-Za-z0-9._:/+-]{1,120}"))) { "请填写模型名称" }
-        require(apiKey.trim().length >= 8) { "请填写豆包 API Key" }
-    }
-}
-
-class SecretVault(context: Context) {
-    private val preferences = context.getSharedPreferences("qwen", Context.MODE_PRIVATE)
-    private val alias = "dealpilot.mobile.qwen.v1"
+class SecretVault(context: Context, private val provider: ModelProvider = ModelProvider.DOUBAO) {
+    // Keep the deployed Doubao store/alias so updating preserves its key.
+    // Search uses a separate store and Keystore key, never the Doubao credential.
+    private val preferences = context.getSharedPreferences(if (provider == ModelProvider.DOUBAO) "qwen" else "qwen_search", Context.MODE_PRIVATE)
+    private val alias = if (provider == ModelProvider.DOUBAO) "dealpilot.mobile.qwen.v1" else "dealpilot.mobile.qwen.search.v1"
     // Status polling asks for public info every second; avoid a Keystore
     // decryption each time. Cleared whenever the configuration is saved.
     @Volatile private var cachedInfo: JSONObject? = null
@@ -45,20 +36,26 @@ class SecretVault(context: Context) {
             }
         }.getOrDefault("") }.orEmpty()
         val endpoint = preferences.getString("endpoint", null)
-        val legacy = endpoint != null && !endpoint.startsWith("https://ark.cn-beijing.volces.com/")
-        return ModelConfig(if (legacy) "https://ark.cn-beijing.volces.com/api/v3" else endpoint ?: "https://ark.cn-beijing.volces.com/api/v3",
-            if (legacy) "doubao-seed-2-1-lite-260915" else preferences.getString("model", null) ?: "doubao-seed-2-1-lite-260915", if (legacy) "" else secret)
+        val legacy = provider == ModelProvider.DOUBAO && endpoint != null && !endpoint.startsWith("https://ark.cn-beijing.volces.com/")
+        return ModelConfig(if (legacy) provider.defaultEndpoint else endpoint ?: provider.defaultEndpoint,
+            if (legacy) provider.defaultModel else preferences.getString("model", null) ?: provider.defaultModel,
+            if (legacy) "" else secret, provider)
     }
-    fun save(config: ModelConfig) {
-        config.validate()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val secret = Base64.encodeToString(cipher.iv + cipher.doFinal(config.apiKey.trim().toByteArray()), Base64.NO_WRAP)
-        check(preferences.edit().putString("endpoint", config.endpoint.trim().trimEnd('/')).putString("model", config.model.trim()).putString("secret", secret).commit())
+    fun save(config: ModelConfig, allowEmptyKey: Boolean = false) {
+        require(config.provider == provider) { "模型配置不能跨服务保存" }
+        config.validate(requireKey = !allowEmptyKey)
+        val edit = preferences.edit().putString("endpoint", config.endpoint.trim().trimEnd('/')).putString("model", config.model.trim())
+        if (config.apiKey.isBlank()) edit.remove("secret") else {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+            val secret = Base64.encodeToString(cipher.iv + cipher.doFinal(config.apiKey.trim().toByteArray()), Base64.NO_WRAP)
+            edit.putString("secret", secret)
+        }
+        check(edit.commit())
         cachedInfo = null
     }
     fun publicInfo(): JSONObject {
         val info = cachedInfo ?: load().let { config ->
-            JSONObject().put("model", config.model).put("endpoint", config.endpoint)
+            JSONObject().put("model", config.model).put("endpoint", config.endpoint).put("provider", provider.id)
                 .put("configured", runCatching { config.validate() }.isSuccess)
         }.also { cachedInfo = it }
         return JSONObject(info.toString())

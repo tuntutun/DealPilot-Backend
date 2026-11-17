@@ -22,7 +22,8 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-class NativeBridge(private val context: Context, private val vault: SecretVault) {
+class NativeBridge(private val context: Context, private val vault: SecretVault,
+                   private val searchVault: SecretVault = SecretVault(context, ModelProvider.QWEN_SEARCH)) {
     private val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
         .callTimeout(150, TimeUnit.SECONDS).retryOnConnectionFailure(false).followRedirects(false).build()
     private val calls = ConcurrentHashMap<String, Pair<String, Call>>()
@@ -39,6 +40,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             "info" -> vault.publicInfo().put("ok", true).put("device_model", android.os.Build.MODEL)
                 .put("accessibility", PhoneAccessibilityService.instance != null)
                 .put("accessibility_setup", AccessibilitySetup.inspect(context))
+                .put("research", searchVault.publicInfo())
             "owner" -> {
                 owner = input.getString("owner"); ownerTask = input.optString("task_id").takeIf { it != "null" && it.isNotBlank() }
                 JSONObject().put("ok", true)
@@ -59,6 +61,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         }.toString()
     } catch (failure: Exception) {
         JSONObject().put("ok", false).put("error", "MOBILE_${failure.javaClass.simpleName.uppercase()}")
+            .put("error_kind", if (failure is SearchConfigurationRequired) "research_configuration" else JSONObject.NULL)
             .put("message", (failure.message ?: "手机端操作暂不可用").replace(Regex("sk-[A-Za-z0-9_-]+"), "[REDACTED]").take(400)).toString()
     }
     private fun phone() = PhoneAccessibilityService.instance ?: error("请在手机设置中开启 DealPilot 手机端屏幕辅助")
@@ -75,6 +78,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         } finally { bitmap.recycle() }
     }
     fun checkModel(config: ModelConfig): String {
+        require(config.provider == ModelProvider.DOUBAO) { "看图检查使用豆包配置" }
         config.validate()
         val image = java.io.File(context.cacheDir, "doubao-vision-check.png")
         val bitmap = Bitmap.createBitmap(240, 120, Bitmap.Config.ARGB_8888)
@@ -97,10 +101,28 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             "HTTP 已返回，但看图或严格结构化输出检查未通过；请检查模型能力"
         }
         java.io.File(context.filesDir, "model-check.json").writeText(JSONObject().put("ok", true)
+            .put("provider", config.provider.id).put("capability", "vision_and_schema")
             .put("model", config.model).put("endpoint", config.endpoint).put("checked_at_ms", System.currentTimeMillis())
             .put("http_status", 200).put("vision_code", 37).put("output_mode", "json_schema").put("strict", true).toString())
         return "HTTP 200；看图采集与严格结构化输出检查通过。真实双平台效果需继续用购物任务验收。"
     }
+    fun checkSearch(config: ModelConfig): String {
+        require(config.provider == ModelProvider.QWEN_SEARCH) { "联网检查使用千问配置" }
+        config.validate()
+        val input = JSONObject().put("task_id", "search-connection-check")
+            .put("request_id", java.util.UUID.randomUUID().toString()).put("response_mode", "collect")
+            .put("web_search", true).put("images", JSONArray()).put("request_budget_ms", 20000)
+            .put("instructions", "检索阿里云百炼官方的联网搜索文档，简要说明文档主题并保留真实来源。")
+            .put("input", JSONObject().put("purpose", "search_connection_check"))
+        val result = model(input, config)
+        val sources = result.getJSONObject("research_response").getJSONArray("search_sources")
+        require(sources.length() > 0) { "千问返回了内容，但没有可核验来源，联网检查未通过" }
+        java.io.File(context.filesDir, "search-model-check.json").writeText(JSONObject().put("ok", true)
+            .put("provider", config.provider.id).put("model", config.model).put("endpoint", config.endpoint)
+            .put("source_count", sources.length()).put("checked_at_ms", System.currentTimeMillis()).toString())
+        return "千问联网搜索通过，返回 ${sources.length()} 条实际来源。检测不会保存配置，请点击保存后再运行任务。"
+    }
+    private class SearchConfigurationRequired : IllegalStateException("请先在模型设置中填写千问联网搜索的 API Key；豆包配置保持独立")
     private fun model(input: JSONObject, overrideConfig: ModelConfig? = null): JSONObject {
         val id = input.getString("request_id")
         pending[id] = input.getString("task_id")
@@ -110,7 +132,12 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         val started = android.os.SystemClock.elapsedRealtimeNanos()
         fun elapsed(from: Long, to: Long) = (to - from) / 1_000_000.0
         var imageBytes = 0L
-        val config = (overrideConfig ?: vault.load()).also { it.validate() }
+        val research = input.optBoolean("web_search", false)
+        val provider = ModelProvider.forRequest(research, input.optString("response_mode", "structure"))
+        val config = overrideConfig ?: if (research) searchVault.load() else vault.load()
+        require(config.provider == provider) { "模型配置与请求分工不一致" }
+        if (research && config.apiKey.isBlank()) throw SearchConfigurationRequired()
+        config.validate()
         val content = JSONArray().put(DoubaoRequests.text(input))
         val images = input.optJSONArray("images") ?: JSONArray()
         for (index in 0 until images.length()) {
@@ -124,9 +151,8 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             // particular, independent cart review receives its original PNG.
             content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP))))
         }
-        val research = input.optBoolean("web_search", false)
-        val body = DoubaoRequests.body(config.model, input, content)
-        val endpoint = DoubaoRequests.endpoint(config.endpoint)
+        val body = if (research) QwenSearchRequests.body(config.model, input, content) else DoubaoRequests.body(config.model, input, content)
+        val endpoint = if (research) QwenSearchRequests.endpoint(config.endpoint) else DoubaoRequests.endpoint(config.endpoint)
         val bodyText = body.toString()
         val requestBytes = bodyText.toByteArray(Charsets.UTF_8).size
         val budgetMs = minOf(input.optLong("request_budget_ms", 45000).coerceIn(500, 45000), if (research) 20000L else 45000L)
@@ -135,6 +161,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             .callTimeout(budgetMs, TimeUnit.MILLISECONDS).build()
         val request = Request.Builder().url(endpoint).header("Authorization", "Bearer ${config.apiKey.trim()}")
             .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        if (research) request.header("X-DashScope-SSE", "enable")
         val call = transport.newCall(request.build())
         calls[id] = input.getString("task_id") to call
         try {
@@ -142,7 +169,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             val sentAt = android.os.SystemClock.elapsedRealtimeNanos()
             call.execute().use { response ->
                 val headersAt = android.os.SystemClock.elapsedRealtimeNanos()
-                val source = response.body?.source() ?: error("豆包返回空内容")
+                val source = response.body?.source() ?: error("${provider.label}返回空内容")
                 val errorHint = if (!response.isSuccessful) runCatching {
                     source.request(8192)
                     val errorBody = JSONObject(source.buffer.clone().readUtf8(minOf(source.buffer.size, 8192)))
@@ -151,17 +178,22 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
                         .replace(config.apiKey.trim(), "[REDACTED]").take(180)
                 }.getOrDefault("") else ""
                 require(response.isSuccessful) { when (response.code) {
-                    401, 403 -> "豆包 HTTP ${response.code}：请检查 API Key、业务空间地址和模型权限"
-                    429 -> "豆包 HTTP 429：请求频率或额度限制，进度已保留"
-                    else -> "豆包 HTTP ${response.code}：$errorHint；进度已保留"
+                    401, 403 -> "${provider.label} HTTP ${response.code}：请检查对应服务的 API Key、地址和模型权限"
+                    429 -> "${provider.label} HTTP 429：请求频率或额度限制，进度已保留"
+                    else -> "${provider.label} HTTP ${response.code}：$errorHint；进度已保留"
                 } }
-                source.request(2_000_001)
-                require(source.buffer.size <= 2_000_000) { "豆包输出超过长度限制" }
-                val outer = JSONObject(source.buffer.readUtf8())
+                val outer = if (research) DashscopeSearchStream.read(sequence {
+                    while (!source.exhausted()) yield(source.readUtf8LineStrict(2_000_000))
+                }) else {
+                    source.request(2_000_001)
+                    require(source.buffer.size <= 2_000_000) { "豆包输出超过长度限制" }
+                    JSONObject(source.buffer.readUtf8())
+                }
                 val bodyAt = android.os.SystemClock.elapsedRealtimeNanos()
-                val result = DoubaoRequests.result(outer, research)
+                val result = if (research) JSONObject().put("research_response", outer) else DoubaoRequests.result(outer)
                 val parsedAt = android.os.SystemClock.elapsedRealtimeNanos()
                 return result.put("ok", true).put("response_mode", input.optString("response_mode", "structure"))
+                    .put("provider", provider.id).put("model", config.model)
                     .put("usage", outer.optJSONObject("usage"))
                     .put("timings", JSONObject().put("prepare_ms", elapsed(started, sentAt))
                         .put("http_wait_headers_ms", elapsed(sentAt, headersAt))
