@@ -32,13 +32,12 @@ class DoubaoRequestsTest {
         assertTrue((body.getString("instructions") + body.getJSONArray("input").toString()).contains("input_image"))
     }
 
-    @Test fun searchCollectsProviderSourcesWithoutASecondFieldContract() {
+    @Test fun searchNeverReachesDoubaoEvenInCollectionMode() {
         val input = input().put("response_mode", "collect").put("web_search", true)
-        val body = DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
-        assertEquals("web_search", body.getJSONArray("tools").getJSONObject(0).getString("type"))
-        assertEquals("required", body.getString("tool_choice"))
-        assertFalse(body.has("text"))
-        assertFalse(body.getJSONArray("input").toString().contains("footer_bounds"))
+        try {
+            DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
+            fail("Search was accepted by the business provider")
+        } catch (error: IllegalArgumentException) { assertTrue(error.message.orEmpty().contains("千问")) }
     }
 
     @Test fun responsesEndpointIsNotDuplicated() {
