@@ -68,7 +68,9 @@ def assess(observation):
         page = 'SEARCH_RESULTS'
     elif any(t.get('editable') and top(t, observation) for t in targets) and any(t in {'搜索', '搜索商品', '搜索宝贝'} for t in labels):
         page = 'SEARCH_INPUT'
-    elif sum(word in labels for word in ('首页', '购物车', '我的淘宝' if observation['package'] != 'com.jingdong.app.mall' else '我的')) >= 2 and any(
+    elif sum(any(re.fullmatch(pattern, t) for t in labels) for pattern in
+             (r'首页(?:首页[,，]?已选中)?', r'购物车(?:\d+\+?)?',
+              r'我的淘宝' if observation['package'] != 'com.jingdong.app.mall' else r'我的')) >= 2 and any(
             top(t, observation) and (t.get('editable') or 'search' in str(t.get('resource_id', '')).lower() or '搜索' in t.get('text', '')) for t in targets):
         page = 'HOME'
         if page_scope == 'UNKNOWN':
@@ -133,6 +135,46 @@ def _unique(nodes, observation):
         other.get('parent_id') == ref and other.get('bounds') == target.get('bounds')
         for other in candidates.values())}
     return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
+def offer_entry_target(observation):
+    """Bind JD's expand arrow through its current offer row, not a summary tag."""
+    targets = observation.get('targets') or []
+    explicit = _unique([t for t in targets if key(t.get('text')) in
+                       {'优惠明细', '优惠详情', '优惠管理', '查看优惠'}], observation)
+    if explicit:
+        return explicit
+    if PLATFORMS.get(observation.get('package')) != 'JD':
+        return None
+    labels = [t for t in targets if key(t.get('text')) in {'可再享', '可再享：', '可再享:'}]
+    if len(labels) != 1:
+        return None
+    by_id = {t['id']: t for t in targets}
+    row = labels[0]
+    for _ in range(4):
+        row = by_id.get(row.get('parent_id'))
+        if not row or row['bounds'][3] - row['bounds'][1] > observation['height'] * .12:
+            return None
+        arrows = [t for t in targets if t.get('parent_id') == row['id'] and t.get('clickable')
+                  and not t.get('text') and str(t.get('class', '')).endswith('ImageView')
+                  and t['bounds'][0] > observation['width'] * .85
+                  and t['bounds'][2] - t['bounds'][0] < observation['width'] * .1
+                  and row['bounds'][1] <= t['center'][1] < row['bounds'][3]]
+        if row.get('clickable') and len(arrows) == 1:
+            return {**row, 'preferred_point': arrows[0]['center'], 'semantic_label': '优惠详情展开箭头'}
+    return None
+
+
+def home_search_entry(observation):
+    return _unique([t for t in observation.get('targets', []) if top(t, observation) and not t.get('editable')
+                    and (key(t.get('text')) in {'搜索商品', '搜索宝贝', '搜索框', '搜索栏'}
+                         or 'search' in str(t.get('resource_id', '')).lower())
+                    and not re.search(r'店内|相机|扫一扫|拍照|删除|历史', t.get('text', ''))], observation)
+
+
+def home_search_obscured(observation):
+    entry = home_search_entry(observation) if usable(observation) else None
+    return bool(entry and unobscured_point(observation, entry['bounds'], entry['center']) is None)
 
 
 def visual_operation(observation, page, facts):
@@ -257,7 +299,7 @@ def operation(observation, page, facts, context):
                    'RETURN_RESULTS': 'search results page'}
         value = {'type': kind, 'native_intent': native_intent, 'expected_effect': effects.get(native_intent, native_intent), **extra}
         if target:
-            point = unobscured_point(observation, target['bounds'], target['center']) if kind == 'tap' else target['center']
+            point = unobscured_point(observation, target['bounds'], target.get('preferred_point', target['center'])) if kind == 'tap' else target['center']
             if point is None:
                 return None
             value.update(target_id=target['id'], target_text=target.get('text') or target.get('semantic_label', ''), x=point[0], y=point[1])
@@ -325,10 +367,7 @@ def operation(observation, page, facts, context):
                 return action('type_text', 'TYPE_SEARCH', field, text=query)
             submit = controls['submit'] if controls else _unique([t for t in targets if top(t, observation) and key(t.get('text')) == '搜索' and not t.get('editable')], observation)
             return action('tap', 'SUBMIT_SEARCH', submit) if submit else None
-        entry = _unique([t for t in targets if top(t, observation) and not t.get('editable')
-                         and (key(t.get('text')) in {'搜索商品', '搜索宝贝', '搜索框', '搜索栏'}
-                              or 'search' in str(t.get('resource_id', '')).lower())
-                         and not re.search(r'店内|相机|扫一扫|拍照|删除|历史', t.get('text', ''))], observation)
+        entry = home_search_entry(observation)
         return action('tap', 'OPEN_SEARCH', entry) if entry else None
     if intent == 'OPEN_SELECTED':
         selected = facts.get('chosen_candidate') or facts.get('selected_candidate') or facts.get('candidate') or {}
@@ -338,12 +377,17 @@ def operation(observation, page, facts, context):
         if page_type != 'SEARCH_RESULTS' or len(title) < 5 or not shop:
             return None
         match = candidate_target(observation, selected)
+        if match and not match.get('text'):
+            match = {**match, 'semantic_label': selected.get('title', '')}
         return action('tap', 'OPEN_SELECTED_CANDIDATE', match) if match else None
     if intent == 'OPEN_OFFERS':
         if page_type == 'OFFER_PANEL':
             return done()
         if page_type != 'PRODUCT_DETAIL':
             return None
+        entry = offer_entry_target(observation)
+        if entry:
+            return action('tap', 'OPEN_DISCOUNT_PANEL', entry)
         candidates = [t for t in targets if re.search(r'优惠明细|优惠详情|优惠管理|查看优惠|官方立减|国家贴息', t.get('text', ''))
                       and not HAZARD.search(t.get('text', '')) and t['bounds'][3] - t['bounds'][1] < observation['height'] * .2]
         match = _unique(candidates, observation)

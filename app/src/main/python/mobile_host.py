@@ -515,7 +515,8 @@ class MobileModelEngine:
                 from dealpilot_algorithm.workflow import AlgorithmWorkflow
                 valid_source = (saved and saved['algorithm'].get('git_commit') in self._verified_source_recovery
                     and saved['model'] == self.worker_model and task.get('status') in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
-                    and runtime.get('stage') == 'side_start' and runtime.get('side') == 'TARGET'
+                    and ((runtime.get('stage') == 'side_start' and runtime.get('side') == 'TARGET')
+                         or (runtime.get('stage') == 'platform_review' and runtime.get('side') == 'SOURCE'))
                     and not context.get('target_quote') and AlgorithmWorkflow._cart_quote_valid(
                         context.get('source_quote'), task.get('input', {}).get('quantity', 1)))
                 if valid_source:
@@ -618,6 +619,9 @@ class MobileModelEngine:
             proposals = role == 'demand' and input_data.get('subtask') in {'propose_purchase_goals', 'resolve_current_product'}
             research = proposals and bool(input_data.get('web_search'))
             if research:
+                # Bound search and formatting separately, so a successful
+                # search does not force an avoidable formatting timeout.
+                deadline = started + 2 * budget_ms / 1000
                 with self._lock:
                     self._research_sources.pop(task_id, None)
             section = input_data.get('_parallel_section')
@@ -647,7 +651,7 @@ class MobileModelEngine:
                              'research_model': self._research_info.get('model') if research else None,
                              'result_provider': 'doubao',
                              'model': self.worker_model, 'input_refs': input_data.get('input_refs', []),
-                             'budget_ms': budget_ms,
+                             'budget_ms': 2 * budget_ms if research else budget_ms, 'request_budget_ms': budget_ms,
                              'original_images': images or [], 'image_transforms': transforms,
                              'queue_ms': round((started - queued_at) * 1000, 3)})
             visual_collection = bool(transport) and not research
@@ -674,7 +678,7 @@ class MobileModelEngine:
                     if schema_error:
                         raise ModelOutputError('角色输出格式异常，剩余预算不足以修正：' + str(schema_error)[:180])
                     raise EngineError('本次角色时间预算已用完，进度已保留；不会叠加整轮重试')
-                payload['request_budget_ms'] = remaining_ms
+                payload['request_budget_ms'] = min(budget_ms, remaining_ms)
                 transport_retries = 0
                 while True:
                     bridge_started = time.monotonic()
@@ -721,7 +725,7 @@ class MobileModelEngine:
                             remaining_ms = int((deadline - time.monotonic()) * 1000)
                             if remaining_ms <= 500:
                                 raise EngineError('采集已完成，剩余预算不足以整理结果；未采用未经约束的输出')
-                            payload['request_budget_ms'] = remaining_ms
+                            payload['request_budget_ms'] = min(budget_ms, remaining_ms)
                             self.store.event(task_id, 'ROLE_COLLECTION_END', role=role, step_id=request_id,
                                              message='事实采集完成，开始严格结构化整理', data={**info,
                                              'phase': 'collect', 'search_sources': search_sources,
@@ -806,8 +810,14 @@ class MobileModelEngine:
             elapsed = round((time.monotonic() - started) * 1000, 3)
             answer_path = directory / ('answer-' + request_id + '.json')
             answer_path.write_text(json.dumps(answer, ensure_ascii=False))
+            message = answer.get('summary', '')
+            if role == 'navigator' and not (answer.get('data') or {}).get('goal_reached'):
+                page_type = ((answer.get('data') or {}).get('page') or {}).get('page_type')
+                page_name = {'SEARCH_RESULTS': '搜索结果', 'HOME': '首页', 'PRODUCT_DETAIL': '商品详情',
+                             'SEARCH_INPUT': '搜索输入页', 'OFFER_PANEL': '优惠面板', 'CART': '购物车'}.get(page_type, '待确认页面')
+                message = '当前在%s；导航建议已生成，执行及目标页面仍待核实' % page_name
             self.store.event(task_id, 'ROLE_END', role=role, step_id=request_id, status=answer['status'], duration_ms=elapsed,
-                             message=answer.get('summary', ''), data={**info, 'status': answer['status'],
+                             message=message, data={**info, 'status': answer['status'],
                              'output': answer, 'output_ref': str(answer_path), 'usage': response.get('usage'),
                              'experiences': selected, 'image_transforms': transforms,
                              'model': self.worker_model, 'process_ms': elapsed,
@@ -973,7 +983,11 @@ def mobile_runtime_type(base, bridge):
                     and (recognized or {}).get('page_type') == 'OFFER_PANEL'
                     and action.get('native_intent') == 'CLOSE_PANEL'):
                 data = copy.deepcopy(data)
-                closes = [n for n in (recognized or {}).get('landmarks', []) if n.get('label') == '关闭优惠面板']
+                closes = [n for n in (recognized or {}).get('landmarks', []) if re.search(r'关闭.*优惠|优惠.*关闭', n.get('label', ''))]
+                target = next((t for t in observation.get('targets', []) if t.get('id') == action.get('target_id')), {})
+                if (action.get('type') == 'tap' and action.get('target_id')
+                        and re.fullmatch(r'关闭|关闭优惠|收起|×|✕', str(target.get('text') or '').strip())):
+                    return data
                 data['action'] = ({'type': 'tap', 'native_intent': 'CLOSE_PANEL',
                                    'x': closes[0]['x'], 'y': closes[0]['y'],
                                    'target_text': '关闭优惠面板', 'expected_effect': 'product detail'} if len(closes) == 1 else
@@ -1192,6 +1206,13 @@ def mobile_runtime_type(base, bridge):
                             self._human(task_id, context, generation, 'platform_verification', '首页弹窗尚未关闭',
                                 '尚未确认可点击的领取或关闭按钮，已停止重复返回。请处理当前弹窗后继续。', state['stage'])
                     if page.get('page_type') == 'HOME':
+                        from native_navigation import home_search_obscured
+                        if waits < 2 and home_search_obscured(initial_observation):
+                            waits += 1
+                            time.sleep(HOME_READY_WAIT_S)
+                            initial_observation = self._capture(task_id, state['serial'],
+                                'wait_home_search_unobscured', generation=generation)
+                            continue
                         break
                     package = (initial_observation or {}).get('package')
                     if package and package not in SHOP_PACKAGES and reopened < 1:

@@ -29,7 +29,7 @@ internal data class OverlayProgress(
         )
         private val stages = mapOf(
             "demand" to "理解购买需求", "side_start" to "打开平台并搜索",
-            "collect_candidates" to "提取与比较候选商品", "open_candidate" to "打开已选商品",
+            "collect_candidates" to "提取与比较候选商品", "open_candidate" to "正在打开已选商品，详情页尚待确认",
             "detail_offer" to "读取商品详情与优惠", "wait_user_add" to "等待选规格与加购",
             "cart" to "核对购物车商品与金额", "platform_review" to "整理本平台省钱策略",
             "finish_platform" to "保存本平台结果", "compare" to "汇总平台报价", "done" to "已完成"
