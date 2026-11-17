@@ -194,9 +194,12 @@ class ModelAdapterTests(unittest.TestCase):
         class QwenFixture(FakeAndroid):
             def request(self, method, payload):
                 if method == 'model':
-                    parent.requests.append(json.loads(payload))
-                    if parent.research_responses:
-                        return json.dumps({'ok': True, 'research_response': parent.research_responses.pop(0)})
+                    data = json.loads(payload)
+                    parent.requests.append(data)
+                    if data.get('response_mode') == 'collect':
+                        if data.get('web_search'):
+                            return json.dumps({'ok': True, 'research_response': parent.research_responses.pop(0)})
+                        return json.dumps({'ok': True, 'content': '当前原图：目标商品已勾选，件数1，底部合计清晰。'})
                     return json.dumps({'ok': True, 'content': json.dumps(parent.responses.pop(0)),
                                        'timings': parent.transport_timings.pop(0) if parent.transport_timings else {}})
                 return super().request(method, payload)
@@ -235,18 +238,19 @@ class ModelAdapterTests(unittest.TestCase):
 
     def test_invalid_model_output_cannot_pass_as_a_cart_review(self):
         from agents import EngineError
-        self.responses = [{'status': 'SUCCESS'}, {'status': 'SUCCESS'}]
+        self.responses = [{'status': 'SUCCESS'}] * 3
         with self.assertRaises(EngineError):
             self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': []})
-        self.assertEqual(len(self.requests), 2)
-        self.assertIn('repair', self.requests[-1])
+        self.assertEqual(len(self.requests), 3)
+        self.assertNotIn('repair', self.requests[-1])
+        self.assertIn('validation_failure', self.requests[-1]['input'])
         self.assertEqual(self.store.events(self.task['id'])[-1]['status'], 'FAILED')
 
     def test_unknown_evidence_cannot_become_supported_even_with_success_status(self):
         from agents import EngineError
         invented = copy.deepcopy(self.answer)
         invented['evidence_refs'] = ['frame-not-provided']
-        self.responses = [invented, invented]
+        self.responses = [invented] * 3
         with self.assertRaises(EngineError):
             self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': ['original-frame']})
 
@@ -271,7 +275,9 @@ class ModelAdapterTests(unittest.TestCase):
         self.engine.call('evidence_reviewer', self.task['id'],
                          {'subtask': 'verify_cart_quote', 'input_refs': ['original-frame']})
         self.assertEqual(len(self.requests), 2)
-        self.assertIn('["original-frame"]', self.requests[1]['repair'])
+        self.assertEqual(self.requests[1]['schema']['properties']['evidence_refs']['items']['enum'], ['original-frame'])
+        self.assertIn('output_to_repair', self.requests[1]['input'])
+        self.assertNotIn('repair', self.requests[1])
         retry = next(e for e in self.store.events(self.task['id']) if e['kind'] == 'ROLE_SCHEMA_RETRY')
         self.assertIn('reason', retry['data'])
 
@@ -369,9 +375,12 @@ class ModelAdapterTests(unittest.TestCase):
                 'unknowns': [], 'clarification_question': None}}
         outer = {'complete': True, 'content': json.dumps(answer), 'search_sources': [{'url': url, 'title': 'Huawei Mate80'}]}
         self.research_responses = [outer]
+        self.responses = [answer]
         actual = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True, 'input_refs': []})
         self.assertEqual(actual, answer)
-        self.assertTrue(self.requests[-1]['web_search'])
+        self.assertTrue(self.requests[0]['web_search'])
+        self.assertFalse(self.requests[-1]['web_search'])
+        self.assertEqual(self.requests[-1]['response_mode'], 'structure')
         self.assertEqual(self.engine.research_sources(self.task['id']), [{'url': url, 'title': 'Huawei Mate80'}])
         self.responses = [self.answer]
         self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': ['original-frame']})
@@ -390,11 +399,11 @@ class ModelAdapterTests(unittest.TestCase):
         self.assertEqual(result, answer)
         self.assertEqual([r['web_search'] for r in self.requests], [True, False])
         self.assertEqual(self.requests[1]['input']['verified_search_sources'][0]['url'], url)
-        self.assertIn('research_output_to_repair', self.requests[1]['input'])
+        self.assertIn('collected_observation', self.requests[1]['input'])
         self.assertLessEqual(self.requests[1]['request_budget_ms'], self.requests[0]['request_budget_ms'])
 
     def test_invalid_output_is_classified_separately_from_transport_failure(self):
-        self.responses = [{}, {}]
+        self.responses = [{}, {}, {}]
         with self.assertRaises(RuntimeError) as caught:
             self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote'})
         self.assertEqual(caught.exception.error_kind, 'output_contract')
@@ -403,7 +412,7 @@ class ModelAdapterTests(unittest.TestCase):
     def test_repair_transport_failure_does_not_reclassify_research_as_network_unavailable(self):
         from unittest.mock import patch
         response = {'research_response': {'complete': True, 'content': '{}', 'search_sources': []}}
-        with patch('mobile_host._rpc', side_effect=[response, RuntimeError('HTTP 503')]):
+        with patch('mobile_host._rpc', side_effect=[response, {'content': '{}'}, RuntimeError('HTTP 503'), RuntimeError('HTTP 503')]):
             with self.assertRaises(RuntimeError) as caught:
                 self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
         self.assertEqual(caught.exception.error_kind, 'output_contract')

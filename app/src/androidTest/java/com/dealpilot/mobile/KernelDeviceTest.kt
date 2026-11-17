@@ -18,7 +18,9 @@ class KernelDeviceTest {
         assertTrue(result.getJSONObject("accessibility").getBoolean("registered"))
         assertEquals(403, result.getInt("loopback_without_session"))
         assertEquals(200, result.getInt("loopback_with_session"))
-        assertEquals("5dec370af742e7e1bfa85dbce304077585d62591", result.getJSONObject("deployment").getString("algorithm_commit"))
+        val manifest = JSONObject(context.assets.open("manifest.json").bufferedReader().use { it.readText() })
+        assertEquals(manifest.getJSONObject("component_commits").getString("algorithm"),
+            result.getJSONObject("deployment").getString("algorithm_commit"))
         val unauthorized = URL("$url/api/deployment").openConnection() as HttpURLConnection
         assertEquals(403, unauthorized.responseCode)
         unauthorized.disconnect()
