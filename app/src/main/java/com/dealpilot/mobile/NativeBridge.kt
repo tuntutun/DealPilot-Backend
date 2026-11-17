@@ -76,7 +76,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     }
     fun checkModel(config: ModelConfig): String {
         config.validate()
-        val image = java.io.File(context.cacheDir, "qwen-vision-check.png")
+        val image = java.io.File(context.cacheDir, "doubao-vision-check.png")
         val bitmap = Bitmap.createBitmap(240, 120, Bitmap.Config.ARGB_8888)
         android.graphics.Canvas(bitmap).apply {
             drawColor(android.graphics.Color.WHITE)
@@ -111,11 +111,11 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
         fun elapsed(from: Long, to: Long) = (to - from) / 1_000_000.0
         var imageBytes = 0L
         val config = (overrideConfig ?: vault.load()).also { it.validate() }
-        val content = JSONArray().put(QwenRequests.text(input))
+        val content = JSONArray().put(DoubaoRequests.text(input))
         val images = input.optJSONArray("images") ?: JSONArray()
         for (index in 0 until images.length()) {
             val file = java.io.File(images.getString(index)).canonicalFile
-            require(file.path.startsWith(context.filesDir.canonicalPath + "/") || file.path == java.io.File(context.cacheDir, "qwen-vision-check.png").canonicalPath) { "截图必须来自本机任务证据" }
+            require(file.path.startsWith(context.filesDir.canonicalPath + "/") || file.path == java.io.File(context.cacheDir, "doubao-vision-check.png").canonicalPath) { "截图必须来自本机任务证据" }
             val mime = when (file.extension.lowercase()) { "png" -> "image/png"; "webp" -> "image/webp"; else -> "image/jpeg" }
             val bytes = file.readBytes()
             imageBytes += bytes.size
@@ -125,11 +125,8 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP))))
         }
         val research = input.optBoolean("web_search", false)
-        val body = QwenRequests.body(config.model, input, content)
-        val base = config.endpoint.trimEnd('/').removeSuffix("/chat/completions")
-        val endpoint = if (research) java.net.URI(base).let {
-            "${it.scheme}://${it.rawAuthority}/api/v1/services/aigc/multimodal-generation/generation"
-        } else "$base/chat/completions"
+        val body = DoubaoRequests.body(config.model, input, content)
+        val endpoint = DoubaoRequests.endpoint(config.endpoint)
         val bodyText = body.toString()
         val requestBytes = bodyText.toByteArray(Charsets.UTF_8).size
         val budgetMs = minOf(input.optLong("request_budget_ms", 45000).coerceIn(500, 45000), if (research) 20000L else 45000L)
@@ -138,7 +135,6 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             .callTimeout(budgetMs, TimeUnit.MILLISECONDS).build()
         val request = Request.Builder().url(endpoint).header("Authorization", "Bearer ${config.apiKey.trim()}")
             .post(bodyText.toRequestBody("application/json; charset=utf-8".toMediaType()))
-        if (research) request.header("X-DashScope-SSE", "enable")
         val call = transport.newCall(request.build())
         calls[id] = input.getString("task_id") to call
         try {
@@ -146,7 +142,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             val sentAt = android.os.SystemClock.elapsedRealtimeNanos()
             call.execute().use { response ->
                 val headersAt = android.os.SystemClock.elapsedRealtimeNanos()
-                val source = response.body?.source() ?: error("千问返回空内容")
+                val source = response.body?.source() ?: error("豆包返回空内容")
                 val errorHint = if (!response.isSuccessful) runCatching {
                     source.request(8192)
                     val errorBody = JSONObject(source.buffer.clone().readUtf8(minOf(source.buffer.size, 8192)))
@@ -155,23 +151,15 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
                         .replace(config.apiKey.trim(), "[REDACTED]").take(180)
                 }.getOrDefault("") else ""
                 require(response.isSuccessful) { when (response.code) {
-                    401, 403 -> "千问 HTTP ${response.code}：请检查 API Key、业务空间地址和模型权限"
-                    429 -> "千问 HTTP 429：请求频率或额度限制，进度已保留"
-                    else -> "千问 HTTP ${response.code}：$errorHint；进度已保留"
+                    401, 403 -> "豆包 HTTP ${response.code}：请检查 API Key、业务空间地址和模型权限"
+                    429 -> "豆包 HTTP 429：请求频率或额度限制，进度已保留"
+                    else -> "豆包 HTTP ${response.code}：$errorHint；进度已保留"
                 } }
-                val outer = if (research) DashscopeSearchStream.read(sequence {
-                    while (!source.exhausted()) yield(source.readUtf8LineStrict(2_000_000))
-                }) else {
-                    source.request(2_000_001)
-                    require(source.buffer.size <= 2_000_000) { "千问输出超过长度限制" }
-                    JSONObject(source.buffer.readUtf8())
-                }
+                source.request(2_000_001)
+                require(source.buffer.size <= 2_000_000) { "豆包输出超过长度限制" }
+                val outer = JSONObject(source.buffer.readUtf8())
                 val bodyAt = android.os.SystemClock.elapsedRealtimeNanos()
-                val result = if (research) JSONObject().put("research_response", outer) else {
-                    val choice = outer.getJSONArray("choices").getJSONObject(0)
-                    require(choice.optString("finish_reason") != "length") { "千问输出被截断，未采用不完整结果" }
-                    JSONObject().put("content", choice.getJSONObject("message").getString("content"))
-                }
+                val result = DoubaoRequests.result(outer, research)
                 val parsedAt = android.os.SystemClock.elapsedRealtimeNanos()
                 return result.put("ok", true).put("response_mode", input.optString("response_mode", "structure"))
                     .put("usage", outer.optJSONObject("usage"))

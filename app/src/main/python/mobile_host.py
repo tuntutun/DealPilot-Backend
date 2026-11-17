@@ -404,13 +404,13 @@ class QwenEngine:
     def status(self):
         info = _rpc(self.bridge, 'info')
         with self._lock:
-            return {'name': '千问独立角色 · 手机本地运行', 'available': info['configured'],
+            return {'name': '豆包独立角色 · 手机本地运行', 'available': info['configured'],
                     'authenticated': info['configured'], 'ready': bool(self._last_success and not self._last_error),
                     'status': ('MODEL_OUTPUT_INVALID' if getattr(self, '_last_error_kind', None) == 'output_contract'
                                else 'MODEL_UNREACHABLE') if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
                     'last_error': self._last_error, 'last_success': self._last_success,
                     'active_roles': list(self._active.values()), 'max_parallel': 3,
-                    'transport': 'on-device HTTPS · Qwen OpenAI-compatible', 'mock': False,
+                    'transport': 'on-device HTTPS · Doubao Responses', 'mock': False,
                     'model': self.worker_model, 'algorithm_sha256': self._pins.algorithm_hash,
                     'desktop_required': False}
 

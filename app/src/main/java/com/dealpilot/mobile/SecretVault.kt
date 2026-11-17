@@ -16,9 +16,9 @@ data class ModelConfig(val endpoint: String, val model: String, val apiKey: Stri
     fun validate() {
         val uri = URI(endpoint)
         require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null) { "API 地址需为完整 HTTPS 地址" }
-        require(uri.host == "dashscope.aliyuncs.com" || uri.host == "dashscope-intl.aliyuncs.com" || uri.host.endsWith(".maas.aliyuncs.com")) { "请填写阿里云百炼的千问 API 地址" }
+        require(uri.host == "ark.cn-beijing.volces.com" && uri.path.trimEnd('/') in setOf("/api/v3", "/api/v3/responses")) { "请填写火山方舟豆包 API 地址" }
         require(model.matches(Regex("[A-Za-z0-9._:/+-]{1,120}"))) { "请填写模型名称" }
-        require(apiKey.trim().length >= 8) { "请填写千问 API Key" }
+        require(apiKey.trim().length >= 8) { "请填写豆包 API Key" }
     }
 }
 
@@ -44,8 +44,10 @@ class SecretVault(context: Context) {
                 String(doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
             }
         }.getOrDefault("") }.orEmpty()
-        return ModelConfig(preferences.getString("endpoint", null) ?: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-            preferences.getString("model", null) ?: "qwen3.8-flash", secret)
+        val endpoint = preferences.getString("endpoint", null)
+        val legacy = endpoint != null && !endpoint.startsWith("https://ark.cn-beijing.volces.com/")
+        return ModelConfig(if (legacy) "https://ark.cn-beijing.volces.com/api/v3" else endpoint ?: "https://ark.cn-beijing.volces.com/api/v3",
+            if (legacy) "doubao-seed-2-1-lite-260915" else preferences.getString("model", null) ?: "doubao-seed-2-1-lite-260915", if (legacy) "" else secret)
     }
     fun save(config: ModelConfig) {
         config.validate()
