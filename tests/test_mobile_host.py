@@ -349,6 +349,33 @@ class ModelAdapterTests(unittest.TestCase):
         self.assertEqual(task['status'], 'PAUSED')
         self.assertEqual(self.requests, [])
 
+    def test_compatible_target_offer_fix_preserves_selection_and_requires_fresh_capture(self):
+        from experiments import digest
+        self.engine._pins.revision = 'verified-previous-core'
+        saved = self.engine.pin(self.task['id'])
+        saved['host_sha256'] = 'previous-host'
+        saved['snapshot_sha256'] = digest({k: v for k, v in saved.items() if k != 'snapshot_sha256'})
+        self.engine._pins.path(self.task['id']).write_text(json.dumps(saved))
+        self.engine._verified_source_recovery = {'verified-previous-core'}
+        quote = {'id': 'verified', 'quantity': 1, 'expected_quantity': 1, 'quantity_verified': True,
+                 'total_minor': 899900, 'selection_isolated': True, 'evidence': self.answer['data']}
+        context = {'runtime': {'stage': 'detail_offer', 'side': 'TARGET'}, 'source_quote': quote,
+                   'target_selected_candidate': {'id': 'selected'}, 'page_info_cache': {'old': 'misclassified'},
+                   'recognitions': {'old': {'page_type': 'PRODUCT_DETAIL'}},
+                   'target_detail_offer_progress': {'stage': 'ENTRY_READ', 'candidate_id': 'selected'}}
+        self.store.update_task(self.task['id'], {'status': 'PAUSED', 'context': context,
+            'manual_request': {'type': 'platform_verification', 'title': '优惠面板尚未打开'}})
+        self.engine.continue_demand_handoff(self.task['id'])
+        task = self.store.get_task(self.task['id']); restored = task['context']
+        self.assertEqual(restored['runtime'], context['runtime'])
+        self.assertEqual(restored['source_quote'], quote)
+        self.assertEqual(restored['target_selected_candidate'], {'id': 'selected'})
+        self.assertTrue(restored['target_detail_offer_progress']['resume_requires_capture'])
+        self.assertNotIn('page_info_cache', restored)
+        self.assertNotIn('recognitions', restored)
+        self.assertIsNone(task['manual_request'])
+        self.assertEqual(self.requests, [])
+
     def test_schema_repair_keeps_both_request_timings_without_logging_extra_transport_fields(self):
         self.responses = [{'status': 'SUCCESS'}, self.answer]
         self.transport_timings = [{'http_wait_headers_ms': 10, 'Authorization': 'private-fixture-token'},

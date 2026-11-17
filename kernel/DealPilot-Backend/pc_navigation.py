@@ -5,6 +5,17 @@ from cart_perception import PACKAGES, _close_cross, compact
 from adb import PROMOTION_CLAIM_LABELS
 
 
+def same_promotion_identity(first, second):
+    """A richer OCR reading must not turn a successfully claimed coupon into a new one."""
+    def parts(value):
+        return [compact(p).translate(str.maketrans('鋪￥（）', '铺¥()')) for p in str(value or '').split('|')]
+    a, b = parts(first), parts(second)
+    if len(a) < 4 or len(b) < 4 or a[:3] != b[:3]:
+        return first == second
+    left, right = set(a[3:]), set(b[3:])
+    return bool(left and right and (left <= right or right <= left))
+
+
 def offer_panel(observation, ocr):
     """Recognize the visible price breakdown, not hidden detail accessibility nodes."""
     if (not ocr or ocr.get('observation_id') != observation.get('observation_id')
@@ -132,8 +143,9 @@ def promotional_popup(observation, ocr, received_identities=()):
         return sorted({compact(r['text']) for r in records if r['bounds'][3] <= box[1]
                        and (re.search(r'红包|数码券|家电券|品类券|优惠券', compact(r['text']))
                             or re.fullmatch(r'[¥￥]?\d+(?:[.,]\d*)?元?', compact(r['text'])))})
-    claims = [c for c in claims if '|'.join([observation['package'], 'CLAIM_PROMOTION', compact(c['text'])]
-                                          + identity_for(c)) not in received_identities]
+    claims = [c for c in claims if not any(same_promotion_identity(
+        '|'.join([observation['package'], 'CLAIM_PROMOTION', compact(c['text'])] + identity_for(c)), received)
+        for received in received_identities)]
     extra_step = re.search(r'开通|购买会员|付费领取|支付.{0,8}领取|充值.{0,8}领|下单.{0,8}领|绑卡|授权|订阅|验证码', text)
     if promotion and claims and not extra_step:
         selected = claims[0]

@@ -744,6 +744,13 @@ class Runtime(FusedWorkflow):
                 self.store.event(task_id, 'PC_OCR', role='runtime', message='PC 本地读取文字位置，作为图像判断的辅助证据',
                                  duration_ms=ocr.get('duration_ms'), data={'cache_hit': ocr.get('cache_hit'),
                                  'records': len(ocr['records']), 'observation_id': observations[0].get('observation_id')})
+        offer_proof = None
+        if role == 'page_info' and payload.get('subtask') == 'READ_OFFERS' and len(observations or []) == 1:
+            current = observations[0]
+            panel = offer_panel(current, self.text_reader.read(current))
+            if panel and panel.get('landmarks'):
+                offer_proof = {**panel, 'observation_id': current.get('observation_id')}
+                request['current_page_evidence'] = copy.deepcopy(offer_proof)
         if role in {'navigator', 'page_operator'}:
             request['navigation_feedback'] = {k: v for k, v in (task_context.get('navigation_feedback') or {}).items()
                                               if k != 'observation'}
@@ -788,6 +795,8 @@ class Runtime(FusedWorkflow):
                 raise RuntimeError("%s returned no structured result" % role)
             if response.get("status") == "FAILED":
                 raise RuntimeError("%s failed: %s" % (role, response.get("summary", "unknown")))
+            if offer_proof:
+                response = self._apply_offer_page_proof(task_id, response, offer_proof, refs)
             self.store.event(task_id, 'ROLE_HANDOFF', role=role, message='输入组装与结果校验耗时',
                              data={'subtask': payload.get('subtask'), 'input_refs': refs,
                                    'input_bytes': len(json.dumps(request, ensure_ascii=False).encode('utf-8')),
@@ -805,6 +814,25 @@ class Runtime(FusedWorkflow):
                 state = self._role_states[role]
                 state["active_calls"] = max(0, state.get("active_calls", 1) - 1)
                 state["state"] = "RUNNING" if state["active_calls"] else "IDLE"
+
+    def _apply_offer_page_proof(self, task_id, response, proof, refs):
+        """Local controls prove the layer; the model supplies its visible terms."""
+        model_page = (response.get('data') or {}).get('page') or {}
+        if (response.get('status') not in {'SUCCESS', 'PARTIAL'} or not proof
+                or proof.get('observation_id') not in refs or not proof.get('landmarks')
+                or proof.get('page_type') != 'OFFER_PANEL' or not proof.get('page_loaded')
+                or model_page.get('page_type') in {'LOGIN', 'VERIFICATION'}
+                or any(o.get('blocking') and o.get('type') not in {
+                    'PANEL', 'OFFER_PANEL', 'DISCOUNT_PANEL', 'PROMOTION_PANEL'} for o in model_page.get('overlays', []))):
+            return response
+        corrected = copy.deepcopy(response)
+        corrected['data']['page'] = {k: copy.deepcopy(proof[k]) for k in ('platform', 'page_type', 'page_loaded', 'overlays')}
+        if corrected['data']['page'] != model_page:
+            self.store.event(task_id, 'PAGE_FACTS_RECONCILED', role='runtime',
+                message='当前图已核实优惠弹层，保留关闭控件与层级证据，优惠读取结果不覆盖页面判断',
+                data={'observation_id': proof['observation_id'], 'model_page': model_page,
+                      'verified_page': corrected['data']['page'], 'source': proof.get('evidence_source')})
+        return corrected
 
     def _parallel(self, task_id, generation, requests, observations=None):
         futures = [self._submit_background(self._call, role, task_id, generation, payload, observations)

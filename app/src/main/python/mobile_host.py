@@ -513,6 +513,21 @@ class MobileModelEngine:
                 runtime = context.get('runtime') or {}
                 saved = self._pins.load(task_id)
                 from dealpilot_algorithm.workflow import AlgorithmWorkflow
+                target_pre_cart = (saved and saved['algorithm'].get('git_commit') in self._verified_source_recovery
+                    and saved['model'] == self.worker_model and task.get('status') in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
+                    and runtime.get('side') == 'TARGET' and runtime.get('stage') in {'open_candidate', 'detail_offer'}
+                    and not context.get('target_quote') and not context.get('target_cart')
+                    and AlgorithmWorkflow._cart_quote_valid(context.get('source_quote'), task.get('input', {}).get('quantity', 1)))
+                if target_pre_cart:
+                    snapshot = self._pins.continue_segment(task_id,
+                        '恢复已核实来源报价后的目标平台详情；重新核实当前页面，保留实际选品和报价')
+                    context.pop('page_info_cache', None)
+                    context.pop('recognitions', None)
+                    progress = context.get('target_detail_offer_progress') or {}
+                    if progress:
+                        progress['resume_requires_capture'] = True
+                    self.store.update_task(task_id, {'context': context, 'manual_request': None})
+                    return snapshot
                 valid_source = (saved and saved['algorithm'].get('git_commit') in self._verified_source_recovery
                     and saved['model'] == self.worker_model and task.get('status') in {'PAUSED', 'ERROR', 'HUMAN_WAIT'}
                     and ((runtime.get('stage') == 'side_start' and runtime.get('side') == 'TARGET')
@@ -961,8 +976,10 @@ def mobile_runtime_type(base, bridge):
     from retry_policy import ATTEMPT_LIMIT, ledger_for
     class MobileRuntime(base):
         def _local_operation(self, task_id, context, observation, recognized, facts):
+            from pc_navigation import same_promotion_identity
             identity = page_claim_identity(observation, recognized or {})
-            if identity and identity in context.get('received_promotion_identities', []):
+            if identity and any(same_promotion_identity(identity, received)
+                                for received in context.get('received_promotion_identities', [])):
                 recognized = {**recognized, 'promotion_claim': None, 'verified_free_red_packet': False}
             if identity and identity in context.get('skipped_promotion_identities', []):
                 # The same entry already failed or gave no receipt in this task.
