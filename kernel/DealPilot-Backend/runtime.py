@@ -1053,6 +1053,10 @@ class Runtime(FusedWorkflow):
                              message='记录商品标题与主要按钮，关闭优惠后复用详情', data={'regions': [boxes[0], footer]})
 
     def _rebind_fused_action(self, task_id, context, generation, action, observation, page, goal):
+        if action.get('native_intent') in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
+            self.store.event(task_id, 'PROMOTION_RECORD_ONLY', role='runtime',
+                message='红包和优惠券仅记录，领取动作未发送', data={'sent': False})
+            return None
         action['_retry_ticket'] = self._reserve_action_attempt(task_id, context, generation, action)
         fresh = self._capture(task_id, context['runtime']['serial'], 'verify_fused_target', generation=generation)
         if action.get('native_intent') not in {'CLOSE_AD', 'CLAIM_FREE_RED_PACKET', 'CLAIM_PROMOTION', 'DISMISS_FAILED_PROMOTION'}:
@@ -1071,6 +1075,13 @@ class Runtime(FusedWorkflow):
                 return None
         if action.get('type') in {'open_app', 'open_link', 'wait'}:
             return fresh
+        if self.fused and action.get('type') == 'tap' and fresh.get('screenshot_path'):
+            from pc_navigation import claim_control_at_point
+            if claim_control_at_point(fresh, self.text_reader.read(fresh), action.get('x'), action.get('y')):
+                self.store.event(task_id, 'PROMOTION_RECORD_ONLY', role='runtime',
+                    message='当前点击位置是领取按钮，仅记录，点击未发送',
+                    data={'sent': False, 'reason': 'claim_control_under_point'})
+                return None
         valid = same_surface(observation, fresh)
         rejection_reason = 'foreground_window_changed' if not valid else 'target_region_pixels_changed'
         failed_targets = context.get('unconfirmed_navigation_targets', []) + [context.get('navigation_feedback') or {}]
@@ -1087,17 +1098,6 @@ class Runtime(FusedWorkflow):
                              message='同一点击已发送但未打开目标，停止重复点击，改按当前页面重新定位',
                              data={'sent': False, 'reason': 'repeated_unverified_target'})
             return None
-        if action.get('native_intent') == 'CLAIM_PROMOTION':
-            action.pop('verified_promotion_claim', None)
-            current = self._fast_page(fresh) or {}
-            expected, claim = page.get('promotion_claim') or {}, current.get('promotion_claim') or {}
-            valid = (valid and bool(expected) and expected == claim
-                     and action.get('target_text') == claim.get('label')
-                     and (action.get('x'), action.get('y')) == (claim.get('x'), claim.get('y'))
-                     and region_unchanged(observation, fresh, claim['bounds']))
-            rejection_reason = 'promotion_claim_changed_or_unverified'
-            if valid:
-                action['verified_promotion_claim'] = True
         if action.get('type') == 'tap':
             x, y = action.get('x'), action.get('y')
             valid = valid and type(x) is int and type(y) is int and 0 <= x < observation['width'] and 0 <= y < observation['height']
@@ -1204,9 +1204,7 @@ class Runtime(FusedWorkflow):
             self._recover_unavailable_candidate(task_id, context, generation, observation)
             page = self._fast_page(observation)
             business_panel = (page or {}).get('page_type') == 'OFFER_PANEL'
-            failure = self._promotion_failure(observation)
-            if failure:
-                self._skip_promotion_claim(task_id, context, generation, observation, failure)
+            self._record_promotion_observation(task_id, context, generation, observation, page or {})
             if preserve_offer_panel and any(o.get('type') == 'LIMITED_TIME_SUBSIDY' for o in (page or {}).get('overlays', [])):
                 return observation
             if (not page or page.get('page_type') in {'LOGIN', 'VERIFICATION'}
@@ -1219,45 +1217,43 @@ class Runtime(FusedWorkflow):
                             '弹窗处理已尝试 3 次（首次加 2 次重试），当前仍有遮挡。请补充说明或手动处理后继续核实。', context['runtime']['stage'])
             operation = self._local_operation(task_id, context, observation, page, {'navigation_intent': 'HANDLE_POPUP'})
             action = (operation or {}).get('action') or {}
-            if business_panel and action.get('native_intent') not in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
+            if business_panel:
                 return observation
-            skipping = self._promotion_scope(context) in context.get('skipped_promotion_scopes', [])
-            if skipping and not action:
-                action = {'type': 'back', 'native_intent': 'DISMISS_FAILED_PROMOTION',
-                          'target_text': '退出领取异常弹窗', 'expected_effect': 'Dismiss the failed claim and resume the interrupted business step'}
-            if action.get('native_intent') not in {'CLOSE_AD', 'CLAIM_FREE_RED_PACKET', 'CLAIM_PROMOTION', 'DISMISS_FAILED_PROMOTION'}:
+            if action.get('native_intent') != 'CLOSE_AD':
+                if (page or {}).get('promotion_observation'):
+                    self._human(task_id, context, generation, 'platform_verification', '请关闭当前红包或优惠券弹窗',
+                        '可见内容已记录。请手动关闭遮挡的弹窗后继续，无需领取红包或优惠券。', context['runtime']['stage'])
                 return observation
             self.store.event(task_id, 'PAGE_POPUP_HANDLING', role='runtime',
-                             message='先处理当前红包或广告弹窗，随后回到原步骤',
+                             message='关闭当前遮挡弹窗，红包和优惠券仅记录',
                              data={'attempt': attempt + 1, 'operation': action['native_intent'], 'local_fast_path': True})
             fresh = self._rebind_fused_action(task_id, context, generation, action, observation, page, 'Handle the current popup')
             if fresh is None:
                 observation = self.store.get_task(task_id)['context']['latest_observation']
-                if action.get('native_intent') in {'CLAIM_FREE_RED_PACKET', 'CLAIM_PROMOTION'}:
-                    self._skip_promotion_claim(task_id, context, generation, observation, '领取目标校验未通过')
                 continue
             observation = self._execute(task_id, context, generation, action, fresh, 'Handle popup and resume the current step',
                                         defer_navigation_review=True, _allow_popup_watch=False)
             self._recover_unavailable_candidate(task_id, context, generation, observation)
-            if action.get('native_intent') in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
-                result_page = self._fast_page(observation) or {}
-                confirmed = self._promotion_received(observation)
-                failure = self._promotion_failure(observation)
-                still_claiming = bool(result_page.get('promotion_claim') or result_page.get('verified_free_red_packet'))
-                self.store.event(task_id, 'PROMOTION_CLAIM_RESULT', role='runtime',
-                    message='当前页面确认领取成功' if confirmed else '领取未确认，保留主线任务继续',
-                    data={'received_verified': confirmed, 'observation_id': observation.get('observation_id')})
-                if confirmed:
-                    ledger_for(self).confirm(task_id, action.get('_retry_ticket'))
-                    self._record_promotion_received(task_id, context, generation)
-                if failure or (not confirmed and still_claiming):
-                    self._skip_promotion_claim(task_id, context, generation, observation,
-                                               failure or '领取结果未确认，跳过本步骤的自动领取')
-                if business_panel and not confirmed:
-                    # Read the preserved panel now. Optional additional claims
-                    # must never dismiss it or keep this read in a claim loop.
-                    return observation
         return observation
+
+    def _record_promotion_observation(self, task_id, context, generation, observation, page):
+        visible = page.get('promotion_observation')
+        if not visible:
+            return
+        side = context['runtime']['side'].lower()
+        record = {**visible, 'platform': page.get('platform'), 'side': side,
+                  'candidate_id': (context.get(side + '_selected_candidate') or {}).get('id')}
+        key = hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        records = context.setdefault('promotion_observations', [])
+        if any(item.get('id') == key for item in records):
+            return
+        record.update(id=key, observation_id=observation.get('observation_id'),
+                      screenshot_url=observation.get('screenshot_url'))
+        records.append(record)
+        context['promotion_observations'] = records[-40:]
+        self.store.event(task_id, 'PROMOTION_RECORDED', role='runtime',
+            message='已记录可见红包或优惠券，仅记录、不自动领取，未计入额外减免', data=record)
+        self._save(task_id, context, generation)
 
     def _promotion_received(self, observation):
         return (self._fast_page(observation) or {}).get('promotion_received') is True

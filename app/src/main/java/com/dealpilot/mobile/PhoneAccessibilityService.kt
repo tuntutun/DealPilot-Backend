@@ -246,9 +246,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (kind !in setOf("tap", "swipe", "type_text", "back", "open_app", "open_link")) return receipt(false, false, "unsupported_action")
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
         val label = args.optString("target_text")
-        val authorizedClaim = PromotionClaimPolicy.permits(label, args.optString("native_intent"),
-            args.optBoolean("verified_promotion_claim"), args.optBoolean("verified_free_global_red_packet"))
-        if (CommerceControlPolicy.blockedAction(kind, label, args.optString("native_intent")) && !authorizedClaim)
+        if (CommerceControlPolicy.blockedAction(kind, label, args.optString("native_intent")))
             return receipt(false, false, "prohibited_commerce_action")
         val target = input.optJSONObject("target")
         val live = nodes(applicationRoot())
@@ -286,7 +284,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     return receipt(false, false, "input_point_obscured")
                 // The proposal's own label is the model's claim; also gate the
                 // controls actually under the point, without the tree node cap.
-                if (kind == "tap" && !authorizedClaim) {
+                if (kind == "tap") {
                     val area = current.getInt("width").toLong() * current.getInt("height") * 2 / 5
                     if (CommerceControlPolicy.blockedControls(textsAt(applicationRoot(), px, py, area)))
                         return receipt(false, false, "prohibited_commerce_action")

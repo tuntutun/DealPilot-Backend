@@ -976,24 +976,7 @@ def mobile_runtime_type(base, bridge):
     from retry_policy import ATTEMPT_LIMIT, ledger_for
     class MobileRuntime(base):
         def _local_operation(self, task_id, context, observation, recognized, facts):
-            from pc_navigation import same_promotion_identity
-            identity = page_claim_identity(observation, recognized or {})
-            if identity and any(same_promotion_identity(identity, received)
-                                for received in context.get('received_promotion_identities', [])):
-                recognized = {**recognized, 'promotion_claim': None, 'verified_free_red_packet': False}
-            if identity and identity in context.get('skipped_promotion_identities', []):
-                # The same entry already failed or gave no receipt in this task.
-                # Do not offer it again in a later stage; dismiss it instead.
-                recognized = {**recognized, 'promotion_claim': None, 'verified_free_red_packet': False}
-                scopes = context.setdefault('skipped_promotion_scopes', [])
-                scope = self._promotion_scope(context)
-                if scope not in scopes:
-                    scopes.append(scope)
-                    self.store.event(task_id, 'PROMOTION_CLAIM_SKIPPED', role='runtime',
-                                     message='同一红包或优惠入口此前未领取成功，本次不再点击',
-                                     data={'scope': scope, 'identity': identity, 'received_verified': False,
-                                           'observation_id': observation.get('observation_id'),
-                                           'resume_stage': context['runtime'].get('stage')})
+            recognized = {**(recognized or {}), 'promotion_claim': None, 'verified_free_red_packet': False}
             data = super()._local_operation(task_id, context, observation, recognized, facts)
             action = (data or {}).get('action') or {}
             if ((facts or {}).get('navigation_intent') == 'CLOSE_OFFERS'
@@ -1010,9 +993,6 @@ def mobile_runtime_type(base, bridge):
                                    'target_text': '关闭优惠面板', 'expected_effect': 'product detail'} if len(closes) == 1 else
                                   {'type': 'back', 'native_intent': 'CLOSE_PANEL',
                                    'target_text': '返回商品详情', 'expected_effect': 'product detail'})
-            if action.get('native_intent') in CLAIM_INTENTS:
-                self._claim_attempts[task_id] = {'identity': claim_identity(observation, recognized or {}, action),
-                                                 'at_ms': time.time() * 1000}
             return data
 
         @property
@@ -1029,22 +1009,9 @@ def mobile_runtime_type(base, bridge):
             return None
 
         def _execute(self, task_id, context, generation, action, observation, goal, *args, **kwargs):
-            if action.get('native_intent') not in CLAIM_INTENTS:
-                return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
-            # Record the dispatch time before sending: feedback can only
-            # belong to this claim if it appears after this moment.
-            pending = self._recent(self._claim_attempts.pop(task_id, None))
-            self._claim_sent[task_id] = {
-                'identity': (pending or {}).get('identity') or claim_identity(observation, {}, action),
-                'at_ms': time.time() * 1000,
-                'success_was_visible': bool(TRANSIENT_CLAIM_SUCCESS.search(self._page_text(observation)))}
-            sequence = context['runtime'].get('sent_action_sequence', 0)
-            try:
-                return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
-            finally:
-                # A claim refused before reaching the phone owns no later feedback.
-                if context['runtime'].get('sent_action_sequence', 0) == sequence:
-                    self._claim_sent.pop(task_id, None)
+            if action.get('native_intent') in CLAIM_INTENTS:
+                raise RuntimeError('红包和优惠券仅记录，禁止自动点击领取')
+            return super()._execute(task_id, context, generation, action, observation, goal, *args, **kwargs)
 
         def _handle_unconfirmed_action(self, task_id, context, generation, action, observation, goal, action_facts,
                                        proposal, before, result, *args):

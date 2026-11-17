@@ -164,18 +164,14 @@ class ClaimFailureScopeTests(unittest.TestCase):
 
     def test_a_claim_refused_before_sending_owns_no_later_feedback(self):
         context = {'runtime': {'side': 'SOURCE', 'stage': 'detail_offer', 'sent_action_sequence': 3}}
-        with mock.patch.object(Runtime, '_execute', return_value={'observation_id': 'same'}):
-            self.runtime._execute('t', context, 1, {'native_intent': 'CLAIM_PROMOTION', 'target_text': '收下'},
-                                  page_observation('o1'), 'g')
+        with mock.patch.object(Runtime, '_execute') as execute:
+            with self.assertRaisesRegex(RuntimeError, '仅记录'):
+                self.runtime._execute('t', context, 1, {'native_intent': 'CLAIM_PROMOTION', 'target_text': '收下'},
+                                      page_observation('o1'), 'g')
+            execute.assert_not_called()
         self.assertNotIn('t', self.runtime._claim_sent)
 
-        def sent(*args, **kwargs):
-            context['runtime']['sent_action_sequence'] += 1
-            return {'observation_id': 'after'}
-        with mock.patch.object(Runtime, '_execute', side_effect=sent):
-            self.runtime._execute('t', context, 1, {'native_intent': 'CLAIM_PROMOTION', 'target_text': '收下'},
-                                  page_observation('o2'), 'g')
-        self.assertIn('t', self.runtime._claim_sent)
+        self.assertEqual(context['runtime']['sent_action_sequence'], 3)
 
 
 class TransportRetryTests(unittest.TestCase):

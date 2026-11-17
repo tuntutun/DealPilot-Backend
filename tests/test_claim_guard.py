@@ -61,25 +61,22 @@ class ClaimGuardTests(unittest.TestCase):
         self.runtime._promotion_failure(observation('o1', [{'seq': 5, 'text': '稍后再试'}]))
         self.assertIsNotNone(self.runtime._promotion_failure(observation('o2', [{'seq': 1, 'text': '已抢光'}], epoch='e2')))
 
-    def test_failed_entry_is_not_offered_again_in_a_later_stage(self):
+    def test_legacy_claim_entry_is_never_offered_in_any_stage(self):
         page = claim_page()
         first = self.runtime._local_operation('t', self.context, observation('o1'), page, {'navigation_intent': 'HANDLE_POPUP'})
-        self.assertEqual(first['action']['native_intent'], 'CLAIM_PROMOTION')
-        self.runtime._skip_promotion_claim('t', self.context, 1, observation('o2'), '领取结果未确认')
-        self.assertEqual(len(self.context['skipped_promotion_identities']), 1)
+        self.assertIsNone(first)
 
         self.context['runtime']['stage'] = 'cart'
         later = self.runtime._local_operation('t', self.context, observation('o3'), claim_page(), {'navigation_intent': 'HANDLE_POPUP'})
         self.assertNotEqual(((later or {}).get('action') or {}).get('native_intent'), 'CLAIM_PROMOTION')
-        self.assertIn(self.runtime._promotion_scope(self.context), self.context['skipped_promotion_scopes'])
 
-    def test_a_different_packet_is_still_claimable(self):
+    def test_a_different_packet_is_also_record_only(self):
         self.context['skipped_promotion_identities'] = [claim_identity(observation('o'), claim_page(),
             {'native_intent': 'CLAIM_PROMOTION'})]
         other = claim_page()
         other['promotion_identity'] = ['5元', '品类券']
         result = self.runtime._local_operation('t', self.context, observation('o1'), other, {'navigation_intent': 'HANDLE_POPUP'})
-        self.assertEqual(result['action']['native_intent'], 'CLAIM_PROMOTION')
+        self.assertIsNone(result)
 
 
     def test_failure_toast_without_a_recent_claim_is_not_a_claim_failure(self):

@@ -69,12 +69,13 @@ class RecoveryTests(unittest.TestCase):
         observation = {'targets': [{'text': '红包已失效'}]}
         restored = {'targets': [{'text': '优惠管理'}]}
         self.runtime._fast_page = Mock(side_effect=[popup, management])
-        self.runtime._local_operation = Mock(return_value=None)
+        self.runtime._local_operation = Mock(return_value={'action': {'type': 'tap', 'native_intent': 'CLOSE_AD',
+            'target_text': '关闭领取异常弹窗', 'x': 500, 'y': 1500}})
         self.runtime._rebind_fused_action = Mock(return_value=observation)
         self.runtime._execute = Mock(return_value=restored)
         result = self.runtime._settle_page_popups('t', self.context, 1, observation, preserve_offer_panel=True)
         self.assertIs(result, restored)
-        self.assertEqual(self.runtime._execute.call_args.args[3]['native_intent'], 'DISMISS_FAILED_PROMOTION')
+        self.assertEqual(self.runtime._execute.call_args.args[3]['native_intent'], 'CLOSE_AD')
         self.assertEqual(self.context['runtime']['stage'], 'detail_offer')
         self.runtime._collect_candidates.assert_not_called()
 

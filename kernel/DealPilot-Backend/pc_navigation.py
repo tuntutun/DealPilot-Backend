@@ -5,6 +5,19 @@ from cart_perception import PACKAGES, _close_cross, compact
 from adb import PROMOTION_CLAIM_LABELS
 
 
+def claim_control_at_point(observation, ocr, x, y):
+    if not ocr or ocr.get('observation_id') != observation.get('observation_id'):
+        return False
+    if type(x) is not int or type(y) is not int:
+        return False
+    for record in ocr.get('records', []):
+        box = record.get('bounds') or []
+        if (compact(record.get('text', '')) in PROMOTION_CLAIM_LABELS and len(box) == 4
+                and box[0] <= x < box[2] and box[1] <= y < box[3]):
+            return True
+    return False
+
+
 def same_promotion_identity(first, second):
     """A richer OCR reading must not turn a successfully claimed coupon into a new one."""
     def parts(value):
@@ -89,7 +102,6 @@ def promotional_popup(observation, ocr, received_identities=()):
     membership = ('淘宝大会员' in text and ('特权已解锁' in text or '恭喜成为' in text)
                   and ('会员权益' in text or '查看更多权益' in text))
     subsidy = '限时补贴' in text and '立即使用' in text and ('无门槛' in text or '折上' in text)
-    free_packet = ('红包' in text and '免费' in text and not re.search(r'开通|购买|支付|下单|充值|绑卡|授权|验证码', text))
     promotion = '红包' in text or bool(re.search(r'家电数码券|数码券|家电券|品类券|优惠券', text))
     # A homepage activity invitation is not a claim receipt or a claim button.
     # Its explicit close control belongs to the visible modal, unlike hidden
@@ -105,6 +117,12 @@ def promotional_popup(observation, ocr, received_identities=()):
                 'landmarks': [{'label': '关闭广告', 'x': (box[0] + box[2]) // 2,
                                'y': (box[1] + box[3]) // 2, 'target_id': close['id']}],
                 'evidence_source': 'pc_promotional_overlay'}
+    panel = offer_panel(observation, ocr)
+    if panel:
+        recorded = {'kind': 'RED_PACKET' if '红包' in text else 'COUPON' if '券' in text else 'OFFER',
+                    'source_text': '\n'.join(r['text'] for r in records),
+                    'handling': 'RECORD_ONLY', 'applied': 'UNKNOWN'}
+        return {**panel, 'promotion_observation': recorded}
     failure_controls = [r for r in records if compact(r['text']) in {'知道了', '确定', '完成', '关闭', '返回'}]
     if promotion and failure_controls and re.search(r'失效|过期|领完|抢光|无法领取|领取失败|领取异常|领取上限|不符合.{0,6}条件|稍后再试|网络异常|系统繁忙', text):
         done = [r for r in records if compact(r['text']) in {'知道了', '确定', '完成', '关闭', '返回'}]
@@ -125,70 +143,23 @@ def promotional_popup(observation, ocr, received_identities=()):
                 'promotion_received': True, 'evidence_source': 'pc_promotional_overlay'}
     claims = sorted([r for r in records if compact(r['text']) in PROMOTION_CLAIM_LABELS],
                     key=lambda r: (r['bounds'][1], r['bounds'][0]))
-    # "限领2张" can retain a 领取 button after success. Only skip the
-    # coupon row stamped 已领, not every coupon in the same panel.
-    panel = offer_panel(observation, ocr)
-    if panel:
-        claims = [c for c in claims if not any(
-            re.fullmatch(r'已领(?:取)?', compact(r['text']))
-            and c['bounds'][1] - h * .045 <= r['bounds'][1] <= c['bounds'][3]
-            for r in records)]
-    def identity_for(selected):
-        box = selected['bounds']
-        if panel:
-            return sorted({compact(r['text']) for r in records
-                           if box[1] - h * .04 <= r['bounds'][1] <= box[3] + h * .03
-                           and (re.search(r'优惠券|满\d+.*用', compact(r['text']))
-                                or re.fullmatch(r'[¥￥]?\d+(?:[.,]\d*)?元?', compact(r['text'])))})
-        return sorted({compact(r['text']) for r in records if r['bounds'][3] <= box[1]
-                       and (re.search(r'红包|数码券|家电券|品类券|优惠券', compact(r['text']))
-                            or re.fullmatch(r'[¥￥]?\d+(?:[.,]\d*)?元?', compact(r['text'])))})
-    claims = [c for c in claims if not any(same_promotion_identity(
-        '|'.join([observation['package'], 'CLAIM_PROMOTION', compact(c['text'])] + identity_for(c)), received)
-        for received in received_identities)]
-    extra_step = re.search(r'开通|购买会员|付费领取|支付.{0,8}领取|充值.{0,8}领|下单.{0,8}领|绑卡|授权|订阅|验证码', text)
-    if promotion and claims and not extra_step:
-        selected = claims[0]
-        box = selected['bounds']
-        claim = {'label': compact(selected['text']), 'bounds': box,
-                 'x': (box[0] + box[2]) // 2, 'y': (box[1] + box[3]) // 2}
-        identity = identity_for(selected)
-        return {'platform': platform, 'page_type': 'UNKNOWN', 'page_loaded': True, 'search_scope': 'UNKNOWN',
-                'overlays': [{'type': 'PROMOTION_CLAIM', 'blocking': True, 'description': '按用户授权领取当前红包或优惠券'}],
-                'landmarks': [claim], 'promotion_claim': claim, 'promotion_identity': identity,
-                'evidence_source': 'pc_promotional_overlay'}
-    if '红包' in text:
-        if '领取成功' in text or '红包已到账' in text:
-            done = [r for r in records if compact(r['text']) in {'知道了', '完成', '关闭'}]
-            if len(done) == 1:
-                box = done[0]['bounds']
-                return {'platform': platform, 'page_type': 'UNKNOWN', 'page_loaded': True, 'search_scope': 'UNKNOWN',
-                        'overlays': [{'type': 'RED_PACKET_RESULT', 'blocking': True, 'description': '红包结果提示'}],
-                        'landmarks': [{'label': '关闭红包结果弹窗', 'x': (box[0] + box[2]) // 2, 'y': (box[1] + box[3]) // 2}],
-                        'evidence_source': 'pc_promotional_overlay'}
-        claims = [r for r in records if compact(r['text']) in {'领取红包', '开心收下', '立即领取'}]
-        if len(claims) == 1 and free_packet:
-            box = claims[0]['bounds']
-            return {'platform': platform, 'page_type': 'UNKNOWN', 'page_loaded': True, 'search_scope': 'UNKNOWN',
-                    'overlays': [{'type': 'RED_PACKET', 'blocking': True, 'description': '明确标注免费的可领取红包'}],
-                    'landmarks': [{'label': '领取免费红包', 'x': (box[0] + box[2]) // 2, 'y': (box[1] + box[3]) // 2}],
-                    'verified_free_red_packet': True, 'evidence_source': 'pc_promotional_overlay'}
-        if claims:
+    if promotion and claims:
+        recorded = {'kind': 'RED_PACKET' if '红包' in text else 'COUPON',
+                    'source_text': '\n'.join(r['text'] for r in records),
+                    'handling': 'RECORD_ONLY', 'applied': 'UNKNOWN'}
+        close = None
+        if len(closes) == 1:
+            n = closes[0]; box = n['bounds']
+            close = {'x': (box[0] + box[2]) // 2, 'y': (box[1] + box[3]) // 2, 'target_id': n['id']}
+        elif claims:
             close = _close_cross(observation, max(r['bounds'][3] for r in claims) + int(h * .02), ring_limit=205)
-            if close:
-                close['label'] = '关闭红包弹窗'
-            return {'platform': platform, 'page_type': 'UNKNOWN', 'page_loaded': True, 'search_scope': 'UNKNOWN',
-                    'overlays': [{'type': 'RED_PACKET', 'blocking': True, 'description': '红包弹窗的领取条件尚未核实'}],
-                    'landmarks': [close] if close else [], 'evidence_source': 'pc_promotional_overlay'}
-    coupon = re.search(r'家电数码券|数码券|家电券|品类券|优惠券', text)
-    coupon_buttons = [r for r in records if compact(r['text']) in {'开心收下', '领取优惠券', '领取数码券'}]
-    if coupon and len(coupon_buttons) == 1:
-        close = _close_cross(observation, coupon_buttons[0]['bounds'][3] + int(h * .02), ring_limit=205)
         if close:
-            close['label'] = '关闭优惠券弹窗'
+            close['label'] = '关闭红包弹窗' if recorded['kind'] == 'RED_PACKET' else '关闭优惠券弹窗'
         return {'platform': platform, 'page_type': 'UNKNOWN', 'page_loaded': True, 'search_scope': 'UNKNOWN',
-                'overlays': [{'type': 'COUPON_POPUP', 'blocking': True, 'description': '优惠券弹窗遮挡当前页面'}],
-                'landmarks': [close] if close else [], 'evidence_source': 'pc_promotional_overlay'}
+                'overlays': [{'type': 'RED_PACKET' if recorded['kind'] == 'RED_PACKET' else 'COUPON_POPUP',
+                              'blocking': True, 'description': '红包和优惠券仅记录，不点击领取'}],
+                'landmarks': [close] if close else [], 'promotion_observation': recorded,
+                'evidence_source': 'pc_promotional_overlay'}
     if not membership and not subsidy:
         return None
     labels = {'查看更多权益', '立即使用', '立即开通', '查看权益'}

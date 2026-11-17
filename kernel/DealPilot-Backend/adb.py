@@ -38,7 +38,8 @@ URL_DOMAINS = {
 }
 ALLOWED_ACTIONS = frozenset(("tap", "swipe", "type_text", "back", "open_app", "open_link", "wait"))
 PROMOTION_CLAIM_LABELS = frozenset(('开心收下', '收下', '立即收下', '收下红包', '领取', '立即领取',
-    '领取红包', '领红包', '领取优惠券', '领取数码券', '领券', '一键领取', '全部领取', '领取全部', '拆红包'))
+    '领取红包', '领取免费红包', '领红包', '领取优惠券', '领取数码券', '领券', '一键领券',
+    '一键领取', '全部领取', '领取全部', '马上领取', '免费领取', '拆红包'))
 _TASK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 _SERIAL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _COMPONENT_RE = re.compile(r"^[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+$")
@@ -522,26 +523,18 @@ class DeviceController:
             raise ADBError("prohibited_commerce_action", "This commerce intent requires human control")
         for target in targets or []:
             labels.extend((target.get("text", ""), target.get("description", "")))
-        claim = (action == 'tap' and args.get('native_intent') == 'CLAIM_PROMOTION'
-                 and args.get('verified_promotion_claim') is True
-                 and args.get('target_text') in PROMOTION_CLAIM_LABELS)
-        # Authorization covers the ordinary claim itself, not a payment or
-        # membership control which happens to overlap its old coordinates.
-        if claim:
-            labels = [text for text in labels if str(text).strip() not in PROMOTION_CLAIM_LABELS]
-        # Accessibility may expose the entire product card as one label.
-        # "4000+人付款" is sales information, not a payment control. Remove
-        # only that numeric phrase; any actual payment label still blocks.
-        labels = [_PAYMENT_SALES_PROOF.sub('', str(label)) for label in labels]
-        if any(_UNSAFE_LABEL.search(str(label)) for label in labels):
-            raise ADBError("prohibited_commerce_action", "Checkout, purchase, payment, cart additions, coupons, memberships and trade-ins require human control")
-        if not claim and (args.get('native_intent') == 'CLAIM_PROMOTION' or
-                any(str(label).strip() in PROMOTION_CLAIM_LABELS for label in labels)):
-            if args.get('verified_free_global_red_packet') is not True:
-                raise ADBError('unverified_claim', 'A promotion claim requires current verified control evidence')
-        if any(re.search(r"(?:领|领取|claim).*(?:红包|red\s*packet)", str(label), re.I) for label in labels):
-            if args.get("verified_free_global_red_packet") is not True:
-                raise ADBError("unverified_claim", "A red-packet claim requires explicit verified-free evidence")
+        if args.get('native_intent') in {'CLAIM_PROMOTION', 'CLAIM_FREE_RED_PACKET'}:
+            raise ADBError('prohibited_commerce_action', '红包和优惠券仅记录，禁止自动领取')
+        dismissals = {'关闭领取异常弹窗', '关闭领取结果弹窗', '关闭红包结果弹窗', '关闭红包弹窗',
+                      '关闭优惠券弹窗', '关闭会员弹窗', '关闭补贴弹窗', '关闭广告'}
+        for raw in labels:
+            value = _PAYMENT_SALES_PROOF.sub('', str(raw)).strip()
+            if args.get('native_intent') == 'CLOSE_AD' and value in dismissals:
+                continue
+            if value in PROMOTION_CLAIM_LABELS or re.search(r'领取|领券|领红包|开心收下|拆红包', value):
+                raise ADBError('prohibited_commerce_action', '红包和优惠券仅记录，禁止自动领取')
+            if _UNSAFE_LABEL.search(value):
+                raise ADBError('prohibited_commerce_action', 'This commerce control requires human input')
 
     def _validate_action(self, proposal, observation):
         if not isinstance(proposal, dict):

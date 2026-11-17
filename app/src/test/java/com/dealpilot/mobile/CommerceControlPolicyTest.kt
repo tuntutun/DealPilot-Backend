@@ -31,4 +31,21 @@ class CommerceControlPolicyTest {
         assertTrue(CommerceControlPolicy.blockedControls(listOf("加入购物车")))
         assertFalse(CommerceControlPolicy.blockedControls(listOf("样例手机 8499元 4000+人付款", "查看优惠")))
     }
+    @Test fun legacyClaimIntentsCannotAuthorizeAnyTap() {
+        for (intent in listOf("CLAIM_PROMOTION", "CLAIM_FREE_RED_PACKET"))
+            for (label in listOf("领取", "领取免费红包", "查看优惠", ""))
+                assertTrue(CommerceControlPolicy.blockedAction("tap", label, intent))
+    }
+    @Test fun receiptAndPacketButtonsRemainBlockedWithoutAnIntent() {
+        for (label in listOf("领取", "立即领取", "收下", "收下红包", "拆红包", "全部领取")) {
+            assertTrue(CommerceControlPolicy.blockedAction("tap", label, "NAVIGATE"))
+            assertTrue(CommerceControlPolicy.blockedControls(listOf(label)))
+        }
+    }
+    @Test fun offerEntryAndExplicitPopupCloseRemainUsable() {
+        assertFalse(CommerceControlPolicy.blockedAction("tap", "优惠明细", "OPEN_DISCOUNT_PANEL"))
+        assertFalse(CommerceControlPolicy.blockedAction("tap", "关闭红包弹窗", "CLOSE_AD"))
+        assertFalse(CommerceControlPolicy.blockedControls(listOf("关闭")))
+        assertFalse(CommerceControlPolicy.blockedControls(listOf("关闭领取结果弹窗")))
+    }
 }
