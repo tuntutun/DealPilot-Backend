@@ -33,7 +33,9 @@ class LiveOfferRegressions(unittest.TestCase):
                    record('领取', 1840, 1000), record('店铺优惠券（限领2张）', 2040), record('领取', 2080, 1000)]
         ocr = {'observation_id': 'o', 'records': records}
         page = promotional_popup(frame(), ocr)
-        self.assertEqual(page['promotion_claim']['bounds'][1], 2080)
+        self.assertIsNone(page.get('promotion_claim'))
+        self.assertEqual(page['page_type'], 'OFFER_PANEL')
+        self.assertIn('店铺优惠券', page['promotion_observation']['source_text'])
         self.assertEqual(offer_panel(frame(), ocr)['page_type'], 'OFFER_PANEL')
         self.assertIsNone(offer_panel(frame(), {**ocr, 'observation_id': 'stale'}))
 
@@ -95,14 +97,11 @@ class LiveOfferRegressions(unittest.TestCase):
     def test_recorded_coupon_rows_keep_receipts_without_hiding_second_coupon(self):
         from pathlib import Path
         import json
-        from mobile_host import page_claim_identity
         ocr = json.loads((Path(__file__).parent / 'fixtures/offer-panel-ocr.json').read_text())
         first = promotional_popup(frame(), ocr)
-        received = page_claim_identity(frame(), first)
-        second = promotional_popup(frame(), ocr, [received])
-        self.assertEqual(first['promotion_claim']['y'], 1878)
-        self.assertEqual(second['promotion_claim']['y'], 2094)
-        second_key = page_claim_identity(frame(), second)
-        self.assertIsNone(promotional_popup(frame(), ocr, [received, second_key]))
+        second = promotional_popup(frame(), ocr, ['old-claim-receipt'])
+        self.assertIsNone(first.get('promotion_claim'))
+        self.assertEqual(first['promotion_observation'], second['promotion_observation'])
+        self.assertEqual(first['promotion_observation']['handling'], 'RECORD_ONLY')
         panel = offer_panel(frame(), ocr)
         self.assertEqual(panel['landmarks'], [{'label': '关闭优惠面板', 'x': 1195, 'y': 590}])

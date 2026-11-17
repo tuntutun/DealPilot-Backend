@@ -16,18 +16,24 @@ object CommerceControlPolicy {
             "checkout|place\\s*(?:an?\\s*)?order|buy\\s*now|pay\\s*now|payment|add\\s*to\\s*cart|subscribe",
         RegexOption.IGNORE_CASE)
 
-    fun blocked(label: String): Boolean = unsafe.containsMatchIn(salesProof.replace(label, ""))
+    fun blocked(label: String): Boolean = unsafe.containsMatchIn(salesProof.replace(label, "")) || isClaimLabel(label)
 
     /**
      * A global Back presses no control, and closing a kernel-verified popup only
      * names what it dismisses ("关闭领取结果弹窗"); neither can buy, claim or pay.
      */
     fun blockedAction(kind: String, label: String, intent: String): Boolean = when {
+        intent in setOf("CLAIM_PROMOTION", "CLAIM_FREE_RED_PACKET") -> true
         kind == "back" -> false
         intent == "CLOSE_AD" && label in dismissals -> false
         else -> blocked(label)
     }
 
     /** Texts of the actual nodes at the tap point, independent of the proposal's own label. */
-    fun blockedControls(texts: List<String>): Boolean = texts.any { unsafeControl.containsMatchIn(salesProof.replace(it, "")) }
+    fun blockedControls(texts: List<String>): Boolean = texts.any {
+        it !in dismissals && (unsafeControl.containsMatchIn(salesProof.replace(it, "")) || isClaimLabel(it))
+    }
+
+    private fun isClaimLabel(label: String): Boolean = label.trim() in setOf("收下", "立即收下", "收下红包", "拆红包") ||
+        Regex("领取|领红包|领券|开心收下").containsMatchIn(label)
 }

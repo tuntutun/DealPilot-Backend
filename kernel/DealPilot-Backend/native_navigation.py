@@ -203,18 +203,6 @@ def visual_operation(observation, page, facts):
                          'expected_effect': 'Return to the same product detail with the offer panel closed'})
 
     if any(o.get('blocking') for o in page.get('overlays', [])):
-        claim = page.get('promotion_claim')
-        if claim and page.get('evidence_source') == 'pc_promotional_overlay':
-            return proposed({'type': 'tap', 'native_intent': 'CLAIM_PROMOTION',
-                             'x': claim['x'], 'y': claim['y'], 'target_text': claim['label'],
-                             'expected_effect': 'Claim this visible promotion; verify the receipt on a fresh frame'})
-        if page.get('verified_free_red_packet') is True:
-            claim = current_landmark({'领取免费红包'})
-            if claim:
-                return proposed({'type': 'tap', 'native_intent': 'CLAIM_FREE_RED_PACKET',
-                                 'x': claim['x'], 'y': claim['y'], 'target_text': claim['label'],
-                                 'verified_free_global_red_packet': True,
-                                 'expected_effect': 'Handle the free red-packet popup; verify the result from a fresh frame'})
         closes = [n for n in page.get('landmarks', []) if re.search(r'关闭.*弹窗|弹窗.*关闭|^关闭广告$|^跳过(?:按钮)?$', n.get('label', ''))
                   and type(n.get('x')) is int and type(n.get('y')) is int
                   and 0 <= n['x'] < observation.get('width', 0) and 0 <= n['y'] < observation.get('height', 0)]
