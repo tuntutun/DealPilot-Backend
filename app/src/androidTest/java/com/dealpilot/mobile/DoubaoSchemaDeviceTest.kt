@@ -9,11 +9,18 @@ import org.junit.Test
 import java.io.File
 
 /** Explicit opt-in: uses the configured model, synthetic data, and no phone actions. */
-class QwenSchemaDeviceTest {
+class DoubaoSchemaDeviceTest {
     @Test fun configuredModelCanReadAnImageThenProduceAStrictTextResult() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveModel") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = SecretVault(context)
+        val configFile = File(context.filesDir, "model-config-import.json")
+        if (InstrumentationRegistry.getArguments().getString("configureModel") == "true") {
+            try {
+                val config = JSONObject(configFile.readText())
+                vault.save(ModelConfig(config.getString("endpoint"), config.getString("model"), config.getString("apiKey")))
+            } finally { configFile.delete() }
+        }
         NativeBridge(context, vault).checkModel(vault.load())
         val report = JSONObject(File(context.filesDir, "model-check.json").readText())
         assertTrue(report.getBoolean("ok"))
