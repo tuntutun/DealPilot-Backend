@@ -9,6 +9,19 @@ internal object GuidedSurface {
         return (0 until nodes.length()).map { nodes.getJSONObject(it).optString("text") }.filter { it.isNotBlank() }
     }
     fun sameContent(before: JSONObject, after: JSONObject) = words(before) == words(after)
+    fun protectedShop(state: JSONObject) = words(state).any(sensitive::containsMatchIn)
+    private fun searchHeader(state: JSONObject): List<String> {
+        val nodes = state.optJSONArray("targets") ?: return emptyList()
+        val height = state.optInt("height")
+        return (0 until nodes.length()).mapNotNull { index ->
+            val node = nodes.getJSONObject(index)
+            val rect = node.optJSONObject("bounds") ?: return@mapNotNull null
+            if (height <= 0 || rect.optInt("top") >= height * .28) return@mapNotNull null
+            listOf(node.optString("text"), node.optString("value"), node.optString("resourceId"),
+                node.optString("className"), node.optBoolean("editable"), rect.optInt("left"),
+                rect.optInt("top"), rect.optInt("right"), rect.optInt("bottom")).joinToString("|")
+        }
+    }
     fun isCart(state: JSONObject): Boolean {
         val labels = words(state)
         return labels.any { "全选" in it } && labels.any { "结算" in it } && labels.none(sensitive::containsMatchIn)
@@ -36,10 +49,16 @@ internal object GuidedSurface {
         return isCart(state) || labels.any { it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
     }
-    fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean): Boolean {
-        if (!current.optBoolean("screenReady") || words(current).any(sensitive::containsMatchIn)) return false
-        if (kind in setOf("open_app", "open_link")) return shop || current.optString("packageName") == app
-        if (!shop || !sameContent(expected, current)) return false
+    fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,
+                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false): Boolean {
+        if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
+        if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
+        if (!shop) return false
+        if (!sameContent(expected, current)) {
+            if (!boundSearchTarget || intent !in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH")) return false
+            val previous = searchHeader(expected)
+            if (previous.isEmpty() || previous != searchHeader(current)) return false
+        }
         return (kind == "type_text" && intent == "TYPE_SEARCH") ||
             (kind == "tap" && intent in setOf("OPEN_SEARCH", "SUBMIT_SEARCH", "OPEN_DISCOUNT_PANEL", "OPEN_CART"))
     }

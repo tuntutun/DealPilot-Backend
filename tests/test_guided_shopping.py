@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
@@ -53,8 +54,18 @@ class ShoppingBridge:
         self.fail_picture = False
         self.other_checked = False
         self.hold_panel = False
+        self.submitted_query = None
+        self.result_caption = None
+        self.result_delay = 0
+        self.scoped_hint = ''
+        self.reject_input = []
 
     def state(self):
+        if self.page == 'loading':
+            if self.result_delay <= 0:
+                self.page = 'results'
+            else:
+                self.result_delay -= 1
         panel = [node('p', '优惠明细'), node('close', '关闭', 100), node('offer', '满300减20优惠券，可领取', 420)]
         cart = [
             node('all', '全选', 900),
@@ -88,7 +99,8 @@ class ShoppingBridge:
                 node('submit', '搜索', 130),
             ],
             'results': [
-                node('caption', self.query, 50, resource='shop:id/searchEdit'),
+                node('caption', self.query if self.result_caption is None else self.result_caption,
+                     50, resource='shop:id/searchEdit'),
                 node('order', '综合', 165),
                 node('filter', '筛选', 215),
                 node('price', '¥300', 410),
@@ -98,7 +110,10 @@ class ShoppingBridge:
             'cart': cart,
             'blocked': [node('challenge', '请完成安全验证')],
             'foreign': [node('private', '私人内容')],
+            'loading': [],
         }
+        if self.scoped_hint and self.page == 'results':
+            available['results'].append(node('scope', self.scoped_hint, 80))
         return {
             'protocol': 1,
             'observerEpoch': 'boot',
@@ -132,6 +147,8 @@ class ShoppingBridge:
             args = data['args']
             intent = args.get('native_intent') or action
             self.operations.append(intent)
+            if intent == 'TYPE_SEARCH' and self.reject_input:
+                return json.dumps({'ok': False, 'sent': self.reject_input.pop(0), 'error': 'target_changed'})
             if action == 'open_app':
                 self.page = 'home'
             elif action == 'open_link':
@@ -141,7 +158,8 @@ class ShoppingBridge:
             elif intent == 'TYPE_SEARCH':
                 self.query = args['text']
             elif intent == 'SUBMIT_SEARCH':
-                self.page = 'results'
+                self.submitted_query = self.query
+                self.page = 'loading' if self.result_delay else 'results'
             elif intent == 'OPEN_DISCOUNT_PANEL' and not self.hold_panel:
                 self.page = 'panel'
             elif intent == 'OPEN_CART':
@@ -159,13 +177,20 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge = ShoppingBridge()
         self.engine = Mock()
         self.engine.status.return_value = {'active_roles': []}
-        self.engine.call.return_value = {
+        self.engine.research_sources.return_value = [{'url': 'https://brand.example/line', 'title': '品牌系列'}]
+        self.demand = Mock(return_value={
+            'status': 'SUCCESS', 'evidence_refs': ['https://brand.example/line'],
+            'data': {'product_goal': TITLE, 'search_query': TITLE, 'source_platform': 'UNKNOWN',
+                     'requirements': [], 'unknowns': []}})
+        self.page_reader = Mock(return_value={
             'status': 'SUCCESS',
             'data': {
                 'page': {'platform': 'TAOBAO_FAMILY', 'page_type': 'OFFER_PANEL'},
                 'discount': {'offers': [{'source_text': '满300减20'}]},
             },
-        }
+        })
+        self.engine.call.side_effect = lambda role, *args, **kwargs: (
+            self.demand if role == 'demand' else self.page_reader)(role, *args, **kwargs)
         device = _device_type(adb, targets_for_state)(self.store.data_dir, self.bridge)
         self.runtime = mobile_runtime_type(Runtime, self.bridge)(
             self.store,
@@ -182,9 +207,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
-    def task(self, platform='TAOBAO_FAMILY', url=''):
+    def task(self, platform='TAOBAO_FAMILY', url='', text=TITLE, images=None):
         self.bridge.platform = JD if platform == 'JD' else TB
-        self.id = self.store.create_task({'text': TITLE, 'url': url, 'quantity': 1, 'source_platform': platform})[
+        self.id = self.store.create_task({'text': text, 'url': url, 'quantity': 1,
+                                          'images': images or [], 'source_platform': platform})[
             'id'
         ]
         self.runtime.submit(self.id)
@@ -211,7 +237,9 @@ class GuidedFlowTests(unittest.TestCase):
         pick = self.wait('pick')
         self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
         self.assertIn('搜索完成', pick['manual_request']['instructions'])
-        self.assertFalse(self.engine.call.called)
+        self.demand.assert_called_once()
+        self.assertTrue(self.demand.call_args.args[2]['web_search'])
+        self.page_reader.assert_not_called()
         count = self.bridge.calls.count('guided_state')
         for visible in ('detail', 'results', 'detail'):
             self.bridge.page = visible
@@ -249,10 +277,115 @@ class GuidedFlowTests(unittest.TestCase):
         self.task('JD', 'https://item.jd.com/123456.html')
         add = self.wait('add')
         self.assertEqual(self.bridge.operations, ['open_link', 'OPEN_DISCOUNT_PANEL'])
+        self.demand.assert_called_once()
         self.bridge.page = 'cart'
         self.choose(add, 'read_cart')
         self.wait('result', 'COMPLETED')
         self.assertNotIn('OPEN_CART', self.bridge.operations)
+
+    def test_jd_waits_for_research_then_types_model_query_before_handoff(self):
+        entered, release = threading.Event(), threading.Event()
+        research = copy.deepcopy(self.demand.return_value)
+        research['data']['search_query'] = '轻薄笔记本 32GB'
+        def resolve(*args, **kwargs):
+            entered.set()
+            release.wait(2)
+            return research
+        self.demand.side_effect = resolve
+        self.bridge.result_delay = 4
+        self.task('JD', text='京东办公电脑')
+        try:
+            self.assertTrue(entered.wait(1))
+            task = self.store.get_task(self.id)
+            self.assertEqual((task['phase'], task['context']['guided']['step']), ('DEMAND', 'demand'))
+            self.assertIsNone(task.get('manual_request'))
+            self.assertEqual(self.bridge.operations, [])
+        finally:
+            release.set()
+        pick = self.wait('pick')
+        self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.assertEqual(self.bridge.submitted_query, research['data']['search_query'])
+        events = [e['kind'] for e in self.store.events(self.id)]
+        self.assertLess(events.index('GUIDED_RESULTS_VERIFIED'), events.index('GUIDED_HANDOFF'))
+        self.assertTrue(pick['context']['guided']['result_ref'])
+        self.assertEqual(self.bridge.calls.count('guided_picture'), 0)
+
+    def test_research_failure_never_opens_shopping_or_hands_off(self):
+        self.demand.side_effect = RuntimeError('千问 HTTP 503')
+        self.task(text='耳机')
+        task = self.wait('demand', 'ERROR')
+        self.assertIn('千问 HTTP 503', task['error'])
+        self.assertIsNone(task['manual_request'])
+        self.assertEqual(self.bridge.operations, [])
+
+    def test_image_only_requirement_supplies_its_attachment_before_search(self):
+        reference = str(Path(self.tmp.name) / 'uploaded.png')
+        self.task(text='', images=[{'path': reference}])
+        self.wait('pick')
+        self.assertEqual(self.demand.call_args.kwargs['images'], [reference])
+        self.assertEqual(self.bridge.submitted_query, TITLE)
+        self.assertNotIn('guided_picture', self.bridge.calls)
+
+    def test_unrelated_app_never_receives_input_and_retry_starts_ai_search(self):
+        self.bridge.page = 'foreign'
+        self.task()
+        failed = self.wait('search', 'ERROR')
+        self.assertIsNone(failed['manual_request'])
+        self.assertEqual(self.bridge.operations, [])
+        self.bridge.page = 'app'
+        self.runtime.control(self.id, {'action': 'resume'})
+        self.wait('pick')
+        self.assertEqual(self.bridge.submitted_query, TITLE)
+        self.demand.assert_called_once()
+
+    def test_latest_product_needs_a_source_before_shopping(self):
+        self.engine.research_sources.return_value = []
+        self.task(text='最新款笔记本')
+        self.assertIn('最新款', self.wait('demand', 'ERROR')['error'])
+        self.assertEqual(self.bridge.operations, [])
+
+    def test_stale_results_stay_in_search_and_resume_verifies_without_resubmitting(self):
+        self.bridge.result_caption = '上次的搜索词'
+        self.task()
+        failed = self.wait('search', 'ERROR')
+        self.assertIsNone(failed['manual_request'])
+        self.assertNotIn('GUIDED_HANDOFF', [e['kind'] for e in self.store.events(self.id)])
+        self.bridge.result_caption = TITLE
+        self.runtime.control(self.id, {'action': 'resume'})
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations.count('SUBMIT_SEARCH'), 1)
+        self.demand.assert_called_once()
+
+    def test_local_results_for_the_same_query_are_not_a_product_selection_handoff(self):
+        self.bridge.scoped_hint = '小时达搜索'
+        self.task('JD')
+        self.assertIsNone(self.wait('search', 'ERROR')['manual_request'])
+        self.assertEqual(self.bridge.operations.count('SUBMIT_SEARCH'), 1)
+
+    def test_only_definitely_unsent_search_input_rebinds_and_uses_at_most_two_retries(self):
+        self.bridge.reject_input = [False, False, False, False]
+        self.task()
+        self.wait('search', 'ERROR')
+        self.assertEqual(self.bridge.operations.count('TYPE_SEARCH'), 3)
+        self.assertNotIn('SUBMIT_SEARCH', self.bridge.operations)
+        self.runtime.control(self.id, {'action': 'resume'})
+        self.wait('search', 'ERROR')
+        self.assertEqual(self.bridge.operations.count('TYPE_SEARCH'), 3)
+
+    def test_uncertain_sent_input_is_never_replayed(self):
+        self.bridge.reject_input = [True]
+        self.task()
+        self.wait('search', 'ERROR')
+        self.runtime.control(self.id, {'action': 'resume'})
+        self.wait('search', 'ERROR')
+        self.assertEqual(self.bridge.operations.count('TYPE_SEARCH'), 1)
+
+    def test_empty_results_are_not_offered_for_selection(self):
+        self.bridge.scoped_hint = '没有找到相关商品'
+        self.task()
+        task = self.wait('search', 'ERROR')
+        self.assertIn('未返回匹配商品', task['error'])
+        self.assertIsNone(task['manual_request'])
 
     def test_another_platform_is_opt_in_and_retains_first_report(self):
         self.task('JD', 'https://item.jd.com/123456.html')
@@ -267,6 +400,7 @@ class GuidedFlowTests(unittest.TestCase):
         second = self.wait('pick')
         self.assertEqual(second['platform'], 'TAOBAO_FAMILY')
         self.assertEqual(second['context']['platform_reports']['source'], first)
+        self.demand.assert_called_once()
         self.assertNotIn('guided_picture', self.bridge.calls)
 
     def test_resume_after_interrupted_picture_requires_new_invitation(self):
@@ -321,11 +455,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.choose(again, 'picture_offers')
         self.wait('add')
         self.assertEqual(self.bridge.calls.count('guided_picture'), 1)
-        self.engine.call.assert_not_called()
+        self.demand.assert_called_once()
+        self.page_reader.assert_not_called()
 
     def test_optional_image_reader_cannot_update_a_newer_cart(self):
-        import threading
-
         started, release, finished = threading.Event(), threading.Event(), threading.Event()
 
         def slow(*args, **kwargs):
@@ -339,7 +472,7 @@ class GuidedFlowTests(unittest.TestCase):
                 }
             }
 
-        self.engine.call.side_effect = slow
+        self.page_reader.side_effect = slow
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'panel'

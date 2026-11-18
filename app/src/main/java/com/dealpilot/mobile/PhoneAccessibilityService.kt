@@ -150,7 +150,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         else -> emptySet()
     }
     fun guidedState(platform: String): JSONObject {
-        val state = snapshot(guidedPackages(platform))
+        val allowed = guidedPackages(platform)
+        val state = snapshot(shops)
+        if (state.optString("packageName") !in allowed) {
+            state.put("protectedShop", GuidedSurface.protectedShop(state))
+            state.put("targets", JSONArray())
+        }
         if (GuidedSurface.isCart(state)) state.put("cartSignature",GuidedSurface.cartKey(state))
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
@@ -318,7 +323,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (args.optBoolean("guided")) {
                 val current = guidedState(args.getString("platform")).getJSONObject("state")
                 if (!GuidedSurface.permits(kind, args.optString("native_intent"), current, expected, packageName,
-                        current.optString("packageName") in guidedPackages(args.getString("platform"))))
+                        current.optString("packageName") in guidedPackages(args.getString("platform")),
+                        otherSupportedShop = current.optString("packageName") in shops,
+                        boundSearchTarget = rebound != null && target?.optJSONObject("bounds")?.optInt("top", Int.MAX_VALUE)
+                            ?.let { it < current.optInt("height") * .28 } == true))
                     return receipt(false, false, "guided_page_changed")
             }
             if (kind == "tap" || kind == "swipe") {

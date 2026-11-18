@@ -48,6 +48,24 @@ class HybridEvidenceTests(unittest.TestCase):
     setUp = fixture.ModelAdapterTests.setUp
     tearDown = fixture.ModelAdapterTests.tearDown
 
+    def test_guided_search_short_query_uses_qwen_then_a_single_doubao_search_term(self):
+        answer = {'status': 'SUCCESS', 'summary': '按共同品类搜索', 'evidence_refs': [],
+                  'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '耳机',
+                  'source_platform': 'UNKNOWN', 'search_query': '耳机', 'requirements': [], 'unknowns': []}}
+        calls = []
+        def respond(bridge, method, payload):
+            calls.append((payload['response_mode'], payload['web_search']))
+            if payload['response_mode'] == 'collect':
+                return {'research_response': {'complete': True, 'content': '已检索耳机品类', 'search_sources': []}}
+            self.assertNotIn('product_options', payload['schema']['properties']['data']['properties'])
+            return {'content': json.dumps(answer)}
+        with mock.patch('mobile_host._rpc', side_effect=respond):
+            result = self.engine.call('demand', self.task['id'],
+                                      {'subtask': 'prepare_platform_search', 'web_search': True,
+                                       'task_input': {'text': '耳机'}})
+        self.assertEqual(calls, [('collect', True), ('structure', False)])
+        self.assertEqual(result, answer)
+
     def test_search_then_schema_preserves_sources_and_provider_timings(self):
         url = 'https://official.example/current-series'
         answer = {'status': 'PARTIAL', 'summary': '具体配置待核实', 'evidence_refs': [url],

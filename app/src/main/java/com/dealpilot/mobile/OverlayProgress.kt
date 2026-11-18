@@ -52,7 +52,7 @@ internal data class OverlayProgress(
             val task = status.optJSONObject("task") ?: return null
             val id = task.text("id")
             if (id.isNotEmpty() && task.optBoolean("guided") && task.text("status") != "CANCELLED") {
-                val route = listOf("站内搜索","在平台选品","查看优惠","选规格并加购","核对购物车","购买建议")
+                val route = listOf("AI 联网理解需求","AI 站内搜索","在平台选品","查看优惠","选规格并加购","核对购物车","购买建议")
                 val step = task.optInt("step",1).coerceIn(1,route.size)
                 val statusName = task.text("status")
                 val manual = task.optJSONObject("manual_request")
@@ -61,12 +61,12 @@ internal data class OverlayProgress(
                 val actions = (0 until (options?.length() ?: 0)).mapNotNull { index ->
                     options?.optJSONObject(index)?.let { it.text("id") to it.text("label") }
                 }
-                val platform = if (task.text("platform")=="JD") "京东" else "淘宝"
+                val platform = when (task.text("platform")) { "JD" -> "京东"; "TAOBAO_FAMILY" -> "淘宝"; else -> "购物任务" }
                 val state = when (statusName) { "COMPLETED" -> "购买建议"; else -> states[statusName] ?: "处理中" }
                 val message = listOf(task.text("title"),manual?.text("title").orEmpty(),task.text("message"),task.text("image_note"),task.text("error"))
                     .filter(String::isNotEmpty).distinct().joinToString("\n\n")
                 val trail = route.mapIndexed { index, label -> if (index==step-1) "【$label】" else label }.joinToString(" → ")
-                val headline = "$platform · $step/6 · "+(if (statusName in setOf("PAUSED","ERROR")) state else if (task.text("stage")=="blocked") "等你处理" else
+                val headline = "$platform · $step/${route.size} · "+(if (statusName in setOf("PAUSED","ERROR")) state else if (task.text("stage")=="blocked") "等你处理" else
                     if (statusName=="COMPLETED" && task.text("alert").isNotEmpty()) task.text("alert") else route[step-1])
                 return OverlayProgress(id,state,headline,"$state\n$message\n\n完整流程：\n$trail",statusName in setOf("HUMAN_WAIT","RUNNING","QUEUED"),
                     true,headline,request?.text("id").orEmpty(),actions)

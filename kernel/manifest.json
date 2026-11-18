@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "9e638e3ba23dd8e239d7c42347d6ff7555b6e3a894dae0b7d79a0fe69439f46e",
+  "kernel_id": "82d2a388dfe4655b5cb252ec27d80f90c657baa911fe708a8c87b8ec2e95798d",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -34,11 +34,11 @@
     "DealPilot-Frontend/index.html": "3039b2877c7148317b8cd50cbe7779ac650ef98a0bca9d27077e49e761d4de6f",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/style.css": "a9bb543868100fd40f8afaef545b5265284f2d84a812f4534261af0ee7d81017",
-    "DealPilot-Frontend/app.js": "159d1cdae6a306813c67aae7bccfe3604899d4a4e33bb7524ab0b717a312d3ad",
+    "DealPilot-Frontend/app.js": "a019be6f525011c352e55d9261bca8fd5d4dd6b90485828a5e72f8442d732090",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
     "DealPilot-Algorithm/dealpilot_algorithm/cart_selection.py": "2ce79f6b69d3d93d9cd416c0464513508b04bcf6e9364777d74b472438977551",
     "DealPilot-Algorithm/dealpilot_algorithm/recovery.py": "86537b1284edb28432b6bc2e5e6f3ba79f7d36114b1382db632f6c53a0c7943f",
-    "DealPilot-Algorithm/dealpilot_algorithm/roles.py": "93fe929154124408d5e3a7c5c2312ebc979ae1e68d51ed2577e14bd78543a321",
+    "DealPilot-Algorithm/dealpilot_algorithm/roles.py": "3cf60d9582437674d81404119482eca8605f67b85e59bd1b5c943c8c167ae9cf",
     "DealPilot-Algorithm/dealpilot_algorithm/config.json": "d35644a135a802f65bee0b93ffffbb56850e9fd0a6e92b1367e27937052f2192",
     "DealPilot-Algorithm/dealpilot_algorithm/fused_workflow.py": "96ca32712ac2697af844251a12e33d6cdc4cad4de06238455e81b39c9b862807",
     "DealPilot-Algorithm/dealpilot_algorithm/__init__.py": "32ae94297feb86088ec36d56e1fe33eeeb6b9bd6f4ba78530236228bb00f057b",
@@ -75,8 +75,8 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "4d901e634acc50e9a931a7e22a3d0491c326a59a",
-    "algorithm": "9a148a69bcae1a51fcb94792700504eccad9e291"
+    "frontend": "fa7de5b2e3679bfc564ca3b0950f2894615622ba",
+    "algorithm": "bd5441dc920f4eb9292e21e8fed57a7a94f0258e"
   },
   "compatible_cart_recovery": [
     "567b0b446c0920df0f9386edd032ff16b7d4b276",
