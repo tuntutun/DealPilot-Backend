@@ -605,9 +605,11 @@ class _Handler(BaseHTTPRequestHandler):
         store, runtime = self.server.store, self.server.runtime
         task = self._task(task_id)
         body = self._body()
-        if not isinstance(body.get("action"), str) or body["action"] not in {"pause", "resume", "cancel", "choose", "continue", "reselect", "direct_search", 'finish_platform', 'compare_next'}:
+        if not isinstance(body.get("action"), str) or body["action"] not in {"pause", "resume", "cancel", "choose", "continue", "reselect", "direct_search", 'finish_platform', 'compare_next', 'guided_step'}:
             raise RequestError(400, "invalid_action", "Unknown task action")
-        for field, limit in (("candidate_id", 256), ("product_option_id", 256), ("research_id", 256), ('quote_id', 256), ("search_query", 512), ("note", 10000)):
+        if body["action"] == "guided_step" and body.get("choice") not in ("finish", "compare"):
+            raise RequestError(409, "on_device_handoff", "请在购物 App 的悬浮窗交接或授权单次截图")
+        for field, limit in (("candidate_id", 256), ("product_option_id", 256), ("research_id", 256), ('quote_id', 256), ('handoff_id',64), ('choice',32), ("search_query", 512), ("note", 10000)):
             if field in body and (not isinstance(body[field], str) or len(body[field]) > limit):
                 raise RequestError(400, "invalid_control", "%s must be a string of at most %d characters" % (field, limit))
         if body['action'] == 'choose':
@@ -633,7 +635,7 @@ class _Handler(BaseHTTPRequestHandler):
                 body['images'].append({**{k: v for k, v in upload.items() if k != 'data'},
                                        'path': str(path), 'url': '/artifacts/%s/%s' % (task['id'], name)})
         try:
-            runtime.control(task["id"], {key: body[key] for key in ("action", "candidate_id", "product_option_id", "research_id", "search_query", "note", 'quote_id', 'images') if key in body})
+            runtime.control(task["id"], {key: body[key] for key in ("action", "candidate_id", "product_option_id", "research_id", "search_query", "note", 'quote_id', 'images','handoff_id','choice') if key in body})
         except (RuntimeError, ValueError) as error:
             raise RequestError(409, "control_conflict", str(error))
         self._json(200, store.get_task(task["id"]))

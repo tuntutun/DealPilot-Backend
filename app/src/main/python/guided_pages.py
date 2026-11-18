@@ -1,0 +1,324 @@
+"""Read visible shopping facts; none of these functions dispatch input."""
+from decimal import Decimal
+import re
+
+import native_navigation as nav
+
+
+SENSITIVE = re.compile(
+    r'请.{0,5}(?:完成验证|验证身份|输入验证码)|拖动滑块|滑动验证|安全验证|操作.{0,4}频繁|访问.{0,3}受限|账号.{0,3}异常|确认订单|提交订单|收银台|支付密码|密码登录|短信登录|手机号登录'
+)
+OFFER = re.compile(r'红包|优惠券|满\s*\d|立减|补贴|已抵扣|已抵减|减\s*[¥￥]?\d|券后|\d+(?:\.\d+)?折')
+MONEY = r'([0-9]+(?:\.[0-9]{1,2})?)'
+GAP = re.compile(
+    r'(?:还差|再买|再购|再凑|再购满)\s*[¥￥]?\s*' + MONEY + r'\s*元?[^。；;\n]{0,22}?(?:可再减|可减|多减|再减|再省|立减)\s*[¥￥]?\s*' + MONEY
+)
+ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠管理', '查看优惠明细'}
+
+
+def label(node):
+    value = re.sub(r'^[^\u4e00-\u9fffA-Za-z0-9¥￥]+\s*', '', str(node.get('text') or '').strip())
+    return re.sub(r'[,，、\s]*按钮$', '', value).strip()
+
+
+def texts(observation):
+    return list(
+        dict.fromkeys(t['text'].strip() for t in observation.get('targets', []) if t.get('text', '').strip())
+    )
+
+
+def page(observation):
+    labels = [label(t) for t in observation.get('targets', [])]
+    value = '\n'.join(labels)
+    if SENSITIVE.search(value) or ('登录' in labels and re.search(r'密码|验证码|手机号', value)):
+        return 'PROTECTED'
+    if any(t in {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板'} for t in labels) and any(
+        t in ENTRY | {'优惠', '领券中心', '可用优惠'} for t in labels
+    ):
+        return 'OFFER_PANEL'
+    if any('全选' in t for t in labels) and any('结算' in t for t in labels):
+        return 'CART'
+    assessed = nav.assess(observation) or {}
+    if any(item.get('blocking') for item in assessed.get('overlays', [])):
+        return 'BLOCKED'
+    if assessed.get('page_type') in {'VERIFICATION', 'LOGIN'}:
+        return 'PROTECTED'
+    if assessed.get('page_type') in {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS', 'OFFER_PANEL', 'CART'}:
+        return assessed['page_type']
+    if '加入购物车' in labels and len({'购物车', '店铺', '客服', '收藏'}.intersection(labels)) >= 2:
+        return 'PRODUCT_DETAIL'
+    return assessed.get('page_type') or 'UNKNOWN'
+
+
+def detail_title(observation, query):
+    nodes = observation.get('targets', [])
+    named = [
+        label(n)
+        for n in nodes
+        if re.search(
+            r'(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$',
+            str(n.get('resource_id') or ''),
+            re.I,
+        )
+        and len(label(n)) >= 4
+    ]
+    if named:
+        return max(named, key=len)[:180]
+    for index, node in enumerate(nodes[:-1]):
+        following = nodes[index + 1]
+        text = label(following)
+        if (
+            label(node) == '查看优惠'
+            and node.get('parent_id') == following.get('parent_id')
+            and following['bounds'][1] >= node['bounds'][3]
+            and 8 <= len(text) <= 180
+            and not re.search(r'领取|[¥￥]|^优惠', text)
+        ):
+            return text
+    keywords = set(re.findall(r'[a-z]+|\d+[a-z]*|[\u4e00-\u9fff]{2,}', str(query).casefold()))
+
+    def score(text):
+        return sum(len(term) for term in keywords if term in text.casefold())
+
+    possible = [
+        label(n)
+        for n in nodes
+        if 5 <= len(label(n)) <= 180 and not re.search(r'^AI|评价|推荐|猜你喜欢|[¥￥]|人已购|收藏|满\d+减|\n', label(n), re.I)
+    ]
+    ranked = sorted((t for t in possible if score(t)), key=lambda t: (-score(t), -len(t)))
+    return ranked[0] if ranked else None
+
+
+def entry(observation):
+    node = nav.offer_entry_target(observation)
+    if node:
+        if node.get('preferred_point'):
+            arrows = [
+                t
+                for t in observation.get('targets', [])
+                if t.get('clickable')
+                and t.get('parent_id') == node['id']
+                and t['center'] == node['preferred_point']
+                and str(t.get('class') or '').endswith('ImageView')
+            ]
+            return arrows[0] if len(arrows) == 1 else None
+        return node
+    matches = [t for t in observation.get('targets', []) if label(t) in ENTRY]
+    if len(matches) != 1:
+        return None
+    target = matches[0]
+    parent = next((t for t in observation.get('targets', []) if t['id'] == target.get('parent_id')), None)
+    if parent and parent.get('clickable') and parent['bounds'] == target['bounds'] and not label(parent):
+        return parent
+    return target
+
+
+def cart_entry(observation):
+    matches = [t for t in observation.get('targets', []) if re.fullmatch(r'(?:打开我的)?购物车(?:\d+\+?)?', label(t))]
+    return matches[0] if len(matches) == 1 else None
+
+
+def search_caption(observation):
+    candidates = [
+        node
+        for node in observation['targets']
+        if nav.top(node, observation)
+        and not node.get('editable')
+        and (
+            str(node.get('resource_id') or '').endswith('/searchEdit')
+            or re.match(r'.+?\s+搜索栏内容', node.get('text', ''))
+        )
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def tap(node, intent, description):
+    if not node:
+        return None
+    point = node.get('preferred_point') or node['center']
+    return {
+        'type': 'tap',
+        'target_id': node['id'],
+        'target_text': description,
+        'native_intent': intent,
+        'x': point[0],
+        'y': point[1],
+    }
+
+
+def offers(observation):
+    result = []
+    nodes = observation.get('targets', [])
+    groups = {}
+    for node in nodes:
+        if node.get('parent_id') and node.get('text'):
+            groups.setdefault(node['parent_id'], []).append(node['text'].strip())
+    for node in nodes:
+        line = node.get('text', '').strip()
+        if not OFFER.search(line) or label({'text': line}) in ENTRY:
+            continue
+        siblings = groups.get(node.get('parent_id'), [])
+        if 1 < len(siblings) <= 6 and sum(bool(re.search(r'优惠券|红包', s)) for s in siblings) <= 1:
+            details = [
+                s
+                for s in siblings
+                if s != line
+                and re.fullmatch(r'(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?元|可领取|已领取|已抵扣|限领\d+张|满\d+元可用)', s)
+            ]
+            line = '，'.join([line, *details])
+        state = (
+            '已抵扣'
+            if re.search(r'已抵扣|已抵减|已使用', line)
+            else '已领取'
+            if '已领' in line
+            else '可领取'
+            if re.search(r'可领|领取|待领', line)
+            else '是否已使用未知'
+        )
+        item = {'text': line[:200], 'state': state}
+        if item not in result:
+            result.append(item)
+    return result[:24]
+
+
+def _key(value):
+    return re.sub(r'[\W_]+', '', str(value or '').casefold())
+
+
+def matches_title(left, right):
+    left, right = _key(left), _key(right)
+    return (len(left) >= 4 and left == right) or (
+        min(len(left), len(right)) >= 8 and (left.startswith(right) or right.startswith(left))
+    )
+
+
+def _amount(value):
+    return int(Decimal(value) * 100)
+
+
+def yuan(minor):
+    return format(Decimal(minor) / 100, 'f')
+
+
+def money_matches(text, minor):
+    return any(_amount(match[1]) == minor for match in re.finditer(r'(?:[¥￥]|合计[:：\s]*)\s*' + MONEY, text))
+
+
+def cart_facts(observation, title, quantity):
+    nodes = observation.get('targets', [])
+    by_id = {n['id']: n for n in nodes}
+
+    def ancestors(node):
+        result = []
+        while node and node['id'] not in result and len(result) < 40:
+            result.append(node['id'])
+            node = by_id.get(node.get('parent_id'))
+        return result
+
+    paths = {n['id']: ancestors(n) for n in nodes}
+    candidates = [n for n in nodes if matches_title(label(n), title)]
+    candidate_ids = {n['id'] for n in candidates}
+    candidates = [n for n in candidates if not candidate_ids.intersection(paths[n['id']][1:])]
+    row = scope = None
+    if len(candidates) == 1:
+        for ancestor in paths[candidates[0]['id']]:
+            group = [n for n in nodes if ancestor in paths[n['id']]]
+            if any('全选' in label(n) or '结算' in label(n) for n in group):
+                break
+            controls = [n for n in group if re.search(r'商品数量\s*\d+件|^数量[:： ]*\d+$|^[×xX]\s*\d+$', label(n))]
+            if len(controls) == 1:
+                row, scope = group, ancestor
+                break
+    row = row or []
+    row_text = [label(n) for n in row]
+    qty = next(
+        (
+            int(re.search(r'\d+', s).group())
+            for s in row_text
+            if re.search(r'商品数量\s*\d+件|^数量[:： ]*\d+$|^[×xX]\s*\d+$', s)
+        ),
+        None,
+    )
+    spec = next(
+        (
+            label(n)
+            for n in row
+            if label(n)
+            and (
+                str(n.get('resource_id') or '').endswith(('/j_', '/sku', '/sku_info'))
+                or re.match(r'^(已选|规格|型号)[:：]', label(n))
+            )
+        ),
+        None,
+    )
+    selected = any(n.get('checked') is True or re.search(r'^已选中[,，].*复选框', label(n)) for n in row)
+    counts = {int(hit[1]) for n in nodes if (hit := re.search(r'结算\s*[(（](\d+)[)）]', label(n)))}
+    count = next(iter(counts)) if len(counts) == 1 else None
+    totals = set()
+    for n in nodes:
+        if n['bounds'][1] < observation['height'] * 0.65:
+            continue
+        raw = label(n)
+        found = re.match(r'^(?:合计|总计|合計)[:：\s]*[¥￥]?\s*' + MONEY, raw)
+        if not found and str(n.get('resource_id') or '').endswith('/s9'):
+            found = re.match(r'^[¥￥]\s*' + MONEY, raw)
+        if found:
+            totals.add(_amount(found[1]))
+    total = next(iter(totals)) if len(totals) == 1 else None
+    threshold = None
+    if scope:
+        evidence = list(row)
+        for parent in paths[scope][1:]:
+            group = [n for n in nodes if parent in paths[n['id']]]
+            if any('全选' in label(n) or '结算' in label(n) for n in group):
+                break
+            markers = [n for n in group if (n['id'] == parent or n.get('parent_id') == parent)
+                       and re.search(r'活动商品|参与活动|本组|本店满减', label(n))]
+            if len(markers) == 1:
+                marker = markers[0]['id']
+                evidence = row + [n for n in group if n['id'] == marker or n.get('parent_id') == parent
+                                  or (marker != parent and marker in paths[n['id']])]
+                break
+        matches = {
+            m.group(0): (m[1], m[2])
+            for n in evidence
+            if not re.search(r'开通|会员专享|以旧换新', label(n)) and (m := GAP.search(label(n)))
+        }
+        if len(matches) == 1:
+            raw, (gap, saving) = next(iter(matches.items()))
+            threshold = {'text': raw, 'gap_minor': _amount(gap), 'saving_minor': _amount(saving)}
+    return {
+        'title': label(candidates[0]) if len(candidates) == 1 else None,
+        'spec': spec,
+        'quantity': qty,
+        'selected': selected if row else None,
+        'selected_count': count,
+        'cart_total_minor': total,
+        'target_total_minor': total if selected and count == 1 and qty == quantity else None,
+        'threshold': threshold,
+    }
+
+
+def cart_note(facts):
+    parts = [
+        facts.get('title') or '目标商品行待核',
+        facts.get('spec') or '规格待核',
+        '数量 %s' % facts['quantity'] if facts.get('quantity') else '数量待核',
+    ]
+    total = facts.get('cart_total_minor')
+    if facts.get('target_total_minor') is not None:
+        parts.append('仅选目标商品，购物车合计 %s 元' % yuan(total))
+    elif total is not None:
+        parts.append('当前勾选范围合计 %s 元，不能作为目标单品价' % yuan(total))
+    else:
+        parts.append('当前未读到购物车合计')
+    threshold = facts.get('threshold')
+    if threshold:
+        net = threshold['gap_minor'] - threshold['saving_minor']
+        parts.append(
+            '本组%s。按差额补足、其他优惠不变，%s。'
+            % (threshold['text'], '仍多花 %s 元，没有需要的商品可以不凑' % yuan(net) if net > 0 else '是否值得凑取决于实际加购金额')
+        )
+    else:
+        parts.append('当前页面未见可核实的目标凑单机会')
+    return '；'.join(parts)

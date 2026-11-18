@@ -52,6 +52,11 @@ class NativeBridge(private val context: Context, private val vault: SecretVault,
                 JSONObject().put("ok", true)
             }
             "state" -> runBlocking { withContext(Dispatchers.Main) { phone().state() } }
+            "guided_state" -> runBlocking { withContext(Dispatchers.Main) { phone().guidedState(input.getString("platform")) } }
+            "guided_picture" -> runBlocking { withContext(Dispatchers.Main) {
+                if (owner != "AGENT" || ownerTask != input.getString("task_id")) JSONObject().put("ok", false).put("error", "manual_owner")
+                else phone().observe(input.getString("path"), input.getString("platform"), input.getString("task_id"),input.getJSONObject("expected"))
+            } }
             "observe" -> runBlocking { withContext(Dispatchers.Main) { phone().observe(input.getString("path")) } }
             "execute" -> runBlocking { withContext(Dispatchers.Main) { phone().execute(input, owner, ownerTask) } }
             "restore_shop" -> runBlocking { withContext(Dispatchers.Main) { phone().restoreShop(input.optString("platform")) } }
