@@ -40,12 +40,33 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val taskOverlay by lazy {
         TaskProgressOverlay(this,
             onPause = { MobileService.send(this, "pause") },
-            onOpen = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) })
+            onOpen = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
+            onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) })
     }
     private val screenAwake by lazy { ScreenAwake(this) }
     private var lastScreenshotAt = 0L
     private val dispatched = LinkedHashSet<String>()
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
+    private var cartWatch: JSONObject? = null
+    private var guidedPlatform: String? = null
+    private var lastCartEvent = ""
+    private val cartChanged = Runnable {
+        val task = cartWatch ?: return@Runnable
+        if (!screenReady()) return@Runnable
+        val root = applicationRoot() ?: return@Runnable
+        if (root.packageName?.toString() !in guidedPackages(task.optString("platform")) ||
+            root.findAccessibilityNodeInfosByText("全选").none { it.isVisibleToUser }) return@Runnable
+        val state = guidedState(task.optString("platform")).getJSONObject("state")
+        if (!state.has("cartSignature")) return@Runnable
+        val token = task.optJSONObject("manual_request")?.optString("id").orEmpty()
+        val signature = state.getString("cartSignature")
+        if (token.isEmpty() || (task.optString("stage")=="cart_follow" && signature == task.optString("cart_signature"))) return@Runnable
+        val key = task.optString("id")+":"+token+":"+signature
+        if (key != lastCartEvent) {
+            lastCartEvent = key
+            MobileService.guided(this,task.getString("id"),token,"read_cart",true)
+        }
+    }
     override fun onServiceConnected() { super.onServiceConnected(); reference = java.lang.ref.WeakReference(this) }
     private val transientTexts = TransientTextLog()
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -53,6 +74,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
+            val watch = cartWatch
+            if (watch != null && event?.packageName?.toString() in guidedPackages(watch.optString("platform"))) {
+                handler.removeCallbacks(cartChanged)
+                handler.postDelayed(cartChanged,420)
+            }
         }
     }
     private fun recordTransient(event: AccessibilityEvent?) {
@@ -87,7 +113,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         })
         return visible.firstOrNull { it.id == selected }?.root
     }
-    private fun overlayAllowed() = screenReady() && applicationRoot()?.packageName?.toString() in shops
+    private fun overlayAllowed() = screenReady() && applicationRoot()?.packageName?.toString() in (guidedPlatform?.let(::guidedPackages) ?: shops)
     private fun hideControls() = taskOverlay.suppress()
     private fun restoreControls() = taskOverlay.restore(overlayAllowed())
     private fun screenReady() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
@@ -118,9 +144,20 @@ class PhoneAccessibilityService : AccessibilityService() {
         visit(root, 0, null)
         return result
     }
-    private fun snapshot(): JSONObject {
+    private fun guidedPackages(platform: String) = when (platform) {
+        "JD" -> setOf("com.jingdong.app.mall")
+        "TAOBAO_FAMILY" -> setOf("com.taobao.taobao", "com.tmall.wireless")
+        else -> emptySet()
+    }
+    fun guidedState(platform: String): JSONObject {
+        val state = snapshot(guidedPackages(platform))
+        if (GuidedSurface.isCart(state)) state.put("cartSignature",GuidedSurface.cartKey(state))
+        return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
+    }
+    private fun snapshot(packages: Set<String>? = null): JSONObject {
         val root = applicationRoot()
-        val targets = JSONArray(nodes(root).map { it.json })
+        val include = packages == null || (screenReady() && root?.packageName?.toString() in packages)
+        val targets = JSONArray(if (include) nodes(root).map { it.json } else emptyList())
         val metrics = android.util.DisplayMetrics().also {
             (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
         }
@@ -139,7 +176,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("stable", android.os.SystemClock.elapsedRealtime() - lastEvent >= 180)
             .put("capturedAtMs", System.currentTimeMillis())
             .put("transientSequence", transientTexts.sequence)
-            .put("transientTexts", transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()))
+            .put("transientTexts", if (packages == null) transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()) else JSONArray())
     }
     suspend fun state(): JSONObject {
         // Pre-dispatch checks need the same unobscured surface as screenshots.
@@ -193,7 +230,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
     }
 
-    suspend fun observe(path: String): JSONObject {
+    suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
@@ -203,11 +240,20 @@ class PhoneAccessibilityService : AccessibilityService() {
             // Retry while the page is still scrolling or loading, so the PNG and
             // the native tree describe the same layout. Text-only changes such
             // as countdowns do not count as motion.
-            for (attempt in 0 until 3) {
+            val allowed = guidedPlatform?.let(::guidedPackages)
+            val attempts = if (allowed == null) 3 else 1
+            for (attempt in 0 until attempts) {
                 awaitQuiet(600)
-                val before = snapshot()
+                val before = snapshot(allowed)
+                fun permitted(state: JSONObject): Boolean {
+                    val bridge = (application as MobileApplication).controller.bridge
+                    return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
+                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state) && expected != null &&
+                        sameSurface(expected,state) && GuidedSurface.sameContent(expected,state))
+                }
+                if (!permitted(before)) return JSONObject().put("ok", false).put("error", "guided_page_unavailable")
                 val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
-                    if (attempt < 2) {
+                    if (attempt + 1 < attempts) {
                         delay(400)
                         continue
                     }
@@ -215,9 +261,11 @@ class PhoneAccessibilityService : AccessibilityService() {
                         .put("message", error.message).put("capture_attempts", attempt + 1)
                 }
                 try {
-                    val after = snapshot()
+                    val after = snapshot(allowed)
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
                     val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
+                    if (allowed != null && (!permitted(after) || !sameWindow || !sameLayout || !GuidedSurface.sameContent(before, after)))
+                        return JSONObject().put("ok", false).put("error", "guided_page_changed")
                     if ((sameWindow && sameLayout) || attempt == 2) {
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -267,6 +315,12 @@ class PhoneAccessibilityService : AccessibilityService() {
             delay(80)
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
+            if (args.optBoolean("guided")) {
+                val current = guidedState(args.getString("platform")).getJSONObject("state")
+                if (!GuidedSurface.permits(kind, args.optString("native_intent"), current, expected, packageName,
+                        current.optString("packageName") in guidedPackages(args.getString("platform"))))
+                    return receipt(false, false, "guided_page_changed")
+            }
             if (kind == "tap" || kind == "swipe") {
                 // A swipe starting under another window is delivered to that window.
                 val px = args.getInt(if (kind == "tap") "x" else "x1")
@@ -292,6 +346,12 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             dispatched += id
             while (dispatched.size > 8192) dispatched.remove(dispatched.first())
+            if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART")) {
+                val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
+                if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
+                val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return receipt(result,result,if (result) null else "semantic_click_unavailable")
+            }
             return when (kind) {
                 "open_app", "open_link" -> {
                     val packages = args.getJSONArray("packages")
@@ -338,9 +398,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     fun showStatus(status: JSONObject) {
+        val candidate = status.optJSONObject("task")
+        guidedPlatform = candidate?.takeIf { it.optBoolean("guided") }?.optString("platform")?.takeIf { it in setOf("JD","TAOBAO_FAMILY") }
+        cartWatch = candidate?.takeIf { it.optBoolean("guided") && it.optString("status")=="HUMAN_WAIT" &&
+            it.optString("stage") in setOf("add","cart_wait","cart_follow") }
         taskOverlay.update(status, overlayAllowed())
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }
+    fun choiceFailed() = taskOverlay.choiceFailed()
 
     /** Texts of visible nodes containing the point, at most [maxArea] px each. */
     private fun textsAt(root: AccessibilityNodeInfo?, x: Int, y: Int, maxArea: Long): List<String> {

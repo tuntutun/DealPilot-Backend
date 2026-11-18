@@ -1,0 +1,46 @@
+package com.dealpilot.mobile
+
+import org.json.JSONObject
+
+internal object GuidedSurface {
+    private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码")
+    private fun words(state: JSONObject): List<String> {
+        val nodes = state.optJSONArray("targets") ?: return emptyList()
+        return (0 until nodes.length()).map { nodes.getJSONObject(it).optString("text") }.filter { it.isNotBlank() }
+    }
+    fun sameContent(before: JSONObject, after: JSONObject) = words(before) == words(after)
+    fun isCart(state: JSONObject): Boolean {
+        val labels = words(state)
+        return labels.any { "全选" in it } && labels.any { "结算" in it } && labels.none(sensitive::containsMatchIn)
+    }
+    fun cartKey(state: JSONObject): String {
+        val evidence = words(state).filter { it.contains("选中") || it.contains("数量") || it.contains("合计") ||
+            it.contains("结算") || it.contains("还差") || it.startsWith("¥") || it.startsWith("￥") }
+        return java.security.MessageDigest.getInstance("SHA-256").digest(evidence.joinToString("\n").toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+    fun canCapture(state: JSONObject): Boolean {
+        val labels = words(state)
+        if (!state.optBoolean("screenReady") || labels.any(sensitive::containsMatchIn)) return false
+        val windows = state.optJSONArray("windows")
+        if (windows != null) {
+            val layers = (0 until windows.length()).map { windows.getJSONObject(it) }
+            val layer = layers.singleOrNull { it.optInt("id")==state.optInt("windowId") }?.optInt("layer") ?: return false
+            val size = state.optLong("width")*state.optLong("height")
+            if (layers.any { window ->
+                val rect = window.optJSONObject("bounds")
+                val area = if (rect==null) 0L else (rect.optLong("right")-rect.optLong("left"))*(rect.optLong("bottom")-rect.optLong("top"))
+                window.optInt("layer")>layer && area>size/6 && (window.optInt("type")!=1 || window.optString("package")!=state.optString("packageName"))
+            }) return false
+        }
+        return isCart(state) || labels.any { it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+            it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
+    }
+    fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean): Boolean {
+        if (!current.optBoolean("screenReady") || words(current).any(sensitive::containsMatchIn)) return false
+        if (kind in setOf("open_app", "open_link")) return shop || current.optString("packageName") == app
+        if (!shop || !sameContent(expected, current)) return false
+        return (kind == "type_text" && intent == "TYPE_SEARCH") ||
+            (kind == "tap" && intent in setOf("OPEN_SEARCH", "SUBMIT_SEARCH", "OPEN_DISCOUNT_PANEL", "OPEN_CART"))
+    }
+}

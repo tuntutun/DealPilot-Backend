@@ -82,13 +82,18 @@ def _device_type(adb, targets_for_state):
             """
             return json.loads(str(self.bridge.request('observe', json.dumps({'path': str(path)}))))
 
-        def observe(self, task_id, serial, tree=False, surface='unknown'):
+        def observe(self, task_id, serial, tree=False, surface='unknown', *, guided=None, picture=False, expected=None):
             serial = self._select_serial(serial)
             with self._lock(serial):
                 directory = self._task_dir(task_id)
                 observation_id = uuid.uuid4().hex
                 path = directory / ('screen-' + observation_id + '.png')
-                response = self._observe_native(path)
+                if guided:
+                    response = json.loads(str(self.bridge.request('guided_picture' if picture else 'guided_state',
+                        json.dumps({'platform':guided, 'task_id':str(task_id), 'path':str(path), 'surface':surface,
+                                    'expected':expected if picture else None}))))
+                else:
+                    response = self._observe_native(path)
                 if not response.get('ok'):
                     return {'ok': False, 'task_id': str(task_id), 'serial': serial, 'error': response.get('error'),
                             'detail': response.get('message') or response.get('error') or 'observe_failed',
@@ -115,6 +120,12 @@ def _device_type(adb, targets_for_state):
                     'evidence_source': 'android_accessibility_and_screenshot', 'visual_status': 'CAPTURED',
                     'timings': [], 'desktop_required': False}
                 with self._guard:
+                    if guided:
+                        observation['guided_platform'] = guided
+                    if guided and not picture:
+                        observation.pop('screenshot_path')
+                        observation.pop('screenshot_url')
+                        observation.update(evidence_source='android_accessibility', visual_status='NOT_REQUESTED')
                     self._latest[serial] = {'payload': copy.deepcopy(observation),
                                            'monotonic': time.monotonic(), 'consumed': False}
                 return observation
@@ -126,7 +137,8 @@ def _device_type(adb, targets_for_state):
             return observation if observation.get('screenshot_path') else self.observe(task_id, serial)
 
         def _foreground_check(self, serial, record, action, timings):
-            state = _rpc(self.bridge, 'state')['state']
+            state = (_rpc(self.bridge, 'guided_state', {'platform': record['payload']['guided_platform']})
+                     if record['payload'].get('guided_platform') else _rpc(self.bridge, 'state'))['state']
             expected = record['payload']['native_state']
             if (state.get('observerEpoch'), state.get('windowId'), state.get('packageName'),
                     state.get('width'), state.get('height')) != (
@@ -973,8 +985,16 @@ SHOP_PLATFORMS = {'TAOBAO_FAMILY', 'JD'}
 
 
 def mobile_runtime_type(base, bridge):
+    from guided_shopping import GuidedShopping
     from retry_policy import ATTEMPT_LIMIT, ledger_for
-    class MobileRuntime(base):
+    class MobileRuntime(GuidedShopping, base):
+        def observe(self, task_id=None):
+            task = self.store.get_task(task_id or self._active_task_id) or {}
+            active = self.store.get_task(self._active_task_id) if self._active_task_id and self._active_task_id!=task_id else None
+            if any((item.get('context') or {}).get('guided') for item in (task,active or {})):
+                raise RuntimeError('请在购物 App 的任务悬浮窗选择「截当前页一次并分析」')
+            return super().observe(task_id)
+
         def _local_operation(self, task_id, context, observation, recognized, facts):
             recognized = {**(recognized or {}), 'promotion_claim': None, 'verified_free_red_packet': False}
             data = super()._local_operation(task_id, context, observation, recognized, facts)
@@ -1236,6 +1256,16 @@ def mobile_runtime_type(base, bridge):
             # Restore the existing page before explicit human handoff resumes.
             with self._condition:
                 previous = self.store.get_task(task_id) or {}
+                if isinstance(previous,dict) and (previous.get('context') or {}).get('guided'):
+                    if payload.get('action')=='guided_step':
+                        return self._guide_control(previous,payload)
+                    if payload.get('action') not in {'pause','resume','cancel'}:
+                        raise ValueError('请使用当前购物步骤的明确操作')
+                    if payload.get('action')=='resume' and previous['status'] in {'PAUSED','ERROR'}:
+                        self._guide_restore(previous)
+                    return super().control(task_id,payload)
+                if task_id in getattr(self,'_legacy_at_start',()) and payload.get('action') not in {'pause','cancel'}:
+                    raise ValueError('这是旧版自动购物任务，记录已保留。请新建任务使用站内选品交接。')
                 goal_handoff = (previous.get('manual_request') or {}).get('type') == 'choose_product_goal'
                 result = super().control(task_id, payload)
                 stage = ((result.get('context') or {}).get('runtime') or {}).get('stage')
@@ -1321,6 +1351,8 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
     MobileRuntime = mobile_runtime_type(Runtime, bridge)
     runtime = MobileRuntime(store, store.data_dir, engine=engine, device=device,
                       text_reader=AndroidTextReader(bridge), execution_profile='pc_fused_v1')
+    runtime._legacy_at_start = {task['id'] for task in store.list_tasks(archived=None) if not (task.get('context') or {}).get('guided')
+                                and task.get('mode','LIVE_WORKFLOW')=='LIVE_WORKFLOW'}
     if search_profiles:
         seed_pc_search_profiles(runtime.visual_profiles, str(search_profiles))
 
@@ -1352,6 +1384,15 @@ def _overlay_task(task):
     candidate = context.get(side + '_selected_candidate') or {}
     demand = context.get('demand') or {}
     progress = context.get(side + '_detail_offer_progress') or {}
+    guided = context.get('guided')
+    if guided:
+        from guided_shopping import STEPS
+        return {**{k:task.get(k) for k in ('id','status','side','phase','platform','manual_request','error')},
+                'guided':True,'stage':guided['step'],'step':STEPS.get(guided['step'],2),
+                'title':guided.get('title') or guided.get('query') or '站内购物',
+                'message':guided.get('message','准备站内搜索'),'image_note':guided.get('image_note',''),
+                'result_actions':guided.get('result_actions'),'cart_facts':guided.get('cart_ref') is not None,
+                'cart_signature':guided.get('cart_signature',''),'alert':((guided.get('cart') or {}).get('threshold') or {}).get('text','')}
     return {**{k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'platform', 'manual_request', 'error')},
             'title': candidate.get('title') or demand.get('product_goal') or (task.get('input') or {}).get('text') or '当前购物任务',
             'stage': state.get('stage'),
@@ -1371,7 +1412,7 @@ def _recent_task_id(store, now=None):
     now = time.time() if now is None else now
     best = None
     for task in store.list_tasks():
-        if task['status'] in ('COMPLETED', 'CANCELLED'):
+        if task['status']=='CANCELLED' or (task['status']=='COMPLETED' and not (task.get('context') or {}).get('guided')):
             continue
         try:
             updated = datetime.fromisoformat(str(task.get('updated_at')).replace('Z', '+00:00')).timestamp()
@@ -1424,6 +1465,11 @@ def control_active(action):
     task = state.get('task')
     if task:
         _host['runtime'].control(task['id'], {'action': str(action)})
+    return status()
+
+
+def control_guided(task_id, handoff_id, choice):
+    _host['runtime'].control(str(task_id),{'action':'guided_step','handoff_id':str(handoff_id),'choice':str(choice)})
     return status()
 
 

@@ -1,0 +1,385 @@
+import copy
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [
+    str(ROOT / 'app/src/main/python'),
+    str(ROOT / 'kernel/DealPilot-Backend'),
+    str(ROOT / 'kernel/DealPilot-Algorithm'),
+]
+import adb
+import guided_pages as pages
+from event_device import targets_for_state
+from mobile_host import _device_type, mobile_runtime_type, _overlay_task
+from runtime import Runtime
+from store import Store
+
+
+TITLE = '示例商品 Pro 手机'
+JD = 'com.jingdong.app.mall'
+TB = 'com.taobao.taobao'
+
+
+def node(ref, text, y=300, parent=None, resource='', clickable=True, **fields):
+    return {
+        'ref': ref,
+        'text': text,
+        'value': text,
+        'resourceId': resource,
+        'className': 'android.widget.TextView',
+        'clickable': clickable,
+        'editable': False,
+        'parentRef': parent,
+        'enabled': True,
+        'bounds': {'left': 12, 'right': 490, 'top': y, 'bottom': y + 38},
+        **fields,
+    }
+
+
+class ShoppingBridge:
+    def __init__(self, platform=TB):
+        self.platform = platform
+        self.page = 'app'
+        self.query = ''
+        self.operations = []
+        self.calls = []
+        self.unsafe = False
+        self.fail_picture = False
+        self.other_checked = False
+        self.hold_panel = False
+
+    def state(self):
+        panel = [node('p', '优惠明细'), node('close', '关闭', 100), node('offer', '满300减20优惠券，可领取', 420)]
+        cart = [
+            node('all', '全选', 900),
+            node('row', TITLE, 310),
+            node('check', '已选中,复选框', 325, 'row', checked=True),
+            node('spec', '规格：512 GB', 360, 'row'),
+            node('qty', '商品数量1件', 410, 'row'),
+            node('gap', '还差20元可再减10元', 470, 'row'),
+            node('total', '合计：¥280.00', 875),
+            node('pay', '结算(2)' if self.other_checked else '结算(1)', 940),
+        ]
+        detail = [
+            node('product', TITLE, 210, resource='shop:id/item_title'),
+            node('offer', '查看优惠并领取' if self.unsafe else '查看优惠', 420),
+            node('footer', '店铺', 810),
+            node('service', '客服', 860),
+            node('cart', '购物车', 915),
+            node('add', '加入购物车', 960),
+        ]
+        available = {
+            'app': [],
+            'home': [
+                node('home', '首页', 910),
+                node('cart', '购物车', 920),
+                node('mine', '我的' if self.platform == JD else '我的淘宝', 940),
+                node('search', '搜索框', 40, resource='shop:id/search'),
+            ],
+            'input': [
+                node('back', '返回', 12),
+                node('field', self.query, 70, editable=True, focused=True, resource='shop:id/search'),
+                node('submit', '搜索', 130),
+            ],
+            'results': [
+                node('caption', self.query, 50, resource='shop:id/searchEdit'),
+                node('order', '综合', 165),
+                node('filter', '筛选', 215),
+                node('price', '¥300', 410),
+            ],
+            'detail': detail,
+            'panel': panel,
+            'cart': cart,
+            'blocked': [node('challenge', '请完成安全验证')],
+            'foreign': [node('private', '私人内容')],
+        }
+        return {
+            'protocol': 1,
+            'observerEpoch': 'boot',
+            'windowId': 3,
+            'screenReady': True,
+            'width': 500,
+            'height': 1000,
+            'stateVersion': 1,
+            'packageName': {'app': 'com.dealpilot.mobile', 'foreign': 'org.other.app'}.get(
+                self.page, self.platform
+            ),
+            'targets': available[self.page],
+            'windows': [],
+            'cartSignature': 'cart-state',
+            'nativeTaskOwnsDevice': False,
+        }
+
+    def request(self, method, payload):
+        data = json.loads(payload)
+        self.calls.append(method)
+        if method == 'info':
+            answer = {'accessibility': True, 'configured': True, 'model': 'offline'}
+        elif method == 'owner':
+            answer = {'ok': True}
+        elif method in {'guided_state', 'guided_picture'}:
+            answer = {'ok': True, 'consistent': True, 'state': self.state()}
+            if method == 'guided_picture' and self.fail_picture:
+                answer = {'ok': False, 'error': 'unavailable'}
+        elif method == 'execute':
+            action = data['action']
+            args = data['args']
+            intent = args.get('native_intent') or action
+            self.operations.append(intent)
+            if action == 'open_app':
+                self.page = 'home'
+            elif action == 'open_link':
+                self.page = 'detail'
+            elif intent == 'OPEN_SEARCH':
+                self.page = 'input'
+            elif intent == 'TYPE_SEARCH':
+                self.query = args['text']
+            elif intent == 'SUBMIT_SEARCH':
+                self.page = 'results'
+            elif intent == 'OPEN_DISCOUNT_PANEL' and not self.hold_panel:
+                self.page = 'panel'
+            elif intent == 'OPEN_CART':
+                self.page = 'cart'
+            answer = {'ok': True, 'sent': True}
+        else:
+            raise AssertionError('Unexpected device operation: ' + method)
+        return json.dumps(answer)
+
+
+class GuidedFlowTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / 'tasks', Path(self.tmp.name) / 'library')
+        self.bridge = ShoppingBridge()
+        self.engine = Mock()
+        self.engine.status.return_value = {'active_roles': []}
+        self.engine.call.return_value = {
+            'status': 'SUCCESS',
+            'data': {
+                'page': {'platform': 'TAOBAO_FAMILY', 'page_type': 'OFFER_PANEL'},
+                'discount': {'offers': [{'source_text': '满300减20'}]},
+            },
+        }
+        device = _device_type(adb, targets_for_state)(self.store.data_dir, self.bridge)
+        self.runtime = mobile_runtime_type(Runtime, self.bridge)(
+            self.store,
+            self.store.data_dir,
+            device=device,
+            text_reader=Mock(),
+            engine=self.engine,
+            execution_profile='pc_fused_v1',
+        )
+        self.runtime._pause = lambda *args: None
+
+    def tearDown(self):
+        self.runtime.close()
+        self.store.close()
+        self.tmp.cleanup()
+
+    def task(self, platform='TAOBAO_FAMILY', url=''):
+        self.bridge.platform = JD if platform == 'JD' else TB
+        self.id = self.store.create_task({'text': TITLE, 'url': url, 'quantity': 1, 'source_platform': platform})[
+            'id'
+        ]
+        self.runtime.submit(self.id)
+
+    def wait(self, step, status='HUMAN_WAIT'):
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            task = self.store.get_task(self.id)
+            if task['status'] == status and task['context']['guided']['step'] == step:
+                return task
+            if task['status'] == 'ERROR':
+                self.fail(task['error'])
+            time.sleep(0.01)
+        self.fail(str((task['status'], task['error'], task['context']['guided'], self.bridge.operations)))
+
+    def choose(self, task, choice, **extra):
+        invite = task['manual_request'] or task['context']['guided']['result_actions']
+        return self.runtime.control(
+            self.id, {'action': 'guided_step', 'choice': choice, 'handoff_id': invite['id'], **extra}
+        )
+
+    def test_taobao_search_and_selection_have_no_frames_or_model_candidates(self):
+        self.task()
+        pick = self.wait('pick')
+        self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.assertIn('搜索完成', pick['manual_request']['instructions'])
+        self.assertFalse(self.engine.call.called)
+        count = self.bridge.calls.count('guided_state')
+        for visible in ('detail', 'results', 'detail'):
+            self.bridge.page = visible
+            self.runtime.status()
+        self.assertEqual(self.bridge.calls.count('guided_state'), count)
+        with self.assertRaises(RuntimeError):
+            self.runtime.observe(self.id)
+        with self.assertRaises(ValueError):
+            self.choose(pick, 'detail', actor='automation')
+        self.choose(pick, 'detail')
+        add = self.wait('add')
+        with self.assertRaises(ValueError):
+            self.choose(pick, 'detail')
+        self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
+        self.assertIn('可领取', add['manual_request']['instructions'])
+        self.bridge.page = 'detail'
+        self.choose(add, 'open_cart')
+        done = self.wait('result', 'COMPLETED')
+        facts = done['context']['guided']['cart']
+        self.assertEqual(
+            (facts['quantity'], facts['target_total_minor'], facts['threshold']['saving_minor']), (1, 28000, 1000)
+        )
+        self.assertIn('512 GB', done['result']['summary'])
+        self.assertIn('仍多花 10 元', done['result']['summary'])
+        self.assertEqual(_overlay_task(done)['cart_signature'], 'cart-state')
+        self.assertEqual(self.bridge.calls.count('guided_picture'), 0)
+        self.assertNotIn('observe', self.bridge.calls)
+        self.bridge.other_checked = True
+        self.choose(done, 'refresh')
+        newer = self.wait('result', 'COMPLETED')
+        self.assertIsNone(newer['context']['guided']['cart']['target_total_minor'])
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
+
+    def test_jd_direct_link_does_not_search_or_ask_to_select_again(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.assertEqual(self.bridge.operations, ['open_link', 'OPEN_DISCOUNT_PANEL'])
+        self.bridge.page = 'cart'
+        self.choose(add, 'read_cart')
+        self.wait('result', 'COMPLETED')
+        self.assertNotIn('OPEN_CART', self.bridge.operations)
+
+    def test_another_platform_is_opt_in_and_retains_first_report(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.page = 'cart'
+        self.choose(add, 'read_cart')
+        done = self.wait('result', 'COMPLETED')
+        first = copy.deepcopy(done['result']['platform_reports']['source'])
+        self.bridge.page = 'app'
+        self.bridge.platform = TB
+        self.choose(done, 'compare')
+        second = self.wait('pick')
+        self.assertEqual(second['platform'], 'TAOBAO_FAMILY')
+        self.assertEqual(second['context']['platform_reports']['source'], first)
+        self.assertNotIn('guided_picture', self.bridge.calls)
+
+    def test_resume_after_interrupted_picture_requires_new_invitation(self):
+        self.task()
+        pick = self.wait('pick')
+        self.runtime.control(self.id, {'action': 'pause'})
+        context = self.store.get_task(self.id)['context']
+        context['guided']['step'] = 'picture_offers'
+        self.store.update_task(self.id, {'context': context, 'manual_request': None})
+        self.runtime.control(self.id, {'action': 'resume'})
+        restored = self.wait('add')
+        self.assertNotEqual(restored['manual_request']['id'], pick['manual_request']['id'])
+        self.assertNotIn('guided_picture', self.bridge.calls)
+
+    def test_ambiguous_and_unchanged_offer_controls_never_replay(self):
+        self.task('JD')
+        pick = self.wait('pick')
+        self.bridge.page = 'detail'
+        self.bridge.hold_panel = True
+        self.choose(pick, 'detail')
+        add = self.wait('add')
+        self.assertIn('不再点击', add['manual_request']['instructions'])
+        self.choose(add, 'read_offers')
+        self.wait('add')
+        self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
+
+    def test_claim_only_and_protected_pages_never_trigger_capture_or_claim(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'detail'
+        self.bridge.unsafe = True
+        self.choose(pick, 'detail')
+        add = self.wait('add')
+        self.assertNotIn('OPEN_DISCOUNT_PANEL', self.bridge.operations)
+        self.bridge.page = 'blocked'
+        self.choose(add, 'picture_offers')
+        blocked = self.wait('blocked')
+        self.assertNotIn('guided_picture', self.bridge.calls)
+        self.runtime.control(self.id, {'action': 'pause'})
+        with self.assertRaises(ValueError):
+            self.choose(blocked, 'recover')
+
+    def test_picture_requires_explicit_choice_and_same_page_failure_is_not_recaptured(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'panel'
+        self.choose(pick, 'detail')
+        add = self.wait('add')
+        self.bridge.fail_picture = True
+        self.choose(add, 'picture_offers')
+        again = self.wait('add')
+        self.choose(again, 'picture_offers')
+        self.wait('add')
+        self.assertEqual(self.bridge.calls.count('guided_picture'), 1)
+        self.engine.call.assert_not_called()
+
+    def test_optional_image_reader_cannot_update_a_newer_cart(self):
+        import threading
+
+        started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+        def slow(*args, **kwargs):
+            started.set()
+            release.wait(2)
+            finished.set()
+            return {
+                'data': {
+                    'page': {'platform': 'TAOBAO_FAMILY', 'page_type': 'OFFER_PANEL'},
+                    'discount': {'offers': [{'source_text': '旧券'}]},
+                }
+            }
+
+        self.engine.call.side_effect = slow
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'panel'
+        self.choose(pick, 'detail')
+        self.choose(self.wait('add'), 'picture_offers')
+        add = self.wait('add')
+        self.assertTrue(started.wait(1))
+        self.bridge.page = 'cart'
+        self.choose(add, 'read_cart')
+        self.wait('result', 'COMPLETED')
+        release.set()
+        self.assertTrue(finished.wait(1))
+        self.assertNotIn('旧券', str(self.store.get_task(self.id)['context']['guided'].get('image_note')))
+        self.assertEqual(self.bridge.calls.count('guided_picture'), 1)
+
+
+class CartEvidenceTests(unittest.TestCase):
+    def test_other_shop_gap_and_duplicate_sku_do_not_produce_a_deal(self):
+        bridge = ShoppingBridge()
+        bridge.page = 'cart'
+        state = bridge.state()
+        state['targets'] = [t for t in state['targets'] if t['ref'] != 'gap'] + [
+            node('other', '另一家店纸巾', 520),
+            node('other-gap', '还差10元可再减20元', 580, 'other'),
+        ]
+        frame = {'width': 500, 'height': 1000, 'targets': targets_for_state(state)}
+        self.assertIsNone(pages.cart_facts(frame, TITLE, 1)['threshold'])
+        state['targets'].append(node('duplicate', TITLE, 620))
+        frame['targets'] = targets_for_state(state)
+        facts = pages.cart_facts(frame, TITLE, 1)
+        self.assertIsNone(facts['target_total_minor'])
+        self.assertEqual(facts['cart_total_minor'], 28000)
+
+    def test_threshold_in_another_shop_under_the_same_list_is_ignored(self):
+        bridge = ShoppingBridge()
+        bridge.page = 'cart'
+        state = bridge.state()
+        nodes = [item for item in state['targets'] if item['ref'] != 'gap']
+        next(item for item in nodes if item['ref'] == 'row')['parentRef'] = 'list'
+        nodes += [node('list','',120),node('shop-b','其他店铺',520,'list'),
+                  node('foreign-gap','本组还差20元可再减30元',590,'shop-b')]
+        frame = {'width':500,'height':1000,'targets':targets_for_state({**state,'targets':nodes})}
+        self.assertIsNone(pages.cart_facts(frame,TITLE,1)['threshold'])

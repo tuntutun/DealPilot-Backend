@@ -22,7 +22,8 @@ import kotlin.math.min
 internal class TaskProgressOverlay(
     private val service: AccessibilityService,
     private val onPause: () -> Unit,
-    private val onOpen: () -> Unit
+    private val onOpen: () -> Unit,
+    private val onChoice: (String,String,String) -> Unit
 ) {
     private val manager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val preferences = service.getSharedPreferences("task-overlay", Context.MODE_PRIVATE)
@@ -34,6 +35,13 @@ internal class TaskProgressOverlay(
     private var pause: Button? = null
     private var attached = false
     private var progress: OverlayProgress? = null
+    private var handleView: TextView? = null
+    private var primary: Button? = null
+    private var moreChoices: LinearLayout? = null
+    private var toolbar: LinearLayout? = null
+    private var footer: TextView? = null
+    private var expanded = false
+    private var pending: String? = null
     private val params = WindowManager.LayoutParams(
         min(dp(328), manager.currentWindowMetrics.bounds.width() - dp(24)), WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -44,6 +52,9 @@ internal class TaskProgressOverlay(
     fun update(status: JSONObject, foregroundAllowed: Boolean) {
         val next = OverlayProgress.from(status)
         val changedTask = progress?.taskId != next?.taskId
+        val redraw = next != progress
+        if (progress?.invitation != next?.invitation || changedTask) pending = null
+        if (changedTask) expanded = false
         progress = next
         visibility.update(next?.taskId, foregroundAllowed)
         if (next != null && visibility.visible && root == null) createView()
@@ -51,6 +62,7 @@ internal class TaskProgressOverlay(
         body?.let { if (it.text.toString() != next?.body) it.text = next?.body.orEmpty() }
         pause?.isEnabled = next?.canPause == true
         if (changedTask) scroll?.scrollTo(0, 0)
+        if (redraw) renderChoices()
         sync()
     }
 
@@ -62,7 +74,45 @@ internal class TaskProgressOverlay(
     fun show() { visibility.show(); preferences.edit().remove("hidden_task_id").apply(); sync() }
     fun suppress() { visibility.suppress(); sync() }
     fun restore(foregroundAllowed: Boolean) { visibility.update(progress?.taskId, foregroundAllowed); visibility.restore(); sync() }
-    fun close() { visibility.update(null, false); sync(); root = null; title = null; body = null; scroll = null; pause = null }
+    fun close() { visibility.update(null, false); sync(); root = null; title = null; body = null; scroll = null; pause = null; primary = null; moreChoices = null; handleView = null; toolbar = null; footer = null }
+    fun choiceFailed() { pending = null; renderChoices() }
+
+    private fun sendChoice(choice: String) {
+        val value = progress ?: return
+        if (value.invitation.isBlank() || pending == value.invitation) return
+        pending = value.invitation
+        renderChoices()
+        onChoice(value.taskId,value.invitation,choice)
+    }
+
+    private fun renderChoices() {
+        val value = progress ?: return
+        val full = !value.guided || expanded
+        val bounds = manager.currentWindowMetrics.bounds
+        val width = min(dp(if (full) 328 else 246),bounds.width()-dp(24))
+        if (params.width != width) {
+            params.width = width
+            params.x = params.x.coerceIn(0,(bounds.width()-width).coerceAtLeast(0))
+            if (attached) manager.updateViewLayout(root,params)
+        }
+        handleView?.text = if (value.guided) value.headline + if (expanded) "  ▾" else "  ▸" else "任务进度 · 拖动可移动"
+        scroll?.visibility = if (full) View.VISIBLE else View.GONE
+        toolbar?.visibility = if (full) View.VISIBLE else View.GONE
+        footer?.visibility = if (full) View.VISIBLE else View.GONE
+        val choices = value.choices
+        primary?.apply {
+            visibility = if (choices.isEmpty()) View.GONE else View.VISIBLE
+            text = if (pending == value.invitation) "已收到，处理中…" else choices.firstOrNull()?.second.orEmpty()
+            isEnabled = pending != value.invitation
+            setOnClickListener { choices.firstOrNull()?.let { sendChoice(it.first) } }
+        }
+        moreChoices?.apply {
+            removeAllViews()
+            for ((id,label) in choices.drop(1)) addView(Button(service).apply {
+                text = label; isEnabled = pending != value.invitation; setOnClickListener { sendChoice(id) }
+            }, LinearLayout.LayoutParams(-1,dp(48)))
+        }
+    }
 
     private fun sync() {
         if (visibility.visible && progress != null) {
@@ -77,6 +127,7 @@ internal class TaskProgressOverlay(
     }
 
     private fun createView() {
+        if (progress?.guided == true) params.y = manager.currentWindowMetrics.bounds.height()/4
         val panel = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(6), dp(14), dp(10))
@@ -86,15 +137,18 @@ internal class TaskProgressOverlay(
         val header = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
         val handle = TextView(service).apply {
             text = "任务进度 · 拖动可移动"; textSize = 14f; setTextColor(0xFF195D4B.toInt())
-            contentDescription = "任务进度，拖动此处移动悬浮窗"
+            contentDescription = "任务进度，点按展开或收起，拖动可移动悬浮窗"
+            setOnClickListener { expanded = !expanded; renderChoices() }
             setPadding(0, dp(12), 0, dp(12))
         }
+        handleView = handle
         header.addView(handle, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(Button(service).apply {
             text = "隐藏"; textSize = 14f; setOnClickListener { hide() }
             contentDescription = "隐藏悬浮窗，可从通知栏的显示进度恢复"
         }, LinearLayout.LayoutParams(dp(72), dp(48)))
         panel.addView(header)
+        primary = Button(service).apply { visibility = View.GONE }.also { panel.addView(it, LinearLayout.LayoutParams(-1,dp(48))) }
         val maxBodyHeight = (manager.currentWindowMetrics.bounds.height() * 0.46).toInt()
         val content = object : ScrollView(service) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -114,17 +168,19 @@ internal class TaskProgressOverlay(
         }
         textColumn.addView(title, LinearLayout.LayoutParams(-1, -2))
         textColumn.addView(body, LinearLayout.LayoutParams(-1, -2))
+        moreChoices = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }.also { textColumn.addView(it) }
         content.addView(textColumn, FrameLayout.LayoutParams(-1, -2))
         panel.addView(content, LinearLayout.LayoutParams(-1, -2))
         scroll = content
         val actions = LinearLayout(service)
+        toolbar = actions
         pause = Button(service).apply { text = "暂停"; textSize = 14f; isEnabled = progress?.canPause == true; setOnClickListener { onPause() } }
         actions.addView(pause, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(Button(service).apply { text = "打开任务"; textSize = 14f; setOnClickListener { onOpen() } }, LinearLayout.LayoutParams(0, dp(48), 1f))
         panel.addView(actions)
-        panel.addView(TextView(service).apply {
+        footer = TextView(service).apply {
             text = "隐藏后可从通知栏「显示进度」恢复"; textSize = 12f; setTextColor(0xFF52685E.toInt())
-        })
+        }.also { panel.addView(it) }
         var startX = 0; var startY = 0; var downX = 0f; var downY = 0f; var moving = false
         val slop = ViewConfiguration.get(service).scaledTouchSlop
         handle.setOnTouchListener { view, event ->
@@ -147,6 +203,7 @@ internal class TaskProgressOverlay(
             }
         }
         root = panel
+        renderChoices()
     }
     private fun dp(value: Int) = (value * service.resources.displayMetrics.density).toInt()
 }

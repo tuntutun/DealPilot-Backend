@@ -21,6 +21,10 @@ class MobileService : Service() {
         fun send(context: Context, action: String = "start") {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction(action))
         }
+        fun guided(context: Context, task: String, invitation: String, choice: String, automatic: Boolean = false) {
+            context.startForegroundService(Intent(context, MobileService::class.java).setAction("guided")
+                .putExtra("task",task).putExtra("invitation",invitation).putExtra("choice",choice).putExtra("automatic",automatic))
+        }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller get() = (application as MobileApplication).controller
@@ -47,6 +51,16 @@ class MobileService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "guided") scope.launch {
+            val result = runCatching { controller.guided(intent.getStringExtra("task").orEmpty(),intent.getStringExtra("invitation").orEmpty(),intent.getStringExtra("choice").orEmpty()) }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { PhoneAccessibilityService.instance?.showStatus(it) }.onFailure {
+                    PhoneAccessibilityService.instance?.choiceFailed()
+                    if (!intent.getBooleanExtra("automatic",false))
+                        android.widget.Toast.makeText(this@MobileService,"交接已更新，请查看当前任务进度",android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         if (intent?.action == "show_progress") PhoneAccessibilityService.instance?.showProgress()
         if (intent?.action in setOf("pause", "resume", "cancel")) scope.launch {
             runCatching { controller.control(intent!!.action!!) }

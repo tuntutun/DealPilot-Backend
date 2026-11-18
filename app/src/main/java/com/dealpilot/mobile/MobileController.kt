@@ -51,6 +51,8 @@ class MobileController(private val context: Context) {
     fun status(): JSONObject = if (url == null) JSONObject().put("ready", false) else
         JSONObject(Python.getInstance().getModule("mobile_host").callAttr("status").toString())
     fun control(action: String): JSONObject = JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_active", action).toString())
+    fun guided(task: String, invitation: String, choice: String): JSONObject =
+        JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_guided",task,invitation,choice).toString())
     fun selfCheck(): String = checkRuntime(requireNotNull(url)).also {
         File(context.filesDir, "runtime-check.json").writeText(it)
     }

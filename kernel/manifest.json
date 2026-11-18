@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "286a0663c4c920a4c8c0117d327af52842c57d61fa9837dd75beb2459c638c34",
+  "kernel_id": "9e638e3ba23dd8e239d7c42347d6ff7555b6e3a894dae0b7d79a0fe69439f46e",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -23,7 +23,7 @@
     "DealPilot-Backend/replay_role.py": "904227da47beff57cf3962a00f2fa45bd177f03c75c7ff9af7228c9495607e85",
     "DealPilot-Backend/role_metrics.py": "bf8e89e1cbf864b461652dd2fff795647dcd012e018e2ad15acd3c65e7f2ebf3",
     "DealPilot-Backend/runtime.py": "a72d1945a5b3c6fcbf83b289e33e686695078dc37a0dda0a873d67224990f8b3",
-    "DealPilot-Backend/server.py": "95400a9770d65b1a302125b819f1d17cc8a35bf450c18dca9a8471b68dd3e117",
+    "DealPilot-Backend/server.py": "f64a6527bb29bf27736aca6de7110842abf555624c81735ed8af2cf7b3f294a0",
     "DealPilot-Backend/store.py": "494bfd099cc91db16070068bf674122c767d65bd5251f261ad144a2276d7db31",
     "DealPilot-Backend/target_regions.py": "1f882a106983821f493f9cdb347ffbf21bde88ed69a3cbc3837a72749d6a34b5",
     "DealPilot-Backend/telemetry.py": "dccb8e466811d5d43433b85d768424c18f4c450146ffd76005c47da3578b5a45",
@@ -34,7 +34,7 @@
     "DealPilot-Frontend/index.html": "3039b2877c7148317b8cd50cbe7779ac650ef98a0bca9d27077e49e761d4de6f",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/style.css": "a9bb543868100fd40f8afaef545b5265284f2d84a812f4534261af0ee7d81017",
-    "DealPilot-Frontend/app.js": "e22ed5e71d741524921ab91607e17323c19171f6d0037eb4393d2b5b8be5f747",
+    "DealPilot-Frontend/app.js": "159d1cdae6a306813c67aae7bccfe3604899d4a4e33bb7524ab0b717a312d3ad",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
     "DealPilot-Algorithm/dealpilot_algorithm/cart_selection.py": "2ce79f6b69d3d93d9cd416c0464513508b04bcf6e9364777d74b472438977551",
     "DealPilot-Algorithm/dealpilot_algorithm/recovery.py": "86537b1284edb28432b6bc2e5e6f3ba79f7d36114b1382db632f6c53a0c7943f",
@@ -75,7 +75,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "7ba469edb1ea00fb16f1427265b5abb3a907af7a",
+    "frontend": "4d901e634acc50e9a931a7e22a3d0491c326a59a",
     "algorithm": "9a148a69bcae1a51fcb94792700504eccad9e291"
   },
   "compatible_cart_recovery": [
