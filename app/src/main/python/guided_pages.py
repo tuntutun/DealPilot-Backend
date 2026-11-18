@@ -132,6 +132,24 @@ def search_caption(observation):
     return candidates[0] if len(candidates) == 1 else None
 
 
+def search_scope(observation, assessment):
+    header = [label(t) for t in observation['targets'] if nav.top(t, observation)]
+    if any(re.search(r'外卖搜索|搜附近门店|附近门店搜索|小时达搜索|秒送搜索|即时零售搜索', text) for text in header):
+        return 'LOCAL_DELIVERY'
+    return assessment.get('search_scope', 'UNKNOWN')
+
+
+def result_query(observation, assessment):
+    caption = search_caption(observation) or {}
+    raw = assessment.get('search_query') or caption.get('value') or caption.get('text') or ''
+    return raw.split('搜索栏内容')[0].strip()
+
+
+def empty_results(observation):
+    return any(re.fullmatch(r'(?:暂[时未无]*|没有|未能|未|没)(?:搜到|找到|搜索到)?(?:相关|匹配|符合条件的|符合搜索条件的)(?:商品|宝贝|结果)[哦呢~～！!。]*', label(t))
+               for t in observation.get('targets', []))
+
+
 def tap(node, intent, description):
     if not node:
         return None

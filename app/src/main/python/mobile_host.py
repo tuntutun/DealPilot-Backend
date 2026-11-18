@@ -643,8 +643,9 @@ class MobileModelEngine:
                 raise EngineError('角色请求已取消')
             self.pin(task_id)
             instructions, selected = self._instructions(role, task_id, input_data)
-            proposals = role == 'demand' and input_data.get('subtask') in {'propose_purchase_goals', 'resolve_current_product'}
-            research = proposals and bool(input_data.get('web_search'))
+            research = (role == 'demand' and input_data.get('subtask') in {
+                'prepare_platform_search', 'propose_purchase_goals', 'resolve_current_product'}
+                and bool(input_data.get('web_search')))
             if research:
                 # Bound search and formatting separately, so a successful
                 # search does not force an avoidable formatting timeout.
@@ -1388,9 +1389,9 @@ def _overlay_task(task):
     if guided:
         from guided_shopping import STEPS
         return {**{k:task.get(k) for k in ('id','status','side','phase','platform','manual_request','error')},
-                'guided':True,'stage':guided['step'],'step':STEPS.get(guided['step'],2),
+                'guided':True,'stage':guided['step'],'step':STEPS.get(guided.get('resume_step') if guided['step']=='blocked' else guided['step'],1),
                 'title':guided.get('title') or guided.get('query') or '站内购物',
-                'message':guided.get('message','准备站内搜索'),'image_note':guided.get('image_note',''),
+                'message':guided.get('message','AI 正在联网理解购买需求'),'image_note':guided.get('image_note',''),
                 'result_actions':guided.get('result_actions'),'cart_facts':guided.get('cart_ref') is not None,
                 'cart_signature':guided.get('cart_signature',''),'alert':((guided.get('cart') or {}).get('threshold') or {}).get('text','')}
     return {**{k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'platform', 'manual_request', 'error')},

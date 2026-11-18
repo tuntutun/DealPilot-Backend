@@ -7,7 +7,7 @@ import uuid
 from datetime import date
 
 from adb import PLATFORM_PACKAGES
-from dealpilot_algorithm.recovery import submitted_product_link
+from dealpilot_algorithm.recovery import MAX_ATTEMPTS, submitted_product_link
 from dealpilot_algorithm.workflow import _needs_current_product
 import guided_pages as pages
 import native_navigation as nav
@@ -27,22 +27,12 @@ LABELS = {
     'recover': '已处理，回到任务',
 }
 APP = 'com.dealpilot.mobile'
+SEARCH_INPUTS = {'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'}
 STEPS = {
-    'search': 1,
-    'pick': 2,
-    'detail': 3,
-    'read_offers': 3,
-    'picture_offers': 3,
-    'add': 4,
-    'open_cart': 5,
-    'read_cart': 5,
-    'cart_wait': 5,
-    'picture_cart': 5,
-    'refresh': 5,
-    'result': 6,
-    'finish': 6,
-    'follow': 6,
-    'cart_follow': 6,
+    'demand': 1, 'search': 2, 'pick': 3,
+    'detail': 4, 'read_offers': 4, 'picture_offers': 4,
+    'add': 5, 'open_cart': 6, 'read_cart': 6, 'cart_wait': 6, 'picture_cart': 6, 'refresh': 6,
+    'result': 7, 'finish': 7, 'follow': 7, 'cart_follow': 7,
 }
 
 
@@ -62,18 +52,29 @@ def picture_key(observation):
 class GuidedShopping:
     def _guide_restore(self, task):
         guide = task['context']['guided']
+        # 0.5.34 used the same invitation for incomplete searches and real results.
+        # On explicit resume, retire only the former; keep all previously sent actions.
+        invitation = task.get('manual_request') or {}
+        if (guide['step'] == 'pick' and not guide.get('result_ref')
+                and not invitation.get('instructions', '').startswith('站内搜索完成。')):
+            guide.update(step='search', message='AI 正在核实之前中断的站内搜索')
+            self.store.update_task(task['id'], {'context': task['context'], 'manual_request': None, 'phase': 'SEARCH'})
+            return
         if task.get('manual_request') or not guide.get('platform'):
             return
         step = guide['step']
-        if step in {'search', 'finish'} and not guide.get('dispatches'):
+        if step in {'demand', 'search', 'finish'}:
             return
         cart = step in {'read_cart', 'open_cart', 'refresh', 'picture_cart'}
         if cart:
             stage, choices = 'cart_wait', ['read_cart', 'finish']
         elif step in {'read_offers', 'picture_offers'}:
             stage, choices = 'add', ['open_cart', 'read_offers', 'picture_offers', 'finish']
-        else:
+        elif guide.get('result_ref'):
             stage, choices = 'pick', ['detail', 'finish']
+        else:
+            # A direct link or old selected item may already be open. Do not invent a results page.
+            stage, choices = 'detail', ['detail', 'finish']
         guide.update(step=stage, message='之前的操作已停止。请回到购物 App，通过当前按钮交接。')
         guide.pop('analysis_ref', None)
         invite = {
@@ -99,9 +100,10 @@ class GuidedShopping:
                     task_id,
                     {
                         'context': {
-                            'guided': {'step': 'search', 'dispatches': []},
+                            'guided': {'step': 'demand', 'dispatches': [], 'message': 'AI 正在联网理解购买需求'},
                             'runtime': {'stage': 'guided', 'side': 'SOURCE'},
-                        }
+                        },
+                        'phase': 'DEMAND',
                     },
                 )
             return super().submit(task_id)
@@ -127,6 +129,8 @@ class GuidedShopping:
             phase = {'pick': 'CHOOSE', 'add': 'USER_CART', 'cart_wait': 'CART', 'cart_follow': 'CART'}.get(
                 step, 'DETAIL_OFFER'
             )
+            if step == 'blocked' and guide.get('resume_step') == 'search':
+                phase = 'SEARCH'
             self._save(task_id, context, generation, status='HUMAN_WAIT', phase=phase, manual_request=manual)
             self.store.event(
                 task_id,
@@ -225,22 +229,24 @@ class GuidedShopping:
             if picture:
                 return None
             self._guide_block(task_id, context, generation, '当前无法读取，请亮屏解锁并回到本次购物 App。')
-        if pages.page(observation) == 'PROTECTED':
+        if pages.page(observation) == 'PROTECTED' or observation['native_state'].get('protectedShop'):
             self._guide_block(task_id, context, generation, '登录、验证或操作受限：已停止读取和点击，请自行处理后恢复。')
         return observation
 
     def _guide_block(self, task_id, context, generation, message):
         guide = context['guided']
         step = guide['step']
+        if step == 'search':
+            # The shopping overlay is unavailable on the lock screen or in another app.
+            # The task page can resume this AI-owned step without issuing a selection invitation.
+            raise RuntimeError(message + ' 处理后可在 DealPilot 任务中点「从中断处重试」。')
         guide['resume_step'] = (
             'read_cart'
             if step in {'open_cart', 'read_cart', 'refresh', 'picture_cart'}
             else 'read_offers'
             if step in {'read_offers', 'picture_offers'}
-            else 'pick'
+            else 'detail' if step == 'detail' else 'pick'
         )
-        if step == 'search':
-            guide['resume_step'] = 'search'
         self._guide_wait(task_id, context, generation, 'blocked', '已停止操作', message, ['recover', 'finish'])
 
     def _guide_action(self, task_id, context, generation, observation, action):
@@ -250,6 +256,14 @@ class GuidedShopping:
         intent = action.get('native_intent') or action['type']
         if intent in guide['dispatches']:
             return False
+        search_input = guide['step'] == 'search' and intent in SEARCH_INPUTS
+        attempt = 1
+        if search_input:
+            counts = guide.setdefault('search_attempts', {})
+            attempt = counts.get(intent, 0) + 1
+            if attempt > MAX_ATTEMPTS:
+                return False
+            counts[intent] = attempt
         self._check(task_id, generation)
         guide['dispatches'].append(intent)
         self._save(task_id, context, generation)
@@ -257,7 +271,7 @@ class GuidedShopping:
             **action,
             'guided': True,
             'platform': guide['platform'],
-            'request_id': task_id + ':' + context['runtime']['side'] + ':' + intent,
+            'request_id': task_id + ':' + context['runtime']['side'] + ':' + intent + (':%d' % attempt if attempt > 1 else ''),
         }
         result = self.device.execute(task_id, context['runtime']['serial'], request, observation)
         self.store.event(
@@ -273,9 +287,22 @@ class GuidedShopping:
             },
         )
         self._check(task_id, generation)
+        if guide['step'] == 'search':
+            guide['last_search_action'] = {'intent': intent, 'sent': result.get('sent'),
+                                           'accepted': result.get('ok'), 'error': result.get('error')}
+            if (search_input and result.get('sent') is False and attempt < MAX_ATTEMPTS
+                    and result.get('error') in {'page_state_changed', 'guided_page_changed', 'target_changed',
+                                                'input_target_changed', 'input_point_obscured'}):
+                guide['dispatches'].remove(intent)
+            self._save(task_id, context, generation)
         return result.get('ok') is True
 
     def _pick(self, task_id, context, generation, message='请在购物 App 的结果页选商品。'):
+        guide = context['guided']
+        if not guide.get('result_ref'):
+            guide.update(step='search', message='AI 正在核实本次站内搜索')
+            self._save(task_id, context, generation, phase='SEARCH')
+            return
         self._guide_wait(
             task_id,
             context,
@@ -286,149 +313,174 @@ class GuidedShopping:
             ['detail', 'finish'],
         )
 
-    def _guide_search(self, task_id, context, generation):
+    def _guide_demand(self, task_id, context, generation):
         guide = context['guided']
         data = self.store.get_task(task_id)['input']
-        if 'platform' not in guide:
-            link = submitted_product_link(data)
-            selected = data.get('source_platform', 'AUTO')
-            platform = (
-                selected
-                if selected in PLATFORM_PACKAGES
-                else (link[1] if link else 'JD' if '京东' in data.get('text', '') else 'TAOBAO_FAMILY')
-            )
-            query = str(data.get('text') or '').strip()
-            if not link and (_needs_current_product(query) or '联网检索' in query):
-                try:
-                    research = self._call(
-                        'demand',
-                        task_id,
-                        generation,
-                        {
-                            'subtask': 'propose_purchase_goals',
-                            'web_search': True,
-                            'current_date': date.today().isoformat(),
-                            'temporal_requirement': True,
-                        },
-                        data.get('images') or [],
-                    )['data']
-                    options = research.get('product_options') or []
-                    if len(options) == 1:
-                        query = options[0].get('search_query') or query
-                except RuntimeError:
-                    self._check(task_id, generation)
-                    self.store.event(task_id, 'GUIDED_SEARCH_PARTIAL', message='联网资料暂不可用，保留原词进行站内搜索。')
-            elif not link and (data.get('images') or len(query) > 60 or re.search(r'帮我|我想|想买|能否推荐', query)):
-                try:
-                    extracted = self._call(
-                        'demand',
-                        task_id,
-                        generation,
-                        {'subtask': 'understand_this_task'},
-                        data.get('images') or [],
-                    )['data']
-                    query = extracted.get('search_query') or query
-                except RuntimeError:
-                    self._check(task_id, generation)
-            guide.update(
-                platform=platform, query=query[:120], url=link[0] if link and link[1] == platform else None
-            )
-            context.update(
-                source_platform=platform, target_platform='JD' if platform == 'TAOBAO_FAMILY' else 'TAOBAO_FAMILY'
-            )
-            self._save(task_id, context, generation, platform=platform, phase='SEARCH')
-            if (data.get('url') and not guide['url']) or (link and link[1] != platform):
-                return self._pick(task_id, context, generation, '链接与本次平台不符或不可用于查价。请手动进入目标商品。')
-        platform = guide['platform']
-        query = guide['query']
+        guide.update(step='demand', message='千问正在联网核实购买需求，豆包将整理站内搜索词。')
+        self._save(task_id, context, generation, phase='DEMAND')
+        link = submitted_product_link(data)
+        temporal = _needs_current_product(data.get('text', ''))
+        today = date.today().isoformat()
+        try:
+            answer = self._call('demand', task_id, generation, {
+                'subtask': 'prepare_platform_search', 'web_search': True,
+                'current_date': today, 'temporal_requirement': temporal,
+            }, data.get('images') or [])
+        except RuntimeError as error:
+            self._check(task_id, generation)
+            if getattr(error, 'error_kind', None) == 'research_configuration':
+                raise RuntimeError('请在模型设置中保存千问联网检索配置，再从需求理解处恢复。') from error
+            raise RuntimeError('联网理解需求未完成，尚未开始站内搜索。' + str(error)) from error
+        demand = answer['data']
+        query = ' '.join((demand.get('search_query') or '').split())
+        selected = data.get('source_platform')
+        platform = selected if selected in PLATFORM_PACKAGES else (
+            link[1] if link else demand.get('source_platform'))
+        if platform not in PLATFORM_PACKAGES:
+            platform = 'JD' if '京东' in data.get('text', '') else 'TAOBAO_FAMILY'
+        url = link[0] if link and link[1] == platform else None
+        if re.search(r'https?://', query, re.I) or len(query) > 120:
+            query = ''
+        if not query and not url:
+            raise RuntimeError('联网理解尚未形成可输入的商品搜索词，未打开购物 App。')
+        sources = self.engine.research_sources(task_id)
+        refs = set(answer.get('evidence_refs') or [])
+        cited = [s for s in sources if s.get('url') in refs]
+        if temporal and not url and not cited:
+            raise RuntimeError('联网资料尚不能核实本次要求的最新款，未提交未经核实的搜索词。')
+        context.update(demand=demand, source_platform=platform,
+                       target_platform='JD' if platform == 'TAOBAO_FAMILY' else 'TAOBAO_FAMILY',
+                       source_search_query=query, current_product_resolution={
+                           'web_search': True, 'checked_as_of': today, 'sources': cited,
+                           'temporal_requirement': temporal})
+        guide.update(step='search', platform=platform, query=query, url=url,
+                     message='AI 正在打开商品直链' if url else 'AI 正在站内搜索「%s」' % query)
+        self._save(task_id, context, generation, phase='SEARCH', platform=platform)
+        self.store.event(task_id, 'GUIDED_DEMAND_READY', role='demand', message=guide['message'],
+                         data={'query': query, 'platform': platform, 'sources': cited})
+
+    def _guide_search(self, task_id, context, generation):
+        guide = context['guided']
+        platform, query = guide['platform'], guide['query']
+        shop = PLATFORM_PACKAGES[platform]
         observation = self._guide_read(task_id, context, generation)
-        if observation['package'] not in (*PLATFORM_PACKAGES[platform], APP):
-            return self._guide_block(task_id, context, generation, '本次购物 App 不在前台。请回到该 App 后恢复。')
-        link = guide.get('url')
+        if observation['package'] not in {APP, *PLATFORM_PACKAGES['JD'], *PLATFORM_PACKAGES['TAOBAO_FAMILY']}:
+            return self._guide_block(task_id, context, generation, '当前在其他应用，AI 已暂停打开购物平台。')
+        if (observation['package'] == APP and guide['dispatches']
+                and context['runtime'].get('restart_requires_observation')
+                and 'RESUME_SHOP' not in guide['dispatches']):
+            self._guide_action(task_id, context, generation, observation, {
+                'type': 'open_app', 'native_intent': 'RESUME_SHOP', 'target_text': '恢复本次购物 App 的原页面'})
+            observation = self._guide_after(task_id, context, generation, lambda o: o['package'] in shop)
+
+        def changed_to_detail(frame):
+            return (frame['package'] in shop and pages.page(frame) == 'PRODUCT_DETAIL'
+                    and picture_key(frame) != guide.get('link_origin'))
+
+        if guide.get('url'):
+            if 'open_link' not in guide['dispatches']:
+                guide['link_origin'] = picture_key(observation)
+                self._guide_action(task_id, context, generation, observation, {
+                    'type': 'open_link', 'url': guide['url'], 'target_text': '打开用户提供的商品链接'})
+            if not changed_to_detail(observation):
+                observation = self._guide_after(task_id, context, generation, changed_to_detail)
+            if not changed_to_detail(observation) or not guide.get('link_origin'):
+                raise RuntimeError('未核实商品直链已打开目标详情，已停在打开链接这一步。')
+            guide['step'] = 'detail'
+            return self._guide_detail(task_id, context, generation, observation)
+
+        ready_pages = {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS'}
         kind = pages.page(observation)
-        if link or observation['package'] == APP or kind not in {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS'}:
-            previous = picture_key(observation)
-            action = (
-                {'type': 'open_link', 'url': link, 'target_text': '打开用户提供的商品链接'}
-                if link
-                else {'type': 'open_app', 'search_home': True, 'target_text': '打开购物 App 站内搜索'}
-            )
-            if not self._guide_action(task_id, context, generation, observation, action):
-                return self._pick(task_id, context, generation, '未能核实打开结果，请手动进入目标商品。')
-            observation = self._guide_after(
-                task_id,
-                context,
-                generation,
-                lambda o: pages.page(o)
-                in ({'PRODUCT_DETAIL', 'OFFER_PANEL'} if link else {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS'})
-                and (not link or previous != picture_key(o)),
-            )
-            if link:
-                if (
-                    observation['package'] in PLATFORM_PACKAGES[platform]
-                    and pages.page(observation) == 'PRODUCT_DETAIL'
-                    and picture_key(observation) != previous
-                ):
-                    guide['step'] = 'detail'
-                    return self._guide_detail(task_id, context, generation, observation)
-                return self._pick(task_id, context, generation, '链接没有打开可核实的商品详情。')
-        if not query:
-            return self._pick(task_id, context, generation, '没有可用的站内搜索词，请在平台内选品。')
-        for _ in range(4):
-            if observation['package'] not in PLATFORM_PACKAGES[platform]:
+        opening = not guide['dispatches'] and (observation['package'] not in shop or kind != 'HOME')
+        if opening:
+            self._guide_action(task_id, context, generation, observation, {
+                'type': 'open_app', 'search_home': True, 'target_text': '打开购物 App 站内搜索'})
+        if opening or ('open_app' in guide['dispatches'] and (observation['package'] not in shop or kind not in ready_pages)):
+            observation = self._guide_after(task_id, context, generation,
+                                            lambda o: o['package'] in shop and pages.page(o) in ready_pages)
+
+        # Only acknowledged input followed by a matching results surface can release the phone.
+        # A receipt never licenses sending the same gesture again on a slow or resumed page.
+        submitted_here = False
+        for _ in range(len(SEARCH_INPUTS) * MAX_ATTEMPTS + 1):
+            if observation['package'] not in shop:
                 break
             assessment = nav.assess(observation) or {}
+            scope = pages.search_scope(observation, assessment)
             kind = pages.page(observation)
-            caption = pages.search_caption(observation) if kind == 'SEARCH_RESULTS' else None
-            visible = (
-                (caption or {}).get('value')
-                or (caption or {}).get('text', '').split('搜索栏内容')[0]
-                or assessment.get('search_query')
-            )
-            if (
-                kind == 'SEARCH_RESULTS'
-                and nav.key(visible) == nav.key(query)
-                and assessment.get('search_scope') != 'SHOP'
-            ):
-                return self._pick(task_id, context, generation, '站内搜索完成。')
-            if kind not in {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS'}:
+            if ('SUBMIT_SEARCH' in guide['dispatches'] and pages.empty_results(observation)
+                    and nav.key(pages.result_query(observation, assessment)) in {'', nav.key(query)}):
+                raise RuntimeError('平台搜索「%s」未返回匹配商品。' % query)
+            if scope in {'SHOP', 'LOCAL_DELIVERY'}:
                 break
-            if (
-                kind == 'SEARCH_INPUT'
-                and 'OPEN_SEARCH' in guide['dispatches']
-                and assessment.get('search_scope') == 'UNKNOWN'
-            ):
+            submission = guide.get('search_submission') or {}
+            if kind == 'SEARCH_RESULTS':
+                visible = pages.result_query(observation, assessment)
+                pending = guide.get('search_input') or {}
+                receipt = guide.get('last_search_action') or {}
+                if (not submission and 'SUBMIT_SEARCH' in guide['dispatches'] and pending.get('query') == query
+                        and nav.key(visible) == nav.key(query)
+                        and not (receipt.get('intent') == 'SUBMIT_SEARCH' and receipt.get('sent') is False)):
+                    submission = pending
+                if submission.get('query') == query and (nav.key(visible) == nav.key(query) or (submitted_here and not visible)):
+                    guide['result_ref'] = observation['observation_id']
+                    self.store.event(task_id, 'GUIDED_RESULTS_VERIFIED', message='已核实本次站内搜索结果',
+                                     data={'platform': platform, 'query': query, 'visible_query': visible,
+                                           'input_ref': submission['input_ref'], 'result_ref': guide['result_ref']})
+                    return self._pick(task_id, context, generation, '站内搜索完成。搜索词为「%s」。' % query)
+            if 'SUBMIT_SEARCH' in guide['dispatches'] or kind not in ready_pages:
+                break
+            if kind == 'SEARCH_INPUT' and (guide.get('global_entry') or scope == 'GLOBAL'):
                 assessment['search_scope'] = 'GLOBAL'
-            proposal = (
-                nav.operation(
-                    observation,
-                    assessment,
-                    {'navigation_intent': 'SEARCH', 'platform': platform, 'search_query': query},
-                    context,
-                )
-                or {}
-            ).get('action') or {}
-            if not proposal and caption and assessment.get('search_scope') not in {'SHOP', 'LOCAL_DELIVERY'}:
-                proposal = pages.tap(caption, 'OPEN_SEARCH', '站内搜索栏')
-            intent = proposal.get('native_intent')
-            if intent not in {'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'}:
+            proposal = (nav.operation(observation, assessment, {
+                'navigation_intent': 'SEARCH', 'platform': platform, 'search_query': query,
+            }, context) or {}).get('action')
+            if not proposal and kind == 'SEARCH_RESULTS':
+                proposal = pages.tap(pages.search_caption(observation), 'OPEN_SEARCH', '站内搜索栏')
+            intent = (proposal or {}).get('native_intent')
+            if intent not in SEARCH_INPUTS or intent in guide['dispatches']:
                 break
-            if not self._guide_action(task_id, context, generation, observation, proposal):
+            if intent == 'OPEN_SEARCH' and (kind == 'HOME' or scope == 'GLOBAL'):
+                guide['global_entry'] = True
+            if intent == 'SUBMIT_SEARCH':
+                if (assessment.get('search_scope') != 'GLOBAL'
+                        or nav.key(assessment.get('search_query')) != nav.key(query)):
+                    break
+                # Save the input proof before dispatch. A process interruption may lose the
+                # receipt; then only a visible exact query can prove the outcome on resume.
+                guide['search_input'] = {'query': query, 'input_ref': observation['observation_id']}
+            accepted = self._guide_action(task_id, context, generation, observation, proposal)
+            if not accepted:
+                if intent not in guide['dispatches'] and guide.get('search_attempts', {}).get(intent, 0) < MAX_ATTEMPTS:
+                    self._pause(task_id, 0.3)
+                    observation = self._guide_read(task_id, context, generation)
+                    continue
                 break
-
+            if intent == 'SUBMIT_SEARCH':
+                submitted_here = True
+                guide['search_submission'] = guide['search_input']
+                guide['message'] = 'AI 已提交「%s」，正在核实平台搜索结果' % query
+                self._save(task_id, context, generation)
             def advanced(frame):
+                if frame['package'] not in shop:
+                    return False
                 if intent == 'TYPE_SEARCH':
-                    return any(
-                        t.get('editable') and nav.key(t.get('value')) == nav.key(query) for t in frame['targets']
-                    )
-                return pages.page(frame) == ('SEARCH_INPUT' if intent == 'OPEN_SEARCH' else 'SEARCH_RESULTS')
-
+                    return any(t.get('editable') and nav.key(t.get('value')) == nav.key(query)
+                               for t in frame['targets'])
+                if intent == 'OPEN_SEARCH':
+                    return pages.page(frame) == 'SEARCH_INPUT'
+                return ((pages.page(frame) == 'SEARCH_RESULTS' or pages.empty_results(frame))
+                        and nav.key(pages.result_query(frame, nav.assess(frame) or {})) in {'', nav.key(query)})
             observation = self._guide_after(task_id, context, generation, advanced)
-        self._pick(task_id, context, generation, '未核实到本次搜索结果，请在 App 内搜索「%s」。' % query)
+        last = guide.get('last_search_action') or {}
+        reason = last.get('error') or ''
+        detail = '（%s）' % reason if reason else ''
+        raise RuntimeError('AI 未能核实「%s」的站内搜索结果，已停在搜索阶段%s。' % (query, detail))
 
     def _guide_after(self, task_id, context, generation, ready):
-        for index in range(3):
-            self._pause(task_id, 0.30 if index == 0 else 0.42)
+        waits = (0.20, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (0.30, 0.42, 0.42)
+        for delay in waits:
+            self._pause(task_id, delay)
             observation = self._guide_read(task_id, context, generation)
             if ready(observation):
                 break
@@ -730,6 +782,9 @@ class GuidedShopping:
                 '你自行决定是否增减商品。下次明确看到勾选、金额或活动变化时只读一次，不代为凑单。',
                 ['read_cart', 'finish'],
             )
+        if step == 'demand' or (step == 'search' and runtime['side'] == 'SOURCE' and not context.get('demand')):
+            self._guide_demand(task_id, context, generation)
+            step = guide['step']
         serial = self._serial()
         runtime['serial'] = serial
         with self._condition:

@@ -28,18 +28,35 @@ class GuidedSurfaceTest {
         assertTrue(GuidedSurface.isCart(cart))
         assertFalse(GuidedSurface.canCapture(cart.put("windows",JSONArray().put(window(1,1,0)).put(window(2,3,5)))))
     }
+    @Test fun launchingFromAnotherShopCannotReadOrTapItsContents() {
+        val other = state().put("packageName", "com.jingdong.app.mall")
+        assertTrue(GuidedSurface.permits("open_app", "", other, other, "workbench", false, true))
+        assertFalse(GuidedSurface.permits("tap", "OPEN_SEARCH", other, other, "workbench", false, true))
+        assertFalse(GuidedSurface.permits("open_app", "", other.put("protectedShop",true), other, "workbench", false, true))
+    }
+    @Test fun updatedFeedDoesNotInvalidateBoundSearchHeader() {
+        fun feed(entry: String, card: String) = state(entry,card).put("height",1000).apply {
+            getJSONArray("targets").getJSONObject(0).put("bounds",JSONObject().put("top",50))
+            getJSONArray("targets").getJSONObject(1).put("bounds",JSONObject().put("top",600))
+        }
+        val old = feed("搜索框","原推荐")
+        val next = feed("搜索框","新推荐")
+        assertTrue(GuidedSurface.permits("tap","OPEN_SEARCH",next,old,"workbench",true,boundSearchTarget=true))
+        assertFalse(GuidedSurface.permits("tap","OPEN_SEARCH",feed("店内搜索","新推荐"),old,"workbench",true,boundSearchTarget=true))
+        assertFalse(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",next,old,"workbench",true,boundSearchTarget=true))
+    }
     @Test fun overlayShowsTheExactInvitationAndFinalThreshold() {
-        val task = JSONObject().put("id","task").put("guided",true).put("status","HUMAN_WAIT").put("step",2).put("platform","JD")
+        val task = JSONObject().put("id","task").put("guided",true).put("status","HUMAN_WAIT").put("step",3).put("platform","JD")
             .put("manual_request",JSONObject().put("id","selection").put("title","在京东站内选商品")
                 .put("buttons",JSONArray().put(JSONObject().put("id","detail").put("label","我已进详情，查优惠"))))
         val waiting = OverlayProgress.from(JSONObject().put("task",task))!!
         assertEquals("selection",waiting.invitation)
         assertEquals(listOf("detail" to "我已进详情，查优惠"),waiting.choices)
-        assertTrue(waiting.headline.contains("2/6"))
+        assertTrue(waiting.headline.contains("3/7"))
         assertTrue(waiting.body.contains("完整流程"))
         task.put("status","PAUSED")
         assertTrue(OverlayProgress.from(JSONObject().put("task",task))!!.choices.isEmpty())
-        task.put("status","COMPLETED").put("step",6).put("alert","还差20元可再减10元")
+        task.put("status","COMPLETED").put("step",7).put("alert","还差20元可再减10元")
         assertTrue(OverlayProgress.from(JSONObject().put("task",task))!!.headline.contains("还差20元"))
     }
 }
