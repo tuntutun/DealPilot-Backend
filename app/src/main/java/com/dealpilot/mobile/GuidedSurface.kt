@@ -46,7 +46,12 @@ internal object GuidedSurface {
                 window.optInt("layer")>layer && area>size/6 && (window.optInt("type")!=1 || window.optString("package")!=state.optString("packageName"))
             }) return false
         }
-        return isCart(state) || labels.any { it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+        val receipt = Regex("^(?:商品|宝贝)?(?:已成功加入购物车|已加入购物车|加入购物车成功|已成功加购|加购成功)[！!。]?$")
+        val sku = labels.any { it.startsWith("已选：") || it.startsWith("规格：") || it.startsWith("型号：") } &&
+            labels.any { it in setOf("确定", "确认规格", "完成选择") }
+        val offers = labels.any { it.trim() in setOf("优惠", "领券中心", "可用优惠") } &&
+            labels.any { it.trim() in setOf("关闭", "收起", "关闭优惠", "关闭弹窗", "关闭面板") }
+        return isCart(state) || sku || offers || labels.any { receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
     }
     fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,

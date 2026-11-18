@@ -596,7 +596,7 @@ class MobileModelEngine:
         _rpc(self.bridge, 'cancel', {'task_id': task_id})
 
     def call(self, role, task_id, input_data, images=None, cancelled=None):
-        if role != 'page_info' or input_data.get('subtask') != 'DETAIL_OFFER_ENTRY':
+        if role != 'page_info' or input_data.get('subtask') != 'DETAIL_OFFER_ENTRY' or input_data.get('_parallel_section'):
             return self._call_single(role, task_id, input_data, images, cancelled)
         # Readers share immutable evidence; only the workflow may move the phone.
         def read(section):
@@ -1264,7 +1264,10 @@ def mobile_runtime_type(base, bridge):
                         raise ValueError('请使用当前购物步骤的明确操作')
                     if payload.get('action')=='resume' and previous['status'] in {'PAUSED','ERROR'}:
                         self._guide_restore(previous)
-                    return super().control(task_id,payload)
+                    updated = super().control(task_id,payload)
+                    if payload.get('action') == 'resume':
+                        self._resume_readings(task_id)
+                    return updated
                 if task_id in getattr(self,'_legacy_at_start',()) and payload.get('action') not in {'pause','cancel'}:
                     raise ValueError('这是旧版自动购物任务，记录已保留。请新建任务使用站内选品交接。')
                 goal_handoff = (previous.get('manual_request') or {}).get('type') == 'choose_product_goal'
@@ -1373,6 +1376,9 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
     threading.Thread(target=lambda: _prune_old_evidence(store), name='mobile-evidence-prune', daemon=True).start()
     info = {'url': 'http://127.0.0.1:%s' % http.server_port, 'deployment': http.deployment}
     _host = {'info': info, 'runtime': runtime, 'store': store, 'server': http, 'engine': engine}
+    for task in store.list_tasks():
+        if (task.get('context') or {}).get('guided_readings'):
+            runtime._resume_readings(task['id'])
     return json.dumps(info)
 
 
@@ -1392,6 +1398,9 @@ def _overlay_task(task):
                 'guided':True,'stage':guided['step'],'step':STEPS.get(guided.get('resume_step') if guided['step']=='blocked' else guided['step'],1),
                 'title':guided.get('title') or guided.get('query') or '站内购物',
                 'message':guided.get('message','AI 正在联网理解购买需求'),'image_note':guided.get('image_note',''),
+                'background_note':guided.get('background_note',''),'cart_summary':guided.get('cart_summary',''),
+                'offer_preview':((guided.get('offers') or [{}])[0].get('text') or
+                                 ('优惠识别中' if guided.get('offer_status') == 'pending' else '')),
                 'result_actions':guided.get('result_actions'),'cart_facts':guided.get('cart_ref') is not None,
                 'cart_signature':guided.get('cart_signature',''),'alert':((guided.get('cart') or {}).get('threshold') or {}).get('text','')}
     return {**{k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'platform', 'manual_request', 'error')},
@@ -1469,8 +1478,9 @@ def control_active(action):
     return status()
 
 
-def control_guided(task_id, handoff_id, choice):
-    _host['runtime'].control(str(task_id),{'action':'guided_step','handoff_id':str(handoff_id),'choice':str(choice)})
+def control_guided(task_id, handoff_id, choice, automatic=False):
+    _host['runtime'].control(str(task_id),{'action':'guided_step','handoff_id':str(handoff_id),'choice':str(choice),
+                                         'actor':'cart_observer' if automatic else 'user'})
     return status()
 
 

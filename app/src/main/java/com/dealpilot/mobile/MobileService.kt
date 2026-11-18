@@ -52,7 +52,8 @@ class MobileService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "guided") scope.launch {
-            val result = runCatching { controller.guided(intent.getStringExtra("task").orEmpty(),intent.getStringExtra("invitation").orEmpty(),intent.getStringExtra("choice").orEmpty()) }
+            val result = runCatching { controller.guided(intent.getStringExtra("task").orEmpty(),intent.getStringExtra("invitation").orEmpty(),
+                intent.getStringExtra("choice").orEmpty(),intent.getBooleanExtra("automatic", false)) }
             withContext(Dispatchers.Main) {
                 result.onSuccess { PhoneAccessibilityService.instance?.showStatus(it) }.onFailure {
                     PhoneAccessibilityService.instance?.choiceFailed()

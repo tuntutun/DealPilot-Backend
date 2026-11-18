@@ -14,6 +14,10 @@ GAP = re.compile(
     r'(?:还差|再买|再购|再凑|再购满)\s*[¥￥]?\s*' + MONEY + r'\s*元?[^。；;\n]{0,22}?(?:可再减|可减|多减|再减|再省|立减)\s*[¥￥]?\s*' + MONEY
 )
 ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠管理', '查看优惠明细'}
+RECEIPT = re.compile(r'^(?:商品|宝贝)?(?:已成功加入购物车|已加入购物车|加入购物车成功|已成功加购|加购成功)[！!。]?$')
+SPEC = re.compile(r'^(?:已选(?:择)?|规格|型号|商品规格|颜色分类|机身内存|存储容量)[:：]\s*(\S.*)')
+EMPTY_OFFERS = re.compile(r'^(?:暂无|没有|无)(?:可用|可享|可领取|更多)?(?:优惠券?|优惠活动|优惠明细|红包)[。！!]?$')
+TERM = re.compile(r'[\d¥￥]|可领取|已领取|已抵扣|已抵减|已使用|限(?:本|购|领|新)|不可叠加|可叠加')
 
 
 def label(node):
@@ -32,12 +36,17 @@ def page(observation):
     value = '\n'.join(labels)
     if SENSITIVE.search(value) or ('登录' in labels and re.search(r'密码|验证码|手机号', value)):
         return 'PROTECTED'
-    if any(t in {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板'} for t in labels) and any(
-        t in ENTRY | {'优惠', '领券中心', '可用优惠'} for t in labels
-    ):
-        return 'OFFER_PANEL'
     if any('全选' in t for t in labels) and any('结算' in t for t in labels):
         return 'CART'
+    if any(RECEIPT.fullmatch(s) for s in labels):
+        return 'ADD_RECEIPT'
+    if (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
+            and any(s in {'数量', '购买数量', '加入购物车'} or s.startswith('商品数量') for s in labels)):
+        return 'SKU_PANEL'
+    if any(t in {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板'} for t in labels) and any(
+        t in {'优惠详情', '优惠明细', '优惠管理', '价格明细', '优惠', '领券中心', '可用优惠'} for t in labels
+    ):
+        return 'OFFER_PANEL'
     assessed = nav.assess(observation) or {}
     if any(item.get('blocking') for item in assessed.get('overlays', [])):
         return 'BLOCKED'
@@ -114,8 +123,50 @@ def entry(observation):
 
 
 def cart_entry(observation):
-    matches = [t for t in observation.get('targets', []) if re.fullmatch(r'(?:打开我的)?购物车(?:\d+\+?)?', label(t))]
+    matches = [t for t in observation.get('targets', []) if re.fullmatch(r'(?:去|查看|进入|打开我的|打开)?购物车(?:\d+\+?)?', label(t))]
+    explicit = [t for t in matches if re.match(r'去|查看|进入|打开', label(t))]
+    if len(explicit) == 1:
+        return explicit[0]
     return matches[0] if len(matches) == 1 else None
+
+
+def offer_action(observation, captured):
+    target = entry(observation)
+    if not target:
+        return None
+    action = tap(target, 'OPEN_DISCOUNT_PANEL', '查看优惠明细')
+    if target.get('clickable'):
+        return action
+    if not captured or label(target) not in ENTRY:
+        return None
+    # Taobao names its narrow chevron in the accessibility tree. A separate
+    # discount amount in the same row identifies this control before OCR finishes.
+    left, top, right, bottom = target['bounds']
+    if not (left >= observation['width'] * .7 and 0 < right - left <= observation['width'] * .10
+            and 0 < bottom - top <= observation['height'] * .06):
+        return None
+    siblings = {n['id'] for n in observation['targets'] if n.get('parent_id') == target.get('parent_id')}
+    for node in observation['targets']:
+        x1, y1, x2, y2 = node['bounds']
+        same_group = node['id'] in siblings or node.get('parent_id') in siblings
+        text = label(node)
+        if (same_group and x2 <= left and top <= (y1 + y2) / 2 <= bottom
+                and re.search(r'\d', text) and (OFFER.search(text) or re.search(r'补后约\s*[¥￥]', text))):
+            return {**action, 'visual_entry': True}
+    return None
+
+
+def add_facts(observation, records):
+    lines = texts(observation) + [r.get('text', '').strip() for r in records]
+    specifications = list(dict.fromkeys(s for s in lines if SPEC.match(s)))
+    quantities = {int(m[1]) for s in lines if (m := re.fullmatch(r'(?:购买数量|商品数量|数量)[:： ]*(\d+)\s*件?', s))}
+    return {'spec': '、'.join(specifications) or None, 'quantity': next(iter(quantities)) if len(quantities) == 1 else None,
+            'receipt': next((s for s in lines if RECEIPT.fullmatch(s)), None)}
+
+
+def panel_terms(observation, records):
+    items = offers(observation) + offers({'targets': records})
+    return list({o['text']: o for o in items if TERM.search(o['text'])}.values())[:24]
 
 
 def search_caption(observation):
@@ -306,7 +357,9 @@ def cart_facts(observation, title, quantity):
             raw, (gap, saving) = next(iter(matches.items()))
             threshold = {'text': raw, 'gap_minor': _amount(gap), 'saving_minor': _amount(saving)}
     return {
-        'title': label(candidates[0]) if len(candidates) == 1 else None,
+        'title': label(candidates[0]) if row else None,
+        'row_bounds': [min(n['bounds'][0] for n in row), min(n['bounds'][1] for n in row),
+                       max(n['bounds'][2] for n in row), max(n['bounds'][3] for n in row)] if row else None,
         'spec': spec,
         'quantity': qty,
         'selected': selected if row else None,
@@ -315,6 +368,41 @@ def cart_facts(observation, title, quantity):
         'target_total_minor': total if selected and count == 1 and qty == quantity else None,
         'threshold': threshold,
     }
+
+
+def read_cart_total(facts, words, height, quantity):
+    totals = {_amount(m[1]) for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height * .65
+              and (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', r.get('text', '').strip()))}
+    if len(totals) == 1:
+        facts['cart_total_minor'] = totals.pop()
+        if facts['selected'] and facts['selected_count'] == 1 and facts['quantity'] == quantity:
+            facts['target_total_minor'] = facts['cart_total_minor']
+
+
+def missing_cart(facts):
+    missing = [name for key, name in [('title', '目标商品行'), ('spec', '所选规格'), ('quantity', '数量'),
+               ('selected_count', '勾选件数'), ('cart_total_minor', '合计')] if facts.get(key) is None]
+    if facts.get('selected') is not True:
+        missing.append('目标商品的勾选')
+    return missing
+
+
+def supplement_cart(facts, model, words, title, quantity):
+    """Only complete facts for a unique, already located row. Never borrow a sibling SKU."""
+    if not facts.get('title') or not model.get('target_found') or not matches_title(title, model.get('product_title')):
+        return
+    rect = facts.get('row_bounds')
+    if not rect:
+        return
+    lines = [_key(r.get('text')) for r in words if len(r.get('bounds', [])) == 4 and
+             rect[0] <= r['bounds'][0] < r['bounds'][2] <= rect[2] and rect[1] <= r['bounds'][1] < r['bounds'][3] <= rect[3]]
+    if not facts.get('spec') and model.get('quantity') == facts.get('quantity') and facts.get('selected_count') == 1:
+        values = [str(v['value']) for v in model.get('configuration', []) if v.get('value')]
+        if values and all(any(_key(value) == line for line in lines) for value in values):
+            facts['spec'] = '、'.join(values)
+    if (facts.get('cart_total_minor') is not None and facts.get('selected') is True
+            and facts.get('selected_count') == 1 and facts.get('quantity') == quantity):
+        facts['target_total_minor'] = facts['cart_total_minor']
 
 
 def cart_note(facts):
@@ -340,3 +428,11 @@ def cart_note(facts):
     else:
         parts.append('当前页面未见可核实的目标凑单机会')
     return '；'.join(parts)
+
+
+def cart_headline(facts):
+    identity = re.sub(r'^(?:已选|规格|型号)[:：]\s*', '', facts.get('spec') or '规格待核') if facts.get('title') else '目标商品待核'
+    quantity = '×%s' % facts['quantity'] if facts.get('quantity') else ' · 数量待核'
+    count, total = facts.get('selected_count'), facts.get('cart_total_minor')
+    scope = '仅本件' if facts.get('target_total_minor') is not None else '已选%s件合计' % count if count is not None else '勾选范围待核'
+    return '%s%s · %s%s' % (identity, quantity, scope, ' ¥' + yuan(total) if total is not None else ' · 合计待核')

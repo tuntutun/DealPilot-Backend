@@ -357,8 +357,18 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
-                val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                return receipt(result,result,if (result) null else "semantic_click_unavailable")
+                if (!args.optBoolean("visual_entry")) {
+                    val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return receipt(result,result,if (result) null else "semantic_click_unavailable")
+                }
+                val bounds = Rect().also { node.getBoundsInScreen(it) }
+                val named = listOfNotNull(node.text, node.contentDescription).any {
+                    Regex("^[^\\p{IsHan}A-Za-z0-9]*(查看优惠|优惠详情|优惠明细|价格明细|优惠管理|查看优惠明细)([,，、\\s]*按钮)?$").matches(it.toString().trim())
+                }
+                if (args.optString("native_intent") != "OPEN_DISCOUNT_PANEL" || !named || node.isClickable ||
+                    !bounds.contains(args.getInt("x"), args.getInt("y")) ||
+                    bounds.left < expected.getInt("width") * .7 || bounds.width() > expected.getInt("width") * .10 ||
+                    bounds.height() > expected.getInt("height") * .06) return receipt(false,false,"guided_target_unavailable")
             }
             return when (kind) {
                 "open_app", "open_link" -> {

@@ -59,4 +59,17 @@ class GuidedSurfaceTest {
         task.put("status","COMPLETED").put("step",7).put("alert","还差20元可再减10元")
         assertTrue(OverlayProgress.from(JSONObject().put("task",task))!!.headline.contains("还差20元"))
     }
+    @Test fun demandIsReviewedInTheWorkbenchAndTheCartScopeIsVisibleWhenCollapsed() {
+        val request = JSONObject().put("type","guided_demand").put("id","review")
+            .put("buttons",JSONArray().put(JSONObject().put("id","confirm_search").put("label","确认")))
+        val task = JSONObject().put("id","task").put("guided",true).put("platform","JD").put("step",1)
+            .put("status","HUMAN_WAIT").put("stage","confirm_demand").put("manual_request", request)
+        val payload = JSONObject().put("task",task)
+        assertTrue(OverlayProgress.from(payload)!!.choices.isEmpty())
+        assertTrue(OverlayProgress.from(payload)!!.headline.contains("回任务页确认需求"))
+        task.put("stage","cart_review").put("step",6).put("cart_summary","512 GB ×1 · 已选2件合计 ¥280")
+            .put("background_note","优惠明细：满300减20")
+        assertTrue(OverlayProgress.from(payload)!!.headline.contains("已选2件合计"))
+        assertTrue(OverlayProgress.from(payload)!!.body.contains("满300减20"))
+    }
 }
