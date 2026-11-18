@@ -3,6 +3,8 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 
 internal object GuidedSurface {
+    private val offerChevron = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9]*(?:查看优惠|优惠详情|优惠明细|价格明细|优惠管理|查看优惠明细)(?:[,，、\\s]*按钮)?$")
+    fun namedOfferChevron(label: CharSequence?) = label != null && offerChevron.matches(label.toString().trim())
     private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码")
     private fun words(state: JSONObject): List<String> {
         val nodes = state.optJSONArray("targets") ?: return emptyList()

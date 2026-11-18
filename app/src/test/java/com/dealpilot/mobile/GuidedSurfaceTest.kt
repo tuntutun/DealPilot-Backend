@@ -20,6 +20,13 @@ class GuidedSurfaceTest {
         assertFalse(GuidedSurface.permits("tap","OPEN_SEARCH",verified,verified,"workbench",true))
         assertTrue(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",before,before,"workbench",true))
     }
+    @Test fun taobaoChevronAllowsTheNamedViewerOnly() {
+        assertTrue(GuidedSurface.namedOfferChevron("큚 查看优惠"))
+        assertTrue(GuidedSurface.namedOfferChevron("优惠详情，按钮"))
+        assertFalse(GuidedSurface.namedOfferChevron("查看优惠并领取"))
+        assertFalse(GuidedSurface.namedOfferChevron("立即领取"))
+        assertFalse(GuidedSurface.namedOfferChevron(null))
+    }
     @Test fun lockedOrCoveredContentCannotBeSavedAsAShoppingPicture() {
         assertFalse(GuidedSurface.canCapture(state("优惠明细").put("screenReady",false)))
         fun window(id: Int, type: Int, layer: Int) = JSONObject().put("id",id).put("type",type).put("layer",layer)

@@ -608,9 +608,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(body.get("action"), str) or body["action"] not in {"pause", "resume", "cancel", "choose", "continue", "reselect", "direct_search", 'finish_platform', 'compare_next', 'guided_step'}:
             raise RequestError(400, "invalid_action", "Unknown task action")
         if body["action"] == "guided_step":
-            allowed = {"finish", "compare"}
+            allowed = ("finish", "compare")
             if (task.get("manual_request") or {}).get("type") == "guided_demand":
-                allowed.update(("confirm_search", "confirm_link", "revise_demand"))
+                allowed += ("confirm_search", "confirm_link", "revise_demand")
             if body.get("choice") not in allowed:
                 raise RequestError(409, "on_device_handoff", "请使用本次交接对应的按钮")
         for field, limit in (("candidate_id", 256), ("product_option_id", 256), ("research_id", 256), ('quote_id', 256), ('handoff_id',64), ('choice',32), ("search_query", 512), ("note", 10000)):

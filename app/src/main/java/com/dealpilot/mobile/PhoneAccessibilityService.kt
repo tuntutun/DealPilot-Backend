@@ -362,9 +362,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     return receipt(result,result,if (result) null else "semantic_click_unavailable")
                 }
                 val bounds = Rect().also { node.getBoundsInScreen(it) }
-                val named = listOfNotNull(node.text, node.contentDescription).any {
-                    Regex("^[^\\p{IsHan}A-Za-z0-9]*(查看优惠|优惠详情|优惠明细|价格明细|优惠管理|查看优惠明细)([,，、\\s]*按钮)?$").matches(it.toString().trim())
-                }
+                val named = GuidedSurface.namedOfferChevron(node.text) || GuidedSurface.namedOfferChevron(node.contentDescription)
                 if (args.optString("native_intent") != "OPEN_DISCOUNT_PANEL" || !named || node.isClickable ||
                     !bounds.contains(args.getInt("x"), args.getInt("y")) ||
                     bounds.left < expected.getInt("width") * .7 || bounds.width() > expected.getInt("width") * .10 ||
