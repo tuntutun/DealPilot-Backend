@@ -61,6 +61,10 @@ class ShoppingBridge:
         self.result_delay = 0
         self.scoped_hint = ''
         self.reject_input = []
+        self.views = {}
+        self.routes = {}
+        self.actions = []
+        self.image = None
 
     def state(self):
         if self.page == 'loading':
@@ -68,7 +72,8 @@ class ShoppingBridge:
                 self.page = 'results'
             else:
                 self.result_delay -= 1
-        panel = [node('p', '优惠明细'), node('close', '关闭', 100), node('offer', '满300减20优惠券，可领取', 420)]
+        panel = [node('p', '优惠明细'), node('close', '关闭', 100), node('offer', '满300减20优惠券，可领取', 420),
+                 node('end', '没有更多优惠', 710)]
         cart = [
             node('all', '全选', 900),
             node('row', TITLE, 310),
@@ -118,6 +123,7 @@ class ShoppingBridge:
             'foreign': [node('private', '私人内容')],
             'loading': [],
         }
+        available.update(self.views)
         if self.scoped_hint and self.page == 'results':
             available['results'].append(node('scope', self.scoped_hint, 80))
         return {
@@ -148,7 +154,9 @@ class ShoppingBridge:
             answer = {'ok': True, 'consistent': True, 'state': self.state()}
             if method == 'guided_picture':
                 self.pictures.append(self.page)
-                if not self.fail_picture:
+                if self.image and not self.fail_picture:
+                    self.image(self.page, data['path'])
+                elif not self.fail_picture:
                     Path(data['path']).write_bytes(base64.b64decode(
                         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cL1sAAAAASUVORK5CYII='))
             if method == 'guided_picture' and self.fail_picture:
@@ -158,9 +166,12 @@ class ShoppingBridge:
             args = data['args']
             intent = args.get('native_intent') or action
             self.operations.append(intent)
+            self.actions.append((self.page, intent, (data.get('target') or {}).get('text')))
             if intent == 'TYPE_SEARCH' and self.reject_input:
                 return json.dumps({'ok': False, 'sent': self.reject_input.pop(0), 'error': 'target_changed'})
-            if action == 'open_app':
+            if (self.page, intent) in self.routes:
+                self.page = self.routes[self.page, intent]
+            elif action == 'open_app':
                 self.page = 'home'
             elif action == 'open_link':
                 self.page = 'detail'
@@ -458,11 +469,9 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'detail'
         self.bridge.hold_panel = True
         self.choose(pick, 'detail')
-        add = self.wait('offers_wait')
-        self.assertIn('不再点击', add['manual_request']['instructions'])
-        self.choose(add, 'read_offers')
-        waiting = self.wait('offers_wait')
-        self.choose(waiting, 'skip_offers')
+        add = self.wait('add')
+        self.assertIn('未核实到展开的优惠明细', add['manual_request']['instructions'])
+        self.choose(add, 'picture_offers')
         self.wait('add')
         self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
 
@@ -472,12 +481,12 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'detail'
         self.bridge.unsafe = True
         self.choose(pick, 'detail')
-        add = self.wait('offers_wait')
+        add = self.wait('add')
         self.assertNotIn('OPEN_DISCOUNT_PANEL', self.bridge.operations)
         self.bridge.page = 'blocked'
-        self.choose(add, 'read_offers')
+        self.choose(add, 'picture_offers')
         blocked = self.wait('blocked')
-        self.assertEqual(self.bridge.pictures, ['detail'])
+        self.assertTrue(all(page == 'detail' for page in self.bridge.pictures))
         self.runtime.control(self.id, {'action': 'pause'})
         with self.assertRaises(ValueError):
             self.choose(blocked, 'recover')
@@ -628,8 +637,180 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIn('满900减90', str(task['context']['platform_reports']['source']['offers']))
         self.assertNotIn('满900减90', str(task['context']['guided']))
 
+    def test_tour_finds_offscreen_entry_and_collects_nested_red_packets_and_all_pages(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'detail'
+        detail = self.bridge.state()['targets']
+        self.bridge.views['before_entry'] = [n for n in detail if n['ref'] != 'offer']
+        def sheet(heading, term, *more):
+            return [node('head', heading, 160), node('close', '关闭', 90), node('term', term, 320),
+                    node('claim', '立即领取红包', 550), *more]
+        self.bridge.views.update({
+            'first': sheet('优惠明细', '店铺券满300减20', node('link', '红包详情', 420)),
+            'packet': sheet('红包详情', '红包满100减8', node('end', '已经到底了', 860)),
+            'middle': sheet('优惠明细', '政府补贴减50元'),
+            'last': sheet('优惠明细', '店铺券满500减40', node('end', '没有更多优惠', 880))})
+        self.bridge.routes.update({
+            ('before_entry', 'FIND_OFFER_ENTRY'): 'detail',
+            ('detail', 'OPEN_DISCOUNT_PANEL'): 'first',
+            ('first', 'OPEN_OFFER_SECTION'): 'packet',
+            ('packet', 'CLOSE_OFFER_VIEW'): 'first',
+            ('first', 'SCROLL_OFFER_CONTENT'): 'middle',
+            ('middle', 'SCROLL_OFFER_CONTENT'): 'last'})
+        self.bridge.page = 'before_entry'
+        slow, release = threading.Event(), threading.Event()
+        def delayed(role, task_id, request, **kwargs):
+            if request['subtask'] == 'READ_OFFERS' and not slow.is_set():
+                slow.set()
+                release.wait(4)
+            return {}
+        self.page_reader.side_effect = delayed
+        try:
+            self.choose(pick, 'detail')
+            add = self.wait('add')
+            self.assertTrue(slow.wait(1))
+            guide = add['context']['guided']
+            evidence = guide['offer_evidence']
+            self.assertEqual(len(evidence), 4)
+            self.assertEqual(len({e['ref'] for e in evidence}), 4)
+            self.assertIn('红包详情', evidence[1]['route'])
+            self.assertEqual(guide['offer_coverage'], 'complete')
+            self.assertEqual([b['id'] for b in add['manual_request']['buttons']], ['open_cart', 'finish'])
+            self.assertTrue(all((self.store.data_dir/'tasks'/self.id/Path(e['url']).name).is_file() for e in evidence))
+            self.assertEqual(self.bridge.operations.count('FIND_OFFER_ENTRY'), 1)
+            self.assertEqual(self.bridge.operations.count('SCROLL_OFFER_CONTENT'), 2)
+            self.assertFalse(any(t and '领取' in t for _, _, t in self.bridge.actions))
+            self.bridge.page = 'receipt'
+            self.choose(add, 'open_cart')
+            done = self.wait('result', 'COMPLETED')
+            self.assertEqual(done['context']['guided']['cart']['target_total_minor'], 28000)
+            phone_calls = sum(c in {'execute','guided_state','guided_picture','observe'} for c in self.bridge.calls)
+        finally:
+            release.set()
+        for key in self.store.get_task(self.id)['context']['guided_readings']['source']:
+            if key.startswith('offers'):
+                self.reading(key)
+        report = self.store.get_task(self.id)['result']['platform_reports']['source']
+        rows = {o['text']: o['evidence_refs'] for o in report['offers']}
+        self.assertEqual(rows['红包满100减8'], [evidence[1]['ref']])
+        self.assertEqual(rows['政府补贴减50元'], [evidence[2]['ref']])
+        self.assertEqual(len(report['offer_evidence']), 4)
+        self.assertEqual(sum(c in {'execute','guided_state','guided_picture','observe'} for c in self.bridge.calls), phone_calls)
+
+    def test_inline_breakdown_with_purchase_bar_is_saved_and_static_scroll_stops(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'detail'
+        self.bridge.views['inline'] = self.bridge.state()['targets'] + [
+            node('more', '更多优惠', 310), node('applied', '已享优惠详情', 370),
+            node('rule', '满500减50优惠券，可叠加', 490)]
+        self.bridge.page = 'inline'
+        self.choose(pick, 'detail')
+        add = self.wait('add')
+        self.assertNotIn('OPEN_DISCOUNT_PANEL', self.bridge.operations)
+        self.assertEqual(self.bridge.operations.count('SCROLL_OFFER_CONTENT'), 1)
+        self.assertEqual(len(add['context']['guided']['offer_evidence']), 1)
+        self.assertIn('未见页底', add['context']['guided']['offer_coverage_note'])
+        self.assertNotIn('已浏览至页底', add['context']['guided']['offer_coverage_note'])
+
+    def test_visual_only_webview_changes_are_saved_even_with_an_unchanged_tree(self):
+        from PIL import Image
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'panel'
+        sparse = [n for n in self.bridge.state()['targets'] if n['ref'] != 'end']
+        self.bridge.views.update(sparse=sparse, second=sparse, last=sparse+[node('end', '已到底部', 880)])
+        self.bridge.routes.update({('sparse','SCROLL_OFFER_CONTENT'):'second', ('second','SCROLL_OFFER_CONTENT'):'last'})
+        self.bridge.image = lambda page, path: Image.new('L',(64,96), {'sparse':40,'second':160,'last':220}[page]).save(path)
+        self.bridge.page = 'sparse'
+        self.choose(pick, 'detail')
+        guide = self.wait('add')['context']['guided']
+        self.assertEqual(len(guide['offer_evidence']), 3)
+        self.assertEqual(guide['offer_coverage'], 'complete')
+
+    def test_protected_screen_interrupts_mid_tour_and_preserves_first_frame(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'panel'
+        self.bridge.views['scroll'] = [n for n in self.bridge.state()['targets'] if n['ref'] != 'end']
+        self.bridge.routes['scroll','SCROLL_OFFER_CONTENT'] = 'blocked'
+        self.bridge.page = 'scroll'
+        self.choose(pick, 'detail')
+        guide = self.wait('blocked')['context']['guided']
+        self.assertEqual(len(guide['offer_evidence']), 1)
+        self.assertEqual(self.bridge.pictures, ['scroll'])
+
+    def test_previous_cart_button_navigates_once_even_if_cart_does_not_open(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.page = 'detail'
+        self.bridge.routes['detail','OPEN_CART'] = 'detail'
+        self.choose(add, 'read_cart')
+        waiting = self.wait('cart_wait')
+        for _ in range(2):
+            self.choose(waiting, 'open_cart')
+            waiting = self.wait('cart_wait')
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
+        self.assertFalse(waiting['context']['guided'].get('cart_ref'))
+        self.bridge.page = 'cart'
+        self.choose(waiting, 'open_cart')
+        self.wait('result', 'COMPLETED')
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
+
+    def test_verified_home_cart_fallback_is_used_after_receipt_without_destination(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.page = 'receipt'
+        self.bridge.views['no_entry'] = [n for n in self.bridge.state()['targets'] if n['ref'] != 'go']
+        self.bridge.page = 'no_entry'
+        self.choose(add, 'open_cart')
+        fact = self.wait('result', 'COMPLETED')['context']['guided']
+        self.assertEqual(self.bridge.operations[-2:], ['CART_HOME', 'OPEN_CART'])
+        self.assertTrue(fact['add_evidence']['receipt'])
+
+    def test_two_separate_detail_links_are_both_read(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'detail'
+        detail = [n for n in self.bridge.state()['targets'] if n['ref'] != 'offer']
+        self.bridge.views['two'] = detail + [node('red','红包详情', 430),node('aid','政府补贴详情',530)]
+        def panel(name, term):
+            return [node('name',name,120),node('close','关闭',85),node('term',term,380),node('end','已到底部',820)]
+        self.bridge.views['red'] = panel('红包详情','红包满100减8')
+        self.bridge.views['aid'] = panel('政府补贴详情','政府补贴减100元')
+        self.bridge.routes.update({('two','OPEN_DISCOUNT_PANEL'):'red', ('red','CLOSE_OFFER_VIEW'):'two_after',
+                                   ('two_after','OPEN_DISCOUNT_PANEL'):'aid'})
+        self.bridge.views['two_after'] = self.bridge.views['two']
+        self.bridge.page = 'two'
+        self.choose(pick,'detail')
+        guide = self.wait('add')['context']['guided']
+        self.assertEqual([e['route'] for e in guide['offer_evidence']], ['红包详情','政府补贴详情'])
+        self.assertEqual(guide['offer_coverage'], 'complete')
+
+    def test_automatic_cart_race_restores_original_invitation_without_input(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.page = 'detail'
+        prior = (list(self.bridge.operations), list(self.bridge.pictures))
+        self.choose(add, 'read_cart', actor='cart_observer')
+        again = self.wait('add')
+        self.assertEqual(again['manual_request']['id'], add['manual_request']['id'])
+        self.assertEqual((self.bridge.operations, self.bridge.pictures), prior)
+
 
 class CartEvidenceTests(unittest.TestCase):
+    def test_local_text_only_binds_an_explicit_viewer_to_a_unique_small_button(self):
+        raw = ShoppingBridge().state()
+        raw.update(targets=[node('view','',430,bounds={'left':270,'top':424,'right':420,'bottom':475})])
+        observation = {'width':500,'height':1000,'targets':targets_for_state(raw)}
+        word = {'text':'优惠详情','bounds':[280,433,390,470]}
+        self.assertEqual(pages.offer_text_action(observation,[word])['target_id'], 'view')
+        self.assertIsNone(pages.offer_text_action(observation,[dict(word,text='查看优惠并领取')]))
+        raw['targets'].append(node('claim','领取',435))
+        observation['targets'] = targets_for_state(raw)
+        self.assertIsNone(pages.offer_text_action(observation,[word]))
+
     def test_nonclickable_taobao_chevron_needs_a_captured_detail_and_a_separate_discount(self):
         def target(ref, label, bounds, parent='list'):
             left, top, right, bottom = bounds

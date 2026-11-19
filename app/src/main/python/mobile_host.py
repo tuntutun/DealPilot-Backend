@@ -628,6 +628,8 @@ class MobileModelEngine:
         from agents import AgentEngine, EngineError, ModelOutputError, validate_shape
         from dealpilot_algorithm.roles import schema_for
         from retry_policy import ATTEMPT_LIMIT, RetryLimit, ledger_for, model_scope, usable_model_result
+        input_data = dict(input_data)
+        reading_frame = input_data.pop('_reading_frame', None)
         request_id = uuid.uuid4().hex
         queued_at = time.monotonic()
         self.store.event(task_id, 'ROLE_QUEUED', role=role, step_id=request_id,
@@ -697,6 +699,8 @@ class MobileModelEngine:
             collection_usage = None
             attempt_ledger = ledger_for(self)
             scope = model_scope(role, self.store.get_task(task_id), input_data)
+            if role == 'page_info' and reading_frame and re.fullmatch(r'[a-f0-9]{32}', reading_frame):
+                scope.update(frame=reading_frame, platform=input_data.get('platform'))
             local_prepare_ms = round((time.monotonic() - started) * 1000, 3)
             for attempt in range(ATTEMPT_LIMIT):
                 if cancelled and cancelled():

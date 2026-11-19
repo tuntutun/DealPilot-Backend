@@ -5,14 +5,46 @@ import time
 import guided_pages as pages
 
 
+def offer_summary(readings, target):
+    parts = [r for key, r in readings.items() if key == 'offers' or key.startswith('offers:')]
+    if not parts:
+        return {}
+    order = {e['ref']: i for i, e in enumerate(target.get('offer_evidence', []))}
+    parts.sort(key=lambda r: order.get(r['ref'], len(order)))
+    rows = {}
+    for reading in parts:
+        facts = reading.get('facts') or reading.get('native') or {}
+        for item in facts.get('offers', []):
+            row = rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
+            if reading['ref'] not in row['evidence_refs']:
+                row['evidence_refs'].append(reading['ref'])
+    for item in target.get('offer_text_only', []):
+        rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
+    pending = sum(r['state'] == 'pending' for r in parts)
+    if pending:
+        status, note = 'pending', '优惠截图已保存，另有 %d 张正在识别' % pending
+    elif target.get('offer_coverage') == 'partial' or any(r['state'] in {'unreadable', 'partial'} for r in parts):
+        status, note = 'partial', '已保留能核实的优惠，部分内容待核'
+    elif rows:
+        status, note = 'read', '优惠明细'
+    elif all(r['state'] == 'empty' for r in parts):
+        status, note = 'empty', '面板显示暂无可用优惠'
+    else:
+        status, note = 'unreadable', '优惠条件待核'
+    if rows:
+        note += '：' + '；'.join(dict.fromkeys(k[0] for k in rows))[:260]
+    return {'offers': list(rows.values()), 'state': status, 'note': note}
+
+
 def project(context, patch, task):
     """Expose saved facts only on their matching platform and cart capture."""
     current = context['runtime']['side'].lower()
     for side, readings in context.get('guided_readings', {}).items():
-        detail, offer, add = (readings.get(name) or {} for name in ('detail', 'offers', 'add'))
+        detail, add = (readings.get(name) or {} for name in ('detail', 'add'))
         cart = readings.get('cart') or {}
         guide = context['guided'] if side == current else None
         report = context.get('platform_reports', {}).get(side)
+        offer = offer_summary(readings, guide or report or {})
         for target in (guide, report):
             if target is None:
                 continue
@@ -21,7 +53,7 @@ def project(context, patch, task):
                 if target is guide and not guide.get('title'):
                     guide['title'] = detail['facts'].get('title')
             if offer and target.get('offer_status') != 'skipped':
-                target['offers'] = offer.get('facts', {}).get('offers', [])
+                target['offers'] = offer['offers']
                 target['offer_status'] = offer['state']
             if add.get('facts'):
                 target['add_evidence'] = {**(target.get('add_evidence') or {}), **add['facts']}
@@ -73,15 +105,20 @@ class HandoffReadings:
             task = self.store.get_task(task_id)
             saved = task['context']
             readings = saved.setdefault('guided_readings', {}).setdefault(side, {})
-            previous = readings.get(section)
+            key = section
+            if section == 'offers' and key in readings and readings[key]['ref'] != ref:
+                key = section + ':' + ref
+            previous = readings.get(key)
             if not previous or previous['ref'] != ref:
-                readings[section] = {'ref': ref, 'state': 'pending', 'platform': context['guided']['platform'],
+                readings[key] = {'section': section, 'ref': ref, 'state': 'pending', 'platform': context['guided']['platform'],
                                      'native': native, 'title': context['guided'].get('title'),
                                      'width': frame['width'], 'height': frame['height'],
                                      'note': {'detail': '商品详情识别中', 'offers': '优惠明细识别中',
                                               'add': '加购信息识别中', 'cart': '购物车图片核对中'}[section]}
+                if section == 'offers':
+                    saved['guided'].update(offer_ref=ref, message=context['guided']['message'], offer_evidence=copy.deepcopy(context['guided'].get('offer_evidence', [])))
                 self.store.update_task(task_id, {'context': saved})
-                self.store.event(task_id, 'GUIDED_READING_QUEUED', message=readings[section]['note'],
+                self.store.event(task_id, 'GUIDED_READING_QUEUED', message=readings[key]['note'],
                                  data={'section': section, 'frame_ref': ref, 'side': side})
             self._resume_readings(task_id)
 
@@ -101,11 +138,12 @@ class HandoffReadings:
                         self._submit_background(self._read_saved, key, copy.deepcopy(reading))
 
     def _read_saved(self, key, reading):
-        task_id, side, section, ref = key
+        task_id, side, storage_key, ref = key
+        section = reading.get('section', storage_key)
         start = time.monotonic()
         def current():
             task = self.store.get_task(task_id) or {}
-            item = (task.get('context') or {}).get('guided_readings', {}).get(side, {}).get(section, {})
+            item = (task.get('context') or {}).get('guided_readings', {}).get(side, {}).get(storage_key, {})
             return (not self._stopping.is_set() and not task.get('archived_at')
                     and task.get('status') not in {'CANCELLED', 'PAUSED'} and item.get('ref') == ref)
         try:
@@ -124,7 +162,7 @@ class HandoffReadings:
                 if pages.missing_cart(facts) and current():
                     try:
                         answer = self.engine.call('page_info', task_id,
-                            {'subtask': 'CART_FACTS', 'platform': reading['platform'], 'input_refs': [ref],
+                            {'_reading_frame': ref, 'subtask': 'CART_FACTS', 'platform': reading['platform'], 'input_refs': [ref],
                              'expected_product': {'product_title': reading['title']}},
                             images=[str(path)], cancelled=lambda: not current())
                         data = answer.get('data') or {}
@@ -142,7 +180,7 @@ class HandoffReadings:
                 note = '加购页：' + '，'.join(filter(None, [facts.get('spec'), '数量 %s' % facts['quantity'] if facts.get('quantity') else None,
                                                         facts.get('receipt') or '未见成功提示']))
             else:
-                request = {'subtask': 'READ_OFFERS' if section == 'offers' else 'DETAIL_OFFER_ENTRY',
+                request = {'_reading_frame': ref, 'subtask': 'READ_OFFERS' if section == 'offers' else 'DETAIL_OFFER_ENTRY',
                            'platform': reading['platform'], 'input_refs': [ref], 'product': {'title': reading['title']}}
                 if section == 'detail':
                     request['_parallel_section'] = 'identity'
@@ -175,7 +213,7 @@ class HandoffReadings:
                         if raw and item.get('evidence_ref') == ref and pages.TERM.search(raw):
                             offers.setdefault(raw[:200], {'text': raw[:200], 'state': item.get('state')})
                     empty = native['empty'] or any(pages.EMPTY_OFFERS.fullmatch(r.get('text', '').strip()) for r in words)
-                    facts = {'offers': list(offers.values())[:24]}
+                    facts = {'offers': list(offers.values())}
                     status = 'read' if offers else 'empty' if empty else 'unreadable'
                     note = '优惠明细：' + ('；'.join(list(offers)[:4]) if offers else '暂无可用优惠' if empty else '本张图未读清金额或条件')
             with self._condition:
@@ -183,7 +221,7 @@ class HandoffReadings:
                     return
                 task = self.store.get_task(task_id)
                 context = task['context']
-                item = context['guided_readings'][side][section]
+                item = context['guided_readings'][side][storage_key]
                 item.update(state=status, facts=facts, note=note)
                 patch = {'context': context}
                 project(context, patch, task)
@@ -205,7 +243,7 @@ class HandoffReadings:
                 if current():
                     task = self.store.get_task(task_id)
                     context = task['context']
-                    item = context['guided_readings'][side][section]
+                    item = context['guided_readings'][side][storage_key]
                     if item['state'] == 'pending':
                         label = {'detail': '商品详情', 'offers': '优惠明细', 'add': '加购页', 'cart': '购物车'}[section]
                         item.update(state='unreadable', note=label + '图片未读清，已保留界面文字。',

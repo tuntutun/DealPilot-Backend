@@ -3,12 +3,67 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 
 internal object GuidedSurface {
-    private val offerChevron = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9]*(?:查看优惠|优惠详情|优惠明细|价格明细|优惠管理|查看优惠明细)(?:[,，、\\s]*按钮)?$")
+    private val offerChevron = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9]*(?:查看优惠|优惠详情|优惠明细|价格明细|优惠管理|查看优惠明细|更多优惠|全部优惠|查看全部优惠|优惠信息|查看红包详情|查看红包明细|查看红包|红包使用规则|红包使用说明|红包详情|红包明细|补贴详情|政府补贴详情)(?:[,，、\\s]*按钮)?$")
     fun namedOfferChevron(label: CharSequence?) = label != null && offerChevron.matches(label.toString().trim())
+    private val decorations = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9¥￥]+")
+    private val buttonSuffix = Regex("[,，、\\s]*按钮$")
+    private fun navigationLabel(text: CharSequence?): String {
+        val raw = text?.toString()?.trim().orEmpty()
+        if (raw in setOf("×","✕","✖")) return raw
+        return raw.replace(decorations,"").replace(buttonSuffix,"").trim()
+    }
+    private val cartControl = Regex("^(?:去|查看|进入|打开我的|打开|我的)?购物车(?:[（(]?\\d+\\+?(?:件(?:商品)?)?[)）]?)?$")
+    fun namedCartControl(text: CharSequence?) = cartControl.matches(navigationLabel(text).replace(Regex("[,，\\s]"), ""))
     private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码")
     private fun words(state: JSONObject): List<String> {
         val nodes = state.optJSONArray("targets") ?: return emptyList()
         return (0 until nodes.length()).map { nodes.getJSONObject(it).optString("text") }.filter { it.isNotBlank() }
+    }
+    private val panelNames = setOf("优惠","商品优惠","优惠详情","优惠明细","价格明细","优惠管理","可用优惠","领券中心",
+        "红包详情","红包明细","红包规则","红包使用规则","红包使用说明","我的红包","红包","优惠规则","优惠说明","补贴详情","政府补贴详情","补贴规则","活动细则",
+        "价格详情","优惠与服务","优惠活动","优惠权益","更多优惠","全部优惠","优惠券","优惠信息","优惠明细及规则")
+    private val closeNames = setOf("关闭","收起","关闭优惠","关闭弹窗","关闭面板","关闭浮层","关闭窗口","×","✕","✖")
+    private fun offerSurface(state: JSONObject): Boolean {
+        val labels = words(state).map(::navigationLabel)
+        val breakdown = labels.any { "更多优惠" in it } && labels.any { "已享" in it && "优惠" in it ||
+            "券后" in it && ("红包" in it || "权益" in it) } && labels.any { "可享" in it || "预估" in it || "叠加" in it || "优惠券" in it }
+        if (breakdown || labels.any { it in closeNames } && labels.any { it in panelNames }) return true
+        if (labels.none { it in setOf("返回","返回上一页") }) return false
+        val nodes = state.getJSONArray("targets")
+        return (0 until nodes.length()).any { index ->
+            val node = nodes.getJSONObject(index)
+            val r = node.optJSONObject("bounds")
+            val x = if (r == null) -1 else (r.optInt("left") + r.optInt("right")) / 2
+            navigationLabel(node.optString("text")) in panelNames && r != null &&
+                x > state.optInt("width") * .27 && x < state.optInt("width") * .73 && r.optInt("bottom") < state.optInt("height") * .19
+        }
+    }
+    private fun detailSurface(state: JSONObject): Boolean {
+        val labels = words(state).map(::navigationLabel)
+        return "加入购物车" in labels &&
+            labels.any { it in setOf("店铺","购物车","客服","收藏") }
+    }
+    fun sameCaptureContent(a: JSONObject, b: JSONObject): Boolean {
+        if (sameContent(a,b)) return true
+        if (protectedShop(a) || protectedShop(b) || !detailSurface(a) || !detailSurface(b) || offerSurface(a) != offerSurface(b)) return false
+        fun anchors(s: JSONObject): List<String> {
+            val array = s.getJSONArray("targets")
+            return (0 until array.length()).mapNotNull { i ->
+                val n = array.getJSONObject(i)
+                val name = n.optString("text")
+                if (name in panelNames || name in closeNames || namedOfferChevron(name) ||
+                    Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(n.optString("resourceId"))) name + n.optJSONObject("bounds") else null
+            }
+        }
+        val previous = anchors(a)
+        val title = Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
+        val nodes = a.getJSONArray("targets")
+        val identified = (0 until nodes.length()).any { i ->
+            val n = nodes.getJSONObject(i)
+            title.containsMatchIn(n.optString("resourceId")) && n.optString("text").length >= 4
+        }
+        return identified && previous.isNotEmpty() && previous == anchors(b)
     }
     fun sameContent(before: JSONObject, after: JSONObject) = words(before) == words(after)
     fun protectedShop(state: JSONObject) = words(state).any(sensitive::containsMatchIn)
@@ -26,7 +81,7 @@ internal object GuidedSurface {
     }
     fun isCart(state: JSONObject): Boolean {
         val labels = words(state)
-        return labels.any { "全选" in it } && labels.any { "结算" in it } && labels.none(sensitive::containsMatchIn)
+        return !offerSurface(state) && labels.any { "全选" in it } && labels.any { "结算" in it } && labels.none(sensitive::containsMatchIn)
     }
     fun cartKey(state: JSONObject): String {
         val evidence = words(state).filter { it.contains("选中") || it.contains("数量") || it.contains("合计") ||
@@ -53,19 +108,28 @@ internal object GuidedSurface {
             labels.any { it in setOf("确定", "确认规格", "完成选择") }
         val offers = labels.any { it.trim() in setOf("优惠", "领券中心", "可用优惠") } &&
             labels.any { it.trim() in setOf("关闭", "收起", "关闭优惠", "关闭弹窗", "关闭面板") }
-        return isCart(state) || sku || offers || labels.any { receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+        return isCart(state) || sku || offers || offerSurface(state) || labels.any { receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
     }
     fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,
-                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false): Boolean {
+                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false, boundNavigationTarget: Boolean = false, visualOffer: Boolean = false): Boolean {
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false
         if (!sameContent(expected, current)) {
-            if (!boundSearchTarget || intent !in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH")) return false
-            val previous = searchHeader(expected)
-            if (previous.isEmpty() || previous != searchHeader(current)) return false
+            val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
+                searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) }
+            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET") &&
+                sameCaptureContent(expected, current)
+            if (!search && !navigation) return false
         }
+        if (kind == "swipe") return canCapture(current) && when (intent) {
+            "FIND_OFFER_ENTRY" -> detailSurface(current) && !offerSurface(current)
+            "SCROLL_OFFER_CONTENT" -> offerSurface(current) || visualOffer && detailSurface(current)
+            else -> false
+        }
+        if (kind == "tap" && intent in setOf("OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW")) return boundNavigationTarget && offerSurface(current)
+        if (kind == "tap" && intent == "CLOSE_CART_SHEET") return boundNavigationTarget && canCapture(current)
         return (kind == "type_text" && intent == "TYPE_SEARCH") ||
             (kind == "tap" && intent in setOf("OPEN_SEARCH", "SUBMIT_SEARCH", "OPEN_DISCOUNT_PANEL", "OPEN_CART"))
     }

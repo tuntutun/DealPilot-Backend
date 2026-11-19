@@ -119,6 +119,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun screenReady() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
         !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     private data class Node(val json: JSONObject, val live: AccessibilityNodeInfo)
+    private var lastGuidedFrame: Pair<String?, String>? = null
     private val maxNodes = 600
     private fun nodes(root: AccessibilityNodeInfo?): List<Node> {
         if (root == null) return emptyList()
@@ -129,11 +130,17 @@ class PhoneAccessibilityService : AccessibilityService() {
             val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).distinct().joinToString(" ").take(300)
             var nextParent = parent
             if (node.isVisibleToUser && rect.width() > 0 && rect.height() > 0 &&
-                (text.isNotBlank() || node.isClickable || node.isEditable || node.viewIdResourceName != null)) {
+                (text.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable || node.viewIdResourceName != null)) {
                 val ref = "n${result.size}"
                 val json = JSONObject().put("ref", ref).put("text", text).put("resourceId", node.viewIdResourceName)
                     .put("className", node.className?.toString()).put("parentRef", parent)
                     .put("clickable", node.isClickable).put("editable", node.isEditable).put("focused", node.isFocused)
+                    .put("scrollable", node.isScrollable)
+                    .put("verticalScroll", node.isScrollable && (node.actionList.none {
+                        it.id == android.R.id.accessibilityActionScrollLeft || it.id == android.R.id.accessibilityActionScrollRight
+                    } || node.actionList.any { it.id == android.R.id.accessibilityActionScrollDown || it.id == android.R.id.accessibilityActionScrollUp }))
+                    .put("scrollForward", node.isScrollable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id == android.R.id.accessibilityActionScrollDown })
+                    .put("scrollBackward", node.isScrollable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || it.id == android.R.id.accessibilityActionScrollUp })
                     .put("selected", node.isSelected).put("checked", if (node.isCheckable) node.isChecked else JSONObject.NULL)
                     .put("value", node.text?.toString()).put("enabled", node.isEnabled)
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
@@ -254,7 +261,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val bridge = (application as MobileApplication).controller.bridge
                     return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
                         state.optString("packageName") in allowed && GuidedSurface.canCapture(state) && expected != null &&
-                        sameSurface(expected,state) && GuidedSurface.sameContent(expected,state))
+                        sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state))
                 }
                 if (!permitted(before)) return JSONObject().put("ok", false).put("error", "guided_page_unavailable")
                 val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
@@ -269,11 +276,12 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val after = snapshot(allowed)
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
                     val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
-                    if (allowed != null && (!permitted(after) || !sameWindow || !sameLayout || !GuidedSurface.sameContent(before, after)))
+                    if (allowed != null && (!permitted(after) || !sameWindow || !sameLayout || !GuidedSurface.sameCaptureContent(before, after)))
                         return JSONObject().put("ok", false).put("error", "guided_page_changed")
                     if ((sameWindow && sameLayout) || attempt == 2) {
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        if (allowed != null) lastGuidedFrame = guidedTask to destination.nameWithoutExtension.removePrefix("screen-")
                         return JSONObject().put("ok", true).put("state", after).put("consistent", sameWindow && sameLayout)
                             .put("window_consistent", sameWindow).put("layout_stable", sameLayout).put("capture_attempts", attempt + 1)
                     }
@@ -325,6 +333,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (!GuidedSurface.permits(kind, args.optString("native_intent"), current, expected, packageName,
                         current.optString("packageName") in guidedPackages(args.getString("platform")),
                         otherSupportedShop = current.optString("packageName") in shops,
+                        boundNavigationTarget = rebound != null,
+                        visualOffer = args.has("visual_offer_ref") && lastGuidedFrame == (taskId to args.optString("visual_offer_ref")),
                         boundSearchTarget = rebound != null && target?.optJSONObject("bounds")?.optInt("top", Int.MAX_VALUE)
                             ?.let { it < current.optInt("height") * .28 } == true))
                     return receipt(false, false, "guided_page_changed")
@@ -352,9 +362,27 @@ class PhoneAccessibilityService : AccessibilityService() {
                         return receipt(false, false, "prohibited_commerce_action")
                 }
             }
+            if (kind == "swipe" && args.optBoolean("guided")) {
+                val width = expected.getInt("width")
+                val height = expected.getInt("height")
+                val y1 = args.getInt("y1")
+                val y2 = args.getInt("y2")
+                if (args.getInt("x1") != args.getInt("x2") || args.getInt("x1") !in width/8..width*7/8 ||
+                    y2 < height*.08 || y1 > height*.94 || y1-y2 < height*.07) return receipt(false,false,"guided_scroll_bounds")
+                val node = rebound?.live
+                if (node != null) {
+                    if (!node.refresh() || !node.isScrollable) return receipt(false,false,"target_changed")
+                    val down = node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+                        ?: node.actionList.firstOrNull { it.id == android.R.id.accessibilityActionScrollDown }
+                        ?: return receipt(false,false,"scroll_unavailable")
+                    val moved = node.performAction(down.id)
+                    if (moved) dispatched += id
+                    return receipt(moved,moved,if (moved) null else "scroll_unavailable")
+                }
+            }
             dispatched += id
             while (dispatched.size > 8192) dispatched.remove(dispatched.first())
-            if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART")) {
+            if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
                 if (!args.optBoolean("visual_entry")) {
@@ -363,10 +391,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
                 val bounds = Rect().also { node.getBoundsInScreen(it) }
                 val named = GuidedSurface.namedOfferChevron(node.text) || GuidedSurface.namedOfferChevron(node.contentDescription)
-                if (args.optString("native_intent") != "OPEN_DISCOUNT_PANEL" || !named || node.isClickable ||
-                    !bounds.contains(args.getInt("x"), args.getInt("y")) ||
-                    bounds.left < expected.getInt("width") * .7 || bounds.width() > expected.getInt("width") * .10 ||
-                    bounds.height() > expected.getInt("height") * .06) return receipt(false,false,"guided_target_unavailable")
+                val intent = args.optString("native_intent")
+                val namedCart = GuidedSurface.namedCartControl(node.text) || GuidedSurface.namedCartControl(node.contentDescription)
+                val w = expected.getInt("width")
+                val h = expected.getInt("height")
+                val offer = intent == "OPEN_DISCOUNT_PANEL" && named && bounds.left >= w*.7 && bounds.width() <= w*.10 && bounds.height() <= h*.06
+                val cart = intent == "OPEN_CART" && namedCart && bounds.width() <= w*.29 && bounds.height() <= h*.10
+                if (!(offer || cart) || node.isClickable || !bounds.contains(args.getInt("x"), args.getInt("y")))
+                    return receipt(false,false,"guided_target_unavailable")
             }
             return when (kind) {
                 "open_app", "open_link" -> {
