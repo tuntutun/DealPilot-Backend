@@ -1,0 +1,66 @@
+package com.dealpilot.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class CartSurfaceTest {
+    private val taobao = "com.taobao.taobao"
+    private val cart = "com.taobao.android.trade.cart.CartActivity"
+    private val detail = "com.taobao.android.detail.alittdetail.TTDetailActivity"
+
+    private fun state(vararg captions: Pair<String,Int>) = JSONObject().put("packageName",taobao)
+        .put("width",500).put("height",1000).put("windowId",7).put("screenReady",true)
+        .put("targets",JSONArray(captions.map { (caption,y) ->
+            JSONObject().put("text",caption).put("bounds",
+                JSONObject().put("left",30).put("right",255).put("top",y).put("bottom",y+35))
+        }))
+
+    @Test fun loggedTaobaoCartActivityBelongsOnlyToItsLiveWindow() {
+        val windows = CartWindow()
+        windows.changed(taobao, 3, detail)
+        windows.changed(taobao, 7, cart)
+        assertNull(windows.current(taobao, 3)) // The old detail window can still be selected during the transition.
+        assertEquals(cart, windows.current(taobao,7))
+        windows.changed(taobao,7,"android.widget.FrameLayout")
+        assertEquals(cart, windows.current(taobao,7))
+        assertNull(windows.current("com.jingdong.app.mall",7))
+        windows.changed(taobao,7,detail)
+        assertNull(windows.current(taobao,7))
+        windows.changed(taobao,7,cart)
+        windows.removed(7)
+        assertNull(windows.current(taobao,7))
+        assertFalse(CartWindow.known(taobao,"com.fake.CartActivity"))
+        assertFalse(CartWindow.known("com.jingdong.app.mall",cart))
+    }
+
+    @Test fun missingFooterAndEmptyCartDoNotBecomeNavigationFailures() {
+        val shell = state().put("cartActivityClass",cart)
+        assertTrue(GuidedSurface.isCart(shell))
+        assertTrue(GuidedSurface.canCapture(shell))
+        assertFalse(CartSurface.hasReadableContent(shell))
+        val header = state("购物车（2）" to 65, "管理" to 55, "商品数量1件" to 320)
+        assertTrue(GuidedSurface.isCart(header))
+        assertTrue(CartSurface.hasReadableContent(header))
+        assertTrue(GuidedSurface.isCart(state("购物车" to 60, "购物车还是空的" to 450)))
+        assertFalse(GuidedSurface.isCart(state("管理" to 60, "购物车" to 930)))
+        assertFalse(GuidedSurface.canCapture(state("购物车" to 65,"安全验证" to 450).put("cartActivityClass",cart),true))
+        assertFalse(GuidedSurface.isCart(state("优惠明细" to 300,"关闭" to 250).put("cartActivityClass",cart)))
+    }
+
+    @Test fun newWindowAuthorizesLocalInspectionOnceBoundToTheSameTrip() {
+        val trip = CartTransition()
+        trip.sent("task",taobao,3,1000)
+        assertFalse(trip.candidate("task",taobao,3,1100))
+        assertFalse(trip.candidate("other",taobao,7,1120))
+        assertFalse(trip.candidate("task","com.jingdong.app.mall",7,1130))
+        assertTrue(trip.candidate("task",taobao,7,1150))
+        assertFalse(trip.candidate("task",taobao,9,1200))
+        assertFalse(trip.candidate("task",taobao,7,15000))
+        val candidate = state().put("cartDestinationCandidate",true)
+        assertFalse(GuidedSurface.isCart(candidate))
+        assertFalse(GuidedSurface.canCapture(candidate))
+        assertTrue(GuidedSurface.canCapture(candidate,cartHandoff=true))
+    }
+}

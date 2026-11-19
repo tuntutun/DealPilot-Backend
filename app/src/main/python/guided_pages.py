@@ -3,6 +3,7 @@ from decimal import Decimal
 import re
 
 import native_navigation as nav
+from cart_perception import PACKAGES, assess_cart, cart_activity
 
 
 SENSITIVE = re.compile(
@@ -43,6 +44,48 @@ def breakdown(lines):
             and bool(re.search(r'优惠券|预估|可享|叠加', text)))
 
 
+def cart_arrival(observation):
+    state = observation.get('native_state') or {}
+    shop = PACKAGES.get(observation.get('package'))
+    if not shop or state.get('packageName') != observation['package']:
+        return None
+    reason = state.get('cartPageEvidence')
+    if reason == 'cart_activity' and cart_activity(observation, shop):
+        return reason
+    if reason in {'cart_heading_controls', 'cart_footer'}:
+        return reason
+    return None
+
+
+def cart_contents_visible(observation):
+    return any(re.search(r'结算|合计|全选|商品数量|购物车.{0,4}(?:空空如也|暂无商品|还是空的)|^[×xX]\s*\d+', label(n))
+               for n in observation.get('targets', []))
+
+
+def cart_photo_kind(frame, words):
+    if not frame:
+        return None
+    lines = [r.get('text', '').strip() for r in words]
+    if any(SENSITIVE.search(line) or re.search(r'请先登录|登录后继续|请输入验证码', line) for line in lines):
+        return 'protected'
+    assessment = assess_cart(frame, {'observation_id': frame['observation_id'], 'records': words})
+    if assessment:
+        return 'obstructed' if assessment['overlays'] else 'cart_screenshot'
+    # An empty cart has neither a subtotal nor a checkout button.
+    header = any(len(r.get('bounds', [])) == 4 and r['bounds'][1] < frame['height']*.20 and
+                 r['bounds'][0] < frame['width']*.65 and re.fullmatch(r'(?:我的)?购物车(?:[（(]\d+[)）])?', label(r))
+                 for r in words)
+    bottom = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4
+              and r['bounds'][1] > frame['height']*.73]
+    bar = ''.join(bottom)
+    has_total = re.search(r'(?:合计|总计)[:：\s]*[¥￥]?\s*\d', bar)
+    checkout = re.search(r'(?:去)?结算|去下单', bar)
+    if header and (any(re.search(r'购物车.{0,4}(?:空空如也|暂无商品|还是空的|没有商品)', line) for line in lines)
+                   or (has_total and checkout)):
+        return 'cart_screenshot'
+    return None
+
+
 def page(observation):
     labels = [label(t) for t in observation.get('targets', [])]
     value = '\n'.join(labels)
@@ -52,8 +95,6 @@ def page(observation):
         return 'OFFER_PANEL'
     if any('全选' in t for t in labels) and any('结算' in t for t in labels):
         return 'CART'
-    if any(RECEIPT.fullmatch(s) for s in labels):
-        return 'ADD_RECEIPT'
     if (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
             and any(s in {'数量', '购买数量', '加入购物车'} or s.startswith('商品数量') for s in labels)):
         return 'SKU_PANEL'
@@ -62,6 +103,10 @@ def page(observation):
         return 'BLOCKED'
     if assessed.get('page_type') in {'VERIFICATION', 'LOGIN'}:
         return 'PROTECTED'
+    if cart_arrival(observation) or observation.get('verified_cart_photo'):
+        return 'CART'
+    if any(RECEIPT.fullmatch(s) for s in labels):
+        return 'ADD_RECEIPT'
     if assessed.get('page_type') in {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS', 'OFFER_PANEL', 'CART'}:
         return assessed['page_type']
     if '加入购物车' in labels and len({'购物车', '店铺', '客服', '收藏'}.intersection(labels)) >= 2:
@@ -457,6 +502,15 @@ def money_matches(text, minor):
     return any(_amount(match[1]) == minor for match in re.finditer(r'(?:[¥￥]|合计[:：\s]*)\s*' + MONEY, text))
 
 
+def footer_selection(lines):
+    counts = set()
+    for line in lines:
+        hit = re.search(r'结算\s*[(（](\d+)[)）]', line) or re.fullmatch(r'已(?:选(?:择)?|勾选)(?:商品)?[：:\s]*(\d+)\s*件(?:商品|宝贝)?', line.strip())
+        if hit:
+            counts.add(int(hit[1]))
+    return counts.pop() if len(counts) == 1 else None
+
+
 def cart_facts(observation, title, quantity):
     nodes = observation.get('targets', [])
     by_id = {n['id']: n for n in nodes}
@@ -505,8 +559,8 @@ def cart_facts(observation, title, quantity):
         None,
     )
     selected = any(n.get('checked') is True or re.search(r'^已选中[,，].*复选框', label(n)) for n in row)
-    counts = {int(hit[1]) for n in nodes if (hit := re.search(r'结算\s*[(（](\d+)[)）]', label(n)))}
-    count = next(iter(counts)) if len(counts) == 1 else None
+    count = footer_selection(label(n) for n in nodes if n['center'][1] >= observation['height']*.65
+                             or re.match(r'^(?:去)?结算\s*[(（]\d+[)）]', label(n)))
     totals = set()
     for n in nodes:
         if n['bounds'][1] < observation['height'] * 0.65:
@@ -555,12 +609,14 @@ def cart_facts(observation, title, quantity):
 
 
 def read_cart_total(facts, words, height, quantity):
-    totals = {_amount(m[1]) for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height * .65
-              and (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', r.get('text', '').strip()))}
-    if len(totals) == 1:
+    footer = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height*.65]
+    totals = {_amount(m[1]) for line in footer if (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', line))}
+    if len(totals) == 1 and facts['cart_total_minor'] is None:
         facts['cart_total_minor'] = totals.pop()
-        if facts['selected'] and facts['selected_count'] == 1 and facts['quantity'] == quantity:
-            facts['target_total_minor'] = facts['cart_total_minor']
+    if facts['selected_count'] is None:
+        facts['selected_count'] = footer_selection(footer)
+    if facts['selected'] and facts['selected_count'] == 1 and facts['quantity'] == quantity:
+        facts['target_total_minor'] = facts['cart_total_minor']
 
 
 def missing_cart(facts):

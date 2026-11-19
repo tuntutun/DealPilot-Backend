@@ -7,7 +7,7 @@ internal object GuidedSurface {
     fun namedOfferChevron(label: CharSequence?) = label != null && offerChevron.matches(label.toString().trim())
     private val decorations = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9¥￥]+")
     private val buttonSuffix = Regex("[,，、\\s]*按钮$")
-    private fun navigationLabel(text: CharSequence?): String {
+    internal fun navigationLabel(text: CharSequence?): String {
         val raw = text?.toString()?.trim().orEmpty()
         if (raw in setOf("×","✕","✖")) return raw
         return raw.replace(decorations,"").replace(buttonSuffix,"").trim()
@@ -23,7 +23,7 @@ internal object GuidedSurface {
         "红包详情","红包明细","红包规则","红包使用规则","红包使用说明","我的红包","红包","优惠规则","优惠说明","补贴详情","政府补贴详情","补贴规则","活动细则",
         "价格详情","优惠与服务","优惠活动","优惠权益","更多优惠","全部优惠","优惠券","优惠信息","优惠明细及规则")
     private val closeNames = setOf("关闭","收起","关闭优惠","关闭弹窗","关闭面板","关闭浮层","关闭窗口","×","✕","✖")
-    private fun offerSurface(state: JSONObject): Boolean {
+    internal fun offerSurface(state: JSONObject): Boolean {
         val labels = words(state).map(::navigationLabel)
         val breakdown = labels.any { "更多优惠" in it } && labels.any { "已享" in it && "优惠" in it ||
             "券后" in it && ("红包" in it || "权益" in it) } && labels.any { "可享" in it || "预估" in it || "叠加" in it || "优惠券" in it }
@@ -80,8 +80,7 @@ internal object GuidedSurface {
         }
     }
     fun isCart(state: JSONObject): Boolean {
-        val labels = words(state)
-        return !offerSurface(state) && labels.any { "全选" in it } && labels.any { "结算" in it } && labels.none(sensitive::containsMatchIn)
+        return CartSurface.evidence(state, CartWindow.known(state.optString("packageName"),state.optString("cartActivityClass")), CartSurface.hasHeading(state)) != null
     }
     fun cartKey(state: JSONObject): String {
         val evidence = words(state).filter { it.contains("选中") || it.contains("数量") || it.contains("合计") ||
@@ -89,7 +88,7 @@ internal object GuidedSurface {
         return java.security.MessageDigest.getInstance("SHA-256").digest(evidence.joinToString("\n").toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
-    fun canCapture(state: JSONObject): Boolean {
+    fun canCapture(state: JSONObject, cartHandoff: Boolean = false): Boolean {
         val labels = words(state)
         if (!state.optBoolean("screenReady") || labels.any(sensitive::containsMatchIn)) return false
         val windows = state.optJSONArray("windows")
@@ -108,7 +107,8 @@ internal object GuidedSurface {
             labels.any { it in setOf("确定", "确认规格", "完成选择") }
         val offers = labels.any { it.trim() in setOf("优惠", "领券中心", "可用优惠") } &&
             labels.any { it.trim() in setOf("关闭", "收起", "关闭优惠", "关闭弹窗", "关闭面板") }
-        return isCart(state) || sku || offers || offerSurface(state) || labels.any { receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+        val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate"))
+        return isCart(state) || cartCandidate || sku || offers || offerSurface(state) || labels.any { receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
     }
     fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,

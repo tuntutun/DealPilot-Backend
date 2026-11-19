@@ -157,7 +157,7 @@ class HandoffReadings:
             if section == 'cart':
                 facts = native['facts']
                 words = self._frame_words(frame)
-                if facts['cart_total_minor'] is None:
+                if facts['cart_total_minor'] is None or facts['selected_count'] is None:
                     pages.read_cart_total(facts, words, frame['height'], native['quantity'])
                 if pages.missing_cart(facts) and current():
                     try:
