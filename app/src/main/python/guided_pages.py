@@ -402,11 +402,19 @@ def add_facts(observation, records):
 def selected_sku(observation):
     bound = (observation.get('native_state') or {}).get('selectedSkuAdd') or {}
     spec, quantity = bound.get('spec'), bound.get('quantity')
-    if not isinstance(spec, str) or not spec.strip() or type(quantity) is not int or quantity < 1:
-        return None
+    spec = spec.strip() if isinstance(spec, str) and spec.strip() else None
+    quantity = quantity if type(quantity) is int and quantity > 0 else None
+    if bound.get('visual'):
+        box = bound.get('bounds') or []
+        if (bound.get('targetRef') != 'visual:selected-add' or len(box) != 4
+                or not all(type(v) is int for v in box)):
+            return None
+        node = {'id': bound['targetRef'], 'text': bound.get('text', ''), 'bounds': box,
+                'center': [(box[0]+box[2])//2, (box[1]+box[3])//2], 'clickable': True}
+        return node, spec, quantity
     nodes = [n for n in observation.get('targets', []) if n.get('id') == bound.get('targetRef')
              and n.get('clickable') and (n.get('native_target') or {}).get('enabled', True)]
-    return (nodes[0], spec.strip(), quantity) if len(nodes) == 1 else None
+    return (nodes[0], spec, quantity) if len(nodes) == 1 else None
 
 
 def same_spec(actual, expected):
@@ -425,7 +433,9 @@ def same_spec(actual, expected):
 def bind_selected_price(facts):
     conflict = spec_conflict(facts.get('spec'), facts.get('expected_spec'))
     facts['spec_conflict'] = conflict
-    confirmed = (facts.get('title') and not conflict and facts.get('quantity') is not None
+    confirmed = (facts.get('title') and not conflict
+                 and (not facts.get('selection_review_required') or facts.get('selection_image_supported'))
+                 and facts.get('quantity') is not None
                  and facts.get('quantity') == facts.get('expected_quantity', facts.get('quantity')))
     facts['selected_sku_in_cart'] = bool(confirmed)
     if not confirmed:
@@ -466,7 +476,8 @@ def reconcile_add(evidence, facts):
     previous, current = evidence.get('prior_cart_quantity'), evidence['cart_quantity']
     if (not evidence.get('receipt') and evidence.get('dispatch') in {'sent', 'uncertain'}
             and same_spec(evidence.get('spec'), facts.get('spec'))
-            and type(previous) is int and type(current) is int and current == previous + evidence['quantity']):
+            and type(previous) is int and type(current) is int and type(evidence.get('quantity')) is int
+            and current == previous + evidence['quantity']):
         evidence.update(receipt='同规格购物车数量由 %d 件增至 %d 件' % (previous, current), receipt_source='cart_quantity')
 
 
@@ -718,6 +729,7 @@ def cart_facts(observation, title, quantity, selected_spec=None):
 def cart_selection_action(observation, facts):
     """Select only the uniquely identified SKU row; never touch checkout or all-select."""
     if (not facts.get('title') or facts.get('matching_rows') != 1 or facts.get('spec_conflict')
+            or facts.get('selection_review_required') and not facts.get('selection_image_supported')
             or facts.get('quantity') != facts.get('expected_quantity')):
         return None
     box = facts.get('row_bounds')
@@ -750,6 +762,8 @@ def missing_cart(facts):
         missing.append('目标商品的勾选')
     if facts.get('matching_rows', 0) > 1:
         missing[0:1] = ['多个名称相符的商品行，请让本次商品单独可见']
+    if facts.get('selection_review_required') and not facts.get('selection_image_supported'):
+        missing.append('与规格截图一致的商品和数量')
     if facts.get('spec_conflict'):
         missing.append('与所选规格「%s」一致的商品行' % facts['expected_spec'])
     if facts.get('expected_quantity') and facts.get('quantity') and facts['quantity'] != facts['expected_quantity']:

@@ -18,14 +18,14 @@ class SelectedSkuCartTest {
     private val add get() = node("submit", "加入购物车", 900, true)
     private val handoff = "0123456789abcdef0123456789abcdef"
 
-    @Test fun requiresSelectedValuesOneQuantityAndAnIndependentSubmit() {
+    @Test fun bindsAddButtonWithoutMakingSkuParsingAPrerequisite() {
         val selected = SelectedSku("submit", "深蓝色 512GB", 1)
         assertEquals(selected, SelectedSkuCart.find(screen(spec, qty, add)))
         val count = node("count", "1", 698).put("editable", true)
         assertEquals(selected, SelectedSkuCart.find(screen(spec, node("q", "数量", 700), count, add).put("packageName", jd)))
-        assertNull(SelectedSkuCart.find(screen(spec, add)))
-        assertNull(SelectedSkuCart.find(screen(qty, add)))
-        assertNull(SelectedSkuCart.find(screen(spec, qty, node("other", "数量：2", 720), add)))
+        assertEquals(SelectedSku("submit", "深蓝色 512GB", null), SelectedSkuCart.find(screen(spec, add)))
+        assertEquals(SelectedSku("submit", null, 1), SelectedSkuCart.find(screen(qty, add)))
+        assertNull(SelectedSkuCart.find(screen(spec, qty, node("other", "数量：2", 720), add))?.quantity)
         assertNull(SelectedSkuCart.find(screen(spec, qty, add, node("other", "加入购物车", 950, true))))
         assertNull(SelectedSkuCart.find(screen(spec, qty, add.put("enabled", false))))
         assertNull(SelectedSkuCart.find(screen(spec, qty, add).put("screenReady", false)))
@@ -46,7 +46,7 @@ class SelectedSkuCartTest {
         assertNull(SelectedSkuCart.find(screen(spec, qty, node("pay", "领券加购", 900, true))))
         assertNull(SelectedSkuCart.find(screen(spec, qty, node("pay", "加入购物车并购买", 900, true))))
         val option = node("selected", "256GB", 560).put("resourceId", "shop:id/sku_option").put("selected", true)
-        assertNull(SelectedSkuCart.find(screen(spec, qty, option, add)))
+        assertNull(SelectedSkuCart.find(screen(spec, qty, option, add))?.spec)
         assertEquals("256GB", SelectedSkuCart.find(screen(qty, option, add))?.spec)
     }
 

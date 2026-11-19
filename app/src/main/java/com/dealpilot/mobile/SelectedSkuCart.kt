@@ -2,12 +2,12 @@ package com.dealpilot.mobile
 
 import org.json.JSONObject
 
-/** The selected values and the semantic submit control belong to the same visible SKU sheet. */
-internal data class SelectedSku(val targetRef: String, val spec: String, val quantity: Int) {
+/** Bind the add control to the saved user selection; parsed SKU facts are optional until cart review. */
+internal data class SelectedSku(val targetRef: String, val spec: String?, val quantity: Int?) {
     fun json() = JSONObject().put("targetRef", targetRef).put("spec", spec).put("quantity", quantity)
     companion object {
         fun from(state: JSONObject?) = state?.optJSONObject("selectedSkuAdd")?.let {
-            SelectedSku(it.optString("targetRef"), it.optString("spec"), it.optInt("quantity"))
+            SelectedSku(it.optString("targetRef"), it.optString("spec").takeIf { value -> value.isNotBlank() }, it.optInt("quantity").takeIf { value -> value > 0 })
         }
     }
 }
@@ -48,15 +48,15 @@ internal object SelectedSkuCart {
         if (options.any { receipt.matches(it) || it in setOf("确认订单", "收银台", "立即支付", "核对订单", "登录") }) return null
         val specs = options.filter { it.trimEnd('：', ':', ' ') !in setOf("已选", "已选择", "当前已选") }
             .mapNotNull { summary.matchEntire(it)?.groupValues?.get(1)?.trim() }.distinct()
-        if (specs.size > 1 || specs.any { undecided.containsMatchIn(it) || amountOnly.matches(it) }) return null
         val selected = nodes.filter { (it.optBoolean("selected") || it.optBoolean("checked")) &&
             (optionId.containsMatchIn(id(it)) || cy(it) in (height * .2).toInt()..(height * .85).toInt() &&
              caption(it).length in 2..60 && caption(it) !in setOf("单品购买", "以旧换新", "详情", "评价", "推荐")) }
             .map(::caption).filter { it.isNotEmpty() && !purchase.containsMatchIn(it) && !undecided.containsMatchIn(it) }.distinct()
-        val spec = specs.singleOrNull() ?: selected.joinToString("、").ifEmpty { return null }
+        var spec = specs.singleOrNull()?.takeUnless { undecided.containsMatchIn(it) || amountOnly.matches(it) }
+            ?: selected.joinToString("、").ifEmpty { null }
         val normalize = { s: String -> s.lowercase().filter(Char::isLetterOrDigit) }
-        if (specs.isNotEmpty() && selected.any { normalize(it).isNotEmpty() && normalize(it) !in normalize(spec) }) return null
-        val units = selectedQuantity(nodes, height) ?: return null
+        if (spec != null && specs.isNotEmpty() && selected.any { normalize(it).isNotEmpty() && normalize(it) !in normalize(spec.orEmpty()) }) spec = null
+        val units = selectedQuantity(nodes, height)
         // The detail toolbar links to the selector. It is never the selector's submit control.
         val footer = nodes.filter { cy(it) > height * .8 }.map(::caption)
         if (footer.count { it in setOf("客服", "购物车", "店铺", "收藏") } >= 2) return null
@@ -100,8 +100,7 @@ internal data class SkuFrame(val task: String, val ref: String, val pkg: String,
         val id = request.optString("request_id")
         return task == taskId && ref == args.optString("selected_sku_frame") && choice == selection &&
             pkg == current.optString("packageName") && window == current.optInt("windowId", -1) &&
-            args.opt("selected_sku_authorized") == true && args.optString("selected_spec") == selection.spec &&
-            args.opt("selected_quantity") == selection.quantity && id in setOf("$task:SOURCE:${SelectedSkuCart.intent}:$handoff", "$task:TARGET:${SelectedSkuCart.intent}:$handoff")
+            args.opt("selected_sku_authorized") == true && id in setOf("$task:SOURCE:${SelectedSkuCart.intent}:$handoff", "$task:TARGET:${SelectedSkuCart.intent}:$handoff")
     }
 }
 

@@ -1,0 +1,51 @@
+package com.dealpilot.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class VisualSkuAddTest {
+    private fun line(text: String, y: Int, l: Int=50, r: Int=1000) = JSONObject().put("text",text)
+        .put("bounds",JSONArray(listOf(l,y,r,y+60)))
+    private fun rows(button: String="加入购物车") = JSONArray(listOf(line("零度白；12GB+1TB",900),
+        line("更多版本",1060),line("机身颜色（4）",1760),line("存储容量",2190),line(button,2560,470,810)))
+    private fun shell() = JSONObject().put("screenReady",true).put("packageName","com.taobao.taobao")
+        .put("windowId",9).put("width",1280).put("height",2772).put("targets",JSONArray())
+
+    @Test fun opaqueTaobaoSheetCanBeCapturedAfterSelectionHandoff() {
+        val state=shell()
+        assertFalse(GuidedSurface.canCapture(state))
+        assertTrue(GuidedSurface.canCapture(state,selectedHandoff=true))
+        assertFalse(GuidedSurface.canCapture(state.put("protectedShop",true),selectedHandoff=true))
+        state.remove("protectedShop")
+        assertFalse(GuidedSurface.canCapture(state.put("screenReady",false),selectedHandoff=true))
+    }
+    @Test fun imageLocatesExactAddButtonWithoutParsingSpecOrQuantity() {
+        val entries=rows()
+        assertEquals(640,VisualSkuAdd.find(entries,1280,2772)?.x)
+        entries.getJSONObject(0).put("text","无法读出所选规格")
+        assertNotNull(VisualSkuAdd.find(entries,1280,2772))
+        for (name in listOf("立即购买","加入购物车并购买","领券加购","确定","去结算"))
+            assertNull(VisualSkuAdd.find(rows(name),1280,2772))
+        assertNull(VisualSkuAdd.find(rows().put(line("加入购物车",2400,470,810)),1280,2772))
+        assertNull(VisualSkuAdd.find(rows().put(line("确认订单",300)),1280,2772))
+        assertNull(VisualSkuAdd.find(JSONArray(listOf(line("加入购物车",2560,470,810))),1280,2772))
+    }
+    @Test fun imageProofCannotAuthorizeAnotherTaskFrameOrPoint() {
+        val state=shell(); val lines=rows(); val button=VisualSkuAdd.find(lines,1280,2772)!!
+        val proof=VisualSkuFrame("task","photo","com.taobao.taobao",9,button,VisualSkuAdd.contentKey(lines,2772))
+        val handoff="0123456789abcdef0123456789abcdef"
+        val args=JSONObject().put("selected_sku_frame","photo").put("selected_sku_handoff",handoff)
+            .put("selected_sku_authorized",true).put("selected_sku_visual",true).put("target_id","visual:selected-add")
+            .put("target_text","加入购物车").put("x",button.x).put("y",button.y)
+        val req=JSONObject().put("request_id","task:SOURCE:ADD_SELECTED_SKU:$handoff").put("args",args)
+        assertTrue(proof.matches("task",req,state))
+        assertFalse(proof.matches("other",req,state))
+        assertFalse(proof.matches("task",req,shell().put("windowId",10)))
+        args.put("x",10); assertFalse(proof.matches("task",req,state)); args.put("x",button.x)
+        args.put("selected_sku_frame","old"); assertFalse(proof.matches("task",req,state))
+        val changed=rows(); changed.getJSONObject(0).put("text","曜石黑；12GB+512GB")
+        assertNotEquals(proof.content,VisualSkuAdd.contentKey(changed,2772))
+    }
+}

@@ -73,15 +73,19 @@ class NativeBridge(private val context: Context, private val vault: SecretVault,
             .put("message", (failure.message ?: "手机端操作暂不可用").replace(Regex("sk-[A-Za-z0-9_-]+"), "[REDACTED]").take(400)).toString()
     }
     private fun phone() = PhoneAccessibilityService.instance ?: error("请在手机设置中开启 DealPilot 手机端屏幕辅助")
+    internal fun imageText(bitmap: Bitmap): JSONArray {
+        val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 8, TimeUnit.SECONDS)
+        val records = JSONArray()
+        for (block in result.textBlocks) for (line in block.lines) {
+            val bounds = line.boundingBox ?: continue
+            records.put(JSONObject().put("text", line.text).put("bounds", JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom))))
+        }
+        return records
+    }
     private fun ocr(path: String): JSONObject {
         val bitmap = BitmapFactory.decodeFile(path) ?: error("截图不可读")
         try {
-            val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 8, TimeUnit.SECONDS)
-            val records = JSONArray()
-            for (block in result.textBlocks) for (line in block.lines) {
-                val bounds = line.boundingBox ?: continue
-                records.put(JSONObject().put("text", line.text).put("bounds", JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom))))
-            }
+            val records = imageText(bitmap)
             return JSONObject().put("ok", true).put("records", records).put("width", bitmap.width).put("height", bitmap.height)
         } finally { bitmap.recycle() }
     }

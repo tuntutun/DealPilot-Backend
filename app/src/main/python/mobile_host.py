@@ -97,7 +97,7 @@ def _device_type(adb, targets_for_state):
                 if not response.get('ok'):
                     return {'ok': False, 'task_id': str(task_id), 'serial': serial, 'error': response.get('error'),
                             'detail': response.get('message') or response.get('error') or 'observe_failed',
-                            'desktop_required': False}
+                            'capture_diagnostics': response.get('capture_diagnostics'), 'desktop_required': False}
                 state = response['state']
                 targets = targets_for_state(state)
                 foreground = {'package': state['packageName'], 'activity': state.get('cartActivityClass'),
@@ -166,7 +166,8 @@ def _device_type(adb, targets_for_state):
                     raise adb.ADBError('selected_sku_not_authorized', '需要本次规格交接和截图')
                 node, spec, quantity = selection
                 extra = {'selected_sku_authorized': True, 'selected_sku_handoff': handoff, 'selected_sku_frame': observation['observation_id'],
-                         'selected_spec': spec, 'selected_quantity': quantity}
+                         'selected_spec': spec, 'selected_quantity': quantity,
+                         'selected_sku_visual': bool(observation['native_state']['selectedSkuAdd'].get('visual'))}
             elif intent == 'OPEN_CART' and proposal.get('guided'):
                 node = pages.cart_entry(observation)
                 if not node or not node.get('clickable') or not pages.is_cart_button(node):
