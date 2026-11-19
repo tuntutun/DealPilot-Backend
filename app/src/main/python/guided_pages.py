@@ -13,7 +13,11 @@ MONEY = r'([0-9]+(?:\.[0-9]{1,2})?)'
 GAP = re.compile(
     r'(?:还差|再买|再购|再凑|再购满)\s*[¥￥]?\s*' + MONEY + r'\s*元?[^。；;\n]{0,22}?(?:可再减|可减|多减|再减|再省|立减)\s*[¥￥]?\s*' + MONEY
 )
-ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠管理', '查看优惠明细'}
+SECTION = {'红包详情', '红包明细', '红包规则', '红包使用规则', '红包使用说明', '查看红包', '查看红包明细', '查看红包详情', '优惠规则', '优惠说明', '补贴详情', '政府补贴详情', '补贴规则', '活动细则'}
+ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠管理', '查看优惠明细', '更多优惠', '全部优惠', '查看全部优惠', '优惠详情页', '优惠信息'} | SECTION
+HEADINGS = ENTRY | {'优惠', '优惠券', '商品优惠', '可用优惠', '领券中心', '红包', '我的红包', '价格详情', '优惠与服务', '优惠活动', '优惠权益', '优惠明细及规则'}
+DISMISS = {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板', '关闭窗口', '关闭浮层', '关闭按钮', '返回', '返回上一页'}
+BOTTOM = re.compile(r'^(?:已经到底(?:了|啦)?|已到底(?:部)?|到底[了啦]|没有更多(?:了|优惠|红包|内容|数据)?|暂无更多(?:优惠|红包|内容|数据)|已(?:展示|显示)全部(?:优惠|红包|内容)?)$')
 RECEIPT = re.compile(r'^(?:商品|宝贝)?(?:已成功加入购物车|已加入购物车|加入购物车成功|已成功加购|加购成功)[！!。]?$')
 SPEC = re.compile(r'^(?:已选(?:择)?|规格|型号|商品规格|颜色分类|机身内存|存储容量)[:：]\s*(\S.*)')
 EMPTY_OFFERS = re.compile(r'^(?:暂无|没有|无)(?:可用|可享|可领取|更多)?(?:优惠券?|优惠活动|优惠明细|红包)[。！!]?$')
@@ -31,11 +35,21 @@ def texts(observation):
     )
 
 
+def breakdown(lines):
+    """Taobao can expand its price breakdown inside the product page, above its purchase bar."""
+    text = '\n'.join(lines)
+    return (any('更多优惠' in s for s in lines)
+            and bool(re.search(r'已享.{0,6}优惠|券后.{0,28}(?:红包|权益)|(?:红包|权益).{0,20}券后', text))
+            and bool(re.search(r'优惠券|预估|可享|叠加', text)))
+
+
 def page(observation):
     labels = [label(t) for t in observation.get('targets', [])]
     value = '\n'.join(labels)
     if SENSITIVE.search(value) or ('登录' in labels and re.search(r'密码|验证码|手机号', value)):
         return 'PROTECTED'
+    if panel_heading(observation) or breakdown(labels):
+        return 'OFFER_PANEL'
     if any('全选' in t for t in labels) and any('结算' in t for t in labels):
         return 'CART'
     if any(RECEIPT.fullmatch(s) for s in labels):
@@ -43,10 +57,6 @@ def page(observation):
     if (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
             and any(s in {'数量', '购买数量', '加入购物车'} or s.startswith('商品数量') for s in labels)):
         return 'SKU_PANEL'
-    if any(t in {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板'} for t in labels) and any(
-        t in {'优惠详情', '优惠明细', '优惠管理', '价格明细', '优惠', '领券中心', '可用优惠'} for t in labels
-    ):
-        return 'OFFER_PANEL'
     assessed = nav.assess(observation) or {}
     if any(item.get('blocking') for item in assessed.get('overlays', [])):
         return 'BLOCKED'
@@ -57,6 +67,13 @@ def page(observation):
     if '加入购物车' in labels and len({'购物车', '店铺', '客服', '收藏'}.intersection(labels)) >= 2:
         return 'PRODUCT_DETAIL'
     return assessed.get('page_type') or 'UNKNOWN'
+
+
+def same_capture_surface(before, after):
+    def identity(o):
+        raw = o['native_state']
+        return (o['package'], raw.get('windowId'), raw.get('observerEpoch'), o['width'], o['height'], page(o))
+    return identity(before) == identity(after) and page(after) in {'PRODUCT_DETAIL', 'OFFER_PANEL', 'SKU_PANEL', 'ADD_RECEIPT'}
 
 
 def detail_title(observation, query):
@@ -111,23 +128,160 @@ def entry(observation):
                 and str(t.get('class') or '').endswith('ImageView')
             ]
             return arrows[0] if len(arrows) == 1 else None
-        return node
+        return _click_target(node, observation)
     matches = [t for t in observation.get('targets', []) if label(t) in ENTRY]
+    primary = [t for t in matches if label(t) not in SECTION]
+    matches = primary or matches
     if len(matches) != 1:
+        for name in dict.fromkeys(label(t) for t in matches):
+            group = [n for n in matches if label(n) == name]
+            if len(group) == 1 and name in SECTION and _click_target(group[0], observation).get('clickable'):
+                return _click_target(group[0], observation)
         return None
     target = matches[0]
     parent = next((t for t in observation.get('targets', []) if t['id'] == target.get('parent_id')), None)
     if parent and parent.get('clickable') and parent['bounds'] == target['bounds'] and not label(parent):
         return parent
-    return target
+    return _click_target(target, observation)
 
 
-def cart_entry(observation):
-    matches = [t for t in observation.get('targets', []) if re.fullmatch(r'(?:去|查看|进入|打开我的|打开)?购物车(?:\d+\+?)?', label(t))]
+def _dismiss_label(node):
+    return label(node) in DISMISS or str(node.get('text', '')).strip() in {'×', '✕', '✖'}
+
+
+def panel_heading(observation):
+    nodes = observation.get('targets', [])
+    width, height = observation.get('width', 0), observation.get('height', 0)
+    close = any(_dismiss_label(n) and label(n) not in {'返回', '返回上一页'} for n in nodes)
+    back = any(label(n) in {'返回', '返回上一页'} for n in nodes)
+    for n in sorted(nodes, key=lambda n: n.get('center', [0, 0])[1]):
+        name = label(n)
+        if name not in HEADINGS or name.startswith('查看'):
+            continue
+        x, y = n.get('center', [0, 0])
+        # A purchase page can show a back arrow and a right-aligned offer link together.
+        # A sheet title stays separate from that link and from the underlying footer.
+        aligned = width * .27 < x < width * .73
+        if (close and (aligned or name in {'优惠', '商品优惠', '可用优惠'})) or (back and aligned and y < height * .17):
+            return n
+    return None
+
+
+def _click_target(node, observation):
+    if node.get('clickable'):
+        return node
+    parent = next((n for n in observation['targets'] if n['id'] == node.get('parent_id')), None)
+    if parent and parent.get('clickable') and (not label(parent) or label(parent) == label(node)):
+        a, b = node['bounds'], parent['bounds']
+        if (b[0] <= a[0] < a[2] <= b[2] and b[1] <= a[1] < a[3] <= b[3]
+                and b[3] - b[1] <= observation['height'] * .11 and b[2]-b[0] <= observation['width'] * .46):
+            return parent
+    return node
+
+
+def cart_entry(observation, explicit_only=False):
+    pattern = r'(?:去|查看|进入|打开我的|打开)?购物车(?:[（(]?\d+[+]?[)）]?(?:件(?:商品)?)?)?'
+    matches = [t for t in observation['targets'] if re.fullmatch(pattern, re.sub(r'[,，\s]', '', label(t)))]
     explicit = [t for t in matches if re.match(r'去|查看|进入|打开', label(t))]
-    if len(explicit) == 1:
-        return explicit[0]
-    return matches[0] if len(matches) == 1 else None
+    candidates = explicit if explicit_only else (explicit or matches)
+    targets = {n['id']: n for n in (_click_target(t, observation) for t in candidates)}
+    return next(iter(targets.values())) if len(targets) == 1 else None
+
+
+def cart_action(observation, explicit_only=False):
+    n = cart_entry(observation, explicit_only)
+    if not n:
+        return None
+    action = tap(n, 'OPEN_CART', '打开购物车')
+    if n.get('clickable'):
+        return action
+    l, t, r, b = n['bounds']
+    if r-l <= observation['width'] * .29 and b-t <= observation['height'] * .10:
+        return {**action, 'visual_entry': True}
+    return None
+
+
+def close_control(observation):
+    nodes = [n for n in observation['targets'] if _dismiss_label(n)]
+    # Prefer the sheet's own X over the underlying product page Back.
+    explicit = [n for n in nodes if label(n) not in {'返回', '返回上一页'}]
+    controls = {_click_target(n, observation)['id']: _click_target(n, observation) for n in explicit or nodes}
+    return next((n for n in controls.values() if n.get('clickable')), None) if len(controls) == 1 else None
+
+
+def browse_links(observation):
+    heading = panel_heading(observation)
+    result = {}
+    for n in observation['targets']:
+        name = label(n)
+        if name not in SECTION | {'红包', '优惠券', '我的红包', '优惠明细', '价格明细'} or n == heading or n.get('selected'):
+            continue
+        target = _click_target(n, observation)
+        # Bare tab labels require a tab role or a selected-state sibling.
+        if name in {'红包', '优惠券', '我的红包'} and not ('tab' in str(n.get('class') or '').lower()
+                or any(s.get('parent_id') and s.get('parent_id') == n.get('parent_id') and s.get('selected')
+                       for s in observation['targets'])):
+            continue
+        if target.get('clickable'):
+            result.setdefault(name, target)
+    return result
+
+
+def scroll_area(observation):
+    width, height = observation['width'], observation['height']
+    heading = panel_heading(observation)
+    top = heading['bounds'][3] if heading else height * .14
+    candidates = []
+    for n in observation['targets']:
+        raw = n.get('native_target', {})
+        l, t, r, b = n['bounds']
+        if raw.get('scrollable') and raw.get('verticalScroll', True) and r-l >= width * .45 and b-max(t, top) >= height * .15:
+            candidates.append(n)
+    # A full-screen product container can sit behind a sheet. Its scroll/bottom
+    # state says nothing about the content in front of it.
+    if heading:
+        candidates = [n for n in candidates if n['bounds'][1] >= top-height*.10]
+    return max(candidates, key=lambda n: n['bounds'][3]-n['bounds'][1], default=None)
+
+
+def scroll_action(observation, intent):
+    w, h = observation['width'], observation['height']
+    area = scroll_area(observation)
+    heading = panel_heading(observation)
+    top = heading['bounds'][3] if heading else int(h*.17)
+    if area:
+        l, t, r, b = area['bounds']
+        top = max(t, top)
+    else:
+        l, r, b = 0, w, int(h*.89)
+        if intent == 'FIND_OFFER_ENTRY' and any(label(n) in {'猜你喜欢', '为你推荐'} for n in observation['targets']):
+            return None
+    bottom = min(b, int(h*.91))
+    if bottom-top < h*.12:
+        return None
+    x = (l+r)//2
+    action = {'type': 'swipe', 'native_intent': intent, 'target_text': '向下浏览内容',
+              'x1': x, 'y1': int(bottom-(bottom-top)*.09), 'x2': x, 'y2': int(top+(bottom-top)*.15),
+              'duration_ms': 410}
+    if area and area['native_target'].get('scrollForward'):
+        action['target_id'] = area['id']
+        return action
+    unsafe = [n['bounds'] for n in observation['targets'] if re.search(
+        r'领取|领券|领红包|拆红包|收下|加入购物车|购买|结算|支付', label(n))]
+    for fraction in (.5, .33, .67):
+        x = int(l+(r-l)*fraction)
+        if not any(left <= x < right and t <= action['y1'] < b for left, t, right, b in unsafe):
+            return {**action, 'x1': x, 'x2': x}
+    return None
+
+
+def at_bottom(observation):
+    heading = panel_heading(observation)
+    if any(BOTTOM.fullmatch(label(n)) and (not heading or n['center'][1] >= heading['bounds'][3])
+           for n in observation['targets']):
+        return True
+    area = scroll_area(observation)
+    return bool(area and area['native_target'].get('scrollBackward') and area['native_target'].get('scrollForward') is False)
 
 
 def offer_action(observation, captured):
@@ -154,6 +308,36 @@ def offer_action(observation, captured):
                 and re.search(r'\d', text) and (OFFER.search(text) or re.search(r'补后约\s*[¥￥]', text))):
             return {**action, 'visual_entry': True}
     return None
+
+
+def offer_text_action(observation, records):
+    # Match an exact navigational caption to one small live clickable node.
+    # A word inside a large picture or an adjacent claim button is insufficient.
+    candidates = {}
+    for r in records:
+        name = label(r)
+        bounds = r.get('bounds') or []
+        if name not in ENTRY or len(bounds) != 4:
+            continue
+        x, y = (bounds[0]+bounds[2])//2, (bounds[1]+bounds[3])//2
+        for n in observation['targets']:
+            l, t, right, bottom = n['bounds']
+            if (n.get('clickable') and (not label(n) or label(n) == name)
+                    and l <= bounds[0] < bounds[2] <= right and t <= bounds[1] < bounds[3] <= bottom
+                    and right-l <= observation['width']*.48 and bottom-t <= observation['height']*.11
+                    and not any(re.search(r'领取|领券|领红包|收下|去使用|加入购物车|购买', label(row)) and
+                        row['bounds'][0] <= x < row['bounds'][2] and row['bounds'][1] <= y < row['bounds'][3] and
+                        (row['bounds'][2]-row['bounds'][0])*(row['bounds'][3]-row['bounds'][1]) < observation['width']*observation['height']*.4
+                        for row in observation['targets'])):
+                candidates[n['id']] = tap(n, 'OPEN_DISCOUNT_PANEL', name)
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
+def same_control(before, action, after, rebound):
+    def anchor(o, a):
+        n = next((n for n in o['targets'] if n['id'] == a['target_id']), {})
+        return n.get('text'), n.get('resource_id'), n.get('class'), n.get('bounds')
+    return bool(action and rebound and anchor(before, action) == anchor(after, rebound))
 
 
 def add_facts(observation, records):

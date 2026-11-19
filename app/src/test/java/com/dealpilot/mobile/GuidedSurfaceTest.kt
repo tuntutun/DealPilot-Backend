@@ -52,6 +52,26 @@ class GuidedSurfaceTest {
         assertFalse(GuidedSurface.permits("tap","OPEN_SEARCH",feed("店内搜索","新推荐"),old,"workbench",true,boundSearchTarget=true))
         assertFalse(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",next,old,"workbench",true,boundSearchTarget=true))
     }
+    @Test fun scrollsOnlyOnTheRelevantShopSurface() {
+        val detail = state("店铺","购物车","加入购物车")
+        val inline = state("店铺","购物车","加入购物车","已享优惠详情","更多优惠","店铺优惠券")
+        val red = state("红包详情","关闭","红包满100减8","立即领取")
+        val cart = state("全选","结算(1)")
+        fun scroll(to: JSONObject, intent: String, visual: Boolean = false) =
+            GuidedSurface.permits("swipe",intent,to,to,"workbench",true,visualOffer=visual)
+        assertTrue(scroll(detail,"FIND_OFFER_ENTRY"))
+        assertTrue(scroll(inline,"SCROLL_OFFER_CONTENT"))
+        assertTrue(scroll(red,"SCROLL_OFFER_CONTENT"))
+        assertFalse(scroll(detail,"SCROLL_OFFER_CONTENT"))
+        assertTrue(scroll(detail,"SCROLL_OFFER_CONTENT",true))
+        assertFalse(scroll(cart,"SCROLL_OFFER_CONTENT",true))
+        assertFalse(scroll(state("红包详情","关闭","安全验证"),"SCROLL_OFFER_CONTENT",true))
+        assertTrue(GuidedSurface.permits("tap","OPEN_OFFER_SECTION",red,red,"workbench",true,boundNavigationTarget=true))
+        assertFalse(GuidedSurface.permits("tap","OPEN_OFFER_SECTION",detail,detail,"workbench",true,boundNavigationTarget=true))
+        assertFalse(GuidedSurface.permits("tap","CLAIM_FREE_RED_PACKET",red,red,"workbench",true,boundNavigationTarget=true))
+        assertFalse(GuidedSurface.isCart(state("全选","结算(1)","关闭","红包详情")))
+    }
+
     @Test fun overlayShowsTheExactInvitationAndFinalThreshold() {
         val task = JSONObject().put("id","task").put("guided",true).put("status","HUMAN_WAIT").put("step",3).put("platform","JD")
             .put("manual_request",JSONObject().put("id","selection").put("title","在京东站内选商品")
