@@ -59,6 +59,13 @@ class GuidedSurfaceTest {
         val cart = state("全选","结算(1)")
         fun scroll(to: JSONObject, intent: String, visual: Boolean = false) =
             GuidedSurface.permits("swipe",intent,to,to,"workbench",true,visualOffer=visual)
+        val taobaoDetail = state("店铺,按钮","客服,按钮","ꁊ 购物车，按钮","加入购物车")
+        assertTrue(scroll(taobaoDetail,"FIND_OFFER_ENTRY"))
+        assertTrue(scroll(taobaoDetail,"SCROLL_OFFER_CONTENT",true))
+        assertTrue(GuidedSurface.namedCartControl("ꁊ 购物车，按钮"))
+        assertTrue(GuidedSurface.namedCartControl("购物车（3件商品）"))
+        assertFalse(GuidedSurface.namedCartControl("加入购物车"))
+        assertFalse(GuidedSurface.namedCartControl("领券并去购物车"))
         assertTrue(scroll(detail,"FIND_OFFER_ENTRY"))
         assertTrue(scroll(inline,"SCROLL_OFFER_CONTENT"))
         assertTrue(scroll(red,"SCROLL_OFFER_CONTENT"))

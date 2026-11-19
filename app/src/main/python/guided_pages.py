@@ -180,7 +180,7 @@ def _click_target(node, observation):
 
 
 def cart_entry(observation, explicit_only=False):
-    pattern = r'(?:去|查看|进入|打开我的|打开)?购物车(?:[（(]?\d+[+]?[)）]?(?:件(?:商品)?)?)?'
+    pattern = r'(?:去|查看|进入|打开我的|打开|我的)?购物车(?:[（(]?\d+\+?(?:件(?:商品)?)?[)）]?)?'
     matches = [t for t in observation['targets'] if re.fullmatch(pattern, re.sub(r'[,，\s]', '', label(t)))]
     explicit = [t for t in matches if re.match(r'去|查看|进入|打开', label(t))]
     candidates = explicit if explicit_only else (explicit or matches)

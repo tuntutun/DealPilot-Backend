@@ -392,10 +392,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val bounds = Rect().also { node.getBoundsInScreen(it) }
                 val named = GuidedSurface.namedOfferChevron(node.text) || GuidedSurface.namedOfferChevron(node.contentDescription)
                 val intent = args.optString("native_intent")
-                val namedCart = listOf(node.text, node.contentDescription).any {
-                    it != null && Regex("^(?:去|查看|进入|打开我的|打开)?购物车(?:[（(]?\\d+\\+?[)）]?(?:件(?:商品)?)?)?(?:按钮)?$")
-                        .matches(it.toString().replace(Regex("[,，\\s]"), ""))
-                }
+                val namedCart = GuidedSurface.namedCartControl(node.text) || GuidedSurface.namedCartControl(node.contentDescription)
                 val w = expected.getInt("width")
                 val h = expected.getInt("height")
                 val offer = intent == "OPEN_DISCOUNT_PANEL" && named && bounds.left >= w*.7 && bounds.width() <= w*.10 && bounds.height() <= h*.06
