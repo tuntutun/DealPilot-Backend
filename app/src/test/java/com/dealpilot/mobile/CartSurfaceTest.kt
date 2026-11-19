@@ -63,4 +63,15 @@ class CartSurfaceTest {
         assertFalse(GuidedSurface.canCapture(candidate))
         assertTrue(GuidedSurface.canCapture(candidate,cartHandoff=true))
     }
+
+    @Test fun onlyExplicitCartReadMayInspectAnUnidentifiedShoppingWebView() {
+        val shell = state("返回" to 80, "加载中…" to 450)
+        assertFalse(GuidedSurface.canCapture(shell, cartHandoff = true))
+        assertTrue(GuidedSurface.canCapture(shell, cartHandoff = true, confirmedCart = true))
+        assertFalse(GuidedSurface.isCart(shell))
+        assertFalse(GuidedSurface.canCapture(state("我的订单" to 70), true, true))
+        assertFalse(GuidedSurface.canCapture(state("请输入验证码" to 200), true, true))
+        assertFalse(GuidedSurface.canCapture(state().put("packageName", "other.app"), true, true))
+        assertFalse(GuidedSurface.canCapture(state().put("screenReady", false), true, true))
+    }
 }

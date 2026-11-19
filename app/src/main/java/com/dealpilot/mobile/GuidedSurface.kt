@@ -88,9 +88,11 @@ internal object GuidedSurface {
         return java.security.MessageDigest.getInstance("SHA-256").digest(evidence.joinToString("\n").toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
-    fun canCapture(state: JSONObject, cartHandoff: Boolean = false): Boolean {
+    private val webShellLabels = setOf("返回", "返回上一页", "关闭", "刷新", "加载中", "加载完成", "网页", "WebView", "淘宝", "天猫", "京东")
+    @JvmOverloads
+    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false): Boolean {
         val labels = words(state)
-        if (!state.optBoolean("screenReady") || labels.any(sensitive::containsMatchIn)) return false
+        if (!state.optBoolean("screenReady") || state.optBoolean("protectedShop") || labels.any(sensitive::containsMatchIn)) return false
         val windows = state.optJSONArray("windows")
         if (windows != null) {
             val layers = (0 until windows.length()).map { windows.getJSONObject(it) }
@@ -107,7 +109,9 @@ internal object GuidedSurface {
             labels.any { it in setOf("确定", "确认规格", "完成选择") }
         val offers = labels.any { it.trim() in setOf("优惠", "领券中心", "可用优惠") } &&
             labels.any { it.trim() in setOf("关闭", "收起", "关闭优惠", "关闭弹窗", "关闭面板") }
-        val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate"))
+        val confirmedShell = confirmedCart && state.optString("packageName") in setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall") &&
+            labels.all { navigationLabel(it).trimEnd('.', '…', '。') in webShellLabels }
+        val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate") || confirmedShell)
         return isCart(state) || cartCandidate || sku || offers || offerSurface(state) || labels.any { receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
     }

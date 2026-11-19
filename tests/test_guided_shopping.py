@@ -859,6 +859,32 @@ class GuidedFlowTests(unittest.TestCase):
         checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
         self.assertEqual(checks[-1]['arrival_evidence'],'cart_screenshot')
 
+    def test_manual_read_can_verify_a_sparse_cart_after_the_navigation_marker_expires(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.views['web'] = []
+        self.bridge.metadata['web'] = {'windowId': 28, 'cartDestinationCandidate': True}
+        self.bridge.routes['receipt', 'OPEN_CART'] = 'web'
+        self.bridge.page = 'receipt'
+        self.choose(add, 'open_cart')
+        wait = self.wait('cart_wait')
+        self.bridge.metadata['web'].pop('cartDestinationCandidate')
+        for _ in range(2):
+            self.choose(wait, 'picture_cart')
+            wait = self.wait('cart_wait')
+        self.choose(wait, 'picture_cart')
+        wait = self.wait('cart_wait')
+        self.assertIn('已核对 3 次', wait['manual_request']['instructions'])
+        self.assertEqual(self.bridge.pictures.count('web'), 3)
+        self.bridge.metadata['web']['windowId'] = 29
+        self.runtime.text_reader.read.return_value = {'records': [
+            {'text': '购物车', 'bounds': [32,40,160,100]}, {'text': '购物车还是空的', 'bounds': [120,350,350,430]}]}
+        self.choose(wait, 'picture_cart')
+        review = self.wait('cart_review')
+        self.assertTrue(review['context']['guided']['cart_frame_ref'])
+        self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
+
     def test_unverified_new_window_image_is_discarded_and_the_old_invitation_is_migrated(self):
         self.task('JD', 'https://item.jd.com/123456.html')
         add = self.wait('add')

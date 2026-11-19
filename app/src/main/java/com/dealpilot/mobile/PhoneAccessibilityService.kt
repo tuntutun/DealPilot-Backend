@@ -275,7 +275,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
     }
 
-    suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null, cartHandoff: Boolean = false): JSONObject {
+    suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null,
+                        cartHandoff: Boolean = false, confirmedCart: Boolean = false): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
@@ -293,7 +294,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 fun permitted(state: JSONObject): Boolean {
                     val bridge = (application as MobileApplication).controller.bridge
                     return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
-                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff) && expected != null &&
+                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart) && expected != null &&
                         sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state))
                 }
                 if (!permitted(before)) return JSONObject().put("ok", false).put("error", "guided_page_unavailable")

@@ -741,12 +741,20 @@ class GuidedShopping(HandoffReadings):
         raw = observation['native_state']
         kind = pages.page(observation)
         frame = photo_kind = None
-        candidate = kind in {'HOME', 'UNKNOWN'} and (raw.get('cartHeaderCandidate') or raw.get('cartDestinationCandidate'))
+        candidate = (kind in {'HOME', 'UNKNOWN'} and (raw.get('cartHeaderCandidate') or raw.get('cartDestinationCandidate'))
+                     or kind == 'UNKNOWN' and guide['step'] == 'picture_cart')
         if observation['package'] in shop and manual:
             if kind == 'CART':
                 observation, frame = self._handoff_frame(task_id, context, generation, observation, 'cart')
             elif candidate:
-                observation, frame, photo_kind = self._cart_probe(task_id, context, generation, observation)
+                key = picture_key(observation)
+                attempts = guide.get('cart_probe_attempts') or {}
+                count = attempts.get('count', 0) if attempts.get('view') == key else 0
+                if count < MAX_ATTEMPTS:
+                    observation, frame, photo_kind = self._cart_probe(task_id, context, generation, observation)
+                    guide['cart_probe_attempts'] = {'view': key, 'count': count + 1}
+                else:
+                    photo_kind = 'attempt_limit'
                 if photo_kind == 'protected':
                     self._guide_block(task_id, context, generation, '页面显示登录、验证或订单确认，请自行处理。')
             kind = pages.page(observation)
@@ -771,6 +779,8 @@ class GuidedShopping(HandoffReadings):
                 visible = {'PRODUCT_DETAIL': '当前画面是商品详情。', 'SKU_PANEL': '当前画面是规格选择。', 'HOME': '当前画面是平台首页。',
                            'SEARCH_RESULTS': '当前画面是搜索结果。'}.get(kind, '当前画面尚未核实。')
                 title, hint = '购物车页面待核实', hint + visible + '显示购物车后可以读取当前页。'
+            if photo_kind == 'attempt_limit':
+                hint += f'同一画面已核对 {MAX_ATTEMPTS} 次，请让购物车标题或商品行可见后再读。'
             inspect = cart_open_attempted(guide) or raw.get('cartHeaderCandidate') or guide['step'] == 'picture_cart'
             self._guide_wait(task_id, context, generation, 'cart_wait', title, hint,
                              ['picture_cart' if inspect else 'open_cart', 'finish'])

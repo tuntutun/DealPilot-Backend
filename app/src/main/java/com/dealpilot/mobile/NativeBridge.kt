@@ -56,7 +56,8 @@ class NativeBridge(private val context: Context, private val vault: SecretVault,
             "guided_picture" -> runBlocking { withContext(Dispatchers.Main) {
                 if (owner != "AGENT" || ownerTask != input.getString("task_id")) JSONObject().put("ok", false).put("error", "manual_owner")
                 else phone().observe(input.getString("path"), input.getString("platform"), input.getString("task_id"),input.getJSONObject("expected"),
-                    cartHandoff = input.optString("surface") in setOf("open_cart","read_cart","reread_cart","picture_cart","refresh"))
+                    cartHandoff = input.optString("surface") in setOf("open_cart","read_cart","reread_cart","picture_cart","refresh"),
+                    confirmedCart = input.optString("surface") == "picture_cart")
             } }
             "observe" -> runBlocking { withContext(Dispatchers.Main) { phone().observe(input.getString("path")) } }
             "execute" -> runBlocking { withContext(Dispatchers.Main) { phone().execute(input, owner, ownerTask) } }
