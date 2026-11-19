@@ -7,6 +7,16 @@ import org.junit.Test
 import java.time.Instant
 
 class OverlayProgressTest {
+    @Test fun savedCartAnalysisShowsProgressWithoutRequestingUserInput() {
+        val task = JSONObject().put("id", "t").put("guided", true).put("status", "HUMAN_WAIT")
+            .put("stage", "cart_reading").put("step", 6).put("cart_summary", "合计待核")
+            .put("manual_request", JSONObject().put("id", "i").put("type", "guided_shop").put("buttons", JSONArray()))
+        val progress = OverlayProgress.from(JSONObject().put("task", task))!!
+        assertEquals("正在核价", progress.state)
+        assertTrue(progress.headline.contains("证据已保存，正在核价"))
+        assertTrue(progress.choices.isEmpty())
+        assertFalse(progress.body.contains("等待你操作"))
+    }
     @Test fun longHandoffAndActualCheckpointRemainReadable() {
         val instruction = "请回到所选商品详情，确认商品型号后继续。".repeat(30)
         val task = JSONObject().put("id", "t").put("status", "PAUSED").put("phase", "DETAIL_OFFER")

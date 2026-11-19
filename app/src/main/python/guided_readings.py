@@ -1,6 +1,7 @@
 """Read saved handoff images independently of the phone and the user's next step."""
 import copy
 import time
+import uuid
 
 import guided_pages as pages
 
@@ -9,6 +10,11 @@ def offer_summary(readings, target):
     parts = [r for key, r in readings.items() if key == 'offers' or key.startswith('offers:')]
     if not parts:
         return {}
+    scopes = {e['ref']: e.get('scope', 'detail') for e in target.get('offer_evidence', [])}
+    parts = [r for r in parts if not scopes.get(r['ref'], '').startswith('cart:') or
+             scopes[r['ref']] == target.get('cart_offer_scope')]
+    if not parts:
+        return {'offers': [], 'state': 'unopened', 'note': ''}
     order = {e['ref']: i for i, e in enumerate(target.get('offer_evidence', []))}
     parts.sort(key=lambda r: order.get(r['ref'], len(order)))
     rows = {}
@@ -16,6 +22,7 @@ def offer_summary(readings, target):
         facts = reading.get('facts') or reading.get('native') or {}
         for item in facts.get('offers', []):
             row = rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
+            row['application'] = pages.offer_application(item['text'])
             if reading['ref'] not in row['evidence_refs']:
                 row['evidence_refs'].append(reading['ref'])
     for item in target.get('offer_text_only', []):
@@ -71,11 +78,15 @@ def project(context, patch, task):
                 elif target is report:
                     report['strategy']['summary'] = pages.cart_note(cart['facts'])
         if guide is not None:
-            visible = [detail, offer, add]
+            visible = [offer]
+            if guide.get('step') in {'detail', 'read_offers', 'picture_offers', 'detail_return', 'add'}:
+                visible.insert(0, detail)
+            if add.get('facts', {}).get('receipt') and not guide.get('cart_ref'):
+                visible.append(add)
             if cart and guide.get('cart_frame_ref') == cart['ref']:
                 visible.append(cart)
             notes = [r['note'] for r in visible if r.get('note')]
-            guide['background_note'] = '\n'.join(notes)
+            guide['background_note'] = '\n'.join(notes + ([guide['cart_offer_note']] if guide.get('cart_offer_note') else []))
             manual = patch.get('manual_request', task.get('manual_request'))
             if notes and manual and manual['type'] == 'guided_shop':
                 manual = copy.deepcopy(manual)
@@ -86,11 +97,38 @@ def project(context, patch, task):
         if result and report:
             updated = {**result, 'platform_reports': copy.deepcopy(context['platform_reports'])}
             if side == current:
-                updated['summary'] = '\n'.join(filter(None, [report['strategy']['summary'], offer.get('note')]))
+                updated['summary'] = '\n'.join(filter(None, [report['strategy']['summary'], offer.get('note'), report.get('cart_offer_note')]))
             patch['result'] = updated
 
 
 class HandoffReadings:
+    def _settle_cart_reading(self, task_id, side, ref):
+        """End the pending display only when this exact saved cart image has finished reading."""
+        task = self.store.get_task(task_id)
+        context = task['context']
+        guide = context['guided']
+        reading = context.get('guided_readings', {}).get(side, {}).get('cart', {})
+        if (side != context['runtime']['side'].lower() or guide.get('cart_frame_ref') != ref
+                or reading.get('ref') != ref or reading.get('state') == 'pending'
+                or guide.get('step') not in {'cart_reading', 'cart_review'} or task['status'] != 'HUMAN_WAIT'):
+            return
+        facts = reading.get('facts') or reading['native']['facts']
+        missing = pages.missing_cart(facts)
+        if missing:
+            hint = '已读完购物车截图。请让' + '、'.join(missing) + '可见后重新读取。'
+            guide.update(step='cart_review', message=hint)
+            self.store.update_task(task_id, {'context': context, 'manual_request': {
+                'id': uuid.uuid4().hex, 'type': 'guided_shop', 'platform': guide['platform'],
+                'title': '已进入购物车，报价待核', 'instructions': hint,
+                'buttons': [{'id': 'reread_cart', 'label': '重新读取购物车'}, {'id': 'finish', 'label': '保留已有结果'}]}})
+            return
+        self._renew(task_id)
+        guide.update(step='finish', message='已从购物车截图核实报价')
+        self.store.update_task(task_id, {'context': context, 'status': 'QUEUED', 'manual_request': None})
+        if self._active_task_id != task_id and task_id not in self._queue:
+            self._queue.append(task_id)
+        self._condition.notify_all()
+
     def _save(self, task_id, context, generation, **patch):
         if 'guided' not in context:
             return super()._save(task_id, context, generation, **patch)
@@ -143,6 +181,13 @@ class HandoffReadings:
                     if reading['state'] == 'pending' and key not in self._reading_jobs:
                         self._reading_jobs.add(key)
                         self._submit_background(self._read_saved, key, copy.deepcopy(reading))
+            # Reading facts and updating the handoff are separate durable writes.
+            # Recover if the app stopped between them, without another screenshot.
+            if task['context']['guided'].get('step') == 'cart_reading':
+                side = task['context']['runtime']['side'].lower()
+                ref = task['context']['guided'].get('cart_frame_ref')
+                if ref:
+                    self._settle_cart_reading(task_id, side, ref)
 
     def _read_saved(self, key, reading):
         task_id, side, storage_key, ref = key
@@ -236,15 +281,8 @@ class HandoffReadings:
                 self.store.event(task_id, 'GUIDED_READING_READY', message=note,
                                  duration_ms=round((time.monotonic() - start)*1000),
                                  data={'section': section, 'side': side, 'frame_ref': ref, 'status': status})
-                guide = context['guided']
-                if (section == 'cart' and status == 'read' and guide.get('cart_frame_ref') == ref
-                        and guide['step'] == 'cart_review' and task['status'] == 'HUMAN_WAIT'):
-                    self._renew(task_id)
-                    guide.update(step='finish', message='已从购物车截图核实报价')
-                    self.store.update_task(task_id, {'context': context, 'status': 'QUEUED', 'manual_request': None})
-                    if self._active_task_id != task_id and task_id not in self._queue:
-                        self._queue.append(task_id)
-                    self._condition.notify_all()
+                if section == 'cart':
+                    self._settle_cart_reading(task_id, side, ref)
         except Exception:
             with self._condition:
                 if current():
@@ -260,6 +298,8 @@ class HandoffReadings:
                         self.store.update_task(task_id, patch)
                         self.store.event(task_id, 'GUIDED_READING_READY', message=item['note'],
                                          data={'section': section, 'frame_ref': ref, 'status': 'unreadable'})
+                        if section == 'cart':
+                            self._settle_cart_reading(task_id, side, ref)
         finally:
             with self._condition:
                 self._reading_jobs.discard(key)
