@@ -16,6 +16,8 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -50,6 +52,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val cartWindow = CartWindow()
     private val cartTransition = CartTransition()
     private var skuFrame: SkuFrame? = null
+    private var visualSkuFrame: VisualSkuFrame? = null
     private var skuClick: SkuClick? = null
     private val skuAddMode = SkuAddMode()
     private var cartWatch: JSONObject? = null
@@ -314,7 +317,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
         require(destination.path.startsWith(filesDir.canonicalPath + "/mobile-data/"))
-        if (selectedSku) skuFrame = null
+        if (selectedSku) { skuFrame = null; visualSkuFrame = null }
         val expectedSku = SelectedSku.from(expected)
         hideControls()
         try {
@@ -329,11 +332,22 @@ class PhoneAccessibilityService : AccessibilityService() {
                 fun permitted(state: JSONObject): Boolean {
                     val bridge = (application as MobileApplication).controller.bridge
                     return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
-                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart) && expected != null &&
+                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku) && expected != null &&
                         sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state) &&
                         (!selectedSku || expectedSku == SelectedSku.from(state)))
                 }
-                if (!permitted(before)) return JSONObject().put("ok", false).put("error", "guided_page_unavailable")
+                fun failure(code: String, state: JSONObject): JSONObject {
+                    val bridge = (application as MobileApplication).controller.bridge
+                    val diagnostics = JSONObject().put("owner", bridge.owner).put("task_matches", bridge.ownerTask == guidedTask)
+                        .put("package", state.optString("packageName")).put("window", state.optInt("windowId"))
+                        .put("screen_ready", state.optBoolean("screenReady")).put("target_count", state.optJSONArray("targets")?.length() ?: 0)
+                        .put("capture_allowed", GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku))
+                        .put("same_surface", expected != null && sameSurface(expected,state))
+                        .put("same_content", expected != null && GuidedSurface.sameCaptureContent(expected,state))
+                        .put("native_add_control", state.has("selectedSkuAdd"))
+                    return JSONObject().put("ok", false).put("error", code).put("capture_diagnostics", diagnostics)
+                }
+                if (!permitted(before)) return failure("guided_page_unavailable", before)
                 val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
                     if (attempt + 1 < attempts) {
                         delay(400)
@@ -347,10 +361,24 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
                     val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
                     if (allowed != null && (!permitted(after) || !sameWindow || !sameLayout || !GuidedSurface.sameCaptureContent(before, after)))
-                        return JSONObject().put("ok", false).put("error", "guided_page_changed")
+                        return failure("guided_page_changed", after)
                     if ((sameWindow && sameLayout) || attempt == 2) {
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        if (selectedSku && guidedTask != null && expectedSku == null) {
+                            // Persist the user-selected image even when no native text is exposed.
+                            val bridge = (application as MobileApplication).controller.bridge
+                            val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } }
+                                catch (_: Exception) { JSONArray() }
+                            val button = VisualSkuAdd.find(rows, bitmap.width, bitmap.height)
+                            if (button != null) {
+                                val ref = destination.nameWithoutExtension.removePrefix("screen-")
+                                visualSkuFrame = VisualSkuFrame(guidedTask,ref,after.optString("packageName"),after.optInt("windowId"),
+                                    button,VisualSkuAdd.contentKey(rows,bitmap.height))
+                                after.put("selectedSkuAdd", button.json())
+                            }
+                            after.put("selectionImageText", rows)
+                        }
                         if (allowed != null) lastGuidedFrame = guidedTask to destination.nameWithoutExtension.removePrefix("screen-")
                         if (selectedSku && guidedTask != null && expectedSku != null) {
                             skuFrame = SkuFrame(guidedTask, destination.nameWithoutExtension.removePrefix("screen-"),
@@ -380,6 +408,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         val args = input.getJSONObject("args")
         if (kind !in setOf("tap", "swipe", "type_text", "back", "open_app", "open_link")) return receipt(false, false, "unsupported_action")
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
+        if (selectedSku && args.optBoolean("selected_sku_visual"))
+            return visualSkuTap(input, expected, requireNotNull(taskId))
         if (selectedSku || args.optBoolean("bound_cart_only"))
             return boundCartTap(input, expected, requireNotNull(taskId), selectedSku)
         val label = args.optString("target_text")
@@ -543,6 +573,55 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
         listOf("ref", "text", "className", "resourceId").all { a.optString(it) == b.optString(it) } &&
             listOf("left", "top", "right", "bottom").all { a.getJSONObject("bounds").optInt(it) == b.getJSONObject("bounds").optInt(it) }
+
+    /** Empty shopping WebViews use an exact Add caption from two on-device image reads. */
+    private suspend fun visualSkuTap(input: JSONObject, expected: JSONObject, taskId: String): JSONObject {
+        val args = input.getJSONObject("args")
+        val proof = visualSkuFrame ?: return receipt(false,false,"selection_image_missing")
+        val id = input.optString("request_id")
+        if (input.optString("action") != "tap" || args.optString("native_intent") != SelectedSkuCart.intent ||
+            !args.optBoolean("guided") || !proof.matches(taskId,input,expected) ||
+            lastGuidedFrame != (taskId to proof.ref)) return receipt(false,false,"selection_image_mismatch")
+        hideControls()
+        try {
+            awaitQuiet(600)
+            val bridge = (application as MobileApplication).controller.bridge
+            val allowed = guidedPackages(args.optString("platform"))
+            var current = snapshot(allowed)
+            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || id in dispatched ||
+                current.optString("packageName") !in allowed || !sameSurface(expected,current) ||
+                !GuidedSurface.canCapture(current,selectedHandoff=true) || pointCovered(current,proof.button.x,proof.button.y))
+                return receipt(false,false,"selection_surface_changed")
+            val bitmap = screenshot()
+            val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } } finally { bitmap.recycle() }
+            val button = VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"))
+            if (button != proof.button || VisualSkuAdd.contentKey(rows,current.optInt("height")) != proof.content)
+                return receipt(false,false,"selection_image_changed")
+            current = snapshot(allowed)
+            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected,current) ||
+                !GuidedSurface.canCapture(current,selectedHandoff=true) || pointCovered(current,proof.button.x,proof.button.y))
+                return receipt(false,false,"selection_surface_changed")
+            val nativeLabels = textsAt(applicationRoot(),proof.button.x,proof.button.y,
+                current.getInt("width").toLong()*current.getInt("height")*2/5)
+            if (nativeLabels.any { !SelectedSkuCart.isAdd(it) && CommerceControlPolicy.blockedControls(listOf(it)) })
+                return receipt(false,false,"prohibited_commerce_action")
+            val sequence = transientTexts.sequence
+            markDispatched(id)
+            visualSkuFrame = null; skuFrame = null; skuAddMode.clear()
+            var sent = false
+            val path = Path().apply { moveTo(proof.button.x.toFloat(),proof.button.y.toFloat()) }
+            val ok = withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                sent = dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,120)).build(),
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(true) }
+                        override fun onCancelled(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(false) }
+                    },handler)
+                if (sent) skuClick = SkuClick(taskId,args.getString("selected_sku_handoff"),proof.pkg,sequence,android.os.SystemClock.elapsedRealtime())
+                if (!sent && continuation.isActive) continuation.resume(false)
+            } } ?: false
+            return receipt(ok,sent,if (ok) null else "gesture_not_confirmed")
+        } finally { restoreControls() }
+    }
 
     /** A direct ACTION_CLICK on a verified node. No gesture can be issued by this path. */
     private suspend fun boundCartTap(input: JSONObject, expected: JSONObject, taskId: String, adding: Boolean): JSONObject {

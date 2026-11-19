@@ -11,7 +11,7 @@ from adb import PLATFORM_PACKAGES
 from dealpilot_algorithm.recovery import MAX_ATTEMPTS, submitted_product_link
 from dealpilot_algorithm.workflow import _needs_current_product
 import guided_pages as pages
-from guided_readings import HandoffReadings
+from guided_readings import HandoffReadings, review_selected_cart
 from guided_offer_scan import OfferScan, surface_name
 import native_navigation as nav
 
@@ -331,7 +331,8 @@ class GuidedShopping(HandoffReadings):
         if not observation.get('ok') or not (observation.get('native_state') or {}).get('screenReady'):
             if picture:
                 self.store.event(task_id, 'GUIDED_CAPTURE_FAILED', message='保存证据失败',
-                    data={'step': guide['step'], 'error': observation.get('error'), 'detail': observation.get('detail')})
+                    data={'step': guide['step'], 'error': observation.get('error'), 'detail': observation.get('detail'),
+                          'capture_diagnostics': observation.get('capture_diagnostics')})
                 return None
             self._guide_block(task_id, context, generation, '当前无法读取，请亮屏解锁并回到本次购物 App。')
         if pages.page(observation) == 'PROTECTED' or observation['native_state'].get('protectedShop'):
@@ -661,7 +662,7 @@ class GuidedShopping(HandoffReadings):
                 (self.store.data_dir / 'tasks' / task_id / ('screen-' + frame['observation_id'] + '.png')).unlink(missing_ok=True)
             frame = None
         self._save(task_id, context, generation)
-        self.store.event(task_id, 'GUIDED_HANDOFF_FRAME', message='已读取交接画面' if frame else '当前交接画面未能核实',
+        self.store.event(task_id, 'GUIDED_HANDOFF_FRAME', message='已保存交接画面' if frame else '交接画面保存失败',
                          duration_ms=round((time.monotonic() - started) * 1000),
                          data={'step': guide['step'], 'section': section, 'page': pages.page(observation), 'frame_ref': seen[stamp]})
         if frame:
@@ -726,7 +727,6 @@ class GuidedShopping(HandoffReadings):
             if attempt:
                 self._pause(task_id, .4)
                 observation = self._guide_read(task_id, context, generation)
-            selection = pages.selected_sku(observation)
             observation, frame = self._handoff_frame(task_id, context, generation, observation, 'selection',
                                                      'selection:%s:%d' % (handoff, attempt))
             current = pages.selected_sku(observation)
@@ -740,16 +740,16 @@ class GuidedShopping(HandoffReadings):
                     guide['add_evidence'] = {**seen, 'frame_ref': frame['observation_id'], 'user_reported': True}
                     guide.update(step='open_cart', from_add=False)
                     return self._guide_cart(task_id, context, generation, observation)
-            if frame and current and (not selection or current[1:] == selection[1:]):
+            if frame and current:
                 break
         else:
             self._save(task_id, context, generation)
-            raise RuntimeError('自动保存规格未完成：未能核实所选规格、数量和加购按钮。已保留证据，未执行加购。')
+            if not frame:
+                raise RuntimeError('规格画面保存失败，尚未点击加购；这是画面读取故障，不是规格未确认。')
+            raise RuntimeError('已保存规格画面，但未找到可用的加购按钮，尚未点击加购。')
         node, spec, quantity = current
         product = next((pages.label(n) for n in frame['targets'] if re.search(
             r'/(?:ware_name|product_name|item_title|detail_title)$', n.get('resource_id') or '', re.I)), None)
-        if product and guide.get('title') and not pages.matches_title(product, guide['title']):
-            return self._guide_add(task_id, context, generation, '规格面板上的商品与本次所选商品不同，请回到原商品。')
         evidence = guide['add_evidence'] = {
             'handoff_id': handoff, 'selection_frame_ref': frame['observation_id'], 'product_title': product or guide.get('title'),
             'spec': spec, 'quantity': quantity,
@@ -786,7 +786,7 @@ class GuidedShopping(HandoffReadings):
                 self._save(task_id, context, generation)
                 self._queue_reading(task_id, context, generation, 'add', post,
                                     {key: evidence.get(key) for key in ('spec', 'quantity', 'receipt')})
-        self.store.event(task_id, 'GUIDED_ADD_OBSERVED', message='已核对本次加购交接', data=evidence)
+        self.store.event(task_id, 'GUIDED_ADD_OBSERVED', message='已执行加购，进入购物车核价', data=evidence)
         guide.update(step='open_cart', from_add=False)
         self._save(task_id, context, generation)
         return self._guide_cart(task_id, context, generation, after)
@@ -955,6 +955,10 @@ class GuidedShopping(HandoffReadings):
         quantity = selection.get('quantity') if selected_spec else None
         quantity = quantity or self.store.get_task(task_id)['input'].get('quantity', 1)
         facts = pages.cart_facts(observation, guide.get('title'), quantity, selected_spec)
+        review_selected_cart(self, task_id, guide, frame, facts,
+            lambda: not self._stopping.is_set() and self.store.get_task(task_id)['status'] not in {'PAUSED', 'CANCELLED'})
+        if facts.get('selection_image_supported'):
+            quantity = facts['quantity']
         if guide.get('selected_add_handoff') and not facts.get('selected') and not guide.get('cart_selection_sent'):
             action = pages.cart_selection_action(observation, facts)
             if action:

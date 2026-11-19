@@ -97,7 +97,7 @@ internal object GuidedSurface {
     }
     private val webShellLabels = setOf("返回", "返回上一页", "关闭", "刷新", "加载中", "加载完成", "网页", "WebView", "淘宝", "天猫", "京东")
     @JvmOverloads
-    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false): Boolean {
+    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false): Boolean {
         val labels = words(state)
         if (!state.optBoolean("screenReady") || state.optBoolean("protectedShop") || labels.any(sensitive::containsMatchIn)) return false
         val windows = state.optJSONArray("windows")
@@ -111,6 +111,9 @@ internal object GuidedSurface {
                 window.optInt("layer")>layer && area>size/6 && (window.optInt("type")!=1 || window.optString("package")!=state.optString("packageName"))
             }) return false
         }
+        // A user selection handoff authorizes evidence capture even for an opaque WebView.
+        // Button identification happens against the captured pixels, never inferred SKU values.
+        if (selectedHandoff) return true
         val sku = labels.any { it.startsWith("已选：") || it.startsWith("规格：") || it.startsWith("型号：") } &&
             labels.any { it in setOf("确定", "确认规格", "完成选择") }
         val offers = labels.any { it.trim() in setOf("优惠", "领券中心", "可用优惠") } &&

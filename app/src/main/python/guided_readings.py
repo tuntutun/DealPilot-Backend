@@ -43,6 +43,55 @@ def offer_summary(readings, target):
     return {'offers': list(rows.values()), 'state': status, 'note': note, 'issues': issues}
 
 
+def review_selected_cart(runtime, task_id, guide, frame, facts, current):
+    """Read opaque user-selection evidence only after reaching the cart."""
+    selection = guide.get('add_evidence') or {}
+    ref = selection.get('selection_frame_ref')
+    if not ref or (selection.get('spec') and selection.get('quantity')):
+        return
+    facts['selection_review_required'] = True
+    key = [ref, facts.get('title'), facts.get('spec'), facts.get('quantity')]
+    saved = selection.get('cart_image_review') or {}
+    if saved.get('key') == key and saved.get('supported'):
+        facts.update(selection_image_supported=True, expected_quantity=facts['quantity'])
+        if facts.get('selected') and facts.get('selected_count') == 1:
+            facts['target_total_minor'] = facts.get('cart_total_minor')
+        pages.bind_selected_price(facts)
+        return
+    if not frame or not facts.get('title') or not facts.get('quantity'):
+        return
+    path = runtime.store.data_dir / 'tasks' / task_id / ('screen-' + ref + '.png')
+    if not path.is_file():
+        return
+    try:
+        answer = runtime.engine.call('evidence_reviewer', task_id, {
+            'subtask': 'verify_user_selection_in_cart', 'input_refs': [ref, frame['observation_id']],
+            'expected_product': {'product_title': guide.get('title')}, 'cart_facts': facts,
+            'review_scope': '图1是用户点击下一步时保存的规格选择；图2是加购后的购物车。仅比较目标商品、所选规格和数量。'
+                           'configuration_supported、quantity_supported 必须表示两张图中的实际选择相符。不要用初始需求代替图1。'
+                           '当前尚未勾选购物车商品不影响规格和数量的比较；价格和勾选由之后的购物车核价处理。'},
+            images=[str(path), frame['screenshot_path']], cancelled=lambda: not current())
+        data = answer.get('data') or {}
+        supported = (data.get('target_identity_supported') is True and data.get('configuration_supported') is True
+                     and data.get('quantity_supported') is True)
+    except Exception:
+        data, supported = {}, False
+    if not current():
+        return
+    selection['cart_image_review'] = {'key': key, 'supported': supported, 'selection_ref': ref,
+                                    'cart_ref': frame['observation_id'], 'issues': data.get('issues', [])}
+    facts['selection_image_supported'] = supported
+    if supported:
+        facts['expected_quantity'] = facts['quantity']
+        if facts.get('selected') and facts.get('selected_count') == 1:
+            facts['target_total_minor'] = facts.get('cart_total_minor')
+        pages.bind_selected_price(facts)
+    else:
+        facts['target_total_minor'] = None
+    runtime.store.event(task_id, 'GUIDED_SELECTION_CART_REVIEW', message='已在购物车对照用户选择截图',
+        data=selection['cart_image_review'])
+
+
 def project(context, patch, task):
     """Expose saved facts only on their matching platform and cart capture."""
     current = context['runtime']['side'].lower()
@@ -229,6 +278,9 @@ class HandoffReadings:
                             pages.supplement_cart(facts, data.get('cart') or {}, words, reading['title'], native['quantity'])
                     except Exception:
                         pass
+                guide = self.store.get_task(task_id)['context']['guided']
+                if guide.get('platform') == reading['platform']:
+                    review_selected_cart(self, task_id, guide, frame, facts, current)
                 status = 'partial' if pages.missing_cart(facts) else 'read'
                 note = '购物车截图：' + pages.cart_headline(facts)
             elif section == 'add':

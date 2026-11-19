@@ -1,0 +1,51 @@
+package com.dealpilot.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** An image-bound Add button for shopping sheets whose accessibility tree is empty. */
+internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val x get() = (left + right) / 2
+    val y get() = (top + bottom) / 2
+    fun json() = JSONObject().put("targetRef", "visual:selected-add").put("visual", true).put("text", label)
+        .put("bounds", JSONArray(listOf(left, top, right, bottom)))
+    companion object {
+        private val protected = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|核对订单|收银台|支付密码")
+        private val headings = Regex("^(?:更多版本|机身颜色|颜色分类|存储容量|机身内存|购买数量|商品规格|选择规格|选择颜色|颜色|尺码|尺寸|型号|版本|套餐)(?:[（(]\\d+[)）])?$")
+        private fun label(row: JSONObject) = row.optString("text").replace(Regex("\\s+"), "")
+        fun find(rows: JSONArray, width: Int, height: Int): VisualSkuAdd? {
+            if (width <= 0 || height <= 0) return null
+            val entries = (0 until rows.length()).map { rows.getJSONObject(it) }
+            if (entries.any { protected.containsMatchIn(label(it)) } || entries.none { headings.matches(label(it)) }) return null
+            return entries.mapNotNull { row ->
+                val name = label(row)
+                val b = row.optJSONArray("bounds") ?: return@mapNotNull null
+                if (!SelectedSkuCart.isAdd(name) || b.length() != 4) return@mapNotNull null
+                val l=b.optInt(0); val t=b.optInt(1); val r=b.optInt(2); val d=b.optInt(3)
+                if (l < 0 || r > width || l >= r || t < height*.75 || d > height*.985 || d <= t ||
+                    d-t > height*.08 || r-l < width*.12) return@mapNotNull null
+                VisualSkuAdd(name,l,t,r,d)
+            }.distinct().singleOrNull()
+        }
+        fun contentKey(rows: JSONArray, height: Int): List<String> {
+            val timer = Regex("\\d{1,2}[:：]\\d{2}[:：]\\d{2}")
+            return (0 until rows.length()).map { rows.getJSONObject(it) }.filter {
+                (it.optJSONArray("bounds")?.optInt(1) ?: 0) > height*.10
+            }.map { label(it).replace(timer,"<timer>") }
+        }
+    }
+}
+
+internal data class VisualSkuFrame(val task: String, val ref: String, val pkg: String, val window: Int,
+                                   val button: VisualSkuAdd, val content: List<String>) {
+    fun matches(taskId: String, request: JSONObject, state: JSONObject): Boolean {
+        val args = request.optJSONObject("args") ?: return false
+        val handoff = args.optString("selected_sku_handoff")
+        return task == taskId && ref == args.optString("selected_sku_frame") &&
+            Regex("[a-f0-9]{32}").matches(handoff) && args.optBoolean("selected_sku_authorized") &&
+            args.optBoolean("selected_sku_visual") && args.optString("target_id") == "visual:selected-add" &&
+            args.optString("target_text") == button.label && args.optInt("x",-1) == button.x && args.optInt("y",-1) == button.y &&
+            pkg == state.optString("packageName") && window == state.optInt("windowId",-1) &&
+            request.optString("request_id") in setOf("$task:SOURCE:ADD_SELECTED_SKU:$handoff", "$task:TARGET:ADD_SELECTED_SKU:$handoff")
+    }
+}

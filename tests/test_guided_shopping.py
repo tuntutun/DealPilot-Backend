@@ -67,6 +67,7 @@ class ShoppingBridge:
         self.image = None
         self.frame_text = {}
         self.metadata = {}
+        self.picture_metadata = {}
         self.fail_dispatch = {}
         self.receipt_text = None
 
@@ -158,6 +159,7 @@ class ShoppingBridge:
         elif method in {'guided_state', 'guided_picture'}:
             answer = {'ok': True, 'consistent': True, 'state': self.state()}
             if method == 'guided_picture':
+                answer['state'].update(self.picture_metadata.get(self.page, {}))
                 self.pictures.append(self.page)
                 self.frame_text[data['path']] = [n for n in self.state()['targets'] if n.get('text')]
                 if self.image and not self.fail_picture:
@@ -177,7 +179,7 @@ class ShoppingBridge:
                 return json.dumps(self.fail_dispatch[intent])
             if intent == 'ADD_SELECTED_SKU':
                 assert method == 'add_selected_sku' and args['selected_sku_authorized']
-                assert args['selected_sku_frame'] and args['selected_quantity'] > 0
+                assert args['selected_sku_frame']
                 if self.receipt_text:
                     target = self.routes.get((self.page, intent), self.page)
                     self.metadata.setdefault(target, {})['selectedAddReceipt'] = {
@@ -228,8 +230,10 @@ class GuidedFlowTests(unittest.TestCase):
                 'discount': {'offers': [{'source_text': '满300减20'}]},
             },
         })
+        self.cart_reviewer = Mock(return_value={'data': {'target_identity_supported': True,
+            'configuration_supported': True, 'quantity_supported': True}})
         self.engine.call.side_effect = lambda role, *args, **kwargs: (
-            self.demand if role == 'demand' else self.page_reader)(role, *args, **kwargs)
+            self.demand if role == 'demand' else self.cart_reviewer if role == 'evidence_reviewer' else self.page_reader)(role, *args, **kwargs)
         device = _device_type(adb, targets_for_state)(self.store.data_dir, self.bridge)
         self.runtime = mobile_runtime_type(Runtime, self.bridge)(
             self.store,
@@ -1079,6 +1083,57 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIsNone(guide['add_evidence']['receipt'])
         self.assertNotIn('规格待核', guide['message'])
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
+
+    def test_unreadable_sku_values_do_not_block_add_and_are_read_in_cart(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.metadata['chosen']['selectedSkuAdd'] = {'targetRef': 'add'}
+        self.choose(invite, 'add_selected')
+        done = self.wait('result', 'COMPLETED')
+        guide = done['context']['guided']
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
+        self.assertTrue(guide['add_evidence']['selection_frame_ref'])
+        self.assertEqual(guide['cart']['spec'], '规格：512 GB')
+        self.assertEqual(guide['cart']['quantity'], 1)
+        self.cart_reviewer.assert_called_once()
+        self.assertEqual(len(self.cart_reviewer.call_args.kwargs['images']), 2)
+        self.assertIsNone(done['manual_request'])
+
+    def test_opaque_sku_sheet_uses_native_image_bound_add_target(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.views['chosen'] = [node('web', '', 100)]
+        self.bridge.metadata['chosen'].clear()
+        self.bridge.picture_metadata['chosen'] = {'selectedSkuAdd': {
+            'targetRef': 'visual:selected-add', 'visual': True,
+            'text': '加入购物车', 'bounds': [180, 900, 320, 950]}}
+        self.choose(invite, 'add_selected')
+        guide = self.wait('result', 'COMPLETED')['context']['guided']
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
+        self.assertEqual(guide['cart']['target_total_minor'], 28000)
+        self.assertTrue(guide['add_evidence']['selection_frame_ref'])
+
+    def test_cart_image_review_uses_user_selected_quantity_instead_of_initial_input(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.metadata['chosen']['selectedSkuAdd'] = {'targetRef': 'add'}
+        self.bridge.page = 'cart'
+        self.bridge.views['cart'] = [dict(n, text='商品数量 2件') if n['ref'] == 'qty' else n
+                                      for n in self.bridge.state()['targets']]
+        self.bridge.page = 'chosen'
+        self.choose(invite, 'add_selected')
+        facts = self.wait('result', 'COMPLETED')['context']['guided']['cart']
+        self.assertEqual(facts['expected_quantity'], 2)
+        self.assertEqual(facts['target_total_minor'], facts['cart_total_minor'])
+
+    def test_selection_comparison_failure_happens_in_cart_after_add_without_quoting(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.metadata['chosen']['selectedSkuAdd'] = {'targetRef': 'add'}
+        self.cart_reviewer.return_value = {'data': {'target_identity_supported': True,
+            'configuration_supported': False, 'quantity_supported': True}}
+        self.choose(invite, 'add_selected')
+        failed = self.wait('open_cart', 'ERROR')
+        guide = failed['context']['guided']
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
+        self.assertIsNone(guide['cart']['target_total_minor'])
+        self.assertFalse(guide['cart']['selection_image_supported'])
 
     def test_selection_picture_is_saved_when_native_sku_metadata_is_missing(self):
         invite = self.selected_panel()
