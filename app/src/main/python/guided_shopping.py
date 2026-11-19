@@ -27,7 +27,7 @@ LABELS = {
     'read_cart': '已在购物车，核价',
     'reread_cart': '重新读取购物车',
     'picture_offers': '补看已打开的优惠',
-    'picture_cart': '截购物车一次并分析',
+    'picture_cart': '我已在购物车，读取当前页',
     'finish': '保留已有结果',
     'compare': '查看另一平台',
     'refresh': '更新购物车',
@@ -49,6 +49,12 @@ def buttons(choices):
     return [{'id': key, 'label': LABELS[key]} for key in choices]
 
 
+def cart_open_attempted(guide):
+    previous = guide.get('cart_ref')
+    key = 'OPEN_CART' + (':' + previous if previous else '')
+    return key in guide.get('dispatches', [])
+
+
 def picture_key(observation):
     data = [
         observation.get('package'),
@@ -57,6 +63,9 @@ def picture_key(observation):
         observation.get('width'), observation.get('height'),
         [(t.get('text'), t.get('bounds'), t.get('checked')) for t in observation.get('targets', [])],
     ]
+    state = observation.get('native_state') or {}
+    if state.get('cartActivityClass') or state.get('cartPageEvidence'):
+        data.extend([state.get('cartActivityClass'), state.get('cartPageEvidence')])
     return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -71,6 +80,14 @@ class GuidedShopping(HandoffReadings):
             guide.update(step='search', message='AI 正在核实之前中断的站内搜索')
             self.store.update_task(task['id'], {'context': task['context'], 'manual_request': None, 'phase': 'SEARCH'})
             return
+        if (guide['step'] == 'cart_wait' and cart_open_attempted(guide)
+                and any(b['id'] == 'open_cart' for b in invitation.get('buttons', []))):
+            hint = '已尝试打开购物车。显示购物车后点“我已在购物车，读取当前页”，助手会核对当前画面。'
+            manual = {**invitation, 'id': uuid.uuid4().hex, 'title': '请核对购物车画面',
+                      'base_instructions': hint, 'instructions': hint, 'buttons': buttons(['picture_cart', 'finish'])}
+            guide['message'] = hint
+            self.store.update_task(task['id'], {'context': task['context'], 'manual_request': manual})
+            return
         if task.get('manual_request') or not guide.get('platform'):
             return
         step = guide['step']
@@ -79,7 +96,7 @@ class GuidedShopping(HandoffReadings):
         if step in {'cart_review', 'reread_cart'}:
             stage, choices = 'cart_review', ['reread_cart', 'finish']
         elif step in {'read_cart', 'open_cart', 'refresh', 'picture_cart', 'cart_wait', 'cart_follow'}:
-            stage, choices = 'cart_wait', ['open_cart', 'finish']
+            stage, choices = 'cart_wait', ['picture_cart' if cart_open_attempted(guide) else 'open_cart', 'finish']
         elif step in {'read_offers', 'picture_offers', 'offers_wait'}:
             stage, choices = 'offers_wait', ['read_offers', 'skip_offers', 'finish']
         elif step == 'add':
@@ -173,7 +190,7 @@ class GuidedShopping(HandoffReadings):
         observed_cart = actor == 'cart_observer' and choice == 'read_cart' and guide['step'] in {
             'add', 'cart_wait', 'cart_follow'}
         allowed = {item['id'] for item in (invitation or {}).get('buttons', [])}
-        if 'open_cart' in allowed:
+        if 'open_cart' in allowed or (observed_cart and 'picture_cart' in allowed):
             allowed.add('read_cart')  # Prior app invitations and the read-only cart observer.
         if (
             task.get('archived_at')
@@ -227,7 +244,8 @@ class GuidedShopping(HandoffReadings):
         elif choice == 'recover':
             guide['step'] = guide.pop('resume_step', 'pick')
         else:
-            guide['step'] = choice
+            guide['step'] = ('picture_cart' if actor == 'user' and guide['step'] == 'cart_wait'
+                             and choice in {'open_cart', 'read_cart'} and cart_open_attempted(guide) else choice)
         guide.pop('result_actions', None)
         guide['command_id'] = payload['handoff_id']
         guide['handoff_started_ms'] = round(time.time()*1000)
@@ -542,8 +560,8 @@ class GuidedShopping(HandoffReadings):
         detail = '（%s）' % reason if reason else ''
         raise RuntimeError('AI 未能核实「%s」的站内搜索结果，已停在搜索阶段%s。' % (query, detail))
 
-    def _guide_after(self, task_id, context, generation, ready):
-        waits = (0.20, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (.25, .40, .65, 1.0)
+    def _guide_after(self, task_id, context, generation, ready, waits=None):
+        waits = waits or ((0.20, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (.25, .40, .65, 1.0))
         for delay in waits:
             self._pause(task_id, delay)
             observation = self._guide_read(task_id, context, generation)
@@ -627,13 +645,39 @@ class GuidedShopping(HandoffReadings):
                          '\n'.join(filter(None, [message, *lines, '现在可以关闭优惠页、选规格并加购。加购后点「我已加购，去购物车核价」。'])),
                          ['open_cart'] + ([] if guide.get('offer_coverage') == 'complete' else ['picture_offers']) + ['finish'])
 
+    def _cart_probe(self, task_id, context, generation, observation):
+        """Keep a candidate screenshot only after its own pixels or native surface verify the cart."""
+        frame = self._guide_read(task_id, context, generation, picture=True, expected=observation['native_state'])
+        if not frame:
+            return observation, None, None
+        ref = frame['observation_id']
+        keep = False
+        try:
+            if frame['package'] != observation['package']:
+                return frame, None, None
+            if pages.page(frame) == 'CART':
+                reason = pages.cart_arrival(frame) or 'cart_controls'
+            else:
+                reason = pages.cart_photo_kind(frame, self._frame_words(frame))
+                if reason != 'cart_screenshot':
+                    return frame, None, reason
+            self._check(task_id, generation)
+            keep = True
+            self.store.event(task_id, 'GUIDED_HANDOFF_FRAME', message='已保存核实后的购物车画面',
+                data={'step': context['guided']['step'], 'section': 'cart', 'page': 'CART', 'frame_ref': ref})
+            return {**frame, 'verified_cart_photo': True}, frame, reason
+        finally:
+            if not keep:
+                (self.store.data_dir / 'tasks' / task_id / ('screen-' + ref + '.png')).unlink(missing_ok=True)
+
     def _guide_cart(self, task_id, context, generation, observation):
         guide = context['guided']
         kind = pages.page(observation)
         shop = PLATFORM_PACKAGES[guide['platform']]
+        original_window = observation['native_state'].get('windowId')
         manual = not guide.get('automatic_cart')
         invitation = guide.pop('observer_invitation', None)
-        if not manual and kind != 'CART' and invitation:
+        if not manual and invitation and (kind != 'CART' or not pages.cart_contents_visible(observation)):
             from runtime import _Interrupted
             with self._condition:
                 self._check(task_id, generation)
@@ -642,7 +686,9 @@ class GuidedShopping(HandoffReadings):
                 self._save(task_id, context, generation, status='HUMAN_WAIT', manual_request=invitation['manual'])
                 self._invalidate(task_id)
             raise _Interrupted()
-        if manual and kind != 'CART':
+        if (manual and kind != 'CART' and guide['step'] != 'picture_cart' and not cart_open_attempted(guide)
+                and not observation['native_state'].get('cartActivityClass')
+                and not observation['native_state'].get('cartHeaderCandidate')):
             trip = guide.get('cart_ref') or ''
             def dispatch(current, action):
                 if not action:
@@ -679,20 +725,65 @@ class GuidedShopping(HandoffReadings):
                             lambda o: o['package'] in shop and pages.page(o) in {'HOME', 'CART'})
                         action = pages.cart_action(observation) if pages.page(observation) == 'HOME' and observation['package'] in shop else None
                 if dispatch(observation, action):
-                    observation = self._guide_after(task_id, context, generation, lambda o: pages.page(o) == 'CART')
-        if pages.page(observation) != 'CART' or observation['package'] not in shop:
+                    observation = self._guide_after(task_id, context, generation, lambda o:
+                        o['package'] not in shop or pages.page(o) == 'CART' or
+                        o['native_state'].get('cartActivityClass') or o['native_state'].get('cartDestinationCandidate'),
+                        waits=(.2, .4, .75, 1.2, 1.8))
+        if observation['package'] not in shop:
+            self._guide_block(task_id, context, generation, '页面已离开购物平台，请回到本次购物 App。')
+        kind = pages.page(observation)
+        destination = observation['native_state'].get('cartDestinationCandidate')
+        if manual and (kind == 'CART' or destination) and not pages.cart_contents_visible(observation):
+            observation = self._guide_after(task_id, context, generation, lambda o:
+                o['package'] not in shop or pages.cart_contents_visible(o)
+                or (pages.page(o) != 'CART' and not o['native_state'].get('cartDestinationCandidate')),
+                waits=(.25, .5, .75))
+        raw = observation['native_state']
+        kind = pages.page(observation)
+        frame = photo_kind = None
+        candidate = (kind in {'HOME', 'UNKNOWN'} and (raw.get('cartHeaderCandidate') or raw.get('cartDestinationCandidate'))
+                     or kind == 'UNKNOWN' and guide['step'] == 'picture_cart')
+        if observation['package'] in shop and manual:
+            if kind == 'CART':
+                observation, frame = self._handoff_frame(task_id, context, generation, observation, 'cart')
+            elif candidate:
+                key = picture_key(observation)
+                attempts = guide.get('cart_probe_attempts') or {}
+                count = attempts.get('count', 0) if attempts.get('view') == key else 0
+                if count < MAX_ATTEMPTS:
+                    observation, frame, photo_kind = self._cart_probe(task_id, context, generation, observation)
+                    guide['cart_probe_attempts'] = {'view': key, 'count': count + 1}
+                else:
+                    photo_kind = 'attempt_limit'
+                if photo_kind == 'protected':
+                    self._guide_block(task_id, context, generation, '页面显示登录、验证或订单确认，请自行处理。')
+            kind = pages.page(observation)
+        raw = observation['native_state']
+        route = pages.cart_arrival(observation) or (photo_kind if kind == 'CART' else None)
+        if kind == 'CART' and not route:
+            route = 'cart_controls'
+        self.store.event(task_id, 'GUIDED_CART_CHECK', message='已检查购物车所在页面', data={
+            'page': kind, 'arrival_evidence': route, 'activity_seen': bool(raw.get('cartActivityClass')),
+            'cart_heading': bool(raw.get('cartHeaderCandidate')), 'new_cart_destination': bool(raw.get('cartDestinationCandidate')),
+            'window_changed': raw.get('windowId') != original_window,
+            'observation_id': observation['observation_id'], 'frame_ref': (frame or {}).get('observation_id'),
+            'has_cart_content': pages.cart_contents_visible(observation), 'manual': manual})
+        if observation['package'] not in shop:
+            self._guide_block(task_id, context, generation, '读取期间已离开购物平台，请回到本次购物 App。')
+        if kind != 'CART':
             evidence = guide.get('add_evidence') or {}
-            hint = '已看到加购成功提示。' if evidence.get('receipt') else '当前画面未见加购成功提示。'
-            if evidence.get('spec'):
-                hint += ' 页面显示' + evidence['spec'] + '。'
-            self._guide_wait(task_id, context, generation, 'cart_wait', '尚未看到购物车',
-                             hint + ' 若购物车未打开，可自行进入后点核价，或保留已有结果。', ['open_cart', 'finish'])
-        frame = None
-        if manual:
-            observation, frame = self._handoff_frame(task_id, context, generation, observation, 'cart')
-        if pages.page(observation) != 'CART' or observation['package'] not in shop:
-            self._guide_wait(task_id, context, generation, 'cart_wait', '请回到购物车',
-                             '读取期间页面已变化，请显示目标商品行。', ['open_cart', 'finish'])
+            hint = '已读到加购成功提示。' if evidence.get('receipt') else '已记录你的加购交接。'
+            if raw.get('cartActivityClass') or photo_kind == 'obstructed':
+                title, hint = '已进入购物车，等待商品行显示', hint + '请让购物车商品行可见后读取当前页。'
+            else:
+                visible = {'PRODUCT_DETAIL': '当前画面是商品详情。', 'SKU_PANEL': '当前画面是规格选择。', 'HOME': '当前画面是平台首页。',
+                           'SEARCH_RESULTS': '当前画面是搜索结果。'}.get(kind, '当前画面尚未核实。')
+                title, hint = '购物车页面待核实', hint + visible + '显示购物车后可以读取当前页。'
+            if photo_kind == 'attempt_limit':
+                hint += f'同一画面已核对 {MAX_ATTEMPTS} 次，请让购物车标题或商品行可见后再读。'
+            inspect = cart_open_attempted(guide) or raw.get('cartHeaderCandidate') or guide['step'] == 'picture_cart'
+            self._guide_wait(task_id, context, generation, 'cart_wait', title, hint,
+                             ['picture_cart' if inspect else 'open_cart', 'finish'])
         quantity = self.store.get_task(task_id)['input'].get('quantity', 1)
         facts = pages.cart_facts(observation, guide.get('title'), quantity)
         self.store.event(task_id, 'GUIDED_CART_OBSERVED', message='记录购物车目标行、勾选数量和合计',
@@ -712,8 +803,8 @@ class GuidedShopping(HandoffReadings):
                     guide.update(cart=facts, cart_summary=pages.cart_headline(facts))
             missing = pages.missing_cart(facts)
             if missing:
-                self._guide_wait(task_id, context, generation, 'cart_review', '购物车待核',
-                                 guide['cart_summary'] + '。可让' + '、'.join(missing) + '可见后重新读取，也可保留已有结果。',
+                self._guide_wait(task_id, context, generation, 'cart_review', '已进入购物车，报价待核',
+                                 '已进入购物车。' + guide['cart_summary'] + '。可让' + '、'.join(missing) + '可见后重新读取，也可保留已有结果。',
                                  ['reread_cart', 'finish'])
             return self._guide_finish(task_id, context, generation, pages.cart_note(facts))
 

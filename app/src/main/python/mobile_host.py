@@ -100,7 +100,7 @@ def _device_type(adb, targets_for_state):
                             'desktop_required': False}
                 state = response['state']
                 targets = targets_for_state(state)
-                foreground = {'package': state['packageName'],
+                foreground = {'package': state['packageName'], 'activity': state.get('cartActivityClass'),
                               'window': '%s:%s' % (state['observerEpoch'], state.get('windowId')),
                               'window_id': '%s:%s' % (state['observerEpoch'], state.get('windowId'))}
                 observation = {'ok': True, 'task_id': str(task_id), 'serial': serial,

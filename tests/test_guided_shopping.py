@@ -65,6 +65,7 @@ class ShoppingBridge:
         self.routes = {}
         self.actions = []
         self.image = None
+        self.metadata = {}
 
     def state(self):
         if self.page == 'loading':
@@ -141,6 +142,7 @@ class ShoppingBridge:
             'windows': [],
             'cartSignature': 'cart-state',
             'nativeTaskOwnsDevice': False,
+            **self.metadata.get(self.page, {}),
         }
 
     def request(self, method, payload):
@@ -748,13 +750,14 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.routes['detail','OPEN_CART'] = 'detail'
         self.choose(add, 'read_cart')
         waiting = self.wait('cart_wait')
+        self.assertEqual([b['id'] for b in waiting['manual_request']['buttons']], ['picture_cart', 'finish'])
         for _ in range(2):
-            self.choose(waiting, 'open_cart')
+            self.choose(waiting, 'picture_cart')
             waiting = self.wait('cart_wait')
         self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
         self.assertFalse(waiting['context']['guided'].get('cart_ref'))
         self.bridge.page = 'cart'
-        self.choose(waiting, 'open_cart')
+        self.choose(waiting, 'picture_cart')
         self.wait('result', 'COMPLETED')
         self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
 
@@ -797,6 +800,114 @@ class GuidedFlowTests(unittest.TestCase):
         again = self.wait('add')
         self.assertEqual(again['manual_request']['id'], add['manual_request']['id'])
         self.assertEqual((self.bridge.operations, self.bridge.pictures), prior)
+
+    def test_taobao_add_receipt_and_cart_window_without_select_all_reach_quote(self):
+        self.task()
+        pick = self.wait('pick')
+        self.bridge.page = 'detail'
+        self.choose(pick, 'detail')
+        add = self.wait('add')
+        self.bridge.page = 'cart'
+        self.bridge.views['new_cart'] = [n for n in self.bridge.state()['targets'] if n['ref'] not in {'all','pay'}]
+        self.bridge.views['new_cart'].append(node('count','已选1件',915))
+        self.bridge.metadata['new_cart'] = {'windowId': 19, 'cartPageEvidence': 'cart_activity',
+            'cartActivityClass': 'com.taobao.android.trade.cart.CartActivity'}
+        self.bridge.routes['detail','OPEN_CART'] = 'new_cart'
+        self.bridge.page = 'detail'
+        self.runtime.text_reader.read.return_value = {'records':[{'text':'加购成功','bounds':[375,110,445,160]}]}
+        self.choose(add, 'open_cart')
+        done = self.wait('result','COMPLETED')
+        self.reading('add')
+        self.assertEqual(self.store.get_task(self.id)['context']['guided']['add_evidence']['receipt'],'加购成功')
+        self.assertEqual(done['context']['guided']['cart']['target_total_minor'], 28000)
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
+        checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
+        self.assertEqual(checks[-1]['arrival_evidence'],'cart_activity')
+        self.assertTrue(checks[-1]['window_changed'])
+        self.assertTrue(checks[-1]['frame_ref'])
+
+    def test_cart_activity_with_no_price_or_marked_row_is_arrived_but_unquoted(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.views['cart_shell'] = [node('root','购物车',80)]
+        self.bridge.metadata['cart_shell'] = {'windowId': 12, 'cartPageEvidence': 'cart_activity',
+            'cartActivityClass': 'com.jd.lib.cart.ShoppingCartNewActivity'}
+        self.bridge.page = 'cart_shell'
+        self.choose(add,'open_cart')
+        review = self.wait('cart_review')
+        self.assertIn('已进入购物车',review['manual_request']['title'])
+        self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
+        self.assertEqual(self.bridge.pictures[-1],'cart_shell')
+        self.assertNotIn('OPEN_CART',self.bridge.operations)
+
+    def test_changed_shop_window_requires_local_cart_picture_before_handoff(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.views['web'] = []
+        self.bridge.metadata['web'] = {'windowId': 14, 'cartDestinationCandidate': True}
+        self.bridge.routes['receipt','OPEN_CART'] = 'web'
+        self.runtime.text_reader.read.return_value = {'records':[
+            {'text':'购物车','bounds':[32,40,160,100]}, {'text':'合计：¥280','bounds':[42,850,240,920]},
+            {'text':'去结算','bounds':[350,882,470,925]}]}
+        self.bridge.page = 'receipt'
+        self.choose(add,'open_cart')
+        review = self.wait('cart_review')
+        self.assertTrue(review['context']['guided']['cart_frame_ref'])
+        self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
+        self.assertEqual(self.bridge.pictures.count('web'),1)
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
+        checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
+        self.assertEqual(checks[-1]['arrival_evidence'],'cart_screenshot')
+
+    def test_manual_read_can_verify_a_sparse_cart_after_the_navigation_marker_expires(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.views['web'] = []
+        self.bridge.metadata['web'] = {'windowId': 28, 'cartDestinationCandidate': True}
+        self.bridge.routes['receipt', 'OPEN_CART'] = 'web'
+        self.bridge.page = 'receipt'
+        self.choose(add, 'open_cart')
+        wait = self.wait('cart_wait')
+        self.bridge.metadata['web'].pop('cartDestinationCandidate')
+        for _ in range(2):
+            self.choose(wait, 'picture_cart')
+            wait = self.wait('cart_wait')
+        self.choose(wait, 'picture_cart')
+        wait = self.wait('cart_wait')
+        self.assertIn('已核对 3 次', wait['manual_request']['instructions'])
+        self.assertEqual(self.bridge.pictures.count('web'), 3)
+        self.bridge.metadata['web']['windowId'] = 29
+        self.runtime.text_reader.read.return_value = {'records': [
+            {'text': '购物车', 'bounds': [32,40,160,100]}, {'text': '购物车还是空的', 'bounds': [120,350,350,430]}]}
+        self.choose(wait, 'picture_cart')
+        review = self.wait('cart_review')
+        self.assertTrue(review['context']['guided']['cart_frame_ref'])
+        self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
+
+    def test_unverified_new_window_image_is_discarded_and_the_old_invitation_is_migrated(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.views['web'] = []
+        self.bridge.metadata['web'] = {'windowId': 28, 'cartDestinationCandidate': True}
+        self.bridge.routes['receipt','OPEN_CART'] = 'web'
+        self.bridge.page='receipt'
+        pictures = set((self.store.data_dir/'tasks'/self.id).glob('screen-*.png'))
+        self.choose(add,'open_cart')
+        wait = self.wait('cart_wait')
+        self.assertEqual(len(set((self.store.data_dir/'tasks'/self.id).glob('screen-*.png'))-pictures),1)  # add picture only
+        self.assertFalse(wait['context']['guided'].get('cart_ref'))
+        self.runtime.control(self.id, {'action':'pause'})
+        manual = dict(wait['manual_request'], buttons=[{'id':'open_cart','label':'我已加购，去购物车核价'},{'id':'finish','label':'保留已有结果'}])
+        self.store.update_task(self.id, {'manual_request':manual})
+        self.runtime.control(self.id, {'action':'resume'})
+        restored = self.wait('cart_wait')
+        self.assertEqual(restored['manual_request']['buttons'][0]['id'],'picture_cart')
+        self.assertNotEqual(restored['manual_request']['id'], manual['id'])
+        self.bridge.page='cart'
+        self.choose(restored,'picture_cart')
+        self.wait('result','COMPLETED')
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
 
 
 class CartEvidenceTests(unittest.TestCase):

@@ -47,6 +47,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var lastScreenshotAt = 0L
     private val dispatched = LinkedHashSet<String>()
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
+    private val cartWindow = CartWindow()
+    private val cartTransition = CartTransition()
     private var cartWatch: JSONObject? = null
     private var guidedPlatform: String? = null
     private var lastCartEvent = ""
@@ -54,10 +56,19 @@ class PhoneAccessibilityService : AccessibilityService() {
         val task = cartWatch ?: return@Runnable
         if (!screenReady()) return@Runnable
         val root = applicationRoot() ?: return@Runnable
-        if (root.packageName?.toString() !in guidedPackages(task.optString("platform")) ||
-            root.findAccessibilityNodeInfosByText("全选").none { it.isVisibleToUser }) return@Runnable
+        if (root.packageName?.toString() !in guidedPackages(task.optString("platform"))) return@Runnable
+        if (cartWindow.current(root.packageName?.toString(), root.windowId) == null &&
+            root.findAccessibilityNodeInfosByText("全选").none { it.isVisibleToUser }) {
+            val screen = Rect().also { root.getBoundsInScreen(it) }
+            val hasHeading = root.findAccessibilityNodeInfosByText("购物车").any { n ->
+                val box = Rect().also { n.getBoundsInScreen(it) }
+                n.isVisibleToUser && !n.isEditable && CartSurface.headingAt(n.text ?: n.contentDescription,
+                    box.centerX()-screen.left, box.centerY()-screen.top, screen.width(), screen.height())
+            }
+            if (!hasHeading) return@Runnable
+        }
         val state = guidedState(task.optString("platform")).getJSONObject("state")
-        if (!state.has("cartSignature")) return@Runnable
+        if (!state.has("cartSignature") || !CartSurface.hasReadableContent(state)) return@Runnable
         val token = task.optJSONObject("manual_request")?.optString("id").orEmpty()
         val signature = state.getString("cartSignature")
         if (token.isEmpty() || (task.optString("stage")=="cart_follow" && signature == task.optString("cart_signature"))) return@Runnable
@@ -70,14 +81,18 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() { super.onServiceConnected(); reference = java.lang.ref.WeakReference(this) }
     private val transientTexts = TransientTextLog()
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            cartWindow.changed(event.packageName?.toString().orEmpty(), event.windowId, event.className?.toString().orEmpty())
+        }
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) cartWindow.removed(event.windowId)
         recordTransient(event)
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
             val watch = cartWatch
             if (watch != null && event?.packageName?.toString() in guidedPackages(watch.optString("platform"))) {
-                handler.removeCallbacks(cartChanged)
-                handler.postDelayed(cartChanged,420)
+                if (!handler.hasCallbacks(cartChanged)) handler.postDelayed(cartChanged,420)
             }
         }
     }
@@ -162,8 +177,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (state.optString("packageName") !in allowed) {
             state.put("protectedShop", GuidedSurface.protectedShop(state))
             state.put("targets", JSONArray())
+            state.remove("cartPageEvidence")
+            state.remove("cartHeaderCandidate")
+            state.remove("cartDestinationCandidate")
+            state.remove("cartActivityClass")
         }
-        if (GuidedSurface.isCart(state)) state.put("cartSignature",GuidedSurface.cartKey(state))
+        if (state.optString("packageName") in allowed && state.has("cartPageEvidence")) state.put("cartSignature",GuidedSurface.cartKey(state))
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
     private fun snapshot(packages: Set<String>? = null): JSONObject {
@@ -189,6 +208,20 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("capturedAtMs", System.currentTimeMillis())
             .put("transientSequence", transientTexts.sequence)
             .put("transientTexts", if (packages == null) transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()) else JSONArray())
+            .also { state ->
+                val pkg = root?.packageName?.toString()
+                val window = root?.windowId ?: -1
+                val cart = cartWindow.current(pkg, window)
+                if (include && pkg in shops && state.optBoolean("screenReady")) {
+                    val header = CartSurface.hasHeading(state)
+                    if (header) state.put("cartHeaderCandidate",true)
+                    val bridge = (application as MobileApplication).controller.bridge
+                    if (bridge.owner == "AGENT" && cartTransition.candidate(bridge.ownerTask,pkg,window,android.os.SystemClock.elapsedRealtime()))
+                        state.put("cartDestinationCandidate",true)
+                    if (cart != null) state.put("cartActivityClass",cart)
+                    CartSurface.evidence(state,cart != null,header)?.let { state.put("cartPageEvidence",it) }
+                }
+            }
     }
     suspend fun state(): JSONObject {
         // Pre-dispatch checks need the same unobscured surface as screenshots.
@@ -242,7 +275,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
     }
 
-    suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null): JSONObject {
+    suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null,
+                        cartHandoff: Boolean = false, confirmedCart: Boolean = false): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
@@ -260,7 +294,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 fun permitted(state: JSONObject): Boolean {
                     val bridge = (application as MobileApplication).controller.bridge
                     return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
-                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state) && expected != null &&
+                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart) && expected != null &&
                         sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state))
                 }
                 if (!permitted(before)) return JSONObject().put("ok", false).put("error", "guided_page_unavailable")
@@ -387,6 +421,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
                 if (!args.optBoolean("visual_entry")) {
                     val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (result && args.optString("native_intent") == "OPEN_CART")
+                        cartTransition.sent(taskId, expected.optString("packageName"),expected.optInt("windowId",-1),android.os.SystemClock.elapsedRealtime())
                     return receipt(result,result,if (result) null else "semantic_click_unavailable")
                 }
                 val bounds = Rect().also { node.getBoundsInScreen(it) }
@@ -439,6 +475,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                         }, handler)
                         if (!sent && continuation.isActive) continuation.resume(false)
                     } } ?: false
+                    if (ok && args.optBoolean("guided") && args.optString("native_intent") == "OPEN_CART")
+                        cartTransition.sent(taskId,expected.optString("packageName"),expected.optInt("windowId",-1),android.os.SystemClock.elapsedRealtime())
                     receipt(ok, sent, if (ok) null else "gesture_not_confirmed")
                 }
             }
