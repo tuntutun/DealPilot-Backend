@@ -66,6 +66,8 @@ class ShoppingBridge:
         self.actions = []
         self.image = None
         self.metadata = {}
+        self.fail_dispatch = {}
+        self.receipt_text = None
 
     def state(self):
         if self.page == 'loading':
@@ -163,12 +165,21 @@ class ShoppingBridge:
                         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cL1sAAAAASUVORK5CYII='))
             if method == 'guided_picture' and self.fail_picture:
                 answer = {'ok': False, 'error': 'unavailable'}
-        elif method == 'execute':
+        elif method in {'execute', 'add_selected_sku'}:
             action = data['action']
             args = data['args']
             intent = args.get('native_intent') or action
             self.operations.append(intent)
             self.actions.append((self.page, intent, (data.get('target') or {}).get('text')))
+            if intent in self.fail_dispatch:
+                return json.dumps(self.fail_dispatch[intent])
+            if intent == 'ADD_SELECTED_SKU':
+                assert method == 'add_selected_sku' and args['selected_sku_authorized']
+                assert args['selected_sku_frame'] and args['selected_quantity'] > 0
+                if self.receipt_text:
+                    target = self.routes.get((self.page, intent), self.page)
+                    self.metadata.setdefault(target, {})['selectedAddReceipt'] = {
+                        'handoff': args['selected_sku_handoff'], 'text': self.receipt_text}
             if intent == 'TYPE_SEARCH' and self.reject_input:
                 return json.dumps({'ok': False, 'sent': self.reject_input.pop(0), 'error': 'target_changed'})
             if (self.page, intent) in self.routes:
@@ -678,7 +689,7 @@ class GuidedFlowTests(unittest.TestCase):
             self.assertEqual(len({e['ref'] for e in evidence}), 4)
             self.assertIn('红包详情', evidence[1]['route'])
             self.assertEqual(guide['offer_coverage'], 'complete')
-            self.assertEqual([b['id'] for b in add['manual_request']['buttons']], ['open_cart', 'finish'])
+            self.assertEqual([b['id'] for b in add['manual_request']['buttons']], ['add_selected', 'open_cart', 'finish'])
             self.assertTrue(all((self.store.data_dir/'tasks'/self.id/Path(e['url']).name).is_file() for e in evidence))
             self.assertEqual(self.bridge.operations.count('FIND_OFFER_ENTRY'), 1)
             self.assertEqual(self.bridge.operations.count('SCROLL_OFFER_CONTENT'), 2)
@@ -825,6 +836,103 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(checks[-1]['arrival_evidence'],'cart_activity')
         self.assertTrue(checks[-1]['window_changed'])
         self.assertTrue(checks[-1]['frame_ref'])
+
+    def selected_panel(self, after='receipt', spec='512 GB', extra=()):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        invitation = self.wait('add')
+        self.bridge.views['chosen'] = [node('product', TITLE, 170, resource='shop:id/item_title'),
+            node('spec', '已选：' + spec, 330), node('qty', '数量：1', 450), node('add', '加入购物车', 900), *extra]
+        self.bridge.metadata['chosen'] = {'selectedSkuAdd': {'targetRef':'add', 'spec':spec, 'quantity':1}}
+        self.bridge.routes['chosen', 'ADD_SELECTED_SKU'] = after
+        self.bridge.page = 'chosen'
+        return invitation
+
+    def test_explicit_add_preserves_selected_frame_and_receipt_then_prices_exact_cart_row(self):
+        invite = self.selected_panel()
+        self.choose(invite, 'add_selected')
+        done = self.wait('result', 'COMPLETED')
+        guide = done['context']['guided']
+        evidence = guide['add_evidence']
+        self.assertEqual((evidence['spec'], evidence['quantity'], evidence['dispatch']), ('512 GB',1,'sent'))
+        self.assertEqual((evidence['receipt'], evidence['cart_quantity']), ('已加入购物车',1))
+        self.assertTrue(all((self.store.data_dir/'tasks'/self.id/('screen-'+ref+'.png')).is_file() for ref in
+            (evidence['selection_frame_ref'], evidence['receipt_frame_ref'], guide['cart_frame_ref'])))
+        self.assertEqual(guide['cart']['target_total_minor'],28000)
+        with self.assertRaises(ValueError):
+            self.choose(invite, 'add_selected')
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
+
+    def test_cart_row_presence_only_and_wrong_sku_do_not_confirm_add_or_quote(self):
+        invite = self.selected_panel(after='detail', spec='256 GB')
+        self.choose(invite, 'add_selected')
+        review = self.wait('cart_review')
+        guide = review['context']['guided']
+        self.assertIsNone(guide['cart']['target_total_minor'])
+        self.assertIsNone(guide['add_evidence']['receipt'])
+        self.assertIsNone(guide['add_evidence']['cart_quantity'])
+        self.assertIn('256 GB',review['manual_request']['instructions'])
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+
+    def test_existing_matching_cart_row_can_be_priced_without_proving_a_new_add(self):
+        invite = self.selected_panel(after='cart')
+        self.choose(invite, 'add_selected')
+        guide = self.wait('result', 'COMPLETED')['context']['guided']
+        self.assertEqual(guide['add_evidence']['cart_quantity'],1)
+        self.assertIsNone(guide['add_evidence']['receipt'])
+        self.assertEqual(guide['cart']['target_total_minor'],28000)
+        self.assertNotIn('OPEN_CART', self.bridge.operations)
+
+    def test_an_uncertain_send_cannot_be_replayed_after_pause_and_manual_cart_read(self):
+        invite = self.selected_panel(after='detail')
+        self.bridge.fail_dispatch['ADD_SELECTED_SKU'] = {'ok':False,'sent':True,'error':'android_receipt_unavailable'}
+        self.choose(invite, 'add_selected')
+        waiting = self.wait('cart_wait')
+        self.runtime.control(self.id, {'action':'pause'})
+        self.runtime.control(self.id, {'action':'resume'})
+        waiting = self.wait('cart_wait')
+        self.bridge.page = 'cart'
+        self.choose(waiting, 'picture_cart' if any(b['id']=='picture_cart' for b in waiting['manual_request']['buttons']) else 'open_cart')
+        guide = self.wait('result','COMPLETED')['context']['guided']
+        self.assertEqual(guide['add_evidence']['dispatch'], 'uncertain')
+        self.assertIsNone(guide['add_evidence']['receipt'])
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+
+    def test_native_toast_is_saved_without_waiting_for_ocr_and_rejected_navigation_has_an_exit(self):
+        invite = self.selected_panel(after='detail')
+        self.bridge.receipt_text = '加购成功'
+        self.bridge.fail_dispatch['OPEN_CART'] = {'ok':False,'sent':False,'error':'prohibited_commerce_action'}
+        self.choose(invite, 'add_selected')
+        handoff = self.wait('cart_wait')
+        self.assertIn('请手动打开购物车', handoff['manual_request']['title'])
+        self.assertEqual(handoff['context']['guided']['add_evidence']['receipt_source'],'platform_event')
+        self.bridge.page = 'cart'
+        self.choose(handoff, 'picture_cart')
+        self.wait('result','COMPLETED')
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
+
+    def test_missing_selection_frame_or_an_ambiguous_button_cannot_submit(self):
+        invite = self.selected_panel()
+        self.bridge.fail_picture = True
+        self.choose(invite, 'add_selected')
+        blocked = self.wait('add')
+        self.assertNotIn('ADD_SELECTED_SKU',self.bridge.operations)
+        self.bridge.fail_picture = False
+        self.bridge.views['chosen'].append(node('buy','立即购买',900))
+        self.choose(blocked, 'add_selected')
+        blocked = self.wait('add')
+        self.assertNotIn('add_selected',[b['id'] for b in blocked['manual_request']['buttons']])
+        self.assertNotIn('ADD_SELECTED_SKU',self.bridge.operations)
+
+    def test_cart_quantity_delta_needs_the_same_selected_sku_and_an_explicit_prior_count(self):
+        invite = self.selected_panel(after='detail', extra=[node('before','该规格购物车已有0件',510)])
+        self.choose(invite, 'add_selected')
+        evidence = self.wait('result','COMPLETED')['context']['guided']['add_evidence']
+        self.assertEqual(evidence['receipt_source'],'cart_quantity')
+        self.assertEqual(evidence['cart_quantity'],1)
+        self.assertTrue(pages.same_spec('规格：黑色 512 GB','512GB 黑色'))
+        self.assertFalse(pages.same_spec('12GB / 512GB','512 GB / 12 GB'))
 
     def test_cart_activity_with_no_price_or_marked_row_is_arrived_but_unquoted(self):
         self.task('JD', 'https://item.jd.com/123456.html')

@@ -1,0 +1,114 @@
+package com.dealpilot.mobile
+
+import org.json.JSONObject
+
+/** The selected values and the semantic submit control belong to the same visible SKU sheet. */
+internal data class SelectedSku(val targetRef: String, val spec: String, val quantity: Int) {
+    fun json() = JSONObject().put("targetRef", targetRef).put("spec", spec).put("quantity", quantity)
+    companion object {
+        fun from(state: JSONObject?) = state?.optJSONObject("selectedSkuAdd")?.let {
+            SelectedSku(it.optString("targetRef"), it.optString("spec"), it.optInt("quantity"))
+        }
+    }
+}
+
+internal object SelectedSkuCart {
+    const val intent = "ADD_SELECTED_SKU"
+    private val addLabels = setOf("加入购物车", "添加到购物车", "确认加入购物车", "确定加入购物车")
+    private val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")
+    private val modeHeadings = addLabels + setOf("加购商品", "选择加购规格")
+    private val addButtonId = Regex("(?:sku_)?(?:confirm_add_(?:to_)?cart|add_(?:to_)?cart_(?:confirm|button|btn))", RegexOption.IGNORE_CASE)
+    private val summary = Regex("^(?:已选择?|当前已选)(?:规格)?[：:\\s]+(.{1,120})$")
+    private val optionId = Regex("(?:sku|spec|prop).*(?:item|option|value)|(?:item|option).*(?:sku|spec|prop)", RegexOption.IGNORE_CASE)
+    private val undecided = Regex("请选择|请先选择|尚未选择|未选|缺货|无货|已售罄|补货|到货通知")
+    private val quantity = Regex("^(?:购买数量|商品数量|数量)\\s*[：:]?\\s*(\\d{1,4})\\s*件?$")
+    private val quantityCaption = setOf("数量", "购买数量", "商品数量")
+    private val quantityValue = Regex("^(\\d{1,4})\\s*件?$")
+    private val amountOnly = Regex("^(?:[×xX]\\s*\\d+|\\d+\\s*(?:件|个|款))$")
+    private val quantityId = Regex("(?:^|_)(?:qty|quantity|count|amount|num)(?:ber)?(?:_?(?:input|edit|value|text))?$", RegexOption.IGNORE_CASE)
+    private val purchase = Regex("购买|下单|结算|支付|付款|领券|领取|收下|换购|订阅|开通")
+    val receipt = Regex("^(?:商品|宝贝)?(?:已成功加入购物车|成功加入购物车|已加入购物车|加入购物车成功|已成功加购|加购成功)[！!。]?$")
+
+    private fun caption(node: JSONObject) = GuidedSurface.navigationLabel(node.optString("text"))
+    fun isAdd(text: CharSequence?) = GuidedSurface.navigationLabel(text) in addLabels
+    private fun id(node: JSONObject) = node.optString("resourceId").substringAfterLast('/')
+    private fun cy(node: JSONObject): Int {
+        val r = node.optJSONObject("bounds") ?: return -1
+        return (r.optInt("top") + r.optInt("bottom")) / 2
+    }
+
+    fun find(state: JSONObject): SelectedSku? {
+        if (!state.optBoolean("screenReady") || state.optBoolean("protectedShop") || state.optBoolean("truncated") ||
+            state.has("cartPageEvidence") || GuidedSurface.protectedShop(state)) return null
+        val targets = state.optJSONArray("targets") ?: return null
+        val nodes = (0 until targets.length()).map { targets.getJSONObject(it) }
+        val height = state.optInt("height")
+        if (height <= 0 || nodes.none { caption(it) in addLabels || caption(it) in confirmLabels }) return null
+        val options = nodes.map(::caption)
+        if (options.any { receipt.matches(it) || it in setOf("确认订单", "收银台", "立即支付", "核对订单", "登录") }) return null
+        val specs = options.mapNotNull { summary.matchEntire(it)?.groupValues?.get(1)?.trim() }.distinct()
+        if (specs.size > 1 || specs.any { undecided.containsMatchIn(it) || amountOnly.matches(it) }) return null
+        val selected = nodes.filter { (it.optBoolean("selected") || it.optBoolean("checked")) && optionId.containsMatchIn(id(it)) }
+            .map(::caption).filter { it.isNotEmpty() && !purchase.containsMatchIn(it) && !undecided.containsMatchIn(it) }.distinct()
+        val spec = specs.singleOrNull() ?: selected.joinToString("、").ifEmpty { return null }
+        val normalize = { s: String -> s.lowercase().filter(Char::isLetterOrDigit) }
+        if (specs.isNotEmpty() && selected.any { normalize(it).isNotEmpty() && normalize(it) !in normalize(spec) }) return null
+        val units = selectedQuantity(nodes, height) ?: return null
+        // The detail toolbar links to the selector. It is never the selector's submit control.
+        val footer = nodes.filter { cy(it) > height * .8 }.map(::caption)
+        if (footer.count { it in setOf("客服", "购物车", "店铺", "收藏") } >= 2) return null
+        val buttons = nodes.filter { it.optBoolean("clickable") && it.optBoolean("enabled") && !it.optBoolean("editable") &&
+            cy(it) > height * .48 && it.optJSONObject("bounds")?.let { r -> r.optInt("bottom") - r.optInt("top") <= height * .16 } == true }
+        val byRef = nodes.associateBy { it.optString("ref") }
+        val modeHeading = nodes.any { n ->
+            !n.optBoolean("clickable") && cy(n) in 0..(height * .68).toInt() && caption(n) in modeHeadings &&
+                generateSequence(byRef[n.optString("parentRef")]) { byRef[it.optString("parentRef")] }
+                    .take(40).none { it.optBoolean("clickable") }
+        }
+        val controls = buttons.filter { n ->
+            val name = caption(n)
+            name in addLabels || (name in confirmLabels && (modeHeading || addButtonId.matches(id(n))) &&
+                buttons.none { it !== n && purchase.containsMatchIn(caption(it)) })
+        }
+        val button = controls.singleOrNull() ?: return null
+        val ref = button.optString("ref").ifBlank { return null }
+        return SelectedSku(ref, spec, units)
+    }
+
+    private fun selectedQuantity(nodes: List<JSONObject>, height: Int): Int? {
+        val quantities = nodes.mapNotNull { quantity.matchEntire(caption(it))?.groupValues?.get(1)?.toIntOrNull() }.toMutableSet()
+        val labels = nodes.filter { caption(it).trimEnd('：', ':') in quantityCaption }
+        for (node in nodes) {
+            val number = quantityValue.matchEntire(caption(node))?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            if (labels.any { kotlin.math.abs(cy(it) - cy(node)) <= height * .03 } ||
+                quantityId.containsMatchIn(id(node)) && (node.optBoolean("editable") || labels.isNotEmpty()))
+                quantities.add(number)
+        }
+        return quantities.singleOrNull()?.takeIf { it > 0 }
+    }
+}
+
+/** A real pre-click capture is required even when the caller supplies a valid-looking request ID. */
+internal data class SkuFrame(val task: String, val ref: String, val pkg: String, val window: Int, val choice: SelectedSku) {
+    fun matches(taskId: String, request: JSONObject, selection: SelectedSku, current: JSONObject): Boolean {
+        val args = request.optJSONObject("args") ?: return false
+        val handoff = args.optString("selected_sku_handoff")
+        if (handoff.length != 32 || !handoff.all { it in 'a'..'f' || it in '0'..'9' }) return false
+        val id = request.optString("request_id")
+        return task == taskId && ref == args.optString("selected_sku_frame") && choice == selection &&
+            pkg == current.optString("packageName") && window == current.optInt("windowId", -1) &&
+            args.opt("selected_sku_authorized") == true && args.optString("selected_spec") == selection.spec &&
+            args.opt("selected_quantity") == selection.quantity && id in setOf("$task:SOURCE:${SelectedSkuCart.intent}:$handoff", "$task:TARGET:${SelectedSkuCart.intent}:$handoff")
+    }
+}
+
+internal data class SkuClick(val task: String, val handoff: String, val pkg: String, val sequence: Long, val atMs: Long) {
+    fun active(taskId: String?, packageName: String?, nowMs: Long) =
+        taskId == task && packageName == pkg && nowMs - atMs in 0..5_000
+
+    fun receipt(taskId: String?, packageName: String?, nowMs: Long, log: TransientTextLog): JSONObject? {
+        if (!active(taskId, packageName, nowMs)) return null
+        val entry = log.addReceiptAfter(sequence, pkg, nowMs) ?: return null
+        return JSONObject().put("handoff", handoff).put("text", entry.text).put("sequence", entry.seq).put("source", entry.source)
+    }
+}

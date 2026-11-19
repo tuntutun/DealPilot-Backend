@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "85eecdb06e3f2cbb050c33fd2943fa163fc71e7164a345fe8c5b0f9c0feb0206",
+  "kernel_id": "cb68ba6ce995525e307799c77f052f1ef4b9408018c0d7f670d4a7abcd09454e",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -31,10 +31,10 @@
     "DealPilot-Backend/visual_profiles.py": "4f0b243930069caec1112cff56f1e450c43a0eb2fd5ee8a76066c84bc9576955",
     "DealPilot-Backend/retry_policy.py": "42940ad120b6312975342c7f644cea6f20a7d7ec08c64807b347cbfccb8ff5c1",
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
-    "DealPilot-Frontend/index.html": "3039b2877c7148317b8cd50cbe7779ac650ef98a0bca9d27077e49e761d4de6f",
+    "DealPilot-Frontend/index.html": "f5aaa85ba3007e900472573efa711c898191f7f3ec27963fc6ab74b7c1c0bb60",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/style.css": "a9bb543868100fd40f8afaef545b5265284f2d84a812f4534261af0ee7d81017",
-    "DealPilot-Frontend/app.js": "02c28e869aa17cdf06eddeb55f1b7e53617daa61692281613d4a53126731ded1",
+    "DealPilot-Frontend/app.js": "f132df297937bf3cf5cdb74b1aaf2c3f5f0011156dd1589cb3870df67f809b88",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
     "DealPilot-Algorithm/dealpilot_algorithm/cart_selection.py": "2ce79f6b69d3d93d9cd416c0464513508b04bcf6e9364777d74b472438977551",
     "DealPilot-Algorithm/dealpilot_algorithm/recovery.py": "86537b1284edb28432b6bc2e5e6f3ba79f7d36114b1382db632f6c53a0c7943f",
@@ -75,7 +75,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "6570a0b81a2c9ab63bf5709f5fe7e95e1db74ec4",
+    "frontend": "a58cd74c78ebf537945978e8efea594eb529a880",
     "algorithm": "bd5441dc920f4eb9292e21e8fed57a7a94f0258e"
   },
   "compatible_cart_recovery": [

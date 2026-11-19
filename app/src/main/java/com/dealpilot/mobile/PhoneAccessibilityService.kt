@@ -49,6 +49,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
     private val cartWindow = CartWindow()
     private val cartTransition = CartTransition()
+    private var skuFrame: SkuFrame? = null
+    private var skuClick: SkuClick? = null
     private var cartWatch: JSONObject? = null
     private var guidedPlatform: String? = null
     private var lastCartEvent = ""
@@ -109,6 +111,18 @@ class PhoneAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ->
                 if (pkg in shops) transientTexts.record("window", pkg, event.text, now)
         }
+        val click = skuClick ?: return
+        val bridge = (application as MobileApplication).controller.bridge
+        if (bridge.owner != "AGENT" || !click.active(bridge.ownerTask, pkg, now) || event.parcelableData is android.app.Notification) return
+        val source = when (event.eventType) {
+            AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> "toast"
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "window"
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> "view"
+            else -> return
+        }
+        val feedback = (event.text + listOf(event.contentDescription, event.source?.text, event.source?.contentDescription))
+            .firstOrNull { it != null && SelectedSkuCart.receipt.matches(it.toString().trim()) }
+        if (feedback != null) transientTexts.record(source, pkg, listOf(feedback), now)
     }
     override fun onInterrupt() { pauseAfterPermissionLoss() }
     override fun onUnbind(intent: Intent?): Boolean {
@@ -181,14 +195,15 @@ class PhoneAccessibilityService : AccessibilityService() {
             state.remove("cartHeaderCandidate")
             state.remove("cartDestinationCandidate")
             state.remove("cartActivityClass")
+            state.remove("selectedSkuAdd")
+            state.remove("selectedAddReceipt")
         }
         if (state.optString("packageName") in allowed && state.has("cartPageEvidence")) state.put("cartSignature",GuidedSurface.cartKey(state))
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
-    private fun snapshot(packages: Set<String>? = null): JSONObject {
-        val root = applicationRoot()
+    private fun snapshot(packages: Set<String>? = null, root: AccessibilityNodeInfo? = applicationRoot(), live: List<Node>? = null): JSONObject {
         val include = packages == null || (screenReady() && root?.packageName?.toString() in packages)
-        val targets = JSONArray(if (include) nodes(root).map { it.json } else emptyList())
+        val targets = JSONArray(if (include) (live ?: nodes(root)).map { it.json } else emptyList())
         val metrics = android.util.DisplayMetrics().also {
             (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
         }
@@ -220,6 +235,17 @@ class PhoneAccessibilityService : AccessibilityService() {
                         state.put("cartDestinationCandidate",true)
                     if (cart != null) state.put("cartActivityClass",cart)
                     CartSurface.evidence(state,cart != null,header)?.let { state.put("cartPageEvidence",it) }
+                    if (packages != null) {
+                        SelectedSkuCart.find(state)?.let { state.put("selectedSkuAdd", it.json()) }
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val click = skuClick
+                        if (click != null && bridge.owner == "AGENT" && click.active(bridge.ownerTask, pkg, now)) {
+                            val word = (0 until targets.length()).map { targets.getJSONObject(it).optString("text").trim() }
+                                .firstOrNull(SelectedSkuCart.receipt::matches)
+                            if (word != null) transientTexts.record("view", pkg.orEmpty(), listOf(word), now)
+                            click.receipt(bridge.ownerTask, pkg, now, transientTexts)?.let { state.put("selectedAddReceipt", it) }
+                        }
+                    }
                 }
             }
     }
@@ -276,11 +302,13 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null,
-                        cartHandoff: Boolean = false, confirmedCart: Boolean = false): JSONObject {
+                        cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedSku: Boolean = false): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
         require(destination.path.startsWith(filesDir.canonicalPath + "/mobile-data/"))
+        if (selectedSku) skuFrame = null
+        val expectedSku = SelectedSku.from(expected)
         hideControls()
         try {
             // Retry while the page is still scrolling or loading, so the PNG and
@@ -295,7 +323,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val bridge = (application as MobileApplication).controller.bridge
                     return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
                         state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart) && expected != null &&
-                        sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state))
+                        sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state) &&
+                        (!selectedSku || expectedSku == SelectedSku.from(state)))
                 }
                 if (!permitted(before)) return JSONObject().put("ok", false).put("error", "guided_page_unavailable")
                 val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
@@ -316,6 +345,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                         if (allowed != null) lastGuidedFrame = guidedTask to destination.nameWithoutExtension.removePrefix("screen-")
+                        if (selectedSku && guidedTask != null && expectedSku != null) {
+                            skuFrame = SkuFrame(guidedTask, destination.nameWithoutExtension.removePrefix("screen-"),
+                                after.optString("packageName"), after.optInt("windowId"), expectedSku)
+                        }
                         return JSONObject().put("ok", true).put("state", after).put("consistent", sameWindow && sameLayout)
                             .put("window_consistent", sameWindow).put("layout_stable", sameLayout).put("capture_attempts", attempt + 1)
                     }
@@ -328,7 +361,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun receipt(ok: Boolean, sent: Boolean, error: String? = null) = JSONObject().put("ok", ok).put("sent", sent)
         .put("system_accepted", ok).put("effect_verified", false).apply { if (error != null) put("error", error) }
 
-    suspend fun execute(input: JSONObject, owner: String, taskId: String?): JSONObject {
+    suspend fun execute(input: JSONObject, owner: String, taskId: String?, selectedSku: Boolean = false): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
         val id = input.getString("request_id")
         if (owner != "AGENT" || taskId != input.getString("task_id")) return receipt(false, false, "manual_owner")
@@ -340,6 +373,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         val args = input.getJSONObject("args")
         if (kind !in setOf("tap", "swipe", "type_text", "back", "open_app", "open_link")) return receipt(false, false, "unsupported_action")
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
+        if (selectedSku || args.optBoolean("bound_cart_only"))
+            return boundCartTap(input, expected, requireNotNull(taskId), selectedSku)
         val label = args.optString("target_text")
         if (CommerceControlPolicy.blockedAction(kind, label, args.optString("native_intent")))
             return receipt(false, false, "prohibited_commerce_action")
@@ -378,15 +413,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val px = args.getInt(if (kind == "tap") "x" else "x1")
                 val py = args.getInt(if (kind == "tap") "y" else "y1")
                 val current = snapshot()
-                val visible = current.getJSONArray("windows")
-                val inputWindows = (0 until visible.length()).map { index ->
-                    val window = visible.getJSONObject(index)
-                    val box = window.getJSONObject("bounds")
-                    InputWindow(window.getInt("id"), window.getInt("layer"), box.getInt("left"), box.getInt("top"), box.getInt("right"), box.getInt("bottom"),
-                        window.optInt("type"), if (window.isNull("package")) null else window.optString("package"))
-                }
-                val appWindow = current.getInt("windowId")
-                if (ForegroundWindowPolicy.pointCovered(appWindow, px, py, inputWindows, allowSameAppPopups = target == null))
+                if (pointCovered(current, px, py, target == null))
                     return receipt(false, false, "input_point_obscured")
                 // The proposal's own label is the model's claim; also gate the
                 // controls actually under the point, without the tree node cap.
@@ -414,8 +441,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     return receipt(moved,moved,if (moved) null else "scroll_unavailable")
                 }
             }
-            dispatched += id
-            while (dispatched.size > 8192) dispatched.remove(dispatched.first())
+            markDispatched(id)
             if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
@@ -481,6 +507,100 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
             }
         } finally { restoreControls() }
+    }
+
+    private fun markDispatched(id: String) {
+        dispatched += id
+        while (dispatched.size > 8192) dispatched.remove(dispatched.first())
+    }
+
+    private fun pointCovered(state: JSONObject, x: Int, y: Int, sameAppPopup: Boolean = false): Boolean {
+        val visible = state.getJSONArray("windows")
+        val windows = (0 until visible.length()).map { index ->
+            val win = visible.getJSONObject(index)
+            val box = win.getJSONObject("bounds")
+            InputWindow(win.getInt("id"), win.getInt("layer"), box.getInt("left"), box.getInt("top"),
+                box.getInt("right"), box.getInt("bottom"), win.optInt("type"), if (win.isNull("package")) null else win.optString("package"))
+        }
+        return ForegroundWindowPolicy.pointCovered(state.getInt("windowId"), x, y, windows, allowSameAppPopups = sameAppPopup)
+    }
+
+    private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
+        listOf("ref", "text", "className", "resourceId").all { a.optString(it) == b.optString(it) } &&
+            listOf("left", "top", "right", "bottom").all { a.getJSONObject("bounds").optInt(it) == b.getJSONObject("bounds").optInt(it) }
+
+    /** A direct ACTION_CLICK on a verified node. No gesture can be issued by this path. */
+    private suspend fun boundCartTap(input: JSONObject, expected: JSONObject, taskId: String, adding: Boolean): JSONObject {
+        val args = input.getJSONObject("args")
+        val intent = if (adding) SelectedSkuCart.intent else "OPEN_CART"
+        if (input.optString("action") != "tap" || args.optString("native_intent") != intent ||
+            !args.optBoolean("guided") || args.optBoolean("visual_entry")) return receipt(false, false, "guided_target_unavailable")
+        val target = input.optJSONObject("target") ?: return receipt(false, false, "guided_target_unavailable")
+        val ref = target.optString("ref")
+        val allowed = guidedPackages(args.optString("platform"))
+        if (ref.isBlank() || args.optString("target_id") != ref || expected.optString("packageName") !in allowed)
+            return receipt(false, false, "guided_target_unavailable")
+        val id = input.getString("request_id")
+        hideControls()
+        try {
+            delay(80)
+            val bridge = (application as MobileApplication).controller.bridge
+            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId) return receipt(false, false, "manual_owner")
+            if (id in dispatched) return receipt(false, false, "action_already_sent")
+            val root = applicationRoot() ?: return receipt(false, false, "page_state_changed")
+            val pkg = root.packageName?.toString().orEmpty()
+            if (!screenReady() || pkg !in allowed) return receipt(false, false, "page_state_changed")
+            val live = nodes(root)
+            val state = snapshot(allowed, root, live)
+            if (!sameSurface(expected, state) || GuidedSurface.protectedShop(state)) return receipt(false, false, "page_state_changed")
+            val node = live.singleOrNull { sameButton(it.json, target) }?.live ?: return receipt(false, false, "target_changed")
+            if (!node.refresh() || !node.isClickable || !node.isEnabled || !node.isVisibleToUser || node.isEditable ||
+                node.windowId != root.windowId || node.packageName?.toString() != pkg) return receipt(false, false, "target_changed")
+            val actual = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).distinct().joinToString(" ").take(300)
+            if (actual != target.optString("text")) return receipt(false, false, "target_changed")
+            if (adding) {
+                val choice = SelectedSku.from(state)
+                if (choice == null || choice != SelectedSku.from(expected) || choice.targetRef != ref ||
+                    skuFrame?.matches(taskId, input, choice, state) != true ||
+                    lastGuidedFrame != (taskId to args.optString("selected_sku_frame")))
+                    return receipt(false, false, "selected_sku_changed")
+            } else if (!GuidedSurface.namedCartControl(actual) || !GuidedSurface.permits("tap", intent, state, expected, packageName,
+                           shop = true, boundNavigationTarget = true)) return receipt(false, false, "guided_target_unavailable")
+            val box = Rect().also { node.getBoundsInScreen(it) }
+            val x = box.centerX()
+            val y = box.centerY()
+            if (x != args.optInt("x", -1) || y != args.optInt("y", -1) || pointCovered(state, x, y))
+                return receipt(false, false, "input_point_obscured")
+            if (blockedBoundControl(root, node, x, y, adding)) return receipt(false, false, "prohibited_commerce_action")
+
+            val now = android.os.SystemClock.elapsedRealtime()
+            val before = transientTexts.sequence
+            markDispatched(id)
+            if (adding) skuFrame = null
+            val accepted = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (accepted) {
+                if (adding) skuClick = SkuClick(taskId, args.getString("selected_sku_handoff"), pkg, before, now)
+                else cartTransition.sent(taskId, pkg, root.windowId, now)
+            }
+            return receipt(accepted, accepted, if (accepted) null else "semantic_click_unavailable")
+        } finally { restoreControls() }
+    }
+
+    private fun blockedBoundControl(root: AccessibilityNodeInfo, button: AccessibilityNodeInfo, x: Int, y: Int, adding: Boolean): Boolean {
+        val ancestors = generateSequence(button.parent) { it.parent }.take(60).toSet()
+        fun blocked(n: AccessibilityNodeInfo, depth: Int, within: Boolean): Boolean {
+            if (depth > 60 || !n.isVisibleToUser) return false
+            val box = Rect().also { n.getBoundsInScreen(it) }
+            // Check the bound button's whole subtree as well as any other control covering its center.
+            if (!within && !box.contains(x, y)) return false
+            val inside = within || n == button
+            val inertParent = n in ancestors && n.childCount > 1 && !n.isClickable && !n.isEditable && !n.isCheckable
+            val ownLabel = adding && (n == button || within && !n.isClickable)
+            if (listOfNotNull(n.text, n.contentDescription).any { CommerceControlPolicy.blocksBoundClick(it.toString(), inertParent, ownLabel) })
+                return true
+            return (0 until n.childCount).any { i -> n.getChild(i)?.let { blocked(it, depth + 1, inside) } == true }
+        }
+        return blocked(root, 0, false)
     }
 
     fun showStatus(status: JSONObject) {

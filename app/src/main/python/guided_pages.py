@@ -1,6 +1,7 @@
 """Read visible shopping facts; none of these functions dispatch input."""
 from decimal import Decimal
 import re
+import unicodedata
 
 import native_navigation as nav
 from cart_perception import PACKAGES, assess_cart, cart_activity
@@ -19,7 +20,7 @@ ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠
 HEADINGS = ENTRY | {'优惠', '优惠券', '商品优惠', '可用优惠', '领券中心', '红包', '我的红包', '价格详情', '优惠与服务', '优惠活动', '优惠权益', '优惠明细及规则'}
 DISMISS = {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板', '关闭窗口', '关闭浮层', '关闭按钮', '返回', '返回上一页'}
 BOTTOM = re.compile(r'^(?:已经到底(?:了|啦)?|已到底(?:部)?|到底[了啦]|没有更多(?:了|优惠|红包|内容|数据)?|暂无更多(?:优惠|红包|内容|数据)|已(?:展示|显示)全部(?:优惠|红包|内容)?)$')
-RECEIPT = re.compile(r'^(?:商品|宝贝)?(?:已成功加入购物车|已加入购物车|加入购物车成功|已成功加购|加购成功)[！!。]?$')
+RECEIPT = re.compile(r'^(?:商品|宝贝)?(?:(?:已)?成功加入购物车|已加入购物车|加入购物车成功|已成功加购|加购成功)[！!。]?$')
 SPEC = re.compile(r'^(?:已选(?:择)?|规格|型号|商品规格|颜色分类|机身内存|存储容量)[:：]\s*(\S.*)')
 EMPTY_OFFERS = re.compile(r'^(?:暂无|没有|无)(?:可用|可享|可领取|更多)?(?:优惠券?|优惠活动|优惠明细|红包)[。！!]?$')
 TERM = re.compile(r'[\d¥￥]|可领取|已领取|已抵扣|已抵减|已使用|限(?:本|购|领|新)|不可叠加|可叠加')
@@ -95,7 +96,7 @@ def page(observation):
         return 'OFFER_PANEL'
     if any('全选' in t for t in labels) and any('结算' in t for t in labels):
         return 'CART'
-    if (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
+    if selected_sku(observation) or (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
             and any(s in {'数量', '购买数量', '加入购物车'} or s.startswith('商品数量') for s in labels)):
         return 'SKU_PANEL'
     assessed = nav.assess(observation) or {}
@@ -224,9 +225,13 @@ def _click_target(node, observation):
     return node
 
 
-def cart_entry(observation, explicit_only=False):
+def is_cart_button(node):
     pattern = r'(?:去|查看|进入|打开我的|打开|我的)?购物车(?:[（(]?\d+\+?(?:件(?:商品)?)?[)）]?)?'
-    matches = [t for t in observation['targets'] if re.fullmatch(pattern, re.sub(r'[,，\s]', '', label(t)))]
+    return bool(re.fullmatch(pattern, re.sub(r'[,，\s]', '', label(node))))
+
+
+def cart_entry(observation, explicit_only=False):
+    matches = [t for t in observation['targets'] if is_cart_button(t)]
     explicit = [t for t in matches if re.match(r'去|查看|进入|打开', label(t))]
     candidates = explicit if explicit_only else (explicit or matches)
     targets = {n['id']: n for n in (_click_target(t, observation) for t in candidates)}
@@ -393,6 +398,57 @@ def add_facts(observation, records):
             'receipt': next((s for s in lines if RECEIPT.fullmatch(s)), None)}
 
 
+def selected_sku(observation):
+    bound = (observation.get('native_state') or {}).get('selectedSkuAdd') or {}
+    spec, quantity = bound.get('spec'), bound.get('quantity')
+    if not isinstance(spec, str) or not spec.strip() or type(quantity) is not int or quantity < 1:
+        return None
+    nodes = [n for n in observation.get('targets', []) if n.get('id') == bound.get('targetRef')
+             and n.get('clickable') and (n.get('native_target') or {}).get('enabled', True)]
+    return (nodes[0], spec.strip(), quantity) if len(nodes) == 1 else None
+
+
+def same_spec(actual, expected):
+    def canonical(value):
+        raw = unicodedata.normalize('NFKC', str(value or '')).casefold()
+        raw = re.sub(r'(?:已选择?|商品规格|规格|型号|颜色分类|机身内存|存储容量)\s*:\s*', '', raw)
+        return re.findall(r'[a-z]+|\d+(?:\.\d+)?|[\u4e00-\u9fff]+', raw)
+    left, right = canonical(actual), canonical(expected)
+    # Keep numeric dimensions in order (e.g. RAM and storage). A single capacity
+    # and colour may be listed in either order on the SKU sheet and cart row.
+    if left and left == right:
+        return True
+    return (len([x for x in left if x[0].isdigit()]) == 1 and sorted(left) == sorted(right))
+
+
+def bind_selected_price(facts):
+    if not facts.get('expected_spec'):
+        return
+    confirmed = (same_spec(facts.get('spec'), facts['expected_spec']) and facts.get('title')
+                 and facts.get('quantity') == facts['expected_quantity'])
+    facts['selected_sku_in_cart'] = bool(confirmed)
+    if not confirmed:
+        facts['target_total_minor'] = None
+        facts['threshold'] = None
+
+
+def sku_cart_quantity(observation):
+    amounts = {int(match[1]) for text in texts(observation) if (match := re.fullmatch(
+        r'(?:该|此|当前)规格(?:购物车中?|在购物车中?)已有\s*(\d+)\s*件', text.strip()))}
+    return amounts.pop() if len(amounts) == 1 else None
+
+
+def reconcile_add(evidence, facts):
+    if not evidence or not evidence.get('selection_frame_ref') or not facts:
+        return
+    matched = bool(facts.get('title') and same_spec(evidence.get('spec'), facts.get('spec')))
+    evidence['cart_quantity'] = facts.get('quantity') if matched else None
+    previous, current = evidence.get('prior_cart_quantity'), evidence['cart_quantity']
+    if (not evidence.get('receipt') and evidence.get('dispatch') in {'sent', 'uncertain'}
+            and type(previous) is int and type(current) is int and current == previous + evidence['quantity']):
+        evidence.update(receipt='同规格购物车数量由 %d 件增至 %d 件' % (previous, current), receipt_source='cart_quantity')
+
+
 def panel_terms(observation, records):
     items = offers(observation) + offers({'targets': records})
     return list({o['text']: o for o in items if TERM.search(o['text'])}.values())[:24]
@@ -511,7 +567,7 @@ def footer_selection(lines):
     return counts.pop() if len(counts) == 1 else None
 
 
-def cart_facts(observation, title, quantity):
+def cart_facts(observation, title, quantity, selected_spec=None):
     nodes = observation.get('targets', [])
     by_id = {n['id']: n for n in nodes}
 
@@ -526,17 +582,25 @@ def cart_facts(observation, title, quantity):
     candidates = [n for n in nodes if matches_title(label(n), title)]
     candidate_ids = {n['id'] for n in candidates}
     candidates = [n for n in candidates if not candidate_ids.intersection(paths[n['id']][1:])]
-    row = scope = None
-    if len(candidates) == 1:
-        for ancestor in paths[candidates[0]['id']]:
+    def find_row(candidate):
+        for ancestor in paths[candidate['id']]:
             group = [n for n in nodes if ancestor in paths[n['id']]]
             if any('全选' in label(n) or '结算' in label(n) for n in group):
                 break
             controls = [n for n in group if re.search(r'商品数量\s*\d+件|^数量[:： ]*\d+$|^[×xX]\s*\d+$', label(n))]
             if len(controls) == 1:
-                row, scope = group, ancestor
-                break
-    row = row or []
+                return group, ancestor
+        return [], None
+
+    def row_spec(group):
+        return next((label(n) for n in group if label(n) and (
+            str(n.get('resource_id') or '').endswith(('/j_', '/sku', '/sku_info'))
+            or SPEC.match(label(n)))), None)
+
+    rows = [(candidate, *find_row(candidate)) for candidate in candidates]
+    if selected_spec and len(rows) > 1 and all(row_spec(group) for _, group, _ in rows):
+        rows = [r for r in rows if same_spec(row_spec(r[1]), selected_spec)]
+    candidate, row, scope = rows[0] if len(rows) == 1 else (None, [], None)
     row_text = [label(n) for n in row]
     qty = next(
         (
@@ -546,18 +610,7 @@ def cart_facts(observation, title, quantity):
         ),
         None,
     )
-    spec = next(
-        (
-            label(n)
-            for n in row
-            if label(n)
-            and (
-                str(n.get('resource_id') or '').endswith(('/j_', '/sku', '/sku_info'))
-                or re.match(r'^(已选|规格|型号)[:：]', label(n))
-            )
-        ),
-        None,
-    )
+    spec = row_spec(row)
     selected = any(n.get('checked') is True or re.search(r'^已选中[,，].*复选框', label(n)) for n in row)
     count = footer_selection(label(n) for n in nodes if n['center'][1] >= observation['height']*.65
                              or re.match(r'^(?:去)?结算\s*[(（]\d+[)）]', label(n)))
@@ -594,8 +647,8 @@ def cart_facts(observation, title, quantity):
         if len(matches) == 1:
             raw, (gap, saving) = next(iter(matches.items()))
             threshold = {'text': raw, 'gap_minor': _amount(gap), 'saving_minor': _amount(saving)}
-    return {
-        'title': label(candidates[0]) if row else None,
+    facts = {
+        'title': label(candidate) if row else None,
         'row_bounds': [min(n['bounds'][0] for n in row), min(n['bounds'][1] for n in row),
                        max(n['bounds'][2] for n in row), max(n['bounds'][3] for n in row)] if row else None,
         'spec': spec,
@@ -606,6 +659,10 @@ def cart_facts(observation, title, quantity):
         'target_total_minor': total if selected and count == 1 and qty == quantity else None,
         'threshold': threshold,
     }
+    if selected_spec:
+        facts.update(expected_spec=selected_spec, expected_quantity=quantity)
+        bind_selected_price(facts)
+    return facts
 
 
 def read_cart_total(facts, words, height, quantity):
@@ -617,6 +674,7 @@ def read_cart_total(facts, words, height, quantity):
         facts['selected_count'] = footer_selection(footer)
     if facts['selected'] and facts['selected_count'] == 1 and facts['quantity'] == quantity:
         facts['target_total_minor'] = facts['cart_total_minor']
+    bind_selected_price(facts)
 
 
 def missing_cart(facts):
@@ -624,6 +682,10 @@ def missing_cart(facts):
                ('selected_count', '勾选件数'), ('cart_total_minor', '合计')] if facts.get(key) is None]
     if facts.get('selected') is not True:
         missing.append('目标商品的勾选')
+    if facts.get('expected_spec') and facts.get('spec') and not same_spec(facts['spec'], facts['expected_spec']):
+        missing.append('与所选规格「%s」一致的商品行' % facts['expected_spec'])
+    if facts.get('expected_quantity') and facts.get('quantity') and facts['quantity'] != facts['expected_quantity']:
+        missing.append('所选数量 %s' % facts['expected_quantity'])
     return missing
 
 
@@ -643,6 +705,7 @@ def supplement_cart(facts, model, words, title, quantity):
     if (facts.get('cart_total_minor') is not None and facts.get('selected') is True
             and facts.get('selected_count') == 1 and facts.get('quantity') == quantity):
         facts['target_total_minor'] = facts['cart_total_minor']
+    bind_selected_price(facts)
 
 
 def cart_note(facts):

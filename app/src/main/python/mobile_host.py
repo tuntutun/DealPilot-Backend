@@ -90,7 +90,7 @@ def _device_type(adb, targets_for_state):
                 path = directory / ('screen-' + observation_id + '.png')
                 if guided:
                     response = json.loads(str(self.bridge.request('guided_picture' if picture else 'guided_state',
-                        json.dumps({'platform':guided, 'task_id':str(task_id), 'path':str(path), 'surface':surface,
+                        json.dumps({'platform':guided, 'task_id':str(task_id), 'path':str(path), 'surface':surface, 'observation_id':observation_id,
                                     'expected':expected if picture else None}))))
                 else:
                     response = self._observe_native(path)
@@ -150,6 +150,43 @@ def _device_type(adb, targets_for_state):
             return state
 
         def execute(self, task_id, serial, proposal, observation, owner='AGENT'):
+            return self._execute(task_id, serial, proposal, observation, owner)
+
+        def add_selected_sku(self, task_id, serial, proposal, observation, handoff):
+            return self._execute(task_id, serial, proposal, observation, 'AGENT', handoff)
+
+        def _guided_tap(self, task_id, proposal, observation, handoff):
+            import guided_pages as pages
+            intent = proposal.get('native_intent')
+            if intent == 'ADD_SELECTED_SKU':
+                selection = pages.selected_sku(observation)
+                if (not handoff or not re.fullmatch(r'[a-f0-9]{32}', handoff) or not selection
+                        or observation['surface'] != 'add_selected' or not Path(observation.get('screenshot_path') or '').is_file()
+                        or proposal.get('request_id') not in {f'{task_id}:{side}:ADD_SELECTED_SKU:{handoff}' for side in ('SOURCE', 'TARGET')}):
+                    raise adb.ADBError('selected_sku_not_authorized', '需要本次规格交接和截图')
+                node, spec, quantity = selection
+                extra = {'selected_sku_authorized': True, 'selected_sku_handoff': handoff, 'selected_sku_frame': observation['observation_id'],
+                         'selected_spec': spec, 'selected_quantity': quantity}
+            elif intent == 'OPEN_CART' and proposal.get('guided'):
+                node = pages.cart_entry(observation)
+                if not node or not node.get('clickable') or not pages.is_cart_button(node):
+                    return self._validate_action(proposal, observation)
+                extra = {'bound_cart_only': True}
+            else:
+                return self._validate_action(proposal, observation)
+            platform = observation.get('guided_platform')
+            if (proposal.get('type') != 'tap' or not platform or proposal.get('platform') != platform
+                    or observation['package'] not in adb.PLATFORM_PACKAGES.get(platform, ())
+                    or proposal.get('target_id') != node['id']):
+                raise adb.ADBError('guided_target_changed', '交接控件已改变')
+            x, y = self._point(*node['center'], observation['width'], observation['height'])
+            others = [n for n in observation['targets'] if n['id'] != node['id'] and n.get('clickable')
+                      and n['bounds'][0] <= x < n['bounds'][2] and n['bounds'][1] <= y < n['bounds'][3]]
+            self._business_check('tap', {}, others)
+            return 'tap', {'guided': True, 'platform': platform, 'native_intent': intent, 'target_id': node['id'],
+                           'target_text': pages.label(node), 'x': x, 'y': y, **extra}
+
+        def _execute(self, task_id, serial, proposal, observation, owner, handoff=None):
             started = time.monotonic()
             result = {'ok': False, 'status': 'rejected', 'sent': False,
                       'system_accepted': False, 'effect_verified': False}
@@ -159,7 +196,10 @@ def _device_type(adb, targets_for_state):
                 with self._lock(serial):
                     self._owner_check(serial, owner, task_id)
                     record = self._observation_check(task_id, serial, observation)
-                    action, args = self._validate_action(proposal, record['payload'])
+                    observation = record['payload']
+                    action, args = self._guided_tap(task_id, proposal, observation, handoff)
+                    if args.get('native_intent') == 'ADD_SELECTED_SKU' and not handoff:
+                        raise adb.ADBError('selected_sku_not_authorized', '请通过当前规格交接操作')
                     request_id = str(proposal.get('request_id') or uuid.uuid4().hex)
                     key = (str(task_id), serial, request_id)
                     if key in self._sent_ids:
@@ -189,7 +229,8 @@ def _device_type(adb, targets_for_state):
                             if len(focused or editors) == 1:
                                 target = (focused or editors)[0].get('native_target')
                         dispatching = True
-                        response = _rpc(self.bridge, 'execute', {'task_id': str(task_id),
+                        method = 'add_selected_sku' if handoff and args.get('native_intent') == 'ADD_SELECTED_SKU' else 'execute'
+                        response = _rpc(self.bridge, method, {'task_id': str(task_id),
                             'request_id': request_id, 'action': action, 'args': args,
                             'expected': observation['native_state'], 'target': target})
                         result.update(response)

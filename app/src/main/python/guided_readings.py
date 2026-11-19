@@ -56,9 +56,16 @@ def project(context, patch, task):
                 target['offers'] = offer['offers']
                 target['offer_status'] = offer['state']
             if add.get('facts'):
-                target['add_evidence'] = {**(target.get('add_evidence') or {}), **add['facts']}
+                evidence = target.setdefault('add_evidence', {}) or {}
+                if evidence.get('selection_frame_ref'):
+                    if add['ref'] == evidence.get('receipt_frame_ref') and add['facts'].get('receipt') and not evidence.get('receipt'):
+                        evidence.update(receipt=add['facts']['receipt'], receipt_source='receipt_image')
+                else:
+                    evidence.update({k: v for k, v in add['facts'].items() if v is not None})
+                target['add_evidence'] = evidence
             if cart.get('facts') and target.get('cart_frame_ref') == cart['ref']:
                 target['cart'] = cart['facts']
+                pages.reconcile_add(target.get('add_evidence'), cart['facts'])
                 if target is guide:
                     guide['cart_summary'] = pages.cart_headline(cart['facts'])
                 elif target is report:
@@ -177,8 +184,8 @@ class HandoffReadings:
                 words = self._frame_words(frame)
                 facts.update({k: v for k, v in pages.add_facts({}, words).items() if v and not facts.get(k)})
                 status = 'read' if any(facts.get(k) for k in ('spec', 'quantity', 'receipt')) else 'unreadable'
-                note = '加购页：' + '，'.join(filter(None, [facts.get('spec'), '数量 %s' % facts['quantity'] if facts.get('quantity') else None,
-                                                        facts.get('receipt') or '未见成功提示']))
+                note = '，'.join(filter(None, [facts.get('spec'), '数量 %s' % facts['quantity'] if facts.get('quantity') else None,
+                                              facts.get('receipt') or '本张截图未读到平台回执，继续核对购物车']))
             else:
                 request = {'_reading_frame': ref, 'subtask': 'READ_OFFERS' if section == 'offers' else 'DETAIL_OFFER_ENTRY',
                            'platform': reading['platform'], 'input_refs': [ref], 'product': {'title': reading['title']}}
