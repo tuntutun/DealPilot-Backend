@@ -1106,6 +1106,14 @@ class GuidedFlowTests(unittest.TestCase):
         review = self.wait('cart_review')
         self.assertIn('合计', review['manual_request']['instructions'])
         self.assertNotIn('所选规格', review['manual_request']['instructions'])
+        calls = len(self.bridge.calls)
+        context = review['context']
+        context['guided']['step'] = 'cart_reading'
+        self.store.update_task(self.id, {'context':context, 'manual_request':dict(review['manual_request'], buttons=[])})
+        self.runtime._resume_readings(self.id)
+        recovered = self.wait('cart_review')
+        self.assertTrue(recovered['manual_request']['buttons'])
+        self.assertEqual(len(self.bridge.calls),calls)
 
 
 class CartEvidenceTests(unittest.TestCase):

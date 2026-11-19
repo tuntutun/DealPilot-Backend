@@ -181,6 +181,13 @@ class HandoffReadings:
                     if reading['state'] == 'pending' and key not in self._reading_jobs:
                         self._reading_jobs.add(key)
                         self._submit_background(self._read_saved, key, copy.deepcopy(reading))
+            # Reading facts and updating the handoff are separate durable writes.
+            # Recover if the app stopped between them, without another screenshot.
+            if task['context']['guided'].get('step') == 'cart_reading':
+                side = task['context']['runtime']['side'].lower()
+                ref = task['context']['guided'].get('cart_frame_ref')
+                if ref:
+                    self._settle_cart_reading(task_id, side, ref)
 
     def _read_saved(self, key, reading):
         task_id, side, storage_key, ref = key
