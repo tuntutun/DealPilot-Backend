@@ -96,4 +96,29 @@ class SelectedSkuCartTest {
         assertTrue(CommerceControlPolicy.blocksBoundClick("领券加入购物车", inertParent = false, authorizedAddLabel = true))
         assertTrue(CommerceControlPolicy.blocksBoundClick("加入购物车", inertParent = false, authorizedAddLabel = false))
     }
+    @Test fun observedAddEntryAllowsGenericConfirmButBuyEntryRevokesIt() {
+        val mode = SkuAddMode()
+        val confirm = screen(spec, qty, node("submit", "确定", 900, true))
+        assertNull(SelectedSkuCart.find(confirm))
+        mode.clicked(taobao, listOf("加入购物车"), 100)
+        assertTrue(mode.active(taobao, 200))
+        assertFalse(mode.active(jd, 200))
+        assertNotNull(SelectedSkuCart.find(confirm.put("skuOpenedForAdd", mode.active(taobao, 200))))
+        mode.clicked(taobao, listOf("立即购买"), 300)
+        assertFalse(mode.active(taobao, 400))
+        assertNull(SelectedSkuCart.find(confirm.put("skuOpenedForAdd", mode.active(taobao, 400))))
+        mode.clicked(taobao, listOf("加入购物车"), 500)
+        assertFalse(mode.active(taobao, 601_000))
+    }
+
+    @Test fun countdownChangesDoNotInvalidateSkuImageButQuantityChangesDo() {
+        val first = screen(spec, qty, add, node("timer", "仅剩 09:02:41", 200))
+        first.put("selectedSkuAdd", SelectedSkuCart.find(first)!!.json())
+        val next = JSONObject(first.toString())
+        next.getJSONArray("targets").getJSONObject(3).put("text", "仅剩 09:02:40")
+        assertTrue(GuidedSurface.sameCaptureContent(first, next))
+        next.getJSONArray("targets").getJSONObject(1).put("text", "购买数量：2件")
+        assertFalse(GuidedSurface.sameCaptureContent(first, next))
+    }
+
 }

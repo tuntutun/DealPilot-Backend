@@ -4,6 +4,7 @@ import time
 import uuid
 
 import guided_pages as pages
+from guided_offer_proof import read_offers
 
 
 def offer_summary(readings, target):
@@ -19,14 +20,13 @@ def offer_summary(readings, target):
     parts.sort(key=lambda r: order.get(r['ref'], len(order)))
     rows = {}
     for reading in parts:
-        facts = reading.get('facts') or reading.get('native') or {}
+        facts = reading.get('facts') or {}
         for item in facts.get('offers', []):
             row = rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
             row['application'] = pages.offer_application(item['text'])
             if reading['ref'] not in row['evidence_refs']:
                 row['evidence_refs'].append(reading['ref'])
-    for item in target.get('offer_text_only', []):
-        rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
+    issues = [issue for r in parts for issue in (r.get('facts') or {}).get('issues', [])]
     pending = sum(r['state'] == 'pending' for r in parts)
     if pending:
         status, note = 'pending', '优惠截图已保存，另有 %d 张正在识别' % pending
@@ -40,7 +40,7 @@ def offer_summary(readings, target):
         status, note = 'unreadable', '优惠条件待核'
     if rows:
         note += '：' + '；'.join(dict.fromkeys(k[0] for k in rows))[:260]
-    return {'offers': list(rows.values()), 'state': status, 'note': note}
+    return {'offers': list(rows.values()), 'state': status, 'note': note, 'issues': issues}
 
 
 def project(context, patch, task):
@@ -62,6 +62,7 @@ def project(context, patch, task):
             if offer and target.get('offer_status') != 'skipped':
                 target['offers'] = offer['offers']
                 target['offer_status'] = offer['state']
+                target['offer_issues'] = offer.get('issues', [])
             if add.get('facts'):
                 evidence = target.setdefault('add_evidence', {}) or {}
                 if evidence.get('selection_frame_ref'):
@@ -114,6 +115,11 @@ class HandoffReadings:
             return
         facts = reading.get('facts') or reading['native']['facts']
         missing = pages.missing_cart(facts)
+        if missing and guide.get('selected_add_handoff'):
+            hint = '自动核价未完成：' + '、'.join(missing) + '尚未核实。已保存证据，不输出未核实价格。'
+            guide.update(step='open_cart', message=hint)
+            self.store.update_task(task_id, {'context': context, 'status': 'ERROR', 'error': hint, 'manual_request': None})
+            return
         if missing:
             hint = '已读完购物车截图。请让' + '、'.join(missing) + '可见后重新读取。'
             guide.update(step='cart_review', message=hint)
@@ -258,16 +264,14 @@ class HandoffReadings:
                         '、'.join(v['value'] for v in facts.get('visible_attributes', []) if v.get('value'))]))
                 else:
                     words = self._frame_words(frame)
-                    observed = pages.panel_terms({}, words)
-                    offers = {o['text']: o for o in native['offers'] + observed}
-                    for item in (data.get('discount') or {}).get('offers', []):
-                        raw = (item.get('source_text') or '').strip()
-                        if raw and item.get('evidence_ref') == ref and pages.TERM.search(raw):
-                            offers.setdefault(raw[:200], {'text': raw[:200], 'state': item.get('state')})
-                    empty = native['empty'] or any(pages.EMPTY_OFFERS.fullmatch(r.get('text', '').strip()) for r in words)
-                    facts = {'offers': list(offers.values())}
-                    status = 'read' if offers else 'empty' if empty else 'unreadable'
-                    note = '优惠明细：' + ('；'.join(list(offers)[:4]) if offers else '暂无可用优惠' if empty else '本张图未读清金额或条件')
+                    facts, empty = read_offers(native, words, (data.get('discount') or {}).get('offers', []), ref)
+                    offers = facts['offers']
+                    status = 'partial' if facts['issues'] else 'read' if offers else 'empty' if empty else 'unreadable'
+                    note = '优惠明细：' + ('；'.join(o['text'] for o in offers[:4]) if offers else '暂无可用优惠' if empty else '本张图的优惠金额或条件尚未核实')
+                    if facts['issues']:
+                        note += '；已拦截未通过截图核对的优惠，未用于核价'
+                        self.store.event(task_id, 'GUIDED_OFFER_CONFLICT', message='优惠文字与截图未通过交叉核对',
+                                         data={'frame_ref': ref, 'issues': facts['issues']})
             with self._condition:
                 if not current():
                     return

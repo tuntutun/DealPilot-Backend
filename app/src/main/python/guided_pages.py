@@ -715,6 +715,22 @@ def cart_facts(observation, title, quantity, selected_spec=None):
     return facts
 
 
+def cart_selection_action(observation, facts):
+    """Select only the uniquely identified SKU row; never touch checkout or all-select."""
+    if (not facts.get('title') or facts.get('matching_rows') != 1 or facts.get('spec_conflict')
+            or facts.get('quantity') != facts.get('expected_quantity')):
+        return None
+    box = facts.get('row_bounds')
+    if not box:
+        return None
+    controls = [n for n in observation.get('targets', []) if n.get('clickable') and type(n.get('checked')) is bool
+                and box[0] <= n['center'][0] <= box[2] and box[1] <= n['center'][1] <= box[3]
+                and not re.search(r'全选|店铺|结算', label(n))]
+    if len(controls) == 1 and controls[0]['checked'] is False:
+        return tap(controls[0], 'SELECT_CART_ROW', '勾选本次所选商品')
+    return None
+
+
 def read_cart_total(facts, words, height, quantity):
     footer = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height*.65]
     totals = {_amount(m[1]) for line in footer if (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', line))}

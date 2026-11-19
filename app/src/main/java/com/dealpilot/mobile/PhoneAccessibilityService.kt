@@ -51,6 +51,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val cartTransition = CartTransition()
     private var skuFrame: SkuFrame? = null
     private var skuClick: SkuClick? = null
+    private val skuAddMode = SkuAddMode()
     private var cartWatch: JSONObject? = null
     private var guidedPlatform: String? = null
     private var lastCartEvent = ""
@@ -88,6 +89,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
             event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) cartWindow.removed(event.windowId)
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && event.packageName?.toString() in shops) {
+            val labels = (event.text + listOf(event.contentDescription, event.source?.text, event.source?.contentDescription))
+                .filterNotNull().map { it.toString().trim() }
+            skuAddMode.clicked(event.packageName.toString(), labels, android.os.SystemClock.elapsedRealtime())
+        }
         recordTransient(event)
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
@@ -236,6 +242,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     if (cart != null) state.put("cartActivityClass",cart)
                     CartSurface.evidence(state,cart != null,header)?.let { state.put("cartPageEvidence",it) }
                     if (packages != null) {
+                        if (skuAddMode.active(pkg, android.os.SystemClock.elapsedRealtime())) state.put("skuOpenedForAdd", true)
                         SelectedSkuCart.find(state)?.let { state.put("selectedSkuAdd", it.json()) }
                         val now = android.os.SystemClock.elapsedRealtime()
                         val click = skuClick
@@ -441,6 +448,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                     return receipt(moved,moved,if (moved) null else "scroll_unavailable")
                 }
             }
+            if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") == "SELECT_CART_ROW") {
+                val node = rebound?.live ?: return receipt(false,false,"cart_checkbox_missing")
+                if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser || !node.isClickable || !node.isCheckable ||
+                    node.isChecked || target?.opt("checked") != false) return receipt(false,false,"cart_checkbox_changed")
+                markDispatched(id)
+                val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return receipt(result,result,if (result) null else "semantic_click_unavailable")
+            }
             markDispatched(id)
             if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
@@ -576,7 +591,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val now = android.os.SystemClock.elapsedRealtime()
             val before = transientTexts.sequence
             markDispatched(id)
-            if (adding) skuFrame = null
+            if (adding) { skuFrame = null; skuAddMode.clear() }
             val accepted = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             if (accepted) {
                 if (adding) skuClick = SkuClick(taskId, args.getString("selected_sku_handoff"), pkg, before, now)
