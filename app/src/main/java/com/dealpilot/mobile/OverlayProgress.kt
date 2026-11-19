@@ -22,7 +22,7 @@ internal data class OverlayProgress(
             setOf("CANDIDATES") to "读取候选",
             setOf("CHOOSE") to "选择商品",
             setOf("DETAIL", "DETAIL_OFFER") to "详情与优惠",
-            setOf("USER_CART") to "人工选规格与加购",
+            setOf("USER_CART") to "选择购买规格",
             setOf("CART") to "购物车核价",
             setOf("PLATFORM_REVIEW", "COMPARE", "DONE") to "平台策略与结果"
         )
@@ -52,7 +52,7 @@ internal data class OverlayProgress(
             val task = status.optJSONObject("task") ?: return null
             val id = task.text("id")
             if (id.isNotEmpty() && task.optBoolean("guided") && task.text("status") != "CANCELLED") {
-                val route = listOf("AI 联网理解需求","AI 站内搜索","在平台选品","查看优惠","选规格并加购","核对购物车","购买建议")
+                val route = listOf("AI 联网理解需求","AI 站内搜索","在平台选品","查看优惠","选择购买规格","核对购物车","购买建议")
                 val step = task.optInt("step",1).coerceIn(1,route.size)
                 val statusName = task.text("status")
                 val manual = task.optJSONObject("manual_request")

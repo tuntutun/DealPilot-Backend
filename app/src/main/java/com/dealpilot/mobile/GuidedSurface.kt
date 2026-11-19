@@ -46,6 +46,12 @@ internal object GuidedSurface {
     }
     fun sameCaptureContent(a: JSONObject, b: JSONObject): Boolean {
         if (sameContent(a,b)) return true
+        // Countdown changes occur behind SKU sheets and on cart promotions.
+        // Preserve every price, quantity and selected value while ignoring time ticks.
+        val timer = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}\\s*[:：]\\s*\\d{2}")
+        if (!protectedShop(a) && !protectedShop(b) &&
+            (isCart(a) && isCart(b) || a.has("selectedSkuAdd") && b.has("selectedSkuAdd")) &&
+            words(a).map { it.replace(timer, "<countdown>") } == words(b).map { it.replace(timer, "<countdown>") }) return true
         if (protectedShop(a) || protectedShop(b) || !detailSurface(a) || !detailSurface(b) || offerSurface(a) != offerSurface(b)) return false
         fun anchors(s: JSONObject): List<String> {
             val array = s.getJSONArray("targets")
@@ -123,10 +129,11 @@ internal object GuidedSurface {
         if (!sameContent(expected, current)) {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
                 searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) }
-            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET") &&
+            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "SELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)
             if (!search && !navigation) return false
         }
+        if (kind == "tap" && intent == "SELECT_CART_ROW") return boundNavigationTarget && isCart(current)
         if (kind == "swipe") return canCapture(current) && when (intent) {
             "FIND_OFFER_ENTRY" -> detailSurface(current) && !offerSurface(current)
             "SCROLL_OFFER_CONTENT" -> offerSurface(current) || visualOffer && detailSurface(current)

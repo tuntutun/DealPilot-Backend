@@ -18,7 +18,7 @@ internal object SelectedSkuCart {
     private val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")
     private val modeHeadings = addLabels + setOf("加购商品", "选择加购规格")
     private val addButtonId = Regex("(?:sku_)?(?:confirm_add_(?:to_)?cart|add_(?:to_)?cart_(?:confirm|button|btn))", RegexOption.IGNORE_CASE)
-    private val summary = Regex("^(?:已选择?|当前已选)(?:规格)?[：:\\s]+(.{1,120})$")
+    private val summary = Regex("^(?:已选择?|当前已选)(?:规格)?[：:\\s]*(.{1,120})$")
     private val optionId = Regex("(?:sku|spec|prop).*(?:item|option|value)|(?:item|option).*(?:sku|spec|prop)", RegexOption.IGNORE_CASE)
     private val undecided = Regex("请选择|请先选择|尚未选择|未选|缺货|无货|已售罄|补货|到货通知")
     private val quantity = Regex("^(?:购买数量|商品数量|数量)\\s*[：:]?\\s*(\\d{1,4})\\s*件?$")
@@ -46,9 +46,12 @@ internal object SelectedSkuCart {
         if (height <= 0 || nodes.none { caption(it) in addLabels || caption(it) in confirmLabels }) return null
         val options = nodes.map(::caption)
         if (options.any { receipt.matches(it) || it in setOf("确认订单", "收银台", "立即支付", "核对订单", "登录") }) return null
-        val specs = options.mapNotNull { summary.matchEntire(it)?.groupValues?.get(1)?.trim() }.distinct()
+        val specs = options.filter { it.trimEnd('：', ':', ' ') !in setOf("已选", "已选择", "当前已选") }
+            .mapNotNull { summary.matchEntire(it)?.groupValues?.get(1)?.trim() }.distinct()
         if (specs.size > 1 || specs.any { undecided.containsMatchIn(it) || amountOnly.matches(it) }) return null
-        val selected = nodes.filter { (it.optBoolean("selected") || it.optBoolean("checked")) && optionId.containsMatchIn(id(it)) }
+        val selected = nodes.filter { (it.optBoolean("selected") || it.optBoolean("checked")) &&
+            (optionId.containsMatchIn(id(it)) || cy(it) in (height * .2).toInt()..(height * .85).toInt() &&
+             caption(it).length in 2..60 && caption(it) !in setOf("单品购买", "以旧换新", "详情", "评价", "推荐")) }
             .map(::caption).filter { it.isNotEmpty() && !purchase.containsMatchIn(it) && !undecided.containsMatchIn(it) }.distinct()
         val spec = specs.singleOrNull() ?: selected.joinToString("、").ifEmpty { return null }
         val normalize = { s: String -> s.lowercase().filter(Char::isLetterOrDigit) }
@@ -67,7 +70,7 @@ internal object SelectedSkuCart {
         }
         val controls = buttons.filter { n ->
             val name = caption(n)
-            name in addLabels || (name in confirmLabels && (modeHeading || addButtonId.matches(id(n))) &&
+            name in addLabels || (name in confirmLabels && (modeHeading || state.optBoolean("skuOpenedForAdd") || addButtonId.matches(id(n))) &&
                 buttons.none { it !== n && purchase.containsMatchIn(caption(it)) })
         }
         val button = controls.singleOrNull() ?: return null
@@ -111,4 +114,17 @@ internal data class SkuClick(val task: String, val handoff: String, val pkg: Str
         val entry = log.addReceiptAfter(sequence, pkg, nowMs) ?: return null
         return JSONObject().put("handoff", handoff).put("text", entry.text).put("sequence", entry.seq).put("source", entry.source)
     }
+}
+
+/** A generic SKU confirmation is add-only only after an observed Add-to-cart entry. */
+internal class SkuAddMode {
+    private var pkg: String? = null
+    private var at = 0L
+    fun clicked(packageName: String, labels: List<String>, now: Long) {
+        if (labels.any { Regex("立即购买|领券购买|去购买|下单|结算|支付|以旧换新").containsMatchIn(it) }) clear()
+        else if (labels.any { SelectedSkuCart.isAdd(it) }) { pkg = packageName; at = now }
+        else if (labels.any { it in setOf("确定", "确认", "关闭", "返回") }) clear()
+    }
+    fun active(packageName: String?, now: Long) = pkg == packageName && now - at in 0..600_000
+    fun clear() { pkg = null; at = 0 }
 }

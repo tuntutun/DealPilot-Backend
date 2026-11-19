@@ -132,7 +132,7 @@ class OfferScan:
             self.issues.append('有一屏未能截图')
             native = self.guide.setdefault('offer_text_only', [])
             native.extend(o for o in offers if o not in native)
-            self.guide['offers'] = native
+            self.guide['offers'] = []
             self.guide['offer_status'] = 'partial'
             return
         ref = frame['observation_id']
