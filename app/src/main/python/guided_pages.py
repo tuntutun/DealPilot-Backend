@@ -1,5 +1,6 @@
 """Read visible shopping facts; none of these functions dispatch input."""
 from decimal import Decimal
+from difflib import SequenceMatcher
 import re
 import unicodedata
 
@@ -15,7 +16,7 @@ MONEY = r'([0-9]+(?:\.[0-9]{1,2})?)'
 GAP = re.compile(
     r'(?:还差|再买|再购|再凑|再购满)\s*[¥￥]?\s*' + MONEY + r'\s*元?[^。；;\n]{0,22}?(?:可再减|可减|多减|再减|再省|立减)\s*[¥￥]?\s*' + MONEY
 )
-SECTION = {'红包详情', '红包明细', '红包规则', '红包使用规则', '红包使用说明', '查看红包', '查看红包明细', '查看红包详情', '优惠规则', '优惠说明', '补贴详情', '政府补贴详情', '补贴规则', '活动细则'}
+SECTION = {'红包详情', '红包明细', '红包规则', '红包使用规则', '红包使用说明', '查看红包', '查看红包明细', '查看红包详情', '优惠规则', '优惠说明', '补贴详情', '政府补贴详情', '补贴规则', '活动细则', '凑单规则', '满减详情', '满减规则', '活动详情'}
 ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠管理', '查看优惠明细', '更多优惠', '全部优惠', '查看全部优惠', '优惠详情页', '优惠信息'} | SECTION
 HEADINGS = ENTRY | {'优惠', '优惠券', '商品优惠', '可用优惠', '领券中心', '红包', '我的红包', '价格详情', '优惠与服务', '优惠活动', '优惠权益', '优惠明细及规则'}
 DISMISS = {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板', '关闭窗口', '关闭浮层', '关闭按钮', '返回', '返回上一页'}
@@ -422,14 +423,33 @@ def same_spec(actual, expected):
 
 
 def bind_selected_price(facts):
-    if not facts.get('expected_spec'):
-        return
-    confirmed = (same_spec(facts.get('spec'), facts['expected_spec']) and facts.get('title')
-                 and facts.get('quantity') == facts['expected_quantity'])
+    conflict = spec_conflict(facts.get('spec'), facts.get('expected_spec'))
+    facts['spec_conflict'] = conflict
+    confirmed = (facts.get('title') and not conflict and facts.get('quantity') is not None
+                 and facts.get('quantity') == facts.get('expected_quantity', facts.get('quantity')))
     facts['selected_sku_in_cart'] = bool(confirmed)
     if not confirmed:
         facts['target_total_minor'] = None
         facts['threshold'] = None
+
+
+def spec_conflict(actual, expected):
+    """Missing/truncated SKU text is fine; reject only comparable explicit contradictions."""
+    if not actual or not expected or same_spec(actual, expected):
+        return False
+    def dimensions(value):
+        raw = unicodedata.normalize('NFKC', value).casefold()
+        capacity = re.findall(r'(\d+(?:\.\d+)?)\s*(tb|gb|mb|t|g)(?![a-z])', raw)
+        return [Decimal(n) * {'tb': 1024, 't': 1024, 'gb': 1, 'g': 1, 'mb': Decimal(1)/1024}[u] for n, u in capacity]
+    left, right = dimensions(actual), dimensions(expected)
+    if left and right:
+        if len(left) == len(right) and left != right:
+            return True
+        if any(v not in right for v in left):
+            return True
+    colors = {'黑色', '白色', '蓝色', '绿色', '紫色', '粉色', '银色', '金色', '深空灰', '星光色'}
+    a, b = {c for c in colors if c in actual}, {c for c in colors if c in expected}
+    return bool(a and b and a.isdisjoint(b))
 
 
 def sku_cart_quantity(observation):
@@ -441,10 +461,11 @@ def sku_cart_quantity(observation):
 def reconcile_add(evidence, facts):
     if not evidence or not evidence.get('selection_frame_ref') or not facts:
         return
-    matched = bool(facts.get('title') and same_spec(evidence.get('spec'), facts.get('spec')))
+    matched = bool(facts.get('title') and not facts.get('spec_conflict'))
     evidence['cart_quantity'] = facts.get('quantity') if matched else None
     previous, current = evidence.get('prior_cart_quantity'), evidence['cart_quantity']
     if (not evidence.get('receipt') and evidence.get('dispatch') in {'sent', 'uncertain'}
+            and same_spec(evidence.get('spec'), facts.get('spec'))
             and type(previous) is int and type(current) is int and current == previous + evidence['quantity']):
         evidence.update(receipt='同规格购物车数量由 %d 件增至 %d 件' % (previous, current), receipt_source='cart_quantity')
 
@@ -452,6 +473,15 @@ def reconcile_add(evidence, facts):
 def panel_terms(observation, records):
     items = offers(observation) + offers({'targets': records})
     return list({o['text']: o for o in items if TERM.search(o['text'])}.values())[:24]
+
+
+def offer_application(text):
+    if re.search(r'未使用|未抵扣|可领取|待领取|未领取|需领取|需凑单|还差|再买|再凑|满\s*\d', text):
+        # A threshold may also be explicitly applied in this cart.
+        return 'applied' if re.search(r'已抵扣|已抵减|已使用|已减', text) and not re.search(r'未使用|未抵扣', text) else 'conditional'
+    if re.search(r'已抵扣|已抵减|已使用|已减', text):
+        return 'applied'
+    return 'observed'
 
 
 def search_caption(observation):
@@ -546,6 +576,24 @@ def matches_title(left, right):
     )
 
 
+def cart_name_matches(known, visible):
+    """Match a meaningful visible fragment; cart titles need not repeat the full detail title."""
+    left, right = _key(known), _key(visible)
+    if not left or not right:
+        return False
+    # Similar model names (e.g. iPhone 17 vs 18) must not match by brand alone.
+    def models(value):
+        return {a: b for a, b in re.findall(r'([a-z]{2,})(\d+)', value)}
+    a, b = models(left), models(right)
+    if any(a[k] != b[k] for k in a.keys() & b.keys()):
+        return False
+    match = SequenceMatcher(None, left, right, autojunk=False).find_longest_match()
+    overlap = left[match.a:match.a + match.size]
+    minimum = 4 if len(re.findall(r'[\u4e00-\u9fff]', overlap)) >= 4 else 8
+    shortest = min(len(left), len(right))
+    return match.size >= minimum and (match.size == shortest if shortest < 8 else match.size / shortest >= .65)
+
+
 def _amount(value):
     return int(Decimal(value) * 100)
 
@@ -579,7 +627,8 @@ def cart_facts(observation, title, quantity, selected_spec=None):
         return result
 
     paths = {n['id']: ancestors(n) for n in nodes}
-    candidates = [n for n in nodes if matches_title(label(n), title)]
+    candidates = [n for n in nodes if not re.search(r'全选|结算|合计|商品数量', label(n))
+                  and cart_name_matches(title, label(n))]
     candidate_ids = {n['id'] for n in candidates}
     candidates = [n for n in candidates if not candidate_ids.intersection(paths[n['id']][1:])]
     def find_row(candidate):
@@ -598,8 +647,7 @@ def cart_facts(observation, title, quantity, selected_spec=None):
             or SPEC.match(label(n)))), None)
 
     rows = [(candidate, *find_row(candidate)) for candidate in candidates]
-    if selected_spec and len(rows) > 1 and all(row_spec(group) for _, group, _ in rows):
-        rows = [r for r in rows if same_spec(row_spec(r[1]), selected_spec)]
+    # Multiple matching rows remain ambiguous even if one happens to expose more SKU text.
     candidate, row, scope = rows[0] if len(rows) == 1 else (None, [], None)
     row_text = [label(n) for n in row]
     qty = next(
@@ -658,10 +706,12 @@ def cart_facts(observation, title, quantity, selected_spec=None):
         'cart_total_minor': total,
         'target_total_minor': total if selected and count == 1 and qty == quantity else None,
         'threshold': threshold,
+        'expected_quantity': quantity,
+        'matching_rows': len(rows),
     }
     if selected_spec:
-        facts.update(expected_spec=selected_spec, expected_quantity=quantity)
-        bind_selected_price(facts)
+        facts['expected_spec'] = selected_spec
+    bind_selected_price(facts)
     return facts
 
 
@@ -678,11 +728,13 @@ def read_cart_total(facts, words, height, quantity):
 
 
 def missing_cart(facts):
-    missing = [name for key, name in [('title', '目标商品行'), ('spec', '所选规格'), ('quantity', '数量'),
+    missing = [name for key, name in [('title', '目标商品行'), ('quantity', '数量'),
                ('selected_count', '勾选件数'), ('cart_total_minor', '合计')] if facts.get(key) is None]
     if facts.get('selected') is not True:
         missing.append('目标商品的勾选')
-    if facts.get('expected_spec') and facts.get('spec') and not same_spec(facts['spec'], facts['expected_spec']):
+    if facts.get('matching_rows', 0) > 1:
+        missing[0:1] = ['多个名称相符的商品行，请让本次商品单独可见']
+    if facts.get('spec_conflict'):
         missing.append('与所选规格「%s」一致的商品行' % facts['expected_spec'])
     if facts.get('expected_quantity') and facts.get('quantity') and facts['quantity'] != facts['expected_quantity']:
         missing.append('所选数量 %s' % facts['expected_quantity'])
@@ -691,7 +743,7 @@ def missing_cart(facts):
 
 def supplement_cart(facts, model, words, title, quantity):
     """Only complete facts for a unique, already located row. Never borrow a sibling SKU."""
-    if not facts.get('title') or not model.get('target_found') or not matches_title(title, model.get('product_title')):
+    if not facts.get('title') or not model.get('target_found') or not cart_name_matches(title, model.get('product_title')):
         return
     rect = facts.get('row_bounds')
     if not rect:
@@ -711,7 +763,7 @@ def supplement_cart(facts, model, words, title, quantity):
 def cart_note(facts):
     parts = [
         facts.get('title') or '目标商品行待核',
-        facts.get('spec') or '规格待核',
+        ('加购前所选：' + facts['expected_spec']) if facts.get('expected_spec') else facts.get('spec'),
         '数量 %s' % facts['quantity'] if facts.get('quantity') else '数量待核',
     ]
     total = facts.get('cart_total_minor')
@@ -730,11 +782,11 @@ def cart_note(facts):
         )
     else:
         parts.append('当前页面未见可核实的目标凑单机会')
-    return '；'.join(parts)
+    return '；'.join(p for p in parts if p)
 
 
 def cart_headline(facts):
-    identity = re.sub(r'^(?:已选|规格|型号)[:：]\s*', '', facts.get('spec') or '规格待核') if facts.get('title') else '目标商品待核'
+    identity = re.sub(r'^(?:已选|规格|型号)[:：]\s*', '', facts.get('expected_spec') or facts.get('spec') or facts['title']) if facts.get('title') else '目标商品待核'
     quantity = '×%s' % facts['quantity'] if facts.get('quantity') else ' · 数量待核'
     count, total = facts.get('selected_count'), facts.get('cart_total_minor')
     scope = '仅本件' if facts.get('target_total_minor') is not None else '已选%s件合计' % count if count is not None else '勾选范围待核'

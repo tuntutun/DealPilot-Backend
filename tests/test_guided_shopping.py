@@ -197,6 +197,8 @@ class ShoppingBridge:
                 self.page = 'loading' if self.result_delay else 'results'
             elif intent == 'OPEN_DISCOUNT_PANEL' and not self.hold_panel:
                 self.page = 'panel'
+            elif intent == 'CLOSE_OFFER_VIEW':
+                self.page = 'detail'
             elif intent == 'OPEN_CART':
                 self.page = 'cart'
             answer = {'ok': True, 'sent': True}
@@ -331,7 +333,8 @@ class GuidedFlowTests(unittest.TestCase):
     def test_jd_direct_link_does_not_search_or_ask_to_select_again(self):
         self.task('JD', 'https://item.jd.com/123456.html')
         add = self.wait('add')
-        self.assertEqual(self.bridge.operations, ['open_link', 'OPEN_DISCOUNT_PANEL'])
+        self.assertEqual(self.bridge.operations, ['open_link', 'OPEN_DISCOUNT_PANEL', 'CLOSE_OFFER_VIEW'])
+        self.assertEqual(self.bridge.page, 'detail')
         self.demand.assert_called_once()
         self.bridge.page = 'cart'
         self.choose(add, 'read_cart')
@@ -511,8 +514,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.fail_picture = True
         self.choose(pick, 'detail')
         add = self.wait('add')
+        self.bridge.page = 'panel'
         self.choose(add, 'picture_offers')
         again = self.wait('add')
+        self.bridge.page = 'panel'
         self.choose(again, 'picture_offers')
         self.wait('add')
         self.assertEqual(self.bridge.calls.count('guided_picture'), 1)
@@ -614,7 +619,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'missing_total'
         try:
             self.choose(add, 'read_cart')
-            self.wait('cart_review')
+            pending = self.wait('cart_reading')
+            self.assertIn('正在核价', pending['manual_request']['title'])
+            self.assertNotIn('重新读取', pending['manual_request']['instructions'])
+            self.assertEqual(pending['manual_request']['buttons'], [])
             self.assertTrue(entered.wait(1))
             self.bridge.page = 'foreign'
         finally:
@@ -1018,7 +1026,139 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
 
 
+    def test_offer_close_failure_keeps_the_user_at_a_return_handoff(self):
+        self.bridge.routes['panel', 'CLOSE_OFFER_VIEW'] = 'panel'
+        self.task('JD', 'https://item.jd.com/123456.html')
+        blocked = self.wait('detail_return')
+        self.assertNotIn('add_selected', [b['id'] for b in blocked['manual_request']['buttons']])
+        self.assertEqual(self.bridge.operations.count('CLOSE_OFFER_VIEW'), 1)
+        self.bridge.page = 'detail'
+        self.choose(blocked, 'detail_ready')
+        self.wait('add')
+        self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
+
+    def test_partial_cart_title_and_missing_spec_use_the_saved_selection(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.page = 'cart'
+        original = self.bridge.state()['targets']
+        self.bridge.views['cart'] = [dict(n, text='示例商品 Pro…') if n['ref']=='row' else n
+                                     for n in original if n['ref'] != 'spec']
+        self.bridge.page = 'chosen'
+        self.choose(invite, 'add_selected')
+        guide = self.wait('result', 'COMPLETED')['context']['guided']
+        self.assertIsNone(guide['cart']['spec'])
+        self.assertEqual(guide['cart']['expected_spec'], '512 GB')
+        self.assertEqual(guide['cart']['target_total_minor'], 28000)
+        self.assertEqual(guide['add_evidence']['cart_quantity'], 1)
+        self.assertIsNone(guide['add_evidence']['receipt'])
+        self.assertNotIn('规格待核', guide['message'])
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
+
+    def test_selection_picture_is_saved_when_native_sku_metadata_is_missing(self):
+        invite = self.selected_panel()
+        self.bridge.metadata['chosen'].clear()
+        self.choose(invite, 'add_selected')
+        add = self.wait('add')
+        proof = add['context']['guided']['selection_observation']
+        self.assertTrue(proof['frame_ref'])
+        self.assertEqual(proof['spec'], '已选：512 GB')
+        self.assertEqual(proof['quantity'], 1)
+        self.assertIn('加购提交按钮', add['manual_request']['instructions'])
+        self.assertNotIn('ADD_SELECTED_SKU', self.bridge.operations)
+
+    def test_cart_coupon_tour_saves_both_screens_closes_and_never_claims(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.page = 'cart'
+        self.bridge.views['cart'] = self.bridge.state()['targets'] + [node('offer', '优惠明细', 650)]
+        self.bridge.views['cart_offer'] = [node('head', '优惠明细', 160), node('close', '关闭', 90),
+            node('term', '已抵扣20元', 320), node('red', '红包详情', 420), node('end', '已到底部', 760)]
+        self.bridge.views['red'] = [node('head', '红包详情', 160), node('close', '关闭', 90),
+            node('term', '红包满100减8，未领取', 320), node('claim', '领取红包', 510), node('end', '已到底部', 760)]
+        self.bridge.routes.update({('cart','OPEN_DISCOUNT_PANEL'):'cart_offer',
+            ('cart_offer','OPEN_OFFER_SECTION'):'red', ('red','CLOSE_OFFER_VIEW'):'cart_offer',
+            ('cart_offer','CLOSE_OFFER_VIEW'):'cart'})
+        self.bridge.page = 'chosen'
+        self.choose(invite, 'add_selected')
+        guide = self.wait('result','COMPLETED')['context']['guided']
+        self.assertEqual(self.bridge.page, 'cart')
+        self.assertEqual(len([e for e in guide['offer_evidence'] if e['route'].startswith('购物车 /')]), 2)
+        self.assertEqual(guide['cart_offer_coverage'], 'complete')
+        self.assertEqual(guide['cart']['target_total_minor'], 28000)
+        self.assertFalse(any(t and '领取' in t for _, _, t in self.bridge.actions))
+
+    def test_failed_background_cart_read_releases_the_pending_state(self):
+        entered, release = threading.Event(), threading.Event()
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.reading('offers')
+        def fail(frame):
+            entered.set()
+            release.wait(3)
+            raise RuntimeError('reader failed')
+        self.runtime.text_reader.read.side_effect = fail
+        self.bridge.page = 'missing_total'
+        try:
+            self.choose(add,'read_cart')
+            self.wait('cart_reading')
+            self.assertTrue(entered.wait(1))
+        finally:
+            release.set()
+        review = self.wait('cart_review')
+        self.assertIn('合计', review['manual_request']['instructions'])
+        self.assertNotIn('所选规格', review['manual_request']['instructions'])
+
+
 class CartEvidenceTests(unittest.TestCase):
+    def test_previous_cart_offer_reading_cannot_update_a_new_cart_quote(self):
+        from guided_readings import offer_summary
+        readings = {'offers:old': {'ref':'old','state':'read','facts':{'offers':[{'text':'已抵扣20元'}]}},
+                    'offers:new': {'ref':'new','state':'read','facts':{'offers':[{'text':'满300减20，未领取'}]}}}
+        target = {'cart_offer_scope':'cart:new', 'offer_evidence':[{'ref':'old','scope':'cart:old'}, {'ref':'new','scope':'cart:new'}]}
+        summary = offer_summary(readings,target)
+        self.assertEqual([o['text'] for o in summary['offers']], ['满300减20，未领取'])
+        target['cart_offer_scope'] = 'cart:third'
+        self.assertEqual(offer_summary(readings,target)['offers'], [])
+
+    def test_cart_name_fragments_need_meaningful_overlap_and_no_explicit_model_conflict(self):
+        self.assertTrue(pages.cart_name_matches('Apple 苹果 MacBook Pro 14英寸 M5 笔记本电脑', 'MacBook Pro 14英寸…'))
+        self.assertTrue(pages.cart_name_matches('官方旗舰店 示例商品 Pro 手机 2026 新款', '示例商品 Pro 手机…'))
+        self.assertFalse(pages.cart_name_matches('Apple iPhone 17 Pro 512GB', 'Apple iPhone 18 Pro'))
+        self.assertFalse(pages.cart_name_matches('苹果手机 iPhone 17', '苹果手机壳'))
+
+    def test_missing_cart_spec_and_subset_spec_do_not_block_but_explicit_conflict_does(self):
+        bridge = ShoppingBridge(); bridge.page = 'cart'
+        raw = bridge.state()
+        for spec in (None, '规格：512GB'):
+            nodes = [n for n in raw['targets'] if n['ref'] != 'spec']
+            if spec:
+                nodes.append(node('spec', spec, 360, 'row'))
+            frame = {'width':500,'height':1000,'targets':targets_for_state({**raw,'targets':nodes})}
+            facts = pages.cart_facts(frame, TITLE, 1, '黑色 512GB')
+            self.assertEqual(pages.missing_cart(facts), [])
+            self.assertEqual(facts['target_total_minor'],28000)
+        self.assertTrue(pages.spec_conflict('256GB','512GB'))
+        self.assertFalse(pages.spec_conflict('512GB','12GB / 512GB'))
+        self.assertTrue(pages.spec_conflict('512GB / 12GB','12GB / 512GB'))
+
+    def test_same_name_multiple_rows_and_quantity_mismatch_need_user_help(self):
+        bridge = ShoppingBridge(); bridge.page = 'cart'
+        raw = bridge.state()
+        raw['targets'] += [node('row2',TITLE,600),node('qty2','商品数量1件',700,'row2'),node('spec2','规格：256GB',650,'row2')]
+        frame = {'width':500,'height':1000,'targets':targets_for_state(raw)}
+        facts = pages.cart_facts(frame,TITLE,1,'512GB')
+        self.assertEqual(facts['matching_rows'],2)
+        self.assertIsNone(facts['target_total_minor'])
+        raw['targets'] = [n for n in raw['targets'] if n['ref'] not in {'row2','qty2','spec2'}]
+        frame['targets'] = targets_for_state(raw)
+        facts = pages.cart_facts(frame,TITLE,2,'512GB')
+        self.assertIn('所选数量 2',pages.missing_cart(facts))
+        self.assertIsNone(facts['target_total_minor'])
+
+    def test_offer_status_never_subtracts_a_conditional_coupon_from_the_cart(self):
+        self.assertEqual(pages.offer_application('满300减20，未领取'),'conditional')
+        self.assertEqual(pages.offer_application('满300减20，已抵扣20元'),'applied')
+        self.assertEqual(pages.offer_application('已领取20元红包'),'observed')
+
     def test_local_text_only_binds_an_explicit_viewer_to_a_unique_small_button(self):
         raw = ShoppingBridge().state()
         raw.update(targets=[node('view','',430,bounds={'left':270,'top':424,'right':420,'bottom':475})])

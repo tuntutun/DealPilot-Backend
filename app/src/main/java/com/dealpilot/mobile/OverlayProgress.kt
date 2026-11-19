@@ -62,12 +62,14 @@ internal data class OverlayProgress(
                     options?.optJSONObject(index)?.let { it.text("id") to it.text("label") }
                 }
                 val platform = when (task.text("platform")) { "JD" -> "京东"; "TAOBAO_FAMILY" -> "淘宝"; else -> "购物任务" }
-                val state = when (statusName) { "COMPLETED" -> "购买建议"; else -> states[statusName] ?: "处理中" }
+                val reading = task.text("stage") == "cart_reading"
+                val state = if (reading && statusName == "HUMAN_WAIT") "正在核价" else when (statusName) { "COMPLETED" -> "购买建议"; else -> states[statusName] ?: "处理中" }
                 val message = listOf(task.text("title"),manual?.text("title").orEmpty(),task.text("message"),task.text("background_note"),task.text("image_note"),task.text("error"))
                     .filter(String::isNotEmpty).distinct().joinToString("\n\n")
                 val trail = route.mapIndexed { index, label -> if (index==step-1) "【$label】" else label }.joinToString(" → ")
                 val headline = "$platform · $step/${route.size} · "+(if (statusName in setOf("PAUSED","ERROR")) state else if (task.text("stage")=="blocked") "等你处理" else
-                    if (task.text("cart_summary").isNotEmpty()) listOf(task.text("cart_summary"),task.text("alert")).filter { it.isNotEmpty() }.joinToString(" · ")
+                    if (reading) "证据已保存，正在核价"
+                    else if (step >= 6 && task.text("cart_summary").isNotEmpty()) listOf(task.text("cart_summary"),task.text("alert")).filter { it.isNotEmpty() }.joinToString(" · ")
                     else if (statusName=="COMPLETED" && task.text("alert").isNotEmpty()) task.text("alert")
                     else if (task.text("stage")=="add" && task.text("offer_preview").isNotEmpty()) route[step-1] + " · " + task.text("offer_preview").take(35)
                     else if (task.text("stage")=="confirm_demand") "回任务页确认需求" else route[step-1])

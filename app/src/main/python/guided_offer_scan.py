@@ -35,7 +35,7 @@ def viewport(observation, frame):
 
 
 class OfferScan:
-    def __init__(self, runtime, task_id, context, generation):
+    def __init__(self, runtime, task_id, context, generation, scope='detail'):
         self.runtime, self.args = runtime, (task_id, context, generation)
         self.guide = context['guided']
         self.package = None
@@ -43,6 +43,8 @@ class OfferScan:
         self.root_entry = None
         self.pages_seen = 0
         self.issues = []
+        self.scope = scope
+        self.observation = None
 
     def read(self):
         observation = self.runtime._guide_read(*self.args)
@@ -51,10 +53,12 @@ class OfferScan:
         return observation
 
     def capture(self, observation, scope, section='offers'):
-        return self.runtime._handoff_frame(*self.args, observation, section, scope=scope)
+        prefix = '' if self.scope == 'detail' else self.scope + ':'
+        return self.runtime._handoff_frame(*self.args, observation, section, scope=prefix + scope)
 
     def action(self, observation, action, key):
-        return self.runtime._guide_action(*self.args, observation, action, key=key)
+        prefix = '' if self.scope == 'detail' else self.scope + ':'
+        return self.runtime._guide_action(*self.args, observation, action, key=prefix + key)
 
     def after(self, predicate):
         observation = self.runtime._guide_after(*self.args, lambda o: o['package'] != self.package or predicate(o))
@@ -120,7 +124,7 @@ class OfferScan:
 
     def save(self, observation, frame, route, signature):
         evidence = self.guide.setdefault('offer_evidence', [])
-        if any(e['route'] == route and e.get('signature') == signature for e in evidence):
+        if any(e['route'] == route and e.get('signature') == signature and e.get('scope', 'detail') == self.scope for e in evidence):
             return
         offers = pages.panel_terms(observation, [])
         empty = any(pages.EMPTY_OFFERS.fullmatch(s) for s in pages.texts(observation))
@@ -133,8 +137,8 @@ class OfferScan:
             return
         ref = frame['observation_id']
         self.guide['offer_ref'] = ref
-        evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature})
-        self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。收集完成后可以加购。' % (route, len(evidence))
+        evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature, 'scope': self.scope})
+        self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。' % (route, len(evidence))
         self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty})
 
     def browse(self, observation, route, frame=None, parent=None):
@@ -216,6 +220,7 @@ class OfferScan:
         extras = list(pages.browse_links(observation)) if pages.page(observation) == 'PRODUCT_DETAIL' else []
         if not surface_name(observation):
             observation, frame = self.find(observation, frame)
+        current = observation
         name = surface_name(observation) if observation['package'] == self.package else None
         if name:
             current = self.browse(observation, name, frame)
@@ -230,6 +235,7 @@ class OfferScan:
                     self.issues.append(extra + '未核实')
                     break
                 detail = self.after(lambda o: pages.page(o) == 'PRODUCT_DETAIL' and not surface_name(o))
+                current = detail
                 title = pages.detail_title(detail, self.guide['query'])
                 if (detail['package'] != self.package or pages.page(detail) != 'PRODUCT_DETAIL' or
                         not pages.matches_title(self.guide.get('title'), title)):
@@ -247,6 +253,7 @@ class OfferScan:
 
         else:
             self.issues.append('未核实到展开的优惠明细')
+        self.observation = current
         count = len(self.guide.get('offer_evidence', []))
         coverage = '已保存 %s 张优惠截图' % count
         coverage += '。' + '。'.join(dict.fromkeys(self.issues)) if self.issues else '，已浏览至页底'
@@ -256,3 +263,81 @@ class OfferScan:
         self.runtime.store.event(self.args[0], 'GUIDED_OFFER_COVERAGE', message=coverage,
                                  data={'frames': count, 'coverage': self.guide['offer_coverage']})
         return coverage
+
+    def restore(self, kind):
+        """Close only visible viewer controls and verify the destination before handing over."""
+        current = self.observation or self.read()
+        def ready(view):
+            if view['package'] != self.package:
+                return False
+            if kind == 'CART':
+                return pages.page(view) == 'CART' and not surface_name(view)
+            inline = (not pages.panel_heading(view) and not pages.close_control(view)
+                      and '加入购物车' in pages.texts(view) and
+                      len({'客服', '店铺', '购物车', '收藏'}.intersection(pages.texts(view))) >= 2)
+            if pages.page(view) not in {'PRODUCT_DETAIL', 'SKU_PANEL'} and not inline:
+                return False
+            title = pages.detail_title(view, self.guide.get('query', ''))
+            return not title or not self.guide.get('title') or pages.matches_title(title, self.guide['title'])
+        for _ in range(3):
+            if ready(current):
+                self.observation = current
+                return True
+            if not surface_name(current):
+                break
+            close = pages.close_control(current)
+            if not close or not self.action(current, pages.tap(close, 'CLOSE_OFFER_VIEW', '关闭优惠页面'),
+                                            'restore:' + str(self.guide.get('command_id') or '') + ':' + kind + ':' + viewport(current, None)):
+                break
+            before = viewport(current, None)
+            current = self.after(lambda o: ready(o) or viewport(o, None) != before)
+        self.observation = current
+        return ready(current)
+
+    def cart(self, observation):
+        """Visit explicit read-only viewers on the cart; never follow a claim or add-item link."""
+        self.package = observation['package']
+        self.observation = observation
+        links = pages.browse_links(observation)
+        entry = pages.entry(observation)
+        if entry and entry.get('clickable') and pages.label(entry) in pages.ENTRY:
+            links.setdefault(pages.label(entry), entry)
+        names = list(links)
+        if names:
+            self.guide['offer_status'] = 'pending'
+        for name in names:
+            if self.pages_seen >= 32:
+                self.issues.append('已到单次浏览上限，后续内容待核')
+                break
+            current = self.read()
+            if pages.page(current) != 'CART' or current['package'] != self.package:
+                self.issues.append('购物车已切换，后续优惠待核')
+                self.observation = current
+                break
+            if (observation['native_state'].get('cartSignature') and current['native_state'].get('cartSignature')
+                    != observation['native_state']['cartSignature']):
+                self.issues.append('购物车内容已变动，当前报价保留交接截图的数值，请更新购物车后再核价')
+                self.observation = current
+                break
+            live = pages.browse_links(current).get(name)
+            if not live:
+                possible = pages.entry(current)
+                live = possible if possible and pages.label(possible) == name else None
+            if not live or not self.action(current, pages.tap(live, 'OPEN_DISCOUNT_PANEL', name), 'cart-view:' + name):
+                self.issues.append(name + '未能打开')
+                continue
+            opened = self.after(lambda o: bool(surface_name(o)))
+            if not surface_name(opened):
+                self.issues.append(name + '打开后的页面未核实')
+                self.observation = opened
+                break
+            self.observation = self.browse(opened, '购物车 / ' + name)
+            if not self.restore('CART'):
+                self.issues.append('优惠截图已保留，请自行关闭优惠页面返回购物车')
+                break
+        note = '购物车优惠：' + ('。'.join(dict.fromkeys(self.issues)) if self.issues else
+                              '已保存可见优惠说明' if names else '当前画面未见独立的优惠说明入口')
+        self.guide.update(cart_offer_note=note, cart_offer_coverage='partial' if self.issues else 'complete' if names else 'not_visible')
+        self.runtime.store.event(self.args[0], 'GUIDED_CART_OFFER_COVERAGE', message=note,
+                                 data={'coverage': self.guide['cart_offer_coverage'], 'viewers': names})
+        return note
