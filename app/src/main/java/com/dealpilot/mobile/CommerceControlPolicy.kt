@@ -23,7 +23,7 @@ object CommerceControlPolicy {
      * names what it dismisses ("关闭领取结果弹窗"); neither can buy, claim or pay.
      */
     fun blockedAction(kind: String, label: String, intent: String): Boolean = when {
-        intent in setOf("CLAIM_PROMOTION", "CLAIM_FREE_RED_PACKET") -> true
+        intent in setOf("CLAIM_PROMOTION", "CLAIM_FREE_RED_PACKET", SelectedSkuCart.intent) -> true
         kind == "back" -> false
         intent == "CLOSE_AD" && label in dismissals -> false
         else -> blocked(label)
@@ -32,6 +32,14 @@ object CommerceControlPolicy {
     /** Texts of the actual nodes at the tap point, independent of the proposal's own label. */
     fun blockedControls(texts: List<String>): Boolean = texts.any {
         it !in dismissals && (unsafeControl.containsMatchIn(salesProof.replace(it, "")) || isClaimLabel(it))
+    }
+
+    private val toolbarTitles = Regex("店铺|客服|收藏|加入购物车|立即购买|购物车|领券|结算")
+    /** A non-actionable layout can concatenate its children's labels across the entire toolbar. */
+    fun blocksBoundClick(label: String, inertParent: Boolean, authorizedAddLabel: Boolean): Boolean {
+        if (authorizedAddLabel && SelectedSkuCart.isAdd(label)) return false
+        if (inertParent && toolbarTitles.findAll(label).map { it.value }.distinct().take(2).count() == 2) return false
+        return blockedControls(listOf(label))
     }
 
     private fun isClaimLabel(label: String): Boolean = label.trim() in setOf("收下", "立即收下", "收下红包", "拆红包") ||

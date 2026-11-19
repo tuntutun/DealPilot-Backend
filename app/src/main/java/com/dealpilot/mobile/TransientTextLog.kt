@@ -21,7 +21,7 @@ class TransientTextLog(private val capacity: Int = 24, private val retentionMs: 
             .joinToString(" ").take(200)
         if (text.isEmpty()) return false
         val last = entries.lastOrNull()
-        if (last != null && last.text == text && last.source == source && nowMs - last.atMs < 500) return false
+        if (last != null && last.text == text && last.source == source && last.packageName == packageName && nowMs - last.atMs < 500) return false
         sequence++
         entries.addLast(Entry(sequence, nowMs, source, packageName, text))
         prune(nowMs)
@@ -35,6 +35,12 @@ class TransientTextLog(private val capacity: Int = 24, private val retentionMs: 
             JSONObject().put("seq", it.seq).put("ageMs", nowMs - it.atMs).put("source", it.source)
                 .put("packageName", it.packageName).put("text", it.text)
         })
+    }
+
+    @Synchronized
+    fun addReceiptAfter(sequence: Long, packageName: String, nowMs: Long): Entry? {
+        prune(nowMs)
+        return entries.firstOrNull { it.seq > sequence && it.packageName == packageName && SelectedSkuCart.receipt.matches(it.text) }
     }
 
     private fun prune(nowMs: Long) {
