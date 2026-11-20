@@ -63,7 +63,10 @@ internal data class OverlayProgress(
                 }
                 val platform = when (task.text("platform")) { "JD" -> "京东"; "TAOBAO_FAMILY" -> "淘宝"; else -> "购物任务" }
                 val reading = task.text("stage") == "cart_reading"
-                val state = if (reading && statusName == "HUMAN_WAIT") "正在核价" else when (statusName) { "COMPLETED" -> "购买建议"; else -> states[statusName] ?: "处理中" }
+                val state = if (reading && statusName == "HUMAN_WAIT") "正在核价" else when (statusName) {
+                    "COMPLETED" -> if (task.text("quote_status") == "incomplete") "已结束 · 核价未完成" else "购买建议"
+                    else -> states[statusName] ?: "处理中"
+                }
                 val message = listOf(task.text("title"),manual?.text("title").orEmpty(),task.text("message"),task.text("background_note"),task.text("image_note"),task.text("error"))
                     .filter(String::isNotEmpty).distinct().joinToString("\n\n")
                 val trail = route.mapIndexed { index, label -> if (index==step-1) "【$label】" else label }.joinToString(" → ")

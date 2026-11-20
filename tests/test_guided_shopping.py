@@ -515,7 +515,7 @@ class GuidedFlowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.choose(blocked, 'recover')
 
-    def test_failed_picture_uses_readable_panel_without_recapture(self):
+    def test_failed_picture_retries_fresh_capture_with_a_bound(self):
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'panel'
@@ -528,7 +528,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'panel'
         self.choose(again, 'picture_offers')
         self.wait('add')
-        self.assertEqual(self.bridge.calls.count('guided_picture'), 1)
+        self.assertEqual(self.bridge.calls.count('guided_picture'), 3)
         self.demand.assert_called_once()
         self.page_reader.assert_not_called()
 
@@ -1031,7 +1031,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
         self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
 
-    def test_unverified_new_window_image_is_discarded_and_the_old_invitation_is_migrated(self):
+    def test_unverified_new_window_image_is_retained_as_diagnostic_and_invitation_is_migrated(self):
         self.task('JD', 'https://item.jd.com/123456.html')
         add = self.wait('add')
         self.bridge.views['web'] = []
@@ -1041,7 +1041,8 @@ class GuidedFlowTests(unittest.TestCase):
         pictures = set((self.store.data_dir/'tasks'/self.id).glob('screen-*.png'))
         self.choose(add,'open_cart')
         wait = self.wait('cart_wait')
-        self.assertEqual(len(set((self.store.data_dir/'tasks'/self.id).glob('screen-*.png'))-pictures),1)  # add picture only
+        self.assertEqual(len(set((self.store.data_dir/'tasks'/self.id).glob('screen-*.png'))-pictures),2)
+        self.assertTrue(wait['context']['guided']['cart_diagnostics'])
         self.assertFalse(wait['context']['guided'].get('cart_ref'))
         self.runtime.control(self.id, {'action':'pause'})
         manual = dict(wait['manual_request'], buttons=[{'id':'open_cart','label':'我已加购，去购物车核价'},{'id':'finish','label':'保留已有结果'}])

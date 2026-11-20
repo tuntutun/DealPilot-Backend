@@ -4,7 +4,7 @@ import time
 import uuid
 
 import guided_pages as pages
-from guided_offer_proof import read_offers
+from guided_offer_proof import read_offers, display_price
 
 
 def offer_summary(readings, target):
@@ -23,7 +23,8 @@ def offer_summary(readings, target):
         facts = reading.get('facts') or {}
         for item in facts.get('offers', []):
             row = rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
-            row['application'] = pages.offer_application(item['text'])
+            row['application'] = item.get('application') or pages.offer_application(item['text'])
+            row['applied_in'] = 'cart' if scopes.get(reading['ref'], '').startswith('cart:') else 'detail_display'
             if reading['ref'] not in row['evidence_refs']:
                 row['evidence_refs'].append(reading['ref'])
     issues = [issue for r in parts for issue in (r.get('facts') or {}).get('issues', [])]
@@ -31,7 +32,7 @@ def offer_summary(readings, target):
     if pending:
         status, note = 'pending', '优惠截图已保存，另有 %d 张正在识别' % pending
     elif target.get('offer_coverage') == 'partial' or any(r['state'] in {'unreadable', 'partial'} for r in parts):
-        status, note = 'partial', '已保留能核实的优惠，部分内容待核'
+        status, note = 'partial', '优惠采集未完整' if not rows else '已保留可见优惠，部分条款待补读'
     elif rows:
         status, note = 'read', '优惠明细'
     elif all(r['state'] == 'empty' for r in parts):
@@ -40,7 +41,11 @@ def offer_summary(readings, target):
         status, note = 'unreadable', '优惠条件待核'
     if rows:
         note += '：' + '；'.join(dict.fromkeys(k[0] for k in rows))[:260]
-    return {'offers': list(rows.values()), 'state': status, 'note': note, 'issues': issues}
+    price = next((r.get('facts', {}).get('display_price') for r in reversed(parts)
+                  if r.get('facts', {}).get('display_price') and not scopes.get(r['ref'], '').startswith('cart:')), None)
+    unknowns = list(dict.fromkeys(s for r in parts for s in (r.get('facts') or {}).get('unknowns', [])))
+    return {'offers': list(rows.values()), 'state': status, 'note': note, 'issues': issues,
+            'display_price': price, 'unknowns': unknowns}
 
 
 def review_selected_cart(runtime, task_id, guide, frame, facts, current):
@@ -67,9 +72,8 @@ def review_selected_cart(runtime, task_id, guide, frame, facts, current):
         answer = runtime.engine.call('evidence_reviewer', task_id, {
             'subtask': 'verify_user_selection_in_cart', 'input_refs': [ref, frame['observation_id']],
             'expected_product': {'product_title': guide.get('title')}, 'cart_facts': facts,
-            'review_scope': '图1是用户点击下一步时保存的规格选择；图2是加购后的购物车。仅比较目标商品、所选规格和数量。'
-                           'configuration_supported、quantity_supported 必须表示两张图中的实际选择相符。不要用初始需求代替图1。'
-                           '当前尚未勾选购物车商品不影响规格和数量的比较；价格和勾选由之后的购物车核价处理。'},
+            'image_roles': [{'ref': ref, 'role': 'user_selected_sku'},
+                            {'ref': frame['observation_id'], 'role': 'current_cart'}]},
             images=[str(path), frame['screenshot_path']], cancelled=lambda: not current())
         data = answer.get('data') or {}
         supported = (data.get('target_identity_supported') is True and data.get('configuration_supported') is True
@@ -112,6 +116,8 @@ def project(context, patch, task):
                 target['offers'] = offer['offers']
                 target['offer_status'] = offer['state']
                 target['offer_issues'] = offer.get('issues', [])
+                target['display_price'] = offer.get('display_price')
+                target['offer_unknowns'] = offer.get('unknowns', [])
             if add.get('facts'):
                 evidence = target.setdefault('add_evidence', {}) or {}
                 if evidence.get('selection_frame_ref'):
@@ -317,6 +323,9 @@ class HandoffReadings:
                 else:
                     words = self._frame_words(frame)
                     facts, empty = read_offers(native, words, (data.get('discount') or {}).get('offers', []), ref)
+                    discount = data.get('discount') or {}
+                    facts['display_price'] = display_price(discount.get('display_price'), words, ref)
+                    facts['unknowns'] = discount.get('unknowns') or []
                     offers = facts['offers']
                     status = 'partial' if facts['issues'] else 'read' if offers else 'empty' if empty else 'unreadable'
                     note = '优惠明细：' + ('；'.join(o['text'] for o in offers[:4]) if offers else '暂无可用优惠' if empty else '本张图的优惠金额或条件尚未核实')

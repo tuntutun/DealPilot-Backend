@@ -15,7 +15,7 @@ class OfferProofTests(unittest.TestCase):
             ['¥8499','商品价格','更多优惠','天猫积分','购买预计可得849积分'],
             [{'source_text':'购买预计可得849积分','evidence_ref':'frame','state':'AUTO_APPLIED'}])
         self.assertEqual([o['text'] for o in facts['offers']], ['购买预计可得849积分'])
-        self.assertEqual(facts['offers'][0]['state'], '适用情况待核')
+        self.assertEqual(facts['offers'][0]['state'], 'UNKNOWN')
         self.assertEqual(len(facts['issues']), 2)
 
     def test_wrong_amount_and_percent_are_rejected(self):

@@ -52,10 +52,21 @@ internal class CartTransition {
 
     fun candidate(taskId: String?, packageName: String?, window: Int, now: Long): Boolean {
         if (taskId == null || taskId != task || pkg != packageName || source < 0 || window < 0 ||
-            window == source || now > deadline) return false
+            now > deadline) return false
+        // A cart tab can replace content inside the existing Activity/WebView.
+        // This is permission to inspect pixels, never proof of cart arrival.
+        if (window == source) return destination < 0 && now >= deadline - 12_000 + 300
         if (destination < 0) destination = window
         return window == destination
     }
+}
+
+internal object BoundButton {
+    fun same(a: JSONObject, b: JSONObject): Boolean =
+        listOf("text", "className", "resourceId").all { a.optString(it) == b.optString(it) } &&
+            listOf("left", "top", "right", "bottom").all {
+                a.getJSONObject("bounds").optInt(it) == b.getJSONObject("bounds").optInt(it)
+            }
 }
 
 internal object CartSurface {
