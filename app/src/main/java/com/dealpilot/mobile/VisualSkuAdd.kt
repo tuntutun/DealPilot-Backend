@@ -46,6 +46,6 @@ internal data class VisualSkuFrame(val task: String, val ref: String, val pkg: S
             args.optBoolean("selected_sku_visual") && args.optString("target_id") == "visual:selected-add" &&
             args.optString("target_text") == button.label && args.optInt("x",-1) == button.x && args.optInt("y",-1) == button.y &&
             pkg == state.optString("packageName") && window == state.optInt("windowId",-1) &&
-            request.optString("request_id") in setOf("$task:SOURCE:ADD_SELECTED_SKU:$handoff", "$task:TARGET:ADD_SELECTED_SKU:$handoff")
+            SelectedSkuCart.requestMatches(request.optString("request_id"),task,handoff)
     }
 }

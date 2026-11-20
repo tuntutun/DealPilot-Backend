@@ -36,7 +36,7 @@ class MobileBridgeError(RuntimeError):
 
 def _rpc(bridge, method, payload=None):
     answer = json.loads(str(bridge.request(method, json.dumps(payload or {}, ensure_ascii=False))))
-    if method != 'execute' and answer.get('error') and not answer.get('ok', False):
+    if method not in {'execute', 'add_selected_sku'} and answer.get('error') and not answer.get('ok', False):
         raise MobileBridgeError(answer.get('message') or answer['error'], answer.get('error_kind'))
     return answer
 
@@ -159,10 +159,13 @@ def _device_type(adb, targets_for_state):
             import guided_pages as pages
             intent = proposal.get('native_intent')
             if intent == 'ADD_SELECTED_SKU':
+                from dealpilot_algorithm.guided_contract import execution_contract
+                authorized = {f'{task_id}:{side}:ADD_SELECTED_SKU:{handoff}{suffix}'
+                    for side in ('SOURCE', 'TARGET') for suffix in [''] + [':' + str(n) for n in range(1, execution_contract()['retry']['max_attempts'] + 1)]}
                 selection = pages.selected_sku(observation)
                 if (not handoff or not re.fullmatch(r'[a-f0-9]{32}', handoff) or not selection
                         or observation['surface'] != 'add_selected' or not Path(observation.get('screenshot_path') or '').is_file()
-                        or proposal.get('request_id') not in {f'{task_id}:{side}:ADD_SELECTED_SKU:{handoff}' for side in ('SOURCE', 'TARGET')}):
+                        or proposal.get('request_id') not in authorized):
                     raise adb.ADBError('selected_sku_not_authorized', '需要本次规格交接和截图')
                 node, spec, quantity = selection
                 extra = {'selected_sku_authorized': True, 'selected_sku_handoff': handoff, 'selected_sku_frame': observation['observation_id'],
@@ -235,7 +238,11 @@ def _device_type(adb, targets_for_state):
                             'request_id': request_id, 'action': action, 'args': args,
                             'expected': observation['native_state'], 'target': target})
                         result.update(response)
-                        result.update(status='accepted' if response.get('ok') else 'uncertain' if response.get('sent') else 'rejected',
+                        if response.get('message') and not response.get('detail'):
+                            result['detail'] = str(response['message'])[:400]
+                        if 'sent' not in response:
+                            result['sent'] = None
+                        result.update(status='accepted' if response.get('ok') else 'uncertain' if result.get('sent') is not False else 'rejected',
                                       effect_verified=False)
             except adb.ADBError as error:
                 result.update(error=error.code, detail=error.detail)
@@ -244,7 +251,7 @@ def _device_type(adb, targets_for_state):
                     # Native request IDs are also deduplicated. Only a fresh observation
                     # can recover from a missing Android receipt.
                     result.update(status='uncertain', error='android_receipt_unavailable',
-                                  detail='Android receipt unavailable; reobserve without replay', sent=True)
+                                  detail=str(error)[:400], error_type=type(error).__name__, sent=None)
                 else:
                     # Failed before anything reached Android: nothing was sent.
                     result.update(status='rejected', error='android_precheck_failed',
@@ -276,6 +283,7 @@ class AndroidTextReader:
                 self.cache[oid] = result
                 while len(self.cache) > 16:
                     self.cache.pop(next(iter(self.cache)))
+                self._persist(path, oid, result)
                 return result
             result = _rpc(self.bridge, 'ocr', {'path': path})
             result.update(engine='android_mlkit_chinese', engine_version='16.0.1', observation_id=oid,
@@ -287,9 +295,19 @@ class AndroidTextReader:
                 self.image_cache.pop(next(iter(self.image_cache)))
             while len(self.cache) > 16:
                 self.cache.pop(next(iter(self.cache)))
+            self._persist(path, oid, result)
             return result
-        except Exception:
-            return None
+        except Exception as error:
+            result = {'ok': False, 'records': [], 'error': type(error).__name__, 'detail': str(error)[:400],
+                      'observation_id': oid, 'duration_ms': round((time.monotonic() - started) * 1000, 2)}
+            self._persist(path, oid, result)
+            return result
+
+    @staticmethod
+    def _persist(path, oid, result):
+        if re.fullmatch(r'[a-f0-9]{32}', oid):
+            target = Path(path).with_name('ocr-' + oid + '.json')
+            target.write_text(json.dumps(result, ensure_ascii=False))
 
     def close(self):
         self.cache.clear()
@@ -387,7 +405,8 @@ def _map_visual_evidence(answer, aliases):
 # fill them. Only observable facts; result judgments stay with that call.
 OBSERVABLE_FIELDS = ('page_loaded', 'landmarks', 'identity_bounds', 'footer_bounds', 'details', 'configuration',
                      'target_found', 'quantity', 'selected_count', 'selected_target_only', 'total_minor',
-                     'condition_flags', 'offers', 'source_text', 'need_open_panel', 'panel_x')
+                     'condition_flags', 'offers', 'source_text', 'need_open_panel', 'panel_x',
+                     'evidence_bounds', 'source_fragments', 'display_price')
 COLLECT_POSITION_RULE = ('凡是记录位置，一律写成“名称：中心(x, y)，矩形[左, 上, 右, 下]”，均为原图像素整数；'
                          '看不清或无法确定位置时写“位置未知”，不要估算。')
 STRUCTURE_POSITION_RULE = ('\n位置规则：坐标和矩形只能照抄已采集记录或本次输入（文字识别、原生控件）中写出的数值，'
@@ -686,7 +705,14 @@ class MobileModelEngine:
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
             self.pin(task_id)
-            instructions, selected = self._instructions(role, task_id, input_data)
+            guided = bool((self.store.get_task(task_id).get('context') or {}).get('guided'))
+            if guided:
+                from dealpilot_algorithm.guided_contract import model_contract, schema_for_guided
+                # A trusted contract replaces old human-add/field-rule prompts.
+                input_data['runtime_contract'] = model_contract(role, input_data.get('subtask'), input_data.get('_parallel_section'))
+                instructions, selected = '你是 DealPilot 的业务处理角色。完成本次结构化任务。', []
+            else:
+                instructions, selected = self._instructions(role, task_id, input_data)
             research = (role == 'demand' and input_data.get('subtask') in {
                 'prepare_platform_search', 'propose_purchase_goals', 'resolve_current_product'}
                 and bool(input_data.get('web_search')))
@@ -697,7 +723,7 @@ class MobileModelEngine:
                 with self._lock:
                     self._research_sources.pop(task_id, None)
             section = input_data.get('_parallel_section')
-            schema = schema_for(role, input_data.get('subtask'), section)
+            schema = (schema_for_guided if guided else schema_for)(role, input_data.get('subtask'), section)
             aliases = {}
             if not research:
                 input_data, schema, aliases = _visual_evidence_contract(input_data, schema)
@@ -734,6 +760,9 @@ class MobileModelEngine:
                 # The collector cannot see the result contract; tell it, in words,
                 # which observable facts and positions the result will need.
                 payload['input'] = {**input_data, 'collection_checklist': _collection_checklist(schema)}
+                if guided:
+                    payload['input']['collection_checklist']['position_format'] = input_data['runtime_contract']['positions']
+                    payload['input']['runtime_contract']['phase'] = 'collect_observable_facts'
             answer = None
             schema_error = None
             transport_timings = []
@@ -794,7 +823,9 @@ class MobileModelEngine:
                             # Search observations come from Qwen; the final text-only
                             # schema call always goes to the independent business model.
                             payload.update(response_mode='structure', images=[], web_search=False)
-                            if visual_collection:
+                            if guided:
+                                payload['input']['runtime_contract']['phase'] = 'structure_result'
+                            if visual_collection and not guided:
                                 payload['instructions'] = instructions + STRUCTURE_POSITION_RULE
                             remaining_ms = int((deadline - time.monotonic()) * 1000)
                             if remaining_ms <= 500:
@@ -1448,6 +1479,7 @@ def _overlay_task(task):
                 'offer_preview':((guided.get('offers') or [{}])[0].get('text') or
                                  ('优惠识别中' if guided.get('offer_status') == 'pending' else '')),
                 'result_actions':guided.get('result_actions'),'cart_facts':guided.get('cart_ref') is not None,
+                'quote_status': (task.get('result') or {}).get('quote_status'),
                 'cart_signature':guided.get('cart_signature',''),'alert':((guided.get('cart') or {}).get('threshold') or {}).get('text','')}
     return {**{k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'platform', 'manual_request', 'error')},
             'title': candidate.get('title') or demand.get('product_goal') or (task.get('input') or {}).get('text') or '当前购物任务',

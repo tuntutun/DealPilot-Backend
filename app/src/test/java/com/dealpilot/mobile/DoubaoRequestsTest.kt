@@ -6,6 +6,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DoubaoRequestsTest {
+    @Test fun guidedRulesStayInJsonInputAndNeverEnterTheSystemPrompt() {
+        val request = input()
+        request.getJSONObject("input").put("runtime_contract", JSONObject().put("retry",JSONObject().put("max_attempts",3)))
+        for (mode in listOf("collect", "structure")) {
+            request.put("response_mode", mode)
+            val body = DoubaoRequests.body("model",request,JSONArray().put(DoubaoRequests.text(request)))
+            assertEquals(request.getString("instructions"), body.getString("instructions"))
+            assertTrue(body.getJSONArray("input").toString().contains("max_attempts"))
+            assertFalse(body.getString("instructions").contains("max_attempts"))
+        }
+    }
     private fun input() = JSONObject().put("instructions", "核对当前商品与本次选择的关系")
         .put("input", JSONObject().put("goal", "查看详情"))
         .put("schema", JSONObject("""{"type":"object","properties":{"footer_bounds":{"type":"array","items":{"type":"integer"}}},"required":["footer_bounds"],"additionalProperties":false}"""))

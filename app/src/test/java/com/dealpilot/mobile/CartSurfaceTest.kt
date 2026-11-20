@@ -53,6 +53,7 @@ class CartSurfaceTest {
         val trip = CartTransition()
         trip.sent("task",taobao,3,1000)
         assertFalse(trip.candidate("task",taobao,3,1100))
+        assertTrue(trip.candidate("task",taobao,3,1350))
         assertFalse(trip.candidate("other",taobao,7,1120))
         assertFalse(trip.candidate("task","com.jingdong.app.mall",7,1130))
         assertTrue(trip.candidate("task",taobao,7,1150))
@@ -62,6 +63,18 @@ class CartSurfaceTest {
         assertFalse(GuidedSurface.isCart(candidate))
         assertFalse(GuidedSurface.canCapture(candidate))
         assertTrue(GuidedSurface.canCapture(candidate,cartHandoff=true))
+    }
+
+    @Test fun transientNodeIndexesDoNotInvalidateTheSameUniqueButton() {
+        val a = state("购物车" to 930).getJSONArray("targets").getJSONObject(0)
+            .put("ref", "n32").put("className", "TextView").put("resourceId", "cart")
+        val b = JSONObject(a.toString()).put("ref", "n33")
+        assertTrue(BoundButton.same(a,b))
+        b.put("text", "我的订单")
+        assertFalse(BoundButton.same(a,b))
+        assertTrue(SelectedSkuCart.requestMatches("t:SOURCE:ADD_SELECTED_SKU:h:3","t","h"))
+        assertFalse(SelectedSkuCart.requestMatches("t:SOURCE:ADD_SELECTED_SKU:h:4","t","h"))
+        assertFalse(SelectedSkuCart.requestMatches("other:SOURCE:ADD_SELECTED_SKU:h:1","t","h"))
     }
 
     @Test fun onlyExplicitCartReadMayInspectAnUnidentifiedShoppingWebView() {

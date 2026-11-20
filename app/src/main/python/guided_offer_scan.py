@@ -54,7 +54,14 @@ class OfferScan:
 
     def capture(self, observation, scope, section='offers'):
         prefix = '' if self.scope == 'detail' else self.scope + ':'
-        return self.runtime._handoff_frame(*self.args, observation, section, scope=prefix + scope)
+        from dealpilot_algorithm.guided_contract import execution_contract
+        for attempt in range(execution_contract()['retry']['max_attempts']):
+            observation, frame = self.runtime._handoff_frame(*self.args, observation, section,
+                scope=prefix + scope + (':retry:%d' % attempt if attempt else ''))
+            if frame or observation['package'] != self.package or pages.page(observation) not in {'PRODUCT_DETAIL', 'OFFER_PANEL', 'CART'}:
+                return observation, frame
+            self.runtime._pause(self.args[0], .25)
+        return observation, None
 
     def action(self, observation, action, key):
         prefix = '' if self.scope == 'detail' else self.scope + ':'
