@@ -14,6 +14,11 @@ internal data class SelectedSku(val targetRef: String, val spec: String?, val qu
 
 internal object SelectedSkuCart {
     const val intent = "ADD_SELECTED_SKU"
+    fun requestMatches(id: String, task: String, handoff: String) =
+        listOf("SOURCE", "TARGET").any { side ->
+            val base = "$task:$side:$intent:$handoff"
+            id == base || (1..3).any { id == "$base:$it" }
+        }
     private val addLabels = setOf("加入购物车", "添加到购物车", "确认加入购物车", "确定加入购物车")
     private val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")
     private val modeHeadings = addLabels + setOf("加购商品", "选择加购规格")
@@ -100,7 +105,7 @@ internal data class SkuFrame(val task: String, val ref: String, val pkg: String,
         val id = request.optString("request_id")
         return task == taskId && ref == args.optString("selected_sku_frame") && choice == selection &&
             pkg == current.optString("packageName") && window == current.optInt("windowId", -1) &&
-            args.opt("selected_sku_authorized") == true && id in setOf("$task:SOURCE:${SelectedSkuCart.intent}:$handoff", "$task:TARGET:${SelectedSkuCart.intent}:$handoff")
+            args.opt("selected_sku_authorized") == true && SelectedSkuCart.requestMatches(id,task,handoff)
     }
 }
 

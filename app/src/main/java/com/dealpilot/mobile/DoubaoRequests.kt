@@ -14,7 +14,9 @@ internal object DoubaoRequests {
         require(collect || (0 until content.length()).all { content.getJSONObject(it).optString("type") == "text" }) {
             "严格结构化输出只接受文本输入"
         }
-        val system = input.getString("instructions") + if (collect) {
+        val system = input.getString("instructions") + if (input.getJSONObject("input").has("runtime_contract")) {
+            ""
+        } else if (collect) {
             "\n本轮只采集任务相关事实，用自然语言记录，不生成最终角色结果。" +
                 "按附图顺序、证据编号和原始尺寸记录可见原文、数字、状态与控件位置，保留遮挡和未知。" +
                 "区分当前手机图、用户参考图和历史信息；逐条优惠保留完整原文，不能执行操作。"

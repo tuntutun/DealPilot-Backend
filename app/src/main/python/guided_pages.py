@@ -490,7 +490,7 @@ def offer_application(text):
     if re.search(r'未使用|未抵扣|可领取|待领取|未领取|需领取|需凑单|还差|再买|再凑|满\s*\d', text):
         # A threshold may also be explicitly applied in this cart.
         return 'applied' if re.search(r'已抵扣|已抵减|已使用|已减', text) and not re.search(r'未使用|未抵扣', text) else 'conditional'
-    if re.search(r'已抵扣|已抵减|已使用|已减', text):
+    if re.search(r'已抵扣|已抵减|已使用|已减|已享优惠|已计入', text):
         return 'applied'
     return 'observed'
 

@@ -571,8 +571,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
-        listOf("ref", "text", "className", "resourceId").all { a.optString(it) == b.optString(it) } &&
-            listOf("left", "top", "right", "bottom").all { a.getJSONObject("bounds").optInt(it) == b.getJSONObject("bounds").optInt(it) }
+        BoundButton.same(a, b)
 
     /** Empty shopping WebViews use an exact Add caption from two on-device image reads. */
     private suspend fun visualSkuTap(input: JSONObject, expected: JSONObject, taskId: String): JSONObject {
