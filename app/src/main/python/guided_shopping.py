@@ -520,10 +520,10 @@ class GuidedShopping(HandoffReadings):
         if observation['package'] not in {APP, *PLATFORM_PACKAGES['JD'], *PLATFORM_PACKAGES['TAOBAO_FAMILY']}:
             return self._guide_block(task_id, context, generation, '当前在其他应用，AI 已暂停打开购物平台。')
         if (observation['package'] == APP and guide['dispatches']
-                and context['runtime'].get('restart_requires_observation')
-                and 'RESUME_SHOP' not in guide['dispatches']):
+                and context['runtime'].get('restart_requires_observation')):
             self._guide_action(task_id, context, generation, observation, {
-                'type': 'open_app', 'native_intent': 'RESUME_SHOP', 'target_text': '恢复本次购物 App 的原页面'})
+                'type': 'open_app', 'native_intent': 'RESUME_SHOP', 'target_text': '恢复本次购物 App 的原页面'},
+                key='RESUME_SHOP:' + uuid.uuid4().hex)
             observation = self._guide_after(task_id, context, generation, lambda o: o['package'] in shop)
 
         def changed_to_detail(frame):
