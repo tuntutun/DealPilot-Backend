@@ -41,7 +41,7 @@ class SelectedSkuCartTest {
         assertNull(SelectedSkuCart.find(screen(spec, qty, add).put("screenReady", false)))
         assertNull(SelectedSkuCart.find(screen(spec, qty, add, node("challenge", "安全验证", 220))))
         assertNull(SelectedSkuCart.find(screen(spec, qty, add, node("receipt", "已加入购物车", 510))))
-        assertNull(SelectedSkuCart.find(screen(spec, qty, add, node("shop", "店铺", 905), node("cs", "客服", 905))))
+        assertEquals("entry", SelectedSkuCart.find(screen(spec, qty, add, node("shop", "店铺", 905), node("cs", "客服", 905)))?.operation)
     }
 
     @Test fun onlyAddModeCanBindAGenericSkuConfirmation() {

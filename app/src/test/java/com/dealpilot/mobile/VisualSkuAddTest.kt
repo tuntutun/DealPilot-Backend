@@ -26,12 +26,32 @@ class VisualSkuAddTest {
         assertEquals(640,VisualSkuAdd.find(entries,1280,2772)?.x)
         entries.getJSONObject(0).put("text","无法读出所选规格")
         assertNotNull(VisualSkuAdd.find(entries,1280,2772))
-        for (name in listOf("立即购买","加入购物车并购买","领券加购","确定","去结算"))
+        for (name in listOf("立即购买","加入购物车并购买","领券加购","去结算"))
             assertNull(VisualSkuAdd.find(rows(name),1280,2772))
         assertNull(VisualSkuAdd.find(rows().put(line("加入购物车",2400,470,810)),1280,2772))
         assertNull(VisualSkuAdd.find(rows().put(line("确认订单",300)),1280,2772))
         assertNull(VisualSkuAdd.find(JSONArray(listOf(line("加入购物车",2560,470,810))),1280,2772))
     }
+    @Test fun realJdDetailAndTwoCharacterConfirmationBindDifferentOperations() {
+        fun fixture(name: String) = JSONObject(javaClass.classLoader!!.getResource(name)!!.readText())
+        val detail=fixture("jd-selected-detail-047.json")
+        val sheet=fixture("jd-selected-confirm-047.json")
+        assertEquals("entry",VisualSkuAdd.find(detail.getJSONArray("records"),1280,2772)?.operation)
+        val button=VisualSkuAdd.find(sheet.getJSONArray("records"),1280,2772)!!
+        assertEquals("确定",button.label)
+        assertEquals("confirm",button.operation)
+        assertEquals("add",VisualSkuAdd.find(sheet.getJSONArray("records"),1280,2772,true)?.operation)
+        assertNull(VisualSkuAdd.find(sheet.getJSONArray("records"),1280,2772,false,true))
+        val changed=JSONArray(sheet.getJSONArray("records").toString())
+        for (i in 0 until changed.length()) if (changed.getJSONObject(i).optString("text")=="一年质保")
+            changed.getJSONObject(i).put("text","免费上门退换")
+        assertEquals(VisualSkuAdd.contentKey(sheet.getJSONArray("records"),2772),VisualSkuAdd.contentKey(changed,2772))
+        changed.put(line("数量2",800))
+        assertNotEquals(VisualSkuAdd.contentKey(sheet.getJSONArray("records"),2772),VisualSkuAdd.contentKey(changed,2772))
+        assertNull(VisualSkuAdd.find(JSONArray(listOf(line("确定",2550,590,690))),1280,2772))
+        assertNull(VisualSkuAdd.find(rows("确定").put(line("立即购买",2500)),1280,2772))
+    }
+
     @Test fun imageProofCannotAuthorizeAnotherTaskFrameOrPoint() {
         val state=shell(); val lines=rows(); val button=VisualSkuAdd.find(lines,1280,2772)!!
         val proof=VisualSkuFrame("task","photo","com.taobao.taobao",9,button,VisualSkuAdd.contentKey(lines,2772))

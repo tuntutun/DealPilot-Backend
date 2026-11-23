@@ -899,6 +899,84 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'chosen'
         return invitation
 
+    def test_old_blocked_not_sent_add_resumes_original_authorization_before_cart(self):
+        invite=self.selected_panel(after='cart')
+        self.bridge.fail_dispatch['ADD_SELECTED_SKU']={'ok':False,'sent':False,'error':'capture_window_obscured'}
+        self.choose(invite,'add_selected')
+        task=self.wait('add_selected','ERROR')
+        context=task['context']; guide=context['guided']
+        original=guide['selected_add_handoff']
+        guide.update(step='blocked',resume_step='read_cart')
+        self.store.update_task(self.id,{'context':context,'status':'PAUSED','manual_request':{
+            'id':'legacy-blocked','type':'guided_shop','buttons':[{'id':'recover','label':'恢复'}]}})
+        self.bridge.fail_dispatch.clear()
+        self.runtime.control(self.id,{'action':'resume'})
+        task=self.wait('result','COMPLETED')
+        self.assertEqual(task['context']['guided']['command_id'],original)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),2)
+        self.assertEqual(task['context']['guided']['add_evidence']['dispatch'],'sent')
+
+    def test_detail_entry_opens_sheet_then_adds_and_checks_cart_without_handoff(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.metadata['detail'] = {'selectedSkuAdd': {'targetRef':'add','operation':'entry'}}
+        self.bridge.routes['detail','ADD_SELECTED_SKU'] = 'chosen'
+        self.bridge.page = 'detail'
+        self.choose(invite,'add_selected')
+        guide = self.wait('result','COMPLETED')['context']['guided']
+        self.assertEqual([x['operation'] for x in guide['selected_transitions']], ['entry','add'])
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),2)
+        self.assertEqual(guide['cart']['target_total_minor'],28000)
+        self.assertEqual(guide['add_evidence']['spec'],'512 GB')
+
+    def test_plain_sku_confirmation_returns_to_detail_then_adds_preserving_original_selection(self):
+        invite = self.selected_panel(after='cart')
+        self.bridge.views['confirm'] = [node('heading','套餐',500),node('confirm','确定',900)]
+        self.bridge.metadata['confirm'] = {'selectedSkuAdd': {'targetRef':'confirm','operation':'confirm','spec':'512 GB','quantity':1}}
+        self.bridge.metadata['detail'] = {'selectedSkuAdd': {'targetRef':'add','operation':'entry'}}
+        self.bridge.routes['confirm','ADD_SELECTED_SKU'] = 'detail'
+        self.bridge.routes['detail','ADD_SELECTED_SKU'] = 'chosen'
+        self.bridge.page = 'confirm'
+        self.choose(invite,'add_selected')
+        guide = self.wait('result','COMPLETED')['context']['guided']
+        self.assertEqual([x['operation'] for x in guide['selected_transitions']], ['confirm','entry','add'])
+        self.assertEqual(guide['add_evidence']['selection_frame_ref'],guide['selected_transitions'][0]['frame_ref'])
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),3)
+
+    def test_opaque_confirm_entry_and_submit_get_fresh_action_frames(self):
+        invite = self.selected_panel(after='cart')
+        for name, operation, label in [('confirm','confirm','确定'),('detail','entry','加入购物车'),('chosen','add','确定')]:
+            self.bridge.views[name] = []
+            self.bridge.metadata[name] = {}
+            self.bridge.picture_metadata[name] = {'selectedSkuAdd':{'targetRef':'visual:selected-add','visual':True,
+                'text':label,'bounds':[180,900,320,950],'operation':operation}}
+        self.bridge.routes['confirm','ADD_SELECTED_SKU']='detail'
+        self.bridge.routes['detail','ADD_SELECTED_SKU']='chosen'
+        self.bridge.page='confirm'
+        self.choose(invite,'add_selected')
+        guide=self.wait('result','COMPLETED')['context']['guided']
+        self.assertEqual(len(set(t['frame_ref'] for t in guide['selected_transitions'])),3)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),3)
+
+    def test_detail_entry_that_adds_directly_does_not_click_again(self):
+        invite = self.selected_panel(after='receipt')
+        self.bridge.metadata['chosen']['selectedSkuAdd']['operation']='entry'
+        self.choose(invite,'add_selected')
+        self.wait('result','COMPLETED')
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+
+    def test_uncertain_entry_never_advances_to_another_add(self):
+        invite = self.selected_panel()
+        self.bridge.metadata['chosen']['selectedSkuAdd']['operation']='entry'
+        self.bridge.fail_dispatch['ADD_SELECTED_SKU']={'ok':False,'sent':True,'error':'timeout'}
+        self.bridge.fail_dispatch['OPEN_CART']={'ok':False,'sent':False,'error':'target_changed'}
+        self.choose(invite,'add_selected')
+        self.wait('open_cart','ERROR')
+        self.bridge.fail_dispatch.clear()
+        self.bridge.page='cart'
+        self.runtime.control(self.id,{'action':'resume'})
+        self.wait('result','COMPLETED')
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+
     def test_explicit_add_preserves_selected_frame_and_receipt_then_prices_exact_cart_row(self):
         invite = self.selected_panel()
         self.choose(invite, 'add_selected')

@@ -3,11 +3,11 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 
 /** Bind the add control to the saved user selection; parsed SKU facts are optional until cart review. */
-internal data class SelectedSku(val targetRef: String, val spec: String?, val quantity: Int?) {
-    fun json() = JSONObject().put("targetRef", targetRef).put("spec", spec).put("quantity", quantity)
+internal data class SelectedSku(val targetRef: String, val spec: String?, val quantity: Int?, val operation: String = "add") {
+    fun json() = JSONObject().put("targetRef", targetRef).put("spec", spec).put("quantity", quantity).put("operation", operation)
     companion object {
         fun from(state: JSONObject?) = state?.optJSONObject("selectedSkuAdd")?.let {
-            SelectedSku(it.optString("targetRef"), it.optString("spec").takeIf { value -> value.isNotBlank() }, it.optInt("quantity").takeIf { value -> value > 0 })
+            SelectedSku(it.optString("targetRef"), it.optString("spec").takeIf { value -> value.isNotBlank() }, it.optInt("quantity").takeIf { value -> value > 0 }, it.optString("operation", "add"))
         }
     }
 }
@@ -17,10 +17,11 @@ internal object SelectedSkuCart {
     fun requestMatches(id: String, task: String, handoff: String) =
         listOf("SOURCE", "TARGET").any { side ->
             val base = "$task:$side:$intent:$handoff"
-            id == base || (1..3).any { id == "$base:$it" }
+            id == base || (1..3).any { id == "$base:$it" } ||
+                (1..4).any { step -> (1..3).any { attempt -> id == "$base:step$step:$attempt" } }
         }
     private val addLabels = setOf("加入购物车", "添加到购物车", "确认加入购物车", "确定加入购物车")
-    private val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")
+    val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")
     private val modeHeadings = addLabels + setOf("加购商品", "选择加购规格")
     private val addButtonId = Regex("(?:sku_)?(?:confirm_add_(?:to_)?cart|add_(?:to_)?cart_(?:confirm|button|btn))", RegexOption.IGNORE_CASE)
     private val summary = Regex("^(?:已选择?|当前已选)(?:规格)?[：:\\s]*(.{1,120})$")
@@ -64,7 +65,7 @@ internal object SelectedSkuCart {
         val units = selectedQuantity(nodes, height)
         // The detail toolbar links to the selector. It is never the selector's submit control.
         val footer = nodes.filter { cy(it) > height * .8 }.map(::caption)
-        if (footer.count { it in setOf("客服", "购物车", "店铺", "收藏") } >= 2) return null
+        val detail = footer.count { it in setOf("客服", "购物车", "店铺", "收藏") } >= 2
         val buttons = nodes.filter { it.optBoolean("clickable") && it.optBoolean("enabled") && !it.optBoolean("editable") &&
             cy(it) > height * .75 && it.optJSONObject("bounds")?.let { r ->
                 r.optInt("bottom") - r.optInt("top") <= height * .16 &&
@@ -76,14 +77,17 @@ internal object SelectedSkuCart {
                 generateSequence(byRef[n.optString("parentRef")]) { byRef[it.optString("parentRef")] }
                     .take(40).none { it.optBoolean("clickable") }
         }
+        val sheet = options.any { Regex("^(?:更多版本|机身颜色|颜色分类|存储容量|机身内存|购买数量|商品规格|选择规格|颜色|外观|尺码|尺寸|型号|版本|套餐)(?:[（(]\\d+[)）])?$").matches(it) }
         val controls = buttons.filter { n ->
             val name = caption(n)
-            name in addLabels || (name in confirmLabels && (modeHeading || state.optBoolean("skuOpenedForAdd") || addButtonId.matches(id(n))) &&
+            name in addLabels || (name in confirmLabels && !state.optBoolean("skuOpenedForPurchase") && (modeHeading || state.optBoolean("skuOpenedForAdd") || addButtonId.matches(id(n)) || sheet) &&
                 buttons.none { it !== n && purchase.containsMatchIn(caption(it)) })
         }
         val button = controls.singleOrNull() ?: return null
         val ref = button.optString("ref").ifBlank { return null }
-        return SelectedSku(ref, spec, units)
+        val operation = if (isAdd(caption(button))) { if (detail) "entry" else "add" }
+            else if (modeHeading || state.optBoolean("skuOpenedForAdd") || addButtonId.matches(id(button))) "add" else "confirm"
+        return SelectedSku(ref, spec, units, operation)
     }
 
     private fun selectedQuantity(nodes: List<JSONObject>, height: Int): Int? {
@@ -127,11 +131,13 @@ internal data class SkuClick(val task: String, val handoff: String, val pkg: Str
 internal class SkuAddMode {
     private var pkg: String? = null
     private var at = 0L
+    private var purchase = false
     fun clicked(packageName: String, labels: List<String>, now: Long) {
-        if (labels.any { Regex("立即购买|领券购买|去购买|下单|结算|支付|以旧换新").containsMatchIn(it) }) clear()
-        else if (labels.any { SelectedSkuCart.isAdd(it) }) { pkg = packageName; at = now }
+        if (labels.any { Regex("立即购买|领券购买|去购买|下单|结算|支付|以旧换新").containsMatchIn(it) }) { pkg = packageName; at = now; purchase = true }
+        else if (labels.any { SelectedSkuCart.isAdd(it) }) { pkg = packageName; at = now; purchase = false }
         else if (labels.any { it in setOf("确定", "确认", "关闭", "返回") }) clear()
     }
-    fun active(packageName: String?, now: Long) = pkg == packageName && now - at in 0..600_000
-    fun clear() { pkg = null; at = 0 }
+    fun active(packageName: String?, now: Long) = !purchase && pkg == packageName && now - at in 0..600_000
+    fun purchasing(packageName: String?, now: Long) = purchase && pkg == packageName && now - at in 0..600_000
+    fun clear() { pkg = null; at = 0; purchase = false }
 }
