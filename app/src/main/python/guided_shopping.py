@@ -111,10 +111,13 @@ class GuidedShopping(HandoffReadings):
             guide['message'] = hint
             self.store.update_task(task['id'], {'context': task['context'], 'manual_request': manual})
             return
-        if guide.get('selected_add_handoff') and not task.get('manual_request'):
+        if guide.get('selected_add_handoff') and (not task.get('manual_request') or
+                guide.get('step') == 'blocked' and guide.get('resume_step') in {'add', 'read_cart', 'open_cart'}):
             dispatched = (guide.get('add_evidence') or {}).get('dispatch')
             guide['step'] = ('add_selected' if guide.get('selected_transition_pending')
                              else 'open_cart' if dispatched in {'sent', 'reserved', 'uncertain'} else 'add_selected')
+            guide['command_id'] = guide['selected_add_handoff']
+            guide.pop('resume_step', None)
             guide['message'] = '正在恢复自动加购核价流程'
             guide['pictures'] = {k:v for k,v in guide.get('pictures', {}).items() if v}
             if guide['step'] == 'open_cart':
@@ -295,11 +298,15 @@ class GuidedShopping(HandoffReadings):
             }
         elif choice == 'recover':
             guide['step'] = guide.pop('resume_step', 'pick')
+            if guide.get('selected_add_handoff') and guide['step'] in {'add','read_cart','open_cart'}:
+                guide['step'] = ('add_selected' if guide.get('selected_transition_pending') or
+                    (guide.get('add_evidence') or {}).get('dispatch') in {None,'not_sent'} else 'open_cart')
         else:
             guide['step'] = ('picture_cart' if actor == 'user' and guide['step'] == 'cart_wait'
                              and choice in {'open_cart', 'read_cart'} and cart_open_attempted(guide) else choice)
         guide.pop('result_actions', None)
-        guide['command_id'] = payload['handoff_id']
+        guide['command_id'] = (guide['selected_add_handoff'] if choice == 'recover' and
+            guide.get('selected_add_handoff') and guide['step'] in {'add_selected','open_cart'} else payload['handoff_id'])
         guide['handoff_started_ms'] = round(time.time()*1000)
         guide['message'] = '已收到，正在读取' if choice != 'compare' else '准备另一平台的站内搜索'
         context.update(guided=guide, runtime={**context['runtime'], 'stage': 'guided', 'side': side})
@@ -366,7 +373,7 @@ class GuidedShopping(HandoffReadings):
         if step in {'detail', 'read_offers', 'picture_offers'} and guide.get('offer_evidence'):
             guide.update(offer_coverage='partial', offer_coverage_note='已保存 %d 张优惠截图，浏览中断。' % len(guide['offer_evidence']))
         guide['resume_step'] = (
-            'add' if step == 'add_selected' and not (guide.get('add_evidence') or {}).get('dispatch') else
+            'add' if step == 'add_selected' and (guide.get('add_evidence') or {}).get('dispatch') in {None,'not_sent'} else
             'read_cart'
             if step in {'add_selected', 'open_cart', 'read_cart', 'reread_cart', 'refresh', 'picture_cart'}
             else 'read_offers'

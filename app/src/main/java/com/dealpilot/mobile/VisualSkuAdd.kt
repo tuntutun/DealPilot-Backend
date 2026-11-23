@@ -36,9 +36,13 @@ internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int,
         }
         fun contentKey(rows: JSONArray, height: Int): List<String> {
             val timer = Regex("\\d{1,2}[:：]\\d{2}[:：]\\d{2}")
-            return (0 until rows.length()).map { rows.getJSONObject(it) }.filter {
-                (it.optJSONArray("bounds")?.optInt(1) ?: 0) > height*.10
-            }.map { label(it).replace(timer,"<timer>") }
+            val entries = (0 until rows.length()).map { rows.getJSONObject(it) }
+            val closes = entries.filter { label(it) in setOf("X","x","×","✕","关闭") }.mapNotNull {
+                it.optJSONArray("bounds")?.takeIf { b -> b.optInt(0)>height*.3 && b.optInt(1) in (height*.12).toInt()..(height*.65).toInt() }
+            }
+            val top = closes.singleOrNull()?.optInt(1)?.minus((height*.04).toInt()) ?: (height*.10).toInt()
+            return entries.filter { (it.optJSONArray("bounds")?.optInt(1) ?: 0) > top }
+                .map { label(it).replace(timer,"<timer>") }
         }
     }
 }

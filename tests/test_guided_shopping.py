@@ -899,6 +899,23 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'chosen'
         return invitation
 
+    def test_old_blocked_not_sent_add_resumes_original_authorization_before_cart(self):
+        invite=self.selected_panel(after='cart')
+        self.bridge.fail_dispatch['ADD_SELECTED_SKU']={'ok':False,'sent':False,'error':'capture_window_obscured'}
+        self.choose(invite,'add_selected')
+        task=self.wait('add_selected','ERROR')
+        context=task['context']; guide=context['guided']
+        original=guide['selected_add_handoff']
+        guide.update(step='blocked',resume_step='read_cart')
+        self.store.update_task(self.id,{'context':context,'status':'PAUSED','manual_request':{
+            'id':'legacy-blocked','type':'guided_shop','buttons':[{'id':'recover','label':'恢复'}]}})
+        self.bridge.fail_dispatch.clear()
+        self.runtime.control(self.id,{'action':'resume'})
+        task=self.wait('result','COMPLETED')
+        self.assertEqual(task['context']['guided']['command_id'],original)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),2)
+        self.assertEqual(task['context']['guided']['add_evidence']['dispatch'],'sent')
+
     def test_detail_entry_opens_sheet_then_adds_and_checks_cart_without_handoff(self):
         invite = self.selected_panel(after='cart')
         self.bridge.metadata['detail'] = {'selectedSkuAdd': {'targetRef':'add','operation':'entry'}}

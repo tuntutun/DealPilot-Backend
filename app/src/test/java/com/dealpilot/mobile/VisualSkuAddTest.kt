@@ -42,6 +42,12 @@ class VisualSkuAddTest {
         assertEquals("confirm",button.operation)
         assertEquals("add",VisualSkuAdd.find(sheet.getJSONArray("records"),1280,2772,true)?.operation)
         assertNull(VisualSkuAdd.find(sheet.getJSONArray("records"),1280,2772,false,true))
+        val changed=JSONArray(sheet.getJSONArray("records").toString())
+        for (i in 0 until changed.length()) if (changed.getJSONObject(i).optString("text")=="一年质保")
+            changed.getJSONObject(i).put("text","免费上门退换")
+        assertEquals(VisualSkuAdd.contentKey(sheet.getJSONArray("records"),2772),VisualSkuAdd.contentKey(changed,2772))
+        changed.put(line("数量2",800))
+        assertNotEquals(VisualSkuAdd.contentKey(sheet.getJSONArray("records"),2772),VisualSkuAdd.contentKey(changed,2772))
         assertNull(VisualSkuAdd.find(JSONArray(listOf(line("确定",2550,590,690))),1280,2772))
         assertNull(VisualSkuAdd.find(rows("确定").put(line("立即购买",2500)),1280,2772))
     }
