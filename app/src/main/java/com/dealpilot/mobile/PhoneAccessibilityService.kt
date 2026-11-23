@@ -474,7 +474,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                         visualOffer = args.has("visual_offer_ref") && lastGuidedFrame == (taskId to args.optString("visual_offer_ref")),
                         visualCart = args.has("visual_cart_ref") && lastGuidedFrame == (taskId to args.optString("visual_cart_ref")),
                         boundSearchTarget = rebound != null && target?.optJSONObject("bounds")?.optInt("top", Int.MAX_VALUE)
-                            ?.let { it < current.optInt("height") * .28 } == true))
+                            ?.let { it < current.optInt("height") * .28 } == true,
+                        searchControl = target))
                     return receipt(false, false, "guided_page_changed")
             }
             if (args.has("visual_offer_ref")) {

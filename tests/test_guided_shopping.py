@@ -465,15 +465,17 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIsNone(self.wait('search', 'ERROR')['manual_request'])
         self.assertEqual(self.bridge.operations.count('SUBMIT_SEARCH'), 1)
 
-    def test_only_definitely_unsent_search_input_rebinds_and_uses_at_most_two_retries(self):
+    def test_unsent_search_input_has_bounded_retries_per_explicit_resume(self):
         self.bridge.reject_input = [False, False, False, False]
         self.task()
-        self.wait('search', 'ERROR')
+        failed = self.wait('search', 'ERROR')
+        self.assertIn('输入未发出',failed['error'])
         self.assertEqual(self.bridge.operations.count('TYPE_SEARCH'), 3)
         self.assertNotIn('SUBMIT_SEARCH', self.bridge.operations)
         self.runtime.control(self.id, {'action': 'resume'})
-        self.wait('search', 'ERROR')
-        self.assertEqual(self.bridge.operations.count('TYPE_SEARCH'), 3)
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations.count('TYPE_SEARCH'), 5)
+        self.assertEqual(self.bridge.operations.count('SUBMIT_SEARCH'), 1)
 
     def test_uncertain_sent_input_is_never_replayed(self):
         self.bridge.reject_input = [True]
