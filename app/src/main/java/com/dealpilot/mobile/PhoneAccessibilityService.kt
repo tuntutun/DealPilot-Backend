@@ -74,9 +74,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (!hasHeading) return@Runnable
         }
         val state = guidedState(task.optString("platform")).getJSONObject("state")
-        if (!state.has("cartSignature") || !CartSurface.hasReadableContent(state)) return@Runnable
+        if (!state.has("cartSignature")) return@Runnable
         val token = task.optJSONObject("manual_request")?.optString("id").orEmpty()
-        val signature = state.getString("cartSignature")
+        val signature = if (CartSurface.hasReadableContent(state)) state.getString("cartSignature")
+            else "opaque:${state.optInt("windowId")}:${state.optLong("stateVersion")}"
         if (token.isEmpty() || (task.optString("stage")=="cart_follow" && signature == task.optString("cart_signature"))) return@Runnable
         val key = task.optString("id")+":"+token+":"+signature
         if (key != lastCartEvent) {
@@ -144,8 +145,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     override fun onDestroy() { if (instance === this) reference.clear(); removeOverlay(); super.onDestroy() }
     private fun pauseAfterPermissionLoss() { (application as MobileApplication).controller.bridge.owner = "PAUSED" }
-    private fun applicationRoot(): AccessibilityNodeInfo? {
-        val visible = windows
+    private fun applicationRoot(visible: List<AccessibilityWindowInfo> = windows): AccessibilityNodeInfo? {
         val selected = ForegroundWindowPolicy.select(visible.map {
             ObservedWindow(it.id, it.type == AccessibilityWindowInfo.TYPE_APPLICATION, it.isFocused, it.isActive, it.layer)
         })
@@ -158,6 +158,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     private data class Node(val json: JSONObject, val live: AccessibilityNodeInfo)
     private var lastGuidedFrame: Pair<String?, String>? = null
+    private var lastGuidedPicture: File? = null
     private val maxNodes = 600
     private fun nodes(root: AccessibilityNodeInfo?): List<Node> {
         if (root == null) return emptyList()
@@ -210,13 +211,15 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (state.optString("packageName") in allowed && state.has("cartPageEvidence")) state.put("cartSignature",GuidedSurface.cartKey(state))
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
-    private fun snapshot(packages: Set<String>? = null, root: AccessibilityNodeInfo? = applicationRoot(), live: List<Node>? = null): JSONObject {
+    private fun snapshot(packages: Set<String>? = null, suppliedRoot: AccessibilityNodeInfo? = null, live: List<Node>? = null): JSONObject {
+        val visible = windows
+        val root = suppliedRoot ?: applicationRoot(visible)
         val include = packages == null || (screenReady() && root?.packageName?.toString() in packages)
         val targets = JSONArray(if (include) (live ?: nodes(root)).map { it.json } else emptyList())
         val metrics = android.util.DisplayMetrics().also {
             (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
         }
-        val allWindows = JSONArray(windows.map { window ->
+        val allWindows = JSONArray(visible.map { window ->
             val box = Rect().also { window.getBoundsInScreen(it) }
             JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
                 .put("package", if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) window.root?.packageName?.toString() else null)
@@ -345,6 +348,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                         .put("same_surface", expected != null && sameSurface(expected,state))
                         .put("same_content", expected != null && GuidedSurface.sameCaptureContent(expected,state))
                         .put("native_add_control", state.has("selectedSkuAdd"))
+                        .put("reason", GuidedSurface.captureFailure(state,cartHandoff,confirmedCart,selectedSku))
+                        .put("windows",state.optJSONArray("windows")).put("cart_activity",state.optString("cartActivityClass"))
+                        .put("cart_candidate",state.optBoolean("cartDestinationCandidate"))
                     return JSONObject().put("ok", false).put("error", code).put("capture_diagnostics", diagnostics)
                 }
                 if (!permitted(before)) return failure("guided_page_unavailable", before)
@@ -379,7 +385,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                             }
                             after.put("selectionImageText", rows)
                         }
-                        if (allowed != null) lastGuidedFrame = guidedTask to destination.nameWithoutExtension.removePrefix("screen-")
+                        if (allowed != null) {
+                            lastGuidedFrame = guidedTask to destination.nameWithoutExtension.removePrefix("screen-")
+                            lastGuidedPicture = destination
+                        }
                         if (selectedSku && guidedTask != null && expectedSku != null) {
                             skuFrame = SkuFrame(guidedTask, destination.nameWithoutExtension.removePrefix("screen-"),
                                 after.optString("packageName"), after.optInt("windowId"), expectedSku)
@@ -441,9 +450,31 @@ class PhoneAccessibilityService : AccessibilityService() {
                         otherSupportedShop = current.optString("packageName") in shops,
                         boundNavigationTarget = rebound != null,
                         visualOffer = args.has("visual_offer_ref") && lastGuidedFrame == (taskId to args.optString("visual_offer_ref")),
+                        visualCart = args.has("visual_cart_ref") && lastGuidedFrame == (taskId to args.optString("visual_cart_ref")),
                         boundSearchTarget = rebound != null && target?.optJSONObject("bounds")?.optInt("top", Int.MAX_VALUE)
                             ?.let { it < current.optInt("height") * .28 } == true))
                     return receipt(false, false, "guided_page_changed")
+            }
+            if (args.has("visual_offer_ref")) {
+                val box = args.optJSONArray("offer_bounds") ?: return receipt(false,false,"offer_region_missing")
+                if (lastGuidedFrame != (taskId to args.optString("visual_offer_ref")) || box.length()!=4 || target!=null)
+                    return receipt(false,false,"offer_region_stale")
+                val rect = Rect(box.optInt(0),box.optInt(1),box.optInt(2),box.optInt(3))
+                val w=expected.optInt("width"); val h=expected.optInt("height")
+                if (rect.left<0 || rect.top<0 || rect.right>w || rect.bottom>h || rect.width()<w/3 || rect.height()<h/6)
+                    return receipt(false,false,"offer_region_invalid")
+                if (kind=="swipe" && (!rect.contains(args.optInt("x1"),args.optInt("y1")) || !rect.contains(args.optInt("x2"),args.optInt("y2"))))
+                    return receipt(false,false,"offer_scroll_outside_viewer")
+                if (kind=="tap") {
+                    val control=args.optJSONArray("visual_offer_close") ?: args.optJSONArray("visual_offer_control")
+                        ?: return receipt(false,false,"offer_control_missing")
+                    val c=Rect(control.optInt(0),control.optInt(1),control.optInt(2),control.optInt(3))
+                    val close=args.has("visual_offer_close") && args.optString("native_intent")=="CLOSE_OFFER_VIEW" && c.width()<=w*.2
+                    val expand=args.has("visual_offer_control") && args.optString("native_intent")=="OPEN_OFFER_SECTION" &&
+                        args.optString("target_text") in setOf("已享优惠详情","展开优惠明细","查看全部优惠") && c.width()<=w*.55
+                    if (!(close || expand) || !rect.contains(c) || c.height()>h*.1 ||
+                        !c.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"offer_control_invalid")
+                }
             }
             if (kind == "tap" || kind == "swipe") {
                 // A swipe starting under another window is delivered to that window.
@@ -454,7 +485,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     return receipt(false, false, "input_point_obscured")
                 // The proposal's own label is the model's claim; also gate the
                 // controls actually under the point, without the tree node cap.
-                if (kind == "tap") {
+                if (kind == "tap" && !args.has("visual_offer_ref")) {
                     val area = current.getInt("width").toLong() * current.getInt("height") * 2 / 5
                     if (CommerceControlPolicy.blockedControls(textsAt(applicationRoot(), px, py, area)))
                         return receipt(false, false, "prohibited_commerce_action")
@@ -478,7 +509,44 @@ class PhoneAccessibilityService : AccessibilityService() {
                     return receipt(moved,moved,if (moved) null else "scroll_unavailable")
                 }
             }
-            if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") == "SELECT_CART_ROW") {
+            if (args.has("visual_cart_ref")) {
+                if (kind!="tap" || args.optString("native_intent")!="SELECT_CART_ROW" || target!=null ||
+                    lastGuidedFrame != (taskId to args.optString("visual_cart_ref"))) return receipt(false,false,"cart_image_stale")
+                fun box(name:String): Rect? {
+                    val a=args.optJSONArray(name) ?: return null
+                    return if(a.length()==4) Rect(a.optInt(0),a.optInt(1),a.optInt(2),a.optInt(3)) else null
+                }
+                val row=box("cart_row_bounds") ?: return receipt(false,false,"cart_row_missing")
+                val check=box("cart_checkbox_bounds") ?: return receipt(false,false,"cart_checkbox_missing")
+                val w=expected.optInt("width"); val h=expected.optInt("height")
+                if (row.left<0 || row.right>w || row.top<h*.08 || row.bottom>h*.87 || row.height()>h*.6 ||
+                    !row.contains(check) || check.right>w*.15 || check.width()<w*.018 || check.width()>w*.09 ||
+                    check.height()<=0 || check.width().toDouble()/check.height() !in .7..1.4 ||
+                    !check.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"cart_checkbox_invalid")
+                val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+                    ?: return receipt(false,false,"cart_image_missing")
+                val fresh=try { screenshot() } catch (_: Exception) { saved.recycle(); return receipt(false,false,"cart_image_unavailable") }
+                val unchanged=try {
+                    fun equal(region:Rect):Boolean {
+                        var changed=0; var total=0
+                        for(y in region.top until region.bottom step maxOf(1,region.height()/48)) {
+                            for(x in region.left until region.right step maxOf(1,region.width()/64)) {
+                                val a=saved.getPixel(x,y); val b=fresh.getPixel(x,y); total++
+                                if(listOf(0,8,16).any { shift -> kotlin.math.abs((a shr shift and 255)-(b shr shift and 255))>16 }) changed++
+                            }
+                        }
+                        return total>0 && changed.toDouble()/total<.02
+                    }
+                    saved.width==w && saved.height==h && fresh.width==w && fresh.height==h &&
+                        equal(row) && equal(Rect(0,(h*.87).toInt(),w,(h*.96).toInt()))
+                } finally { saved.recycle(); fresh.recycle() }
+                val current=snapshot()
+                if (!unchanged || !sameSurface(expected,current) || !GuidedSurface.isCart(current) ||
+                    !GuidedSurface.canCapture(current) || pointCovered(current,args.optInt("x"),args.optInt("y"),true))
+                    return receipt(false,false,"cart_image_changed")
+                lastGuidedFrame=null
+            }
+            if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_cart_ref") && args.optString("native_intent") == "SELECT_CART_ROW") {
                 val node = rebound?.live ?: return receipt(false,false,"cart_checkbox_missing")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser || !node.isClickable || !node.isCheckable ||
                     node.isChecked || target?.opt("checked") != false) return receipt(false,false,"cart_checkbox_changed")
@@ -487,7 +555,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 return receipt(result,result,if (result) null else "semantic_click_unavailable")
             }
             markDispatched(id)
-            if (kind == "tap" && args.optBoolean("guided") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET")) {
+            if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_offer_close") && !args.has("visual_offer_control") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
                 if (!args.optBoolean("visual_entry")) {
@@ -587,19 +655,28 @@ class PhoneAccessibilityService : AccessibilityService() {
             val bridge = (application as MobileApplication).controller.bridge
             val allowed = guidedPackages(args.optString("platform"))
             var current = snapshot(allowed)
-            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || id in dispatched ||
-                current.optString("packageName") !in allowed || !sameSurface(expected,current) ||
-                !GuidedSurface.canCapture(current,selectedHandoff=true) || pointCovered(current,proof.button.x,proof.button.y))
-                return receipt(false,false,"selection_surface_changed")
+            fun refused(state: JSONObject): JSONObject? {
+                val reason = when {
+                    bridge.owner != "AGENT" || bridge.ownerTask != taskId -> "manual_owner"
+                    id in dispatched -> "action_already_sent"
+                    state.optString("packageName") !in allowed -> "unsupported_foreground"
+                    !sameSurface(expected,state) -> "selection_window_changed"
+                    GuidedSurface.captureFailure(state,selectedHandoff=true) != null -> GuidedSurface.captureFailure(state,selectedHandoff=true)
+                    pointCovered(state,proof.button.x,proof.button.y,true) -> "selection_point_obscured"
+                    else -> null
+                }
+                return reason?.let { receipt(false,false,it).put("detail",JSONObject()
+                    .put("window",state.optInt("windowId")).put("expected_window",expected.optInt("windowId"))
+                    .put("windows",state.optJSONArray("windows")).put("package",state.optString("packageName"))) }
+            }
+            refused(current)?.let { return it }
             val bitmap = screenshot()
             val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } } finally { bitmap.recycle() }
             val button = VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"))
             if (button != proof.button || VisualSkuAdd.contentKey(rows,current.optInt("height")) != proof.content)
                 return receipt(false,false,"selection_image_changed")
             current = snapshot(allowed)
-            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected,current) ||
-                !GuidedSurface.canCapture(current,selectedHandoff=true) || pointCovered(current,proof.button.x,proof.button.y))
-                return receipt(false,false,"selection_surface_changed")
+            refused(current)?.let { return it }
             val nativeLabels = textsAt(applicationRoot(),proof.button.x,proof.button.y,
                 current.getInt("width").toLong()*current.getInt("height")*2/5)
             if (nativeLabels.any { !SelectedSkuCart.isAdd(it) && CommerceControlPolicy.blockedControls(listOf(it)) })

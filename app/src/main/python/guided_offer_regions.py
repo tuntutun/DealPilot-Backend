@@ -1,0 +1,128 @@
+"""Spatial OCR evidence, adapted from PriceLens's sibling-fragment grouping idea.
+
+No upstream code is copied. Numbers and eligibility words are never fuzzy-matched.
+"""
+import re
+import unicodedata
+from difflib import SequenceMatcher
+
+
+def canonical(text):
+    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥'))
+
+
+def valid_records(records):
+    result=[]
+    for row in records:
+        bounds=row.get('bounds')
+        if isinstance(bounds,dict): bounds=[bounds.get(k) for k in ('left','top','right','bottom')]
+        if (isinstance(bounds,list) and len(bounds)==4 and all(type(v) is int for v in bounds)
+                and bounds[0]<bounds[2] and bounds[1]<bounds[3] and row.get('text')):
+            result.append({**row,'bounds':bounds})
+    return result
+
+
+def local_records(bounds, records):
+    if not isinstance(bounds, list) or len(bounds) != 4 or not all(type(v) is int for v in bounds):
+        return []
+    l,t,r,b = bounds
+    if l < 0 or t < 0 or r <= l or b <= t:
+        return []
+    return [v for v in valid_records(records) if l-4 <= v['bounds'][0] and t-4 <= v['bounds'][1]
+            and v['bounds'][2] <= r+4 and v['bounds'][3] <= b+4]
+
+
+def regions(records):
+    rows = valid_records(records)
+    labels = [r for r in rows if re.search(r'优惠.?券|立减\d+(?:\.\d+)?元',r['text'])
+              and len(r['text']) < 55]
+    result = []
+    for label in labels:
+        l,t,r,b = label['bounds']; line = b-t
+        group = [v for v in rows if t-line*3 <= v['bounds'][1] and v['bounds'][3] <= b+line*3]
+        # Two card labels in one band cannot safely share monetary fragments.
+        if sum(v in labels for v in group) != 1 or not any(re.fullmatch(r'[¥￥]\s*\d+(?:\.\d{1,2})?', v['text']) for v in group):
+            continue
+        bounds = [min(v['bounds'][0] for v in group), min(v['bounds'][1] for v in group),
+                  max(v['bounds'][2] for v in group), max(v['bounds'][3] for v in group)]
+        result.append({'id': 'offer_region_%d' % len(result), 'bounds': bounds,
+                       'records': sorted(group,key=lambda v:(v['bounds'][1],v['bounds'][0]))})
+    return result
+
+
+def texts_match(fragment, text):
+    a,b = canonical(fragment), canonical(text)
+    numbers = re.findall(r'\d+(?:\.\d+)?', str(fragment))
+    observed = re.findall(r'\d+(?:\.\d+)?', str(text))
+    if any(n not in observed for n in numbers) or any(prefix+a in b for prefix in ('不','未')):
+        return False
+    if a and a in b:
+        return True
+    # OCR spelling tolerance is restricted to coupon names. Preserve every digit
+    # and condition marker; "不可用" must never agree with "可用".
+    if '优惠' not in a or '券' not in a or '优惠' not in b or '券' not in b:
+        return False
+    if numbers != observed:
+        return False
+    if any((word in a) != (word in b) for word in ('不','未','已','可','会员','入会','满','减','无门槛')):
+        return False
+    return SequenceMatcher(None,a,b).ratio() >= .92
+
+
+def fragment_matches(fragment, records):
+    if not isinstance(fragment,str) or not canonical(fragment):
+        return False
+    if any(texts_match(fragment,r['text']) for r in records):
+        return True
+    parts = fragment.split()
+    if len(parts)>1 and all(any(texts_match(p,r['text']) for r in records) for p in parts):
+        return True
+    # Join only adjacent pieces on one visual row, never OCR's arbitrary order.
+    ordered = sorted(records,key=lambda v:(v['bounds'][1],v['bounds'][0]))
+    for first in ordered:
+        a=first['bounds']; row=[v for v in ordered if min(a[3],v['bounds'][3])>max(a[1],v['bounds'][1])]
+        row.sort(key=lambda v:v['bounds'][0])
+        for i in range(len(row)):
+            text=row[i]['text']
+            for j in range(i+1,min(i+4,len(row))):
+                before,after=row[j-1]['bounds'],row[j]['bounds']
+                if after[0]-before[2]>max(before[3]-before[1],after[3]-after[1]): break
+                text+=row[j]['text']
+                if texts_match(fragment,text): return True
+    return False
+
+
+def resolve(row, records):
+    fragments=row.get('source_fragments')
+    if not isinstance(fragments,list) or not 1<=len(fragments)<=20:
+        return None
+    local=local_records(row.get('evidence_bounds'),records)
+    if local and all(fragment_matches(s,local) for s in fragments):
+        return {'bounds':row['evidence_bounds'],'records':local,'binding':'model_region'}
+    matches=[]
+    for region in regions(records):
+        if all(fragment_matches(s,region['records']) for s in fragments):
+            matches.append(region)
+    if len(matches)!=1:
+        return None
+    # Coordinates are recovered from independent OCR geometry, not guessed from
+    # an apparent 0..1000 model coordinate convention.
+    return {**matches[0],'binding':'ocr_region_rebound'}
+
+
+def price_region(row, records):
+    label=row.get('label')
+    if not label or not re.search(r'优惠后|券后|到手价|预估价',label): return None
+    labels=[r for r in valid_records(records) if canonical(r['text']) in canonical(label)
+            and re.search(r'优惠后|券后|到手价|预估价',r['text'])]
+    matches=[]
+    for title in labels:
+        l,t,r,b=title['bounds']
+        for number in valid_records(records):
+            box=number['bounds']
+            if (re.fullmatch(r'[¥￥]?\s*\d+(?:,\d{3})*(?:\.\d{1,2})?',number['text'])
+                    and 0<=t-box[3]<=max(b-t,box[3]-box[1])*3
+                    and box[0] <= (l+r)/2 <= box[2]):
+                matches.append({'bounds':[min(l,box[0]),box[1],max(r,box[2]),b],
+                                'source_fragments':[number['text'],title['text']]})
+    return matches[0] if len(matches)==1 else None

@@ -158,6 +158,12 @@ def _device_type(adb, targets_for_state):
         def _guided_tap(self, task_id, proposal, observation, handoff):
             import guided_pages as pages
             intent = proposal.get('native_intent')
+            if (proposal.get('visual_offer_ref') == observation.get('observation_id')
+                    and intent in {'SCROLL_OFFER_CONTENT','CLOSE_OFFER_VIEW','OPEN_OFFER_SECTION'}):
+                # The original native tree can be behind an opaque drawer.
+                # Native execution separately checks the saved frame, viewer bounds
+                # and the closed set of read-only controls before dispatch.
+                return self._validate_action(proposal, {**observation,'targets':[]})
             if intent == 'ADD_SELECTED_SKU':
                 from dealpilot_algorithm.guided_contract import execution_contract
                 authorized = {f'{task_id}:{side}:ADD_SELECTED_SKU:{handoff}{suffix}'

@@ -2,9 +2,12 @@
 import hashlib
 
 import guided_pages as pages
+import guided_offer_surface as viewer
 
 
 def surface_name(observation):
+    if observation.get('offer_surface'):
+        return observation['offer_surface']['name']
     heading = pages.panel_heading(observation)
     if heading:
         return pages.label(heading)
@@ -16,6 +19,9 @@ def surface_name(observation):
 
 
 def viewport(observation, frame):
+    bound = viewer.signature(observation, frame)
+    if bound:
+        return bound
     heading = pages.panel_heading(observation)
     top = heading['bounds'][3] if heading else int(observation['height'] * .13)
     lines = [(pages.label(n), n['bounds'][1]//12) for n in observation['targets']
@@ -82,10 +88,12 @@ class OfferScan:
             words = self.runtime._frame_words(frame)
             if pages.breakdown([r.get('text', '') for r in words]):
                 observation = {**observation, 'visual_breakdown': True}
+        if frame:
+            observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
         return observation, frame
 
     def find(self, observation, frame):
-        for i in range(3):
+        for i in range(1):
             if observation['package'] != self.package or pages.page(observation) != 'PRODUCT_DETAIL':
                 break
             title = pages.detail_title(observation, self.guide['query'])
@@ -115,18 +123,7 @@ class OfferScan:
                 if current['package'] == self.package and not surface_name(current):
                     return self.probe(current, 'offer-open-check')
                 return current, None
-            if i == 2 or pages.at_bottom(observation):
-                break
-            move = pages.scroll_action(observation, 'FIND_OFFER_ENTRY')
-            if not self.action(observation, move, 'find-offers-%d' % i):
-                break
-            before = viewport(observation, None)
-            current = self.after(lambda o: viewport(o, None) != before or bool(surface_name(o)))
-            if current['package'] != self.package or pages.page(current) not in {'OFFER_PANEL', 'PRODUCT_DETAIL'}:
-                return current, None
-            observation, frame = self.probe(current, 'find-offer-%d' % i)
-            if surface_name(observation) or viewport(observation, None) == before:
-                break
+            break  # Entry search never scrolls the underlying product detail.
         return observation, frame
 
     def save(self, observation, frame, route, signature):
@@ -146,10 +143,13 @@ class OfferScan:
         self.guide['offer_ref'] = ref
         evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature, 'scope': self.scope})
         self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。' % (route, len(evidence))
-        self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty})
+        self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty, 'surface': observation.get('offer_surface')})
 
     def browse(self, observation, route, frame=None, parent=None):
         seen = set()
+        if frame:
+            observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
+        stationary = 0
         section = surface_name(observation)
         while observation['package'] == self.package and surface_name(observation) == section and section:
             if self.pages_seen >= 32:
@@ -162,14 +162,35 @@ class OfferScan:
                 break
             signature = viewport(observation, frame)
             if signature in seen:
-                if not pages.at_bottom(observation):
-                    self.issues.append('滑动后内容未变化，未见页底标记')
-                break
+                stationary += 1
+                from dealpilot_algorithm.guided_contract import execution_contract
+                if pages.at_bottom(observation) or observation.get('offer_surface') and stationary >= execution_contract()['offers']['unchanged_viewer_scrolls_to_finish']:
+                    self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉已无新增内容',
+                        data={'frame_ref': frame['observation_id'], 'basis': 'viewer_unchanged_after_bounded_scrolls',
+                              'surface': observation.get('offer_surface')})
+                    break
+                if not observation.get('offer_surface'):
+                    self.issues.append('优惠内容未变化，尚未确认页底')
+                    break
+            else:
+                stationary = 0
             seen.add(signature)
             self.pages_seen += 1
             self.save(observation, frame, route, signature)
             if not frame:
                 break
+            expanded = self.guide.setdefault('offer_expanded_controls', [])
+            expand = viewer.expand(observation, self.runtime._frame_words(frame), expanded)
+            if expand:
+                expanded.append(expand['target_text'])
+                if self.action(observation, expand, 'offer-expand:'+route+':'+expand['target_text']):
+                    self.runtime._pause(self.args[0], .3)
+                    observation, frame = self.probe(self.read(), 'offer-expand:'+expand['target_text'])
+                    if viewport(observation,frame) == signature:
+                        self.issues.append(expand['target_text']+'展开效果未确认')
+                        seen.discard(signature)
+                    continue
+                self.issues.append(expand['target_text']+'未能展开')
             for name in list(pages.browse_links(observation)):
                 branch = route + ' / ' + name
                 if branch in self.visited or name in route.split(' / ') or name in {section, parent}:
@@ -210,53 +231,32 @@ class OfferScan:
                     return observation
             if pages.at_bottom(observation):
                 break
-            move = pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
+            move = viewer.scroll(observation) or pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
             if move and observation.get('visual_breakdown'):
                 move['visual_offer_ref'] = frame['observation_id']
-            if not self.action(observation, move, 'offer-scroll:'+route+':'+signature):
+            if not self.action(observation, move, 'offer-scroll:'+route+':'+signature+':'+str(stationary)):
                 self.issues.append('未能继续向下浏览')
                 break
             self.runtime._pause(self.args[0], .30)
-            observation, frame = self.probe(self.read(), 'offer:%s:%d' % (route, len(seen)))
+            previous, previous_frame = observation, frame
+            observation, frame = self.probe(self.read(), 'offer:%s:%d:%d' % (route, len(seen), stationary))
+            if viewer.background_moved(previous, previous_frame, observation, frame):
+                self.issues.append('抽屉未移动但背景发生滚动，已停止并保留当前优惠')
+                self.runtime.store.event(self.args[0], 'GUIDED_OFFER_SCROLL_MISROUTED',
+                    message='优惠滑动落到了背景，已停止该动作',data={'frame_ref':frame['observation_id']})
+                break
         else:
             self.issues.append('页面已切换，余下内容待核')
         return observation
 
     def run(self, observation, frame):
         self.package = observation['package']
-        extras = list(pages.browse_links(observation)) if pages.page(observation) == 'PRODUCT_DETAIL' else []
         if not surface_name(observation):
             observation, frame = self.find(observation, frame)
         current = observation
         name = surface_name(observation) if observation['package'] == self.package else None
         if name:
             current = self.browse(observation, name, frame)
-            for extra in extras:
-                if extra in {name, self.root_entry} or any(path.endswith(' / '+extra) for path in self.visited):
-                    continue
-                if current['package'] != self.package or not surface_name(current):
-                    self.issues.append(extra + '未核实')
-                    break
-                close = pages.close_control(current)
-                if not self.action(current, pages.tap(close, 'CLOSE_OFFER_VIEW', '关闭优惠面板'), 'detail-return:'+extra):
-                    self.issues.append(extra + '未核实')
-                    break
-                detail = self.after(lambda o: pages.page(o) == 'PRODUCT_DETAIL' and not surface_name(o))
-                current = detail
-                title = pages.detail_title(detail, self.guide['query'])
-                if (detail['package'] != self.package or pages.page(detail) != 'PRODUCT_DETAIL' or
-                        not pages.matches_title(self.guide.get('title'), title)):
-                    self.issues.append(extra + '未核实')
-                    break
-                link = pages.browse_links(detail).get(extra)
-                if not self.action(detail, pages.tap(link, 'OPEN_DISCOUNT_PANEL', extra), 'detail-section:'+extra):
-                    self.issues.append(extra + '未能打开')
-                    break
-                current = self.after(lambda o: bool(surface_name(o)))
-                if current['package'] != self.package or not surface_name(current):
-                    self.issues.append(extra + '打开后的页面未核实')
-                    break
-                current = self.browse(current, extra)
 
         else:
             self.issues.append('未核实到展开的优惠明细')
@@ -287,19 +287,22 @@ class OfferScan:
             title = pages.detail_title(view, self.guide.get('query', ''))
             return not title or not self.guide.get('title') or pages.matches_title(title, self.guide['title'])
         for _ in range(3):
-            if ready(current):
+            if ready(current) and not current.get('offer_surface'):
                 self.observation = current
                 return True
             if not surface_name(current):
                 break
             close = pages.close_control(current)
-            if not close or not self.action(current, pages.tap(close, 'CLOSE_OFFER_VIEW', '关闭优惠页面'),
+            action = viewer.close(current) or pages.tap(close, 'CLOSE_OFFER_VIEW', '关闭优惠页面')
+            if not action or not self.action(current, action,
                                             'restore:' + str(self.guide.get('command_id') or '') + ':' + kind + ':' + viewport(current, None)):
                 break
             before = viewport(current, None)
             current = self.after(lambda o: ready(o) or viewport(o, None) != before)
+            if action.get('visual_offer_close'):
+                current, _ = self.probe(current, 'viewer-close-check')
         self.observation = current
-        return ready(current)
+        return ready(current) and not current.get('offer_surface')
 
     def cart(self, observation):
         """Visit explicit read-only viewers on the cart; never follow a claim or add-item link."""

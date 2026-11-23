@@ -668,7 +668,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIn('满900减90', str(task['context']['platform_reports']['source']['offers']))
         self.assertNotIn('满900减90', str(task['context']['guided']))
 
-    def test_tour_finds_offscreen_entry_and_collects_nested_red_packets_and_all_pages(self):
+    def test_tour_collects_nested_viewers_without_scrolling_product_detail(self):
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'detail'
@@ -690,7 +690,7 @@ class GuidedFlowTests(unittest.TestCase):
             ('first', 'SCROLL_OFFER_CONTENT'): 'middle',
             ('middle', 'SCROLL_OFFER_CONTENT'): 'last'})
         self.runtime.text_reader.read.side_effect = lambda frame: {'records': self.bridge.frame_text.get(frame['screenshot_path'], [])}
-        self.bridge.page = 'before_entry'
+        self.bridge.page = 'detail'
         slow, release = threading.Event(), threading.Event()
         def delayed(role, task_id, request, **kwargs):
             if request['subtask'] == 'READ_OFFERS' and not slow.is_set():
@@ -710,7 +710,7 @@ class GuidedFlowTests(unittest.TestCase):
             self.assertEqual(guide['offer_coverage'], 'complete')
             self.assertEqual([b['id'] for b in add['manual_request']['buttons']], ['add_selected', 'finish'])
             self.assertTrue(all((self.store.data_dir/'tasks'/self.id/Path(e['url']).name).is_file() for e in evidence))
-            self.assertEqual(self.bridge.operations.count('FIND_OFFER_ENTRY'), 1)
+            self.assertEqual(self.bridge.operations.count('FIND_OFFER_ENTRY'), 0)
             self.assertEqual(self.bridge.operations.count('SCROLL_OFFER_CONTENT'), 2)
             self.assertFalse(any(t and '领取' in t for _, _, t in self.bridge.actions))
             self.bridge.page = 'receipt'
@@ -741,9 +741,9 @@ class GuidedFlowTests(unittest.TestCase):
         self.choose(pick, 'detail')
         add = self.wait('add')
         self.assertNotIn('OPEN_DISCOUNT_PANEL', self.bridge.operations)
-        self.assertEqual(self.bridge.operations.count('SCROLL_OFFER_CONTENT'), 1)
+        self.assertEqual(self.bridge.operations.count('SCROLL_OFFER_CONTENT'), 0)
         self.assertEqual(len(add['context']['guided']['offer_evidence']), 1)
-        self.assertIn('未见页底', add['context']['guided']['offer_coverage_note'])
+        self.assertIn('未能继续向下浏览', add['context']['guided']['offer_coverage_note'])
         self.assertNotIn('已浏览至页底', add['context']['guided']['offer_coverage_note'])
 
     def test_visual_only_webview_changes_are_saved_even_with_an_unchanged_tree(self):
@@ -802,7 +802,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations[-2:], ['CART_HOME', 'OPEN_CART'])
         self.assertTrue(fact['add_evidence']['receipt'])
 
-    def test_two_separate_detail_links_are_both_read(self):
+    def test_scan_stays_in_opened_viewer_without_following_background_links(self):
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'detail'
@@ -818,7 +818,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'two'
         self.choose(pick,'detail')
         guide = self.wait('add')['context']['guided']
-        self.assertEqual([e['route'] for e in guide['offer_evidence']], ['红包详情','政府补贴详情'])
+        self.assertEqual([e['route'] for e in guide['offer_evidence']], ['红包详情'])
         self.assertEqual(guide['offer_coverage'], 'complete')
 
     def test_automatic_cart_race_restores_original_invitation_without_input(self):
@@ -913,6 +913,38 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIsNone(guide['add_evidence']['cart_quantity'])
         self.assertIn('256 GB', str(guide['cart']))
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+
+    def test_opaque_cart_selects_target_and_recaptures_without_readding(self):
+        from PIL import Image, ImageDraw
+        invite=self.selected_panel(after='opaque')
+        for page in ('opaque','opaque_selected'):
+            self.bridge.views[page]=[]
+            self.bridge.metadata[page]={'cartActivityClass':'com.jd.lib.cart.ShoppingCartNewActivity',
+                                        'cartPageEvidence':'cart_activity'}
+        self.bridge.routes['opaque','SELECT_CART_ROW']='opaque_selected'
+        def picture(page,path):
+            im=Image.new('RGB',(500,1000),'white'); draw=ImageDraw.Draw(im)
+            selected=page=='opaque_selected'
+            draw.ellipse((20,340,44,364),fill=(255,95,0) if selected else 'white',outline=(150,150,150),width=2)
+            im.save(path)
+            self.bridge.frame_text[path]=[
+                {'text':TITLE,'bounds':[100,310,460,340]}, {'text':'512 GB','bounds':[100,360,300,390]},
+                {'text':'1','bounds':[420,410,440,440]},
+                {'text':'结算(1)' if selected else '结算(0)','bounds':[400,920,490,950]},
+                {'text':'合计：¥280.00' if selected else '合计：¥0.00','bounds':[100,920,280,950]}]
+        self.bridge.image=picture
+        self.runtime.text_reader.read.side_effect=lambda frame:{'records':self.bridge.frame_text.get(frame['screenshot_path'],[])}
+        self.page_reader.return_value={'data':{'page':{'platform':'JD','page_type':'CART','page_loaded':True},
+            'cart':{'target_found':True,'product_title':TITLE,'configuration':[{'value':'512 GB'}],
+                'quantity':1,'row_bounds':[10,300,490,470],'checkbox_bounds':[18,338,46,366],
+                'quantity_bounds':[415,405,445,445]}}}
+        self.choose(invite,'add_selected')
+        task=self.wait('result','COMPLETED')
+        self.assertEqual(task['context']['guided']['cart']['target_total_minor'],28000)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertEqual(self.bridge.operations.count('SELECT_CART_ROW'),1)
+        self.assertIn('opaque_selected',self.bridge.pictures)
+        self.assertIsNone(task['manual_request'])
 
     def test_existing_matching_cart_row_can_be_priced_without_proving_a_new_add(self):
         invite = self.selected_panel(after='cart')

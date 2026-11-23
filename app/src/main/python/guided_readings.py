@@ -4,7 +4,9 @@ import time
 import uuid
 
 import guided_pages as pages
-from guided_offer_proof import read_offers, display_price
+import guided_cart_image as cart_image
+from guided_offer_proof import read_offers, display_price, offer_page_supported
+from guided_offer_regions import regions
 
 
 def offer_summary(readings, target):
@@ -45,14 +47,16 @@ def offer_summary(readings, target):
                   if r.get('facts', {}).get('display_price') and not scopes.get(r['ref'], '').startswith('cart:')), None)
     unknowns = list(dict.fromkeys(s for r in parts for s in (r.get('facts') or {}).get('unknowns', [])))
     return {'offers': list(rows.values()), 'state': status, 'note': note, 'issues': issues,
-            'display_price': price, 'unknowns': unknowns}
+            'display_price': price, 'unknowns': unknowns,
+            'candidates':[o for r in parts for o in (r.get('facts') or {}).get('candidates',[])],
+            'missing_information':[o for r in parts for o in (r.get('facts') or {}).get('missing_information',[])]}
 
 
 def review_selected_cart(runtime, task_id, guide, frame, facts, current):
     """Read opaque user-selection evidence only after reaching the cart."""
     selection = guide.get('add_evidence') or {}
     ref = selection.get('selection_frame_ref')
-    if not ref or (selection.get('spec') and selection.get('quantity')):
+    if not ref or (selection.get('spec') and selection.get('quantity') and not facts.get('image_row_ref')):
         return
     facts['selection_review_required'] = True
     key = [ref, facts.get('title'), facts.get('spec'), facts.get('quantity')]
@@ -118,6 +122,8 @@ def project(context, patch, task):
                 target['offer_issues'] = offer.get('issues', [])
                 target['display_price'] = offer.get('display_price')
                 target['offer_unknowns'] = offer.get('unknowns', [])
+                target['offer_candidates'] = offer.get('candidates', [])
+                target['offer_missing_information'] = offer.get('missing_information', [])
             if add.get('facts'):
                 evidence = target.setdefault('add_evidence', {}) or {}
                 if evidence.get('selection_frame_ref'):
@@ -171,6 +177,17 @@ class HandoffReadings:
         facts = reading.get('facts') or reading['native']['facts']
         missing = pages.missing_cart(facts)
         if missing and guide.get('selected_add_handoff'):
+            from dealpilot_algorithm.guided_contract import execution_contract
+            count=guide.get('cart_image_retries',0)
+            if count < execution_contract()['retry']['max_attempts']-1 and not facts.get('spec_conflict') and facts.get('matching_rows',0)<2:
+                self._renew(task_id)
+                guide.update(step='reread_cart', automatic_cart=False, from_add=False, command_id=uuid.uuid4().hex,
+                    cart_image_retries=count+1, message='正在自动补读购物车缺失信息')
+                self.store.update_task(task_id,{'context':context,'status':'QUEUED','manual_request':None})
+                self.store.event(task_id,'GUIDED_CART_REREAD',message=guide['message'],data={'missing':missing,'attempt':count+1})
+                if self._active_task_id != task_id and task_id not in self._queue: self._queue.append(task_id)
+                self._condition.notify_all()
+                return
             hint = '自动核价未完成：' + '、'.join(missing) + '尚未核实。已保存证据，不输出未核实价格。'
             guide.update(step='open_cart', message=hint)
             self.store.update_task(task_id, {'context': context, 'status': 'ERROR', 'error': hint, 'manual_request': None})
@@ -281,6 +298,7 @@ class HandoffReadings:
                         data = answer.get('data') or {}
                         model_page = data.get('page') or {}
                         if model_page.get('platform') == reading['platform'] and model_page.get('page_type') == 'CART':
+                            cart_image.supplement(facts, data.get('cart') or {}, words, frame, reading['title'], native['quantity'])
                             pages.supplement_cart(facts, data.get('cart') or {}, words, reading['title'], native['quantity'])
                     except Exception:
                         pass
@@ -298,6 +316,10 @@ class HandoffReadings:
             else:
                 request = {'_reading_frame': ref, 'subtask': 'READ_OFFERS' if section == 'offers' else 'DETAIL_OFFER_ENTRY',
                            'platform': reading['platform'], 'input_refs': [ref], 'product': {'title': reading['title']}}
+                if section == 'offers':
+                    words = self._frame_words(frame)
+                    request.update(image_dimensions={'width':frame['width'],'height':frame['height']},
+                        visible_offer_regions=regions(words), observed_viewer=native.get('surface'))
                 if section == 'detail':
                     request['_parallel_section'] = 'identity'
                 try:
@@ -308,8 +330,14 @@ class HandoffReadings:
                 if not current():
                     return
                 page = data.get('page') or {}
-                if (page.get('platform') != reading['platform'] or page.get('page_type') !=
-                        ('OFFER_PANEL' if section == 'offers' else 'PRODUCT_DETAIL') or page.get('page_loaded') is False):
+                independently_visible = section == 'offers' and bool(native.get('surface') or pages.breakdown([r.get('text','') for r in words]))
+                valid_page = (page.get('platform') == reading['platform'] and page.get('page_loaded') is not False
+                    and (page.get('page_type') == ('OFFER_PANEL' if section == 'offers' else 'PRODUCT_DETAIL')
+                         or independently_visible and page.get('page_type') == 'PRODUCT_DETAIL')
+                    and not any(o.get('blocking') and o.get('type') in {'LOGIN','VERIFICATION'} for o in page.get('overlays',[])))
+                if section == 'offers':
+                    valid_page=offer_page_supported(page,reading['platform'],independently_visible)
+                if not valid_page and section == 'detail':
                     data = {}
                 if section == 'detail':
                     found = data.get('details') or {}
@@ -322,16 +350,42 @@ class HandoffReadings:
                         '、'.join(v['value'] for v in facts.get('visible_attributes', []) if v.get('value'))]))
                 else:
                     words = self._frame_words(frame)
-                    facts, empty = read_offers(native, words, (data.get('discount') or {}).get('offers', []), ref)
+                    raw_offers = (data.get('discount') or {}).get('offers', [])
+                    facts, empty = read_offers(native, words, raw_offers if valid_page else [], ref)
+                    if not valid_page:
+                        facts['candidates'] = raw_offers
+                        facts['issues'].append({'source':'page','reason':'viewer_not_confirmed','ref':ref})
                     discount = data.get('discount') or {}
-                    facts['display_price'] = display_price(discount.get('display_price'), words, ref)
+                    facts['display_price'] = display_price(discount.get('display_price'), words, ref) if valid_page else None
                     facts['unknowns'] = discount.get('unknowns') or []
+                    if independently_visible and valid_page and (facts.get('candidates') or (discount.get('display_price') or {}).get('amount_minor') is not None and not facts['display_price']):
+                        from dealpilot_algorithm.guided_contract import execution_contract
+                        for attempt in range(execution_contract()['offers']['evidence_repair_attempts']):
+                            if not current(): return
+                            repair = {**request, 'repair': {'attempt':attempt+1,'issues':facts['issues'],
+                                'candidate_offers':facts.get('candidates',[]),'display_price':discount.get('display_price'),
+                                'ocr_records':words,'required_fields':['amount_minor','threshold_minor','source_fragments','evidence_bounds']}}
+                            try:
+                                corrected = self.engine.call('page_info',task_id,repair,images=[str(path)],cancelled=lambda:not current()).get('data') or {}
+                                corrected_page=corrected.get('page') or {}
+                                if not offer_page_supported(corrected_page,reading['platform'],independently_visible): break
+                                extra, _ = read_offers({},words,(corrected.get('discount') or {}).get('offers',[]),ref)
+                                if extra['offers']:
+                                    facts['offers'] = list({o['text']:o for o in [*facts['offers'],*extra['offers']]}.values())
+                                    facts['candidates']=extra.get('candidates',[])
+                                    facts['issues']=extra['issues']
+                                facts['display_price'] = facts['display_price'] or display_price((corrected.get('discount') or {}).get('display_price'),words,ref)
+                                self.store.event(task_id,'GUIDED_OFFER_REREAD',message='已按缺失字段补读原优惠截图',data={'frame_ref':ref,'accepted':len(extra['offers'])})
+                            except Exception as error:
+                                facts['issues'].append({'source':'repair','reason':'reread_failed','detail':str(error)[:180],'ref':ref})
+                    facts['missing_information'] = [{'field':'offer_evidence','reason':i['reason'],'evidence_ref':ref,
+                        'suggested_action':'reread_saved_region'} for i in facts['issues']]
                     offers = facts['offers']
                     status = 'partial' if facts['issues'] else 'read' if offers else 'empty' if empty else 'unreadable'
                     note = '优惠明细：' + ('；'.join(o['text'] for o in offers[:4]) if offers else '暂无可用优惠' if empty else '本张图的优惠金额或条件尚未核实')
                     if facts['issues']:
-                        note += '；已拦截未通过截图核对的优惠，未用于核价'
-                        self.store.event(task_id, 'GUIDED_OFFER_CONFLICT', message='优惠文字与截图未通过交叉核对',
+                        note += '；部分证据待补读，已识别内容保留'
+                        self.store.event(task_id, 'GUIDED_OFFER_EVIDENCE_PENDING', message='优惠证据待补读',
                                          data={'frame_ref': ref, 'issues': facts['issues']})
             with self._condition:
                 if not current():
@@ -348,7 +402,7 @@ class HandoffReadings:
                                  data={'section': section, 'side': side, 'frame_ref': ref, 'status': status})
                 if section == 'cart':
                     self._settle_cart_reading(task_id, side, ref)
-        except Exception:
+        except Exception as error:
             with self._condition:
                 if current():
                     task = self.store.get_task(task_id)
@@ -362,7 +416,7 @@ class HandoffReadings:
                         project(context, patch, task)
                         self.store.update_task(task_id, patch)
                         self.store.event(task_id, 'GUIDED_READING_READY', message=item['note'],
-                                         data={'section': section, 'frame_ref': ref, 'status': 'unreadable'})
+                                         data={'section': section, 'frame_ref': ref, 'status': 'unreadable', 'reason': type(error).__name__, 'detail': str(error)[:240]})
                         if section == 'cart':
                             self._settle_cart_reading(task_id, side, ref)
         finally:

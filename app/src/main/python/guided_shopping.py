@@ -11,6 +11,7 @@ from adb import PLATFORM_PACKAGES
 from dealpilot_algorithm.recovery import MAX_ATTEMPTS, submitted_product_link
 from dealpilot_algorithm.workflow import _needs_current_product
 import guided_pages as pages
+import guided_cart_image as cart_image
 from guided_readings import HandoffReadings, review_selected_cart
 from guided_offer_scan import OfferScan, surface_name
 import native_navigation as nav
@@ -415,6 +416,8 @@ class GuidedShopping(HandoffReadings):
                 'request_id': request['request_id'],
                 'target_text': action.get('target_text'),
                 'input_text': action.get('text') if intent == 'TYPE_SEARCH' else None,
+                'target_id':action.get('target_id'), 'offer_bounds':action.get('offer_bounds'),
+                'gesture':{k:action[k] for k in ('x1','y1','x2','y2') if k in action},
             },
         )
         self._check(task_id, generation)
@@ -846,7 +849,7 @@ class GuidedShopping(HandoffReadings):
         original_window = observation['native_state'].get('windowId')
         manual = not guide.get('automatic_cart')
         invitation = guide.pop('observer_invitation', None)
-        if not manual and invitation and (kind != 'CART' or not pages.cart_contents_visible(observation)):
+        if not manual and invitation and kind != 'CART':
             from runtime import _Interrupted
             with self._condition:
                 self._check(task_id, generation)
@@ -992,16 +995,33 @@ class GuidedShopping(HandoffReadings):
         quantity = selection.get('quantity') if selected_spec else None
         quantity = quantity or self.store.get_task(task_id)['input'].get('quantity', 1)
         facts = pages.cart_facts(observation, guide.get('title'), quantity, selected_spec)
+        if frame and not facts.get('title'):
+            words = self._frame_words(frame)
+            pages.read_cart_total(facts, words, frame['height'], quantity)
+            try:
+                answer = self.engine.call('page_info', task_id, {
+                    'subtask':'CART_FACTS', 'platform':guide['platform'], 'input_refs':[frame['observation_id']],
+                    'expected_product':{'product_title':guide.get('title')},
+                    'image_dimensions':{'width':frame['width'],'height':frame['height']}},
+                    images=[frame['screenshot_path']], cancelled=lambda:self._stopping.is_set())
+                data=answer.get('data') or {}; view=data.get('page') or {}
+                if (view.get('platform')==guide['platform'] and view.get('page_type')=='CART' and view.get('page_loaded') is not False
+                        and not any(o.get('blocking') for o in view.get('overlays',[]))):
+                    cart_image.supplement(facts,data.get('cart') or {},words,frame,guide.get('title'),quantity)
+            except Exception as error:
+                self.store.event(task_id,'GUIDED_CART_IMAGE_PENDING',message='购物车图片读取尚未完成',
+                    data={'frame_ref':frame['observation_id'],'reason':type(error).__name__,'detail':str(error)[:180]})
         review_selected_cart(self, task_id, guide, frame, facts,
             lambda: not self._stopping.is_set() and self.store.get_task(task_id)['status'] not in {'PAUSED', 'CANCELLED'})
         if facts.get('selection_image_supported'):
             quantity = facts['quantity']
         if guide.get('selected_add_handoff') and not facts.get('selected') and not guide.get('cart_selection_sent'):
-            action = pages.cart_selection_action(observation, facts)
+            action = pages.cart_selection_action(observation, facts) or cart_image.selection_action(facts, frame)
             if action:
                 guide['cart_selection_sent'] = True
                 if self._guide_action(task_id, context, generation, observation, action,
                                       key='SELECT_CART_ROW:' + guide['selected_add_handoff']):
+                    guide.update(step='reread_cart',command_id=uuid.uuid4().hex,automatic_cart=False)
                     observation = self._guide_after(task_id, context, generation, lambda o:
                         pages.cart_facts(o, guide.get('title'), quantity, selected_spec).get('selected') is True)
                     return self._guide_cart(task_id, context, generation, observation)
