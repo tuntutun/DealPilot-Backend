@@ -293,15 +293,21 @@ class HandoffReadings:
                     try:
                         answer = self.engine.call('page_info', task_id,
                             {'_reading_frame': ref, 'subtask': 'CART_FACTS', 'platform': reading['platform'], 'input_refs': [ref],
-                             'expected_product': {'product_title': reading['title']}},
+                             'expected_product': {'product_title': reading['title']},
+                             'image_dimensions': {'width':frame['width'],'height':frame['height']}},
                             images=[str(path)], cancelled=lambda: not current())
                         data = answer.get('data') or {}
                         model_page = data.get('page') or {}
-                        if model_page.get('platform') == reading['platform'] and model_page.get('page_type') == 'CART':
-                            cart_image.supplement(facts, data.get('cart') or {}, words, frame, reading['title'], native['quantity'])
+                        if (model_page.get('platform') == reading['platform'] and model_page.get('page_type') == 'CART'
+                                and model_page.get('page_loaded') is not False
+                                and not any(o.get('blocking') for o in model_page.get('overlays',[]))):
+                            diagnostic=cart_image.supplement(facts, data.get('cart') or {}, words, frame, reading['title'], native['quantity'],
+                                read_crop=self.text_reader.read_crop)
+                            self.store.event(task_id,'GUIDED_CART_IMAGE_EVIDENCE',message='购物车图像证据校验',data=diagnostic)
                             pages.supplement_cart(facts, data.get('cart') or {}, words, reading['title'], native['quantity'])
-                    except Exception:
-                        pass
+                    except Exception as error:
+                        self.store.event(task_id,'GUIDED_CART_IMAGE_PENDING',message='购物车图片读取尚未完成',
+                            data={'frame_ref':ref,'reason':type(error).__name__,'detail':str(error)[:180]})
                 guide = self.store.get_task(task_id)['context']['guided']
                 if guide.get('platform') == reading['platform']:
                     review_selected_cart(self, task_id, guide, frame, facts, current)
