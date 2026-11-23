@@ -119,6 +119,9 @@ def _device_type(adb, targets_for_state):
                     'tree': {'requested': True, 'status': 'ok', 'truncated': bool(state.get('truncated'))},
                     'evidence_source': 'android_accessibility_and_screenshot', 'visual_status': 'CAPTURED',
                     'timings': [], 'desktop_required': False}
+                if guided and surface == 'search':
+                    (directory / ('search-' + observation_id + '.json')).write_text(
+                        json.dumps(observation, ensure_ascii=False), encoding='utf-8')
                 with self._guard:
                     if guided:
                         observation['guided_platform'] = guided

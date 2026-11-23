@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GuidedSurfaceTest {
+    @Test fun hiddenProgressFlagNeverExemptsAWindowStillInTheInventory() {
+        val box=JSONObject().put("left",49).put("top",377).put("right",1115).put("bottom",2067)
+        val s=state().put("width",1280).put("height",2772).put("windowId",246)
+            .put("progressOverlay",JSONObject().put("attached",false).put("suppressed",true))
+        val shop=JSONObject().put("id",246).put("type",1).put("layer",0)
+        for (owner in listOf("com.dealpilot.mobile","another.assistant")) {
+            s.put("windows",JSONArray().put(shop).put(JSONObject().put("id",249).put("type",4)
+                .put("layer",3).put("package",owner).put("bounds",box)))
+            assertEquals("capture_window_obscured",GuidedSurface.captureFailure(s,selectedHandoff=true))
+        }
+        assertNull(GuidedSurface.captureFailure(s.put("windows",JSONArray().put(shop)),selectedHandoff=true))
+    }
     @Test fun captureFailureDistinguishesMissingWindowFromMissingContent() {
         val s=state().put("windowId",7).put("height",1000).put("width",500)
         assertEquals("capture_surface_unconfirmed",GuidedSurface.captureFailure(s))

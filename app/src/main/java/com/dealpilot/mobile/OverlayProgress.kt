@@ -146,6 +146,7 @@ internal class OverlayVisibility(var hiddenTaskId: String? = null) {
         private set
     private var foregroundAllowed = false
     private var suppressions = 0
+    val suppressed: Boolean get() = suppressions > 0
     val visible: Boolean get() = taskId != null && taskId != hiddenTaskId && foregroundAllowed && suppressions == 0
     fun update(taskId: String?, foregroundAllowed: Boolean) { this.taskId = taskId; this.foregroundAllowed = foregroundAllowed }
     fun hide() { hiddenTaskId = taskId }

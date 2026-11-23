@@ -211,6 +211,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (state.optString("packageName") in allowed && state.has("cartPageEvidence")) state.put("cartSignature",GuidedSurface.cartKey(state))
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
+    suspend fun readGuidedState(platform: String): JSONObject {
+        hideControls()
+        try { awaitControlsHidden(); return guidedState(platform) }
+        finally { restoreControls() }
+    }
     private fun snapshot(packages: Set<String>? = null, suppliedRoot: AccessibilityNodeInfo? = null, live: List<Node>? = null): JSONObject {
         val visible = windows
         val root = suppliedRoot ?: applicationRoot(visible)
@@ -222,7 +227,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val allWindows = JSONArray(visible.map { window ->
             val box = Rect().also { window.getBoundsInScreen(it) }
             JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
-                .put("package", if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) window.root?.packageName?.toString() else null)
+                .put("package", window.root?.packageName?.toString())
                 .put("active", window.isActive).put("focused", window.isFocused)
                 .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom))
         })
@@ -230,6 +235,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("packageName", root?.packageName?.toString().orEmpty()).put("windowId", root?.windowId ?: -1)
             .put("width", metrics.widthPixels).put("height", metrics.heightPixels)
             .put("targets", targets).put("windows", allWindows).put("screenReady", screenReady())
+            .put("progressOverlay",taskOverlay.diagnostics())
             .put("nativeTaskOwnsDevice", false).put("truncated", targets.length() >= maxNodes)
             .put("stable", android.os.SystemClock.elapsedRealtime() - lastEvent >= 180)
             .put("capturedAtMs", System.currentTimeMillis())
@@ -265,7 +271,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     suspend fun state(): JSONObject {
         // Pre-dispatch checks need the same unobscured surface as screenshots.
         hideControls()
-        try { delay(80); return JSONObject().put("ok", true).put("state", snapshot()) }
+        try { awaitControlsHidden(); return JSONObject().put("ok", true).put("state", snapshot()) }
         finally { restoreControls() }
     }
     fun restoreShop(platform: String): JSONObject {
@@ -286,6 +292,21 @@ class PhoneAccessibilityService : AccessibilityService() {
         val deadline = android.os.SystemClock.elapsedRealtime() + maxMs
         delay(80)
         while (android.os.SystemClock.elapsedRealtime() - lastEvent < 180 && android.os.SystemClock.elapsedRealtime() < deadline) delay(60)
+    }
+
+    /** Window removal and accessibility-cache invalidation are asynchronous on some phones.
+     * Wait for our removed window to disappear; never exempt overlays from input guards. */
+    private suspend fun awaitControlsHidden() {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 900
+        do {
+            delay(80)
+            if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
+            val pending = windows.any { window ->
+                window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                    (window.id == taskOverlay.removedWindowId || window.root?.packageName?.toString() == packageName)
+            }
+            if (!pending) return
+        } while (android.os.SystemClock.elapsedRealtime() < deadline)
     }
 
     private suspend fun screenshotOnce(): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
@@ -324,6 +345,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val expectedSku = SelectedSku.from(expected)
         hideControls()
         try {
+            awaitControlsHidden()
             // Retry while the page is still scrolling or loading, so the PNG and
             // the native tree describe the same layout. Text-only changes such
             // as countdowns do not count as motion.
@@ -440,7 +462,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (kind == "type_text" && (rebound == null || !rebound.live.isEditable)) return receipt(false, false, "input_target_changed")
         hideControls()
         try {
-            delay(80)
+            awaitControlsHidden()
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
             if (args.optBoolean("guided")) {
@@ -651,6 +673,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             lastGuidedFrame != (taskId to proof.ref)) return receipt(false,false,"selection_image_mismatch")
         hideControls()
         try {
+            awaitControlsHidden()
             awaitQuiet(600)
             val bridge = (application as MobileApplication).controller.bridge
             val allowed = guidedPackages(args.optString("platform"))
@@ -667,7 +690,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
                 return reason?.let { receipt(false,false,it).put("detail",JSONObject()
                     .put("window",state.optInt("windowId")).put("expected_window",expected.optInt("windowId"))
-                    .put("windows",state.optJSONArray("windows")).put("package",state.optString("packageName"))) }
+                    .put("windows",state.optJSONArray("windows")).put("package",state.optString("packageName"))
+                    .put("progressOverlay",state.optJSONObject("progressOverlay"))) }
             }
             refused(current)?.let { return it }
             val bitmap = screenshot()
@@ -713,7 +737,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val id = input.getString("request_id")
         hideControls()
         try {
-            delay(80)
+            awaitControlsHidden()
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId) return receipt(false, false, "manual_owner")
             if (id in dispatched) return receipt(false, false, "action_already_sent")

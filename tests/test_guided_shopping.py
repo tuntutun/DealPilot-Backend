@@ -212,6 +212,28 @@ class ShoppingBridge:
 
 
 class GuidedFlowTests(unittest.TestCase):
+    def test_each_search_resume_can_return_to_shop_without_replaying_search(self):
+        self.bridge.views['home'] = []
+        self.task('JD')
+        self.wait('search', 'ERROR')
+        self.bridge.page = 'app'
+        self.runtime.control(self.id, {'action':'resume'})
+        self.wait('search', 'ERROR')
+        self.bridge.views.pop('home')
+        self.bridge.page = 'app'
+        self.runtime.control(self.id, {'action':'resume'})
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations.count('RESUME_SHOP'), 2)
+        self.assertEqual(self.bridge.operations.count('SUBMIT_SEARCH'), 1)
+
+    def test_jd_dynamic_search_bar_reaches_results(self):
+        from test_guided_search import jd_home
+        self.bridge.views['home'] = jd_home()
+        self.task('JD', text='华为手机')
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:4], ['open_app','OPEN_SEARCH','TYPE_SEARCH','SUBMIT_SEARCH'])
+        self.assertTrue(any(e['kind']=='GUIDED_SEARCH_SURFACE' for e in self.store.events(self.id)))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.tmp.name) / 'tasks', Path(self.tmp.name) / 'library')

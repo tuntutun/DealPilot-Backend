@@ -34,6 +34,10 @@ internal class TaskProgressOverlay(
     private var scroll: ScrollView? = null
     private var pause: Button? = null
     private var attached = false
+    var removedWindowId: Int? = null
+        private set
+    fun diagnostics() = JSONObject().put("attached",attached).put("suppressed",visibility.suppressed)
+        .put("removedWindowId",removedWindowId).put("viewAttached",root?.isAttachedToWindow == true)
     private var progress: OverlayProgress? = null
     private var handleView: TextView? = null
     private var primary: Button? = null
@@ -121,6 +125,7 @@ internal class TaskProgressOverlay(
         } else if (attached) {
             // Remove the window itself: an invisible view can leave a covering
             // accessibility window in the input guard or the screenshot frame.
+            removedWindowId = root?.createAccessibilityNodeInfo()?.windowId?.takeIf { it >= 0 }
             manager.removeViewImmediate(root)
             attached = false
         }

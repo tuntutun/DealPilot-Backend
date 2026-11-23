@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 import native_navigation as nav
+import guided_search as search
 from cart_perception import PACKAGES, assess_cart, cart_activity
 
 
@@ -100,7 +101,7 @@ def page(observation):
     if selected_sku(observation) or (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
             and any(s in {'数量', '购买数量', '加入购物车'} or s.startswith('商品数量') for s in labels)):
         return 'SKU_PANEL'
-    assessed = nav.assess(observation) or {}
+    assessed = search.assess(observation)
     if any(item.get('blocking') for item in assessed.get('overlays', [])):
         return 'BLOCKED'
     if assessed.get('page_type') in {'VERIFICATION', 'LOGIN'}:
