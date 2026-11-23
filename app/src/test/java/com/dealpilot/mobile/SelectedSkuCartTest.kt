@@ -18,6 +18,16 @@ class SelectedSkuCartTest {
     private val add get() = node("submit", "加入购物车", 900, true)
     private val handoff = "0123456789abcdef0123456789abcdef"
 
+    @Test fun homeRecommendationAddIconIsNotASelectedSkuSubmit() {
+        val icon = node("n83", "加入购物车按钮", 2368, true).put("bounds",JSONObject()
+            .put("left",1130).put("top",2368).put("right",1253).put("bottom",2489))
+        val home = screen(icon).put("packageName",jd).put("width",1280).put("height",2772)
+        assertNull(SelectedSkuCart.find(home))
+        // The actual footer can still bind with no parsed specification or quantity.
+        assertEquals(SelectedSku("submit",null,null),SelectedSkuCart.find(screen(add)))
+        assertNull(SelectedSkuCart.find(screen(node("feed", "加入购物车", 500, true))))
+    }
+
     @Test fun bindsAddButtonWithoutMakingSkuParsingAPrerequisite() {
         val selected = SelectedSku("submit", "深蓝色 512GB", 1)
         assertEquals(selected, SelectedSkuCart.find(screen(spec, qty, add)))

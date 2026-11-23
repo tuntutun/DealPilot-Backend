@@ -1,5 +1,7 @@
 import copy
+import json
 import unittest
+from pathlib import Path
 from test_guided_shopping import ShoppingBridge, node, JD
 import guided_search as search
 import guided_pages as pages
@@ -24,6 +26,17 @@ def observation(rows):
 
 
 class SearchChromeTests(unittest.TestCase):
+    def test_actual_jd_home_with_recommendation_add_icon_is_not_a_sku_sheet(self):
+        state=json.loads((Path(__file__).parent/'fixtures/jd-home-045.json').read_text())
+        o={'package':JD,'width':state['width'],'height':state['height'],'native_state':state,
+           'input_allowed':True,'targets':targets_for_state(state)}
+        self.assertIsNone(pages.selected_sku(o))
+        self.assertEqual(pages.page(o),'HOME')
+        action=search.operation(o,search.assess(o),'2026新款华为手机',{'runtime':{}})
+        self.assertEqual(action['native_intent'],'OPEN_SEARCH')
+        self.assertEqual(action['target_id'],'n98')
+        self.assertEqual((action['x'],action['y']),(640,368))
+
     def test_custom_home_entry_and_generic_accessibility_class(self):
         for generic in (False, True):
             rows=jd_home()
