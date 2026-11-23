@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GuidedSurfaceTest {
+    @Test fun captureFailureDistinguishesMissingWindowFromMissingContent() {
+        val s=state().put("windowId",7).put("height",1000).put("width",500)
+        assertEquals("capture_surface_unconfirmed",GuidedSurface.captureFailure(s))
+        assertEquals("window_inventory_stale",GuidedSurface.captureFailure(s.put("windows",JSONArray())))
+        s.put("windows",JSONArray().put(JSONObject().put("id",7).put("layer",0)))
+        assertNull(GuidedSurface.captureFailure(s,selectedHandoff=true))
+        assertEquals("screen_not_ready",GuidedSurface.captureFailure(s.put("screenReady",false),selectedHandoff=true))
+    }
+
+    @Test fun visualCheckboxRequiresACartAndCannotAuthorizeAnotherAction() {
+        val cart=state("全选","结算(0)","合计：¥0.00")
+        assertTrue(GuidedSurface.permits("tap","SELECT_CART_ROW",cart,cart,"workbench",true,visualCart=true))
+        val detail=state("加入购物车","店铺")
+        assertFalse(GuidedSurface.permits("tap","SELECT_CART_ROW",detail,detail,"workbench",true,visualCart=true))
+        assertFalse(GuidedSurface.permits("tap","PAY",cart,cart,"workbench",true,visualCart=true))
+    }
     private fun state(vararg labels: String) = JSONObject().put("screenReady",true).put("packageName","com.taobao.taobao")
         .put("targets",JSONArray(labels.map { JSONObject().put("text",it) }))
 

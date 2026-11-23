@@ -97,23 +97,27 @@ internal object GuidedSurface {
     }
     private val webShellLabels = setOf("返回", "返回上一页", "关闭", "刷新", "加载中", "加载完成", "网页", "WebView", "淘宝", "天猫", "京东")
     @JvmOverloads
-    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false): Boolean {
+    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false): Boolean =
+        captureFailure(state, cartHandoff, confirmedCart, selectedHandoff) == null
+
+    fun captureFailure(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false): String? {
         val labels = words(state)
-        if (!state.optBoolean("screenReady") || state.optBoolean("protectedShop") || labels.any(sensitive::containsMatchIn)) return false
+        if (!state.optBoolean("screenReady")) return "screen_not_ready"
+        if (state.optBoolean("protectedShop") || labels.any(sensitive::containsMatchIn)) return "protected_surface"
         val windows = state.optJSONArray("windows")
         if (windows != null) {
             val layers = (0 until windows.length()).map { windows.getJSONObject(it) }
-            val layer = layers.singleOrNull { it.optInt("id")==state.optInt("windowId") }?.optInt("layer") ?: return false
+            val layer = layers.singleOrNull { it.optInt("id")==state.optInt("windowId") }?.optInt("layer") ?: return "window_inventory_stale"
             val size = state.optLong("width")*state.optLong("height")
             if (layers.any { window ->
                 val rect = window.optJSONObject("bounds")
                 val area = if (rect==null) 0L else (rect.optLong("right")-rect.optLong("left"))*(rect.optLong("bottom")-rect.optLong("top"))
                 window.optInt("layer")>layer && area>size/6 && (window.optInt("type")!=1 || window.optString("package")!=state.optString("packageName"))
-            }) return false
+            }) return "capture_window_obscured"
         }
         // A user selection handoff authorizes evidence capture even for an opaque WebView.
         // Button identification happens against the captured pixels, never inferred SKU values.
-        if (selectedHandoff) return true
+        if (selectedHandoff) return null
         val sku = labels.any { it.startsWith("已选：") || it.startsWith("规格：") || it.startsWith("型号：") } &&
             labels.any { it in setOf("确定", "确认规格", "完成选择") }
         val offers = labels.any { it.trim() in setOf("优惠", "领券中心", "可用优惠") } &&
@@ -121,11 +125,12 @@ internal object GuidedSurface {
         val confirmedShell = confirmedCart && state.optString("packageName") in setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall") &&
             labels.all { navigationLabel(it).trimEnd('.', '…', '。') in webShellLabels }
         val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate") || confirmedShell)
-        return isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+        val supported = isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
+        return if (supported) null else "capture_surface_unconfirmed"
     }
     fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,
-                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false, boundNavigationTarget: Boolean = false, visualOffer: Boolean = false): Boolean {
+                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false, boundNavigationTarget: Boolean = false, visualOffer: Boolean = false, visualCart: Boolean = false): Boolean {
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false
@@ -136,13 +141,13 @@ internal object GuidedSurface {
                 sameCaptureContent(expected, current)
             if (!search && !navigation) return false
         }
-        if (kind == "tap" && intent == "SELECT_CART_ROW") return boundNavigationTarget && isCart(current)
+        if (kind == "tap" && intent == "SELECT_CART_ROW") return (boundNavigationTarget || visualCart) && isCart(current)
         if (kind == "swipe") return canCapture(current) && when (intent) {
             "FIND_OFFER_ENTRY" -> detailSurface(current) && !offerSurface(current)
             "SCROLL_OFFER_CONTENT" -> offerSurface(current) || visualOffer && detailSurface(current)
             else -> false
         }
-        if (kind == "tap" && intent in setOf("OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW")) return boundNavigationTarget && offerSurface(current)
+        if (kind == "tap" && intent in setOf("OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW")) return boundNavigationTarget && offerSurface(current) || visualOffer
         if (kind == "tap" && intent == "CLOSE_CART_SHEET") return boundNavigationTarget && canCapture(current)
         return (kind == "type_text" && intent == "TYPE_SEARCH") ||
             (kind == "tap" && intent in setOf("OPEN_SEARCH", "SUBMIT_SEARCH", "OPEN_DISCOUNT_PANEL", "OPEN_CART"))

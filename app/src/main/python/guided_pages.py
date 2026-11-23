@@ -299,6 +299,8 @@ def scroll_action(observation, intent):
     w, h = observation['width'], observation['height']
     area = scroll_area(observation)
     heading = panel_heading(observation)
+    if intent == 'SCROLL_OFFER_CONTENT' and not heading:
+        return None  # Opaque drawers must supply a screenshot-bound viewer rectangle.
     top = heading['bounds'][3] if heading else int(h*.17)
     if area:
         l, t, r, b = area['bounds']
@@ -745,6 +747,18 @@ def cart_selection_action(observation, facts):
 
 def read_cart_total(facts, words, height, quantity):
     footer = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height*.65]
+    from guided_offer_regions import valid_records
+    records=[r for r in valid_records(words) if r['bounds'][1]>=height*.65]
+    # OCR may split the footer label, currency and number. Join adjacent pieces
+    # on that same row, never numbers from product rows or unrelated labels.
+    for first in records:
+        if not re.fullmatch(r'(?:合计|总计)[:：]?|(?:去)?结算',first['text'].strip()): continue
+        box=first['bounds']; candidates=sorted([r for r in records if r['bounds'][0]>=box[2]
+            and min(r['bounds'][3],box[3])>max(r['bounds'][1],box[1])],key=lambda r:r['bounds'][0])
+        text=first['text']; previous=box
+        for row in candidates[:3]:
+            if row['bounds'][0]-previous[2]>max(previous[3]-previous[1],row['bounds'][3]-row['bounds'][1])*3: break
+            text+=row['text']; footer.append(text); previous=row['bounds']
     totals = {_amount(m[1]) for line in footer if (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', line))}
     if len(totals) == 1 and facts['cart_total_minor'] is None:
         facts['cart_total_minor'] = totals.pop()

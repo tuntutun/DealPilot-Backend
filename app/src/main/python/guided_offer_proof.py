@@ -4,6 +4,13 @@ import unicodedata
 from decimal import Decimal
 import guided_pages as pages
 from dealpilot_algorithm.offers import normalize_offer, parse_amounts
+import guided_offer_regions as regions
+
+
+def offer_page_supported(page, platform, visible_viewer):
+    return (page.get('platform') == platform and page.get('page_loaded') is not False
+            and (page.get('page_type') == 'OFFER_PANEL' or visible_viewer and page.get('page_type') == 'PRODUCT_DETAIL')
+            and not any(o.get('blocking') and o.get('type') in {'LOGIN','VERIFICATION'} for o in page.get('overlays',[])))
 
 
 def canonical(text):
@@ -12,20 +19,11 @@ def canonical(text):
 
 def region_proof(row, records):
     """Bind independent OCR fragments to ONE image region, never whole-page numbers."""
-    bounds, fragments = row.get('evidence_bounds'), row.get('source_fragments')
-    if not isinstance(bounds, list) or len(bounds) != 4 or not all(type(v) is int for v in bounds):
+    bound = regions.resolve(row, records)
+    if not bound:
         return None
-    l, t, r, b = bounds
-    if l < 0 or t < 0 or r <= l or b <= t or not isinstance(fragments, list) or not 1 <= len(fragments) <= 20:
-        return None
-    local = []
-    for item in records:
-        box = item.get('bounds', [])
-        if len(box) == 4 and l-4 <= box[0] and t-4 <= box[1] and box[2] <= r+4 and box[3] <= b+4:
-            local.append(item.get('text', ''))
-    if not local or any(not isinstance(s, str) or not canonical(s) or
-                        not any(canonical(s) in canonical(line) for line in local) for s in fragments):
-        return None
+    fragments = row['source_fragments']
+    local = [r['text'] for r in bound['records']]
     if len({a['value'] for line in local for a in parse_amounts(line) if a['role'] == 'DISCOUNT'}) > 1:
         return None
     text = '；'.join(dict.fromkeys(fragments))
@@ -37,7 +35,12 @@ def region_proof(row, records):
 
 
 def display_price(row, records, ref):
-    text = region_proof(row or {}, records)
+    row = dict(row or {})
+    if not row.get('evidence_bounds') or not row.get('source_fragments'):
+        inferred = regions.price_region(row, records)
+        if inferred:
+            row.update(evidence_bounds=inferred['bounds'], source_fragments=inferred['source_fragments'])
+    text = region_proof(row, records)
     amount, label = (row or {}).get('amount_minor'), (row or {}).get('label')
     if not text or type(amount) is not int or amount < 0 or not label or canonical(label) not in canonical(text):
         return None
@@ -61,7 +64,7 @@ def read_offers(native, records, model, ref):
     candidates = [(o, 'native') for o in native.get('offers', [])]
     candidates += [({**o, 'text': o.get('source_text', '')}, 'model')
                    for o in model if o.get('evidence_ref') == ref]
-    accepted, issues = {}, []
+    accepted, issues, supported_sources = {}, [], set()
     for row, source in candidates:
         raw = str(row.get('text') or '').strip()
         if not raw or not pages.TERM.search(raw):
@@ -71,8 +74,17 @@ def read_offers(native, records, model, ref):
             issues.append({'source': source, 'text': raw[:200], 'reason': 'image_text_unavailable' if not lines else 'not_visible_in_saved_image', 'ref': ref})
             continue
         proof = regional or raw
+        bound = regions.resolve(row, records) if regional else None
         structured, codes = normalize_offer({**row, 'source_text': proof, 'state': 'UNKNOWN', 'applied': 'UNKNOWN', 'stacking': 'UNKNOWN'})
         amounts = parse_amounts(proof)
+        if bound and row.get('kind') in {'SHOP_COUPON','PLATFORM_COUPON','DIRECT_DISCOUNT'}:
+            # A currency fragment belongs to this card only when both the model
+            # and independent OCR bind its coupon label to the same unique region.
+            currency = {int(Decimal(re.sub(r'[¥￥\s]', '', r['text']))*100) for r in bound['records']
+                        if re.fullmatch(r'[¥￥]\s*\d+(?:\.\d{1,2})?', r['text'])}
+            labels = [r['text'] for r in bound['records'] if re.search(r'优惠.?券|立减',r['text'])]
+            if len(currency)==1 and labels and row.get('amount_minor') in currency:
+                amounts.append({'role':'DISCOUNT','value':next(iter(currency))})
         for field, role in (('amount_minor', 'DISCOUNT'), ('threshold_minor', 'THRESHOLD'), ('percent_off', 'RATE')):
             values = {a['value'] for a in amounts if a['role'] == role}
             if field == 'threshold_minor' and re.search(r'无(?:使用)?门槛', proof):
@@ -90,13 +102,24 @@ def read_offers(native, records, model, ref):
             structured.update(state='AUTO_APPLIED', applied='APPLIED')
         elif application == 'conditional':
             structured['applied'] = 'CONDITIONAL'
+            if structured['state'] == 'AUTO_APPLIED':
+                structured['state'] = 'MEMBER_ONLY' if re.search(r'入会|会员', proof) else 'UNKNOWN'
+        if bound:
+            structured.update(evidence_bounds=bound['bounds'], evidence_binding=bound['binding'],
+                              source_fragments=row['source_fragments'])
         structured.update(text=proof, application=application, checks=codes,
                           verification='image_verified', evidence_ref=ref)
         accepted.setdefault(canonical(proof), structured)
+        if not codes:
+            supported_sources.add(canonical(raw))
+        else:
+            issues.extend({'source':source,'text':raw[:200],'reason':code,'ref':ref} for code in codes)
     observed = pages.panel_terms({}, records)
     for row in observed:
         if not any(canonical(row['text']) in key for key in accepted):
             # A lone OCR reading remains a candidate; it cannot become a price fact.
             issues.append({'source': 'ocr', 'text': row['text'], 'reason': 'needs_independent_confirmation', 'ref': ref})
     empty = any(pages.EMPTY_OFFERS.fullmatch(s) for s in lines)
-    return {'offers': list(accepted.values()), 'issues': issues}, empty
+    candidates = [dict(o) for o in model if o.get('evidence_ref') == ref
+                  and canonical(o.get('source_text')) not in supported_sources]
+    return {'offers': list(accepted.values()), 'issues': issues, 'candidates': candidates}, empty
