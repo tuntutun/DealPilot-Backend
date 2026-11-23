@@ -30,8 +30,12 @@ class GuidedSurfaceTest {
     @Test fun visualCheckboxRequiresACartAndCannotAuthorizeAnotherAction() {
         val cart=state("全选","结算(0)","合计：¥0.00")
         assertTrue(GuidedSurface.permits("tap","SELECT_CART_ROW",cart,cart,"workbench",true,visualCart=true))
+        assertTrue(GuidedSurface.permits("tap","DESELECT_CART_ROW",cart,cart,"workbench",true,visualCart=true))
+        assertTrue(GuidedSurface.permits("swipe","SCROLL_CART_CONTENT",cart,cart,"workbench",true,visualCart=true))
         val detail=state("加入购物车","店铺")
         assertFalse(GuidedSurface.permits("tap","SELECT_CART_ROW",detail,detail,"workbench",true,visualCart=true))
+        assertFalse(GuidedSurface.permits("tap","DESELECT_CART_ROW",detail,detail,"workbench",true,visualCart=true))
+        assertFalse(GuidedSurface.permits("swipe","SCROLL_CART_CONTENT",detail,detail,"workbench",true,visualCart=true))
         assertFalse(GuidedSurface.permits("tap","PAY",cart,cart,"workbench",true,visualCart=true))
     }
     private fun state(vararg labels: String) = JSONObject().put("screenReady",true).put("packageName","com.taobao.taobao")

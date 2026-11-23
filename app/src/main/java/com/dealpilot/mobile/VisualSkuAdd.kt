@@ -34,6 +34,11 @@ internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int,
                 VisualSkuAdd(name,l,t,r,d,if (confirm) { if (openedForAdd) "add" else "confirm" } else if (detail) "entry" else "add")
             }.distinct().singleOrNull()
         }
+        fun contentTop(rows: JSONArray, width: Int, height: Int): Int {
+            val closes=(0 until rows.length()).map { rows.getJSONObject(it) }.filter { label(it) in setOf("X","x","×","✕","关闭") }
+                .mapNotNull { it.optJSONArray("bounds")?.takeIf { b -> b.optInt(0)>width*.7 && b.optInt(1) in (height*.12).toInt()..(height*.65).toInt() } }
+            return closes.singleOrNull()?.optInt(1)?.minus((height*.02).toInt()) ?: (height*.10).toInt()
+        }
         fun contentKey(rows: JSONArray, height: Int): List<String> {
             val timer = Regex("\\d{1,2}[:：]\\d{2}[:：]\\d{2}")
             val entries = (0 until rows.length()).map { rows.getJSONObject(it) }
@@ -48,7 +53,7 @@ internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int,
 }
 
 internal data class VisualSkuFrame(val task: String, val ref: String, val pkg: String, val window: Int,
-                                   val button: VisualSkuAdd, val content: List<String>) {
+                                   val button: VisualSkuAdd, val content: List<String>, val contentTop: Int = 0) {
     fun matches(taskId: String, request: JSONObject, state: JSONObject): Boolean {
         val args = request.optJSONObject("args") ?: return false
         val handoff = args.optString("selected_sku_handoff")

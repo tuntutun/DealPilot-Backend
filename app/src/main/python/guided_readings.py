@@ -5,6 +5,7 @@ import uuid
 
 import guided_pages as pages
 import guided_cart_image as cart_image
+import guided_cart_isolation as cart_isolation
 from guided_offer_proof import read_offers, display_price, offer_page_supported
 from guided_offer_regions import regions
 
@@ -56,10 +57,12 @@ def review_selected_cart(runtime, task_id, guide, frame, facts, current):
     """Read opaque user-selection evidence only after reaching the cart."""
     selection = guide.get('add_evidence') or {}
     ref = selection.get('selection_frame_ref')
-    if not ref or (selection.get('spec') and selection.get('quantity') and not facts.get('image_row_ref')):
+    if not ref:
         return
     facts['selection_review_required'] = True
-    key = [ref, facts.get('title'), facts.get('spec'), facts.get('quantity')]
+    facts['selection_image_supported'] = False
+    pages.bind_selected_price(facts)
+    key = [ref, (frame or {}).get('observation_id'), facts.get('title'), facts.get('shop'), facts.get('spec'), facts.get('quantity')]
     saved = selection.get('cart_image_review') or {}
     if saved.get('key') == key and saved.get('supported'):
         facts.update(selection_image_supported=True, expected_quantity=facts['quantity'])
@@ -75,7 +78,7 @@ def review_selected_cart(runtime, task_id, guide, frame, facts, current):
     try:
         answer = runtime.engine.call('evidence_reviewer', task_id, {
             'subtask': 'verify_user_selection_in_cart', 'input_refs': [ref, frame['observation_id']],
-            'expected_product': {'product_title': guide.get('title')}, 'cart_facts': facts,
+            'expected_product': {'product_title': guide.get('title'),'shop':(guide.get('detail_facts') or {}).get('shop')}, 'cart_facts': facts,
             'image_roles': [{'ref': ref, 'role': 'user_selected_sku'},
                             {'ref': frame['observation_id'], 'role': 'current_cart'}]},
             images=[str(path), frame['screenshot_path']], cancelled=lambda: not current())
@@ -96,6 +99,7 @@ def review_selected_cart(runtime, task_id, guide, frame, facts, current):
         pages.bind_selected_price(facts)
     else:
         facts['target_total_minor'] = None
+    pages.bind_selected_price(facts)
     runtime.store.event(task_id, 'GUIDED_SELECTION_CART_REVIEW', message='已在购物车对照用户选择截图',
         data=selection['cart_image_review'])
 
@@ -291,18 +295,21 @@ class HandoffReadings:
                     pages.read_cart_total(facts, words, frame['height'], native['quantity'])
                 if pages.missing_cart(facts) and current():
                     try:
-                        answer = self.engine.call('page_info', task_id,
-                            {'_reading_frame': ref, 'subtask': 'CART_FACTS', 'platform': reading['platform'], 'input_refs': [ref],
-                             'expected_product': {'product_title': reading['title']},
-                             'image_dimensions': {'width':frame['width'],'height':frame['height']}},
-                            images=[str(path)], cancelled=lambda: not current())
+                        saved_context=self.store.get_task(task_id)['context']
+                        guide=saved_context['guided']
+                        if saved_context['runtime']['side'].lower()!=side:
+                            guide={'platform':reading['platform'],'title':reading['title']}
+                        request,images=cart_isolation.image_request(self,task_id,guide,frame)
+                        request.update(_reading_frame=ref,platform=reading['platform'])
+                        answer = self.engine.call('page_info', task_id,request,
+                            images=images, cancelled=lambda: not current())
                         data = answer.get('data') or {}
                         model_page = data.get('page') or {}
                         if (model_page.get('platform') == reading['platform'] and model_page.get('page_type') == 'CART'
                                 and model_page.get('page_loaded') is not False
                                 and not any(o.get('blocking') for o in model_page.get('overlays',[]))):
                             diagnostic=cart_image.supplement(facts, data.get('cart') or {}, words, frame, reading['title'], native['quantity'],
-                                read_crop=self.text_reader.read_crop)
+                                read_crop=self.text_reader.read_crop,allow_other_rows=len(images)>1)
                             self.store.event(task_id,'GUIDED_CART_IMAGE_EVIDENCE',message='购物车图像证据校验',data=diagnostic)
                             pages.supplement_cart(facts, data.get('cart') or {}, words, reading['title'], native['quantity'])
                     except Exception as error:

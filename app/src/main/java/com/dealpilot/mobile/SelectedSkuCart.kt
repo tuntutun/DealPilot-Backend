@@ -17,8 +17,10 @@ internal object SelectedSkuCart {
     fun requestMatches(id: String, task: String, handoff: String) =
         listOf("SOURCE", "TARGET").any { side ->
             val base = "$task:$side:$intent:$handoff"
-            id == base || (1..3).any { id == "$base:$it" } ||
-                (1..4).any { step -> (1..3).any { attempt -> id == "$base:step$step:$attempt" } }
+            val retry=id.substringAfterLast(":retry:","")
+            val identity=if(Regex("[a-f0-9]{32}").matches(retry)) id.substringBeforeLast(":retry:") else id
+            identity == base || (1..3).any { identity == "$base:$it" } ||
+                (1..4).any { step -> (1..3).any { attempt -> identity == "$base:step$step:$attempt" } }
         }
     private val addLabels = setOf("加入购物车", "添加到购物车", "确认加入购物车", "确定加入购物车")
     val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")

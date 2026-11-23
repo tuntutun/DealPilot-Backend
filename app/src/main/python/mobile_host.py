@@ -173,9 +173,13 @@ def _device_type(adb, targets_for_state):
                     for side in ('SOURCE', 'TARGET') for suffix in [''] + [':' + str(n) for n in range(1, execution_contract()['retry']['max_attempts'] + 1)]
                     + [f':step{step}:{attempt}' for step in range(1, 5) for attempt in range(1, 4)]}
                 selection = pages.selected_sku(observation)
+                request_identity=proposal.get('request_id') or ''
+                if ':retry:' in request_identity:
+                    base,scope=request_identity.rsplit(':retry:',1)
+                    if re.fullmatch(r'[a-f0-9]{32}',scope):request_identity=base
                 if (not handoff or not re.fullmatch(r'[a-f0-9]{32}', handoff) or not selection
                         or observation['surface'] != 'add_selected' or not Path(observation.get('screenshot_path') or '').is_file()
-                        or proposal.get('request_id') not in authorized):
+                        or request_identity not in authorized):
                     raise adb.ADBError('selected_sku_not_authorized', '需要本次规格交接和截图')
                 node, spec, quantity = selection
                 extra = {'selected_sku_authorized': True, 'selected_sku_handoff': handoff, 'selected_sku_frame': observation['observation_id'],
@@ -740,6 +744,8 @@ class MobileModelEngine:
                 from dealpilot_algorithm.guided_contract import model_contract, schema_for_guided
                 # A trusted contract replaces old human-add/field-rule prompts.
                 input_data['runtime_contract'] = model_contract(role, input_data.get('subtask'), input_data.get('_parallel_section'))
+                from guided_cart_isolation import model_contract as cart_contract
+                cart_contract(input_data['runtime_contract'])
                 instructions, selected = '你是 DealPilot 的业务处理角色。完成本次结构化任务。', []
             else:
                 instructions, selected = self._instructions(role, task_id, input_data)
