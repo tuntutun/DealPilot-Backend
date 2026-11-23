@@ -65,9 +65,26 @@ def cart_contents_visible(observation):
                for n in observation.get('targets', []))
 
 
+def cart_footer_records(words, height):
+    """Repair only a known label spelling, beside an independent checkout control.
+
+    Amount characters are never corrected. The original OCR record is retained.
+    """
+    records=[dict(r) for r in words if len(r.get('bounds',[]))==4]
+    checkout=[r for r in records if r['bounds'][1]>=height*.73
+              and re.fullmatch(r'(?:去)?结算(?:[（(]\d+[)）])?',r.get('text','').strip())]
+    for row in records:
+        box=row['bounds']; text=row.get('text','').strip()
+        if (box[1]>=height*.73 and re.match(r'^台计[:：\s]*[¥￥]',text)
+                and any(min(box[3],c['bounds'][3])>max(box[1],c['bounds'][1]) for c in checkout)):
+            row.update(text='合计'+text[2:], original_text=text, label_repair='cart_total_label')
+    return records
+
+
 def cart_photo_kind(frame, words):
     if not frame:
         return None
+    words = cart_footer_records(words, frame['height'])
     lines = [r.get('text', '').strip() for r in words]
     if any(SENSITIVE.search(line) or re.search(r'请先登录|登录后继续|请输入验证码', line) for line in lines):
         return 'protected'
@@ -789,6 +806,7 @@ def cart_rows(observation):
 
 
 def read_cart_total(facts, words, height, quantity):
+    words = cart_footer_records(words, height)
     footer = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height*.65]
     from guided_offer_regions import valid_records
     records=[r for r in valid_records(words) if r['bounds'][1]>=height*.65]
@@ -805,6 +823,8 @@ def read_cart_total(facts, words, height, quantity):
     totals = {_amount(m[1]) for line in footer if (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', line))}
     if len(totals) == 1 and facts['cart_total_minor'] is None:
         facts['cart_total_minor'] = totals.pop()
+        facts['total_evidence'] = [{'text':r['text'],'original_text':r.get('original_text',r['text']),
+            'bounds':r['bounds']} for r in records if re.match(r'^(?:合计|总计)',r['text'])]
     if facts['selected_count'] is None:
         facts['selected_count'] = footer_selection(footer)
     if facts['selected'] and facts['selected_count'] == 1 and facts['quantity'] == quantity:
@@ -828,6 +848,12 @@ def missing_cart(facts):
     if facts.get('expected_quantity') and facts.get('quantity') and facts['quantity'] != facts['expected_quantity']:
         missing.append('所选数量 %s' % facts['expected_quantity'])
     return missing
+
+
+def cart_gaps(facts, ref):
+    return [{'field':label,'reason':(facts.get('image_diagnostic') or {}).get('reason','not_observed'),
+             'evidence_ref':ref,'scope':'current_cart','suggested_action':'reread_current_cart',
+             'blocks_cart_quote':True} for label in missing_cart(facts)]
 
 
 def supplement_cart(facts, model, words, title, quantity):

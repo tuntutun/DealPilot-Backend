@@ -7,6 +7,35 @@ from dealpilot_algorithm.offers import normalize_offer, parse_amounts
 import guided_offer_regions as regions
 
 
+def pixel_evidence(row, dimensions=None):
+    row=dict(row or {})
+    if row.get('coordinate_space')=='normalized_1000':
+        bounds=row.get('evidence_bounds')
+        if (dimensions and isinstance(bounds,list) and len(bounds)==4
+                and all(type(v) is int and 0<=v<=1000 for v in bounds)):
+            w,h=dimensions['width'],dimensions['height']
+            row['evidence_bounds']=[round(bounds[0]*w/1000),round(bounds[1]*h/1000),
+                                    round(bounds[2]*w/1000),round(bounds[3]*h/1000)]
+        else:
+            row['evidence_bounds']=[]
+        row['coordinate_space']='pixels'
+    return row
+
+
+def merge_repair(facts, extra):
+    """Resolve only repaired candidates; retain unrelated valid facts and gaps."""
+    repaired={canonical(o.get('source_text') or o.get('text')) for o in extra.get('offers',[]) if not o.get('checks')}
+    combined={canonical(o.get('text')):o for o in facts.get('offers',[])}
+    for row in extra.get('offers',[]):
+        key=canonical(row.get('text'))
+        if key not in combined or not row.get('checks'): combined[key]=row
+    facts['offers']=list(combined.values())
+    facts['candidates']=[o for o in facts.get('candidates',[]) if canonical(o.get('source_text') or o.get('text')) not in repaired]
+    facts['issues']=[i for i in facts.get('issues',[]) if canonical(i.get('text')) not in repaired]
+    for issue in extra.get('issues',[]):
+        if issue not in facts['issues']: facts['issues'].append(issue)
+
+
 def offer_page_supported(page, platform, visible_viewer):
     return (page.get('platform') == platform and page.get('page_loaded') is not False
             and (page.get('page_type') == 'OFFER_PANEL' or visible_viewer and page.get('page_type') == 'PRODUCT_DETAIL')
@@ -34,8 +63,8 @@ def region_proof(row, records):
     return text
 
 
-def display_price(row, records, ref):
-    row = dict(row or {})
+def display_price(row, records, ref, dimensions=None):
+    row = pixel_evidence(row, dimensions)
     if not row.get('evidence_bounds') or not row.get('source_fragments'):
         inferred = regions.price_region(row, records)
         if inferred:
@@ -53,7 +82,8 @@ def display_price(row, records, ref):
             'source_text': text, 'evidence_ref': ref, 'evidence_bounds': row['evidence_bounds']}
 
 
-def read_offers(native, records, model, ref):
+def read_offers(native, records, model, ref, dimensions=None):
+    model=[pixel_evidence(row,dimensions) for row in model]
     lines = [r.get('text', '').strip() for r in records if r.get('text', '').strip()]
     # OCR can split one line into adjacent fragments. Do not support a claim by
     # looking for its numbers independently across the whole page.

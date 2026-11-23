@@ -995,7 +995,7 @@ class GuidedFlowTests(unittest.TestCase):
 
     def test_next_automatically_checks_target_row_and_finishes_without_another_handoff(self):
         invite = self.selected_panel(after='unselected')
-        self.assertEqual(invite['manual_request']['buttons'][0], {'id':'add_selected','label':'下一步'})
+        self.assertEqual(invite['manual_request']['buttons'][0], {'id':'add_selected','label':'选好了，开始自动核价'})
         self.assertEqual([b['id'] for b in invite['manual_request']['buttons']], ['add_selected','finish'])
         self.bridge.page = 'cart'
         rows = copy.deepcopy(self.bridge.state()['targets'])

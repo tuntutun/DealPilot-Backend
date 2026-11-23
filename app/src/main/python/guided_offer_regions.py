@@ -51,6 +51,10 @@ def regions(records):
 
 
 def texts_match(fragment, text):
+    # Known ML Kit glyph errors in non-cash reward text only. Every number and
+    # qualification marker still has to agree; no general fuzzy money matching.
+    if '积分' in str(fragment) and ('积分' in str(text) or '枳分' in str(text)):
+        text=str(text).replace('預计','预计').replace('枳分','积分')
     a,b = canonical(fragment), canonical(text)
     numbers = re.findall(r'\d+(?:\.\d+)?', str(fragment))
     observed = re.findall(r'\d+(?:\.\d+)?', str(text))
@@ -100,9 +104,15 @@ def resolve(row, records):
     if local and all(fragment_matches(s,local) for s in fragments):
         return {'bounds':row['evidence_bounds'],'records':local,'binding':'model_region'}
     matches=[]
-    for region in regions(records):
+    candidates=regions(records)
+    # A complete reward line can be rebound without a guessed coordinate scale.
+    # Do not join separate rows/cards to manufacture one reward.
+    candidates += [{'bounds':r['bounds'],'records':[r]} for r in valid_records(records)
+                   if re.search(r'积分|枳分|赠品',r['text'])]
+    for region in candidates:
         if all(fragment_matches(s,region['records']) for s in fragments):
             matches.append(region)
+    matches=list({tuple(r['bounds']):r for r in matches}.values())
     if len(matches)!=1:
         return None
     # Coordinates are recovered from independent OCR geometry, not guessed from

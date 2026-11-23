@@ -22,6 +22,7 @@ TRANSIENT_TRANSPORT = re.compile(
     r'timeout|timed out|超时|HTTP (?:429|500|502|503|504)|Unable to resolve host|Failed to connect|'
     r'connection (?:reset|abort|closed)|unexpected end of stream|stream was reset|SSLException|SSLHandshake|'
     r'EOFException|SocketException|ConnectException|UnknownHost', re.I)
+CANCELLED_REQUEST = re.compile(r'\bcancel(?:led|ed|lation)\b|请求已取消|任务已取消', re.I)
 TRANSPORT_RETRY_MIN_MS = 7000
 TRANSPORT_RETRY_FRESH_MS = 20000
 EVIDENCE_RETENTION_DAYS = 14
@@ -879,7 +880,7 @@ class MobileModelEngine:
                     except RuntimeError as error:
                         # Transport and format failures share the same persistent
                         # three-attempt limit. Completed collection is reused.
-                        if (transport_retries >= ATTEMPT_LIMIT - 1 or payload['web_search'] or not TRANSIENT_TRANSPORT.search(str(error))
+                        if (CANCELLED_REQUEST.search(str(error)) or transport_retries >= ATTEMPT_LIMIT - 1 or payload['web_search'] or not TRANSIENT_TRANSPORT.search(str(error))
                                 or (cancelled and cancelled())):
                             raise
                         transport_retries += 1
@@ -967,7 +968,7 @@ class MobileModelEngine:
                              'web_search': research, 'search_sources': self.research_sources(task_id) if research else []})
             return answer
         except Exception as error:
-            interrupted = bool(cancelled and cancelled())
+            interrupted = bool(CANCELLED_REQUEST.search(str(error)) or cancelled and cancelled())
             message = '任务已暂停或取消，本次只读请求已中止' if interrupted else '模型请求失败：' + str(error)[:240]
             error_kind = getattr(error, 'error_kind', None) or ('output_contract' if locals().get('schema_error') else
                     'transport' if TRANSIENT_TRANSPORT.search(str(error)) else 'request')
