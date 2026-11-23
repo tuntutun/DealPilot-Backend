@@ -2,11 +2,12 @@
 import copy
 import time
 import uuid
+from datetime import datetime, timezone
 
 import guided_pages as pages
 import guided_cart_image as cart_image
 import guided_cart_isolation as cart_isolation
-from guided_offer_proof import read_offers, display_price, offer_page_supported
+from guided_offer_proof import read_offers, display_price, offer_page_supported, merge_repair
 from guided_offer_regions import regions
 
 
@@ -28,6 +29,7 @@ def offer_summary(readings, target):
             row = rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': []})
             row['application'] = item.get('application') or pages.offer_application(item['text'])
             row['applied_in'] = 'cart' if scopes.get(reading['ref'], '').startswith('cart:') else 'detail_display'
+            row['observed_at'] = reading.get('observed_at')
             if reading['ref'] not in row['evidence_refs']:
                 row['evidence_refs'].append(reading['ref'])
     issues = [issue for r in parts for issue in (r.get('facts') or {}).get('issues', [])]
@@ -138,11 +140,17 @@ def project(context, patch, task):
                 target['add_evidence'] = evidence
             if cart.get('facts') and target.get('cart_frame_ref') == cart['ref']:
                 target['cart'] = cart['facts']
+                target['cart_missing_information'] = pages.cart_gaps(cart['facts'],cart['ref'])
                 pages.reconcile_add(target.get('add_evidence'), cart['facts'])
                 if target is guide:
                     guide['cart_summary'] = pages.cart_headline(cart['facts'])
                 elif target is report:
                     report['strategy']['summary'] = pages.cart_note(cart['facts'])
+            from dealpilot_algorithm.purchase import purchase_report
+            facts=target.get('cart') or {}
+            verified=bool(not target.get('quote_pending') and target.get('cart_frame_ref') and facts and not pages.missing_cart(facts)
+                          and facts.get('selected_sku_in_cart') and facts.get('target_total_minor') is not None)
+            target['purchase']=purchase_report(target,quote_verified=verified)
         if guide is not None:
             visible = [offer]
             if guide.get('step') in {'detail', 'read_offers', 'picture_offers', 'detail_return', 'add'}:
@@ -164,6 +172,7 @@ def project(context, patch, task):
             updated = {**result, 'platform_reports': copy.deepcopy(context['platform_reports'])}
             if side == current:
                 updated['summary'] = '\n'.join(filter(None, [report['strategy']['summary'], offer.get('note'), report.get('cart_offer_note')]))
+                updated['quote_status']='verified' if report['purchase']['baseline']['status']=='verified' else 'incomplete'
             patch['result'] = updated
 
 
@@ -186,7 +195,8 @@ class HandoffReadings:
             if count < execution_contract()['retry']['max_attempts']-1 and not facts.get('spec_conflict') and facts.get('matching_rows',0)<2:
                 self._renew(task_id)
                 guide.update(step='reread_cart', automatic_cart=False, from_add=False, command_id=uuid.uuid4().hex,
-                    cart_image_retries=count+1, message='正在自动补读购物车缺失信息')
+                    cart_image_retries=count+1, cart_missing_information=pages.cart_gaps(facts,ref),
+                    message='已保留加购记录，正在补读：'+'、'.join(missing))
                 self.store.update_task(task_id,{'context':context,'status':'QUEUED','manual_request':None})
                 self.store.event(task_id,'GUIDED_CART_REREAD',message=guide['message'],data={'missing':missing,'attempt':count+1})
                 if self._active_task_id != task_id and task_id not in self._queue: self._queue.append(task_id)
@@ -238,6 +248,7 @@ class HandoffReadings:
             previous = readings.get(key)
             if not previous or previous['ref'] != ref:
                 readings[key] = {'section': section, 'ref': ref, 'state': 'pending', 'platform': context['guided']['platform'],
+                                     'observed_at':datetime.now(timezone.utc).isoformat(),
                                      'native': native, 'title': context['guided'].get('title'),
                                      'width': frame['width'], 'height': frame['height'],
                                      'note': {'detail': '商品详情识别中', 'offers': '优惠明细识别中',
@@ -262,7 +273,9 @@ class HandoffReadings:
                     key = (task_id, side, section, reading['ref'])
                     if reading['state'] == 'pending' and key not in self._reading_jobs:
                         self._reading_jobs.add(key)
-                        self._submit_background(self._read_saved, key, copy.deepcopy(reading))
+                        job=copy.deepcopy(reading)
+                        job['reading_epoch']=task['context']['guided'].get('reading_epoch')
+                        self._submit_background(self._read_saved, key, job)
             # Reading facts and updating the handoff are separate durable writes.
             # Recover if the app stopped between them, without another screenshot.
             if task['context']['guided'].get('step') == 'cart_reading':
@@ -279,7 +292,8 @@ class HandoffReadings:
             task = self.store.get_task(task_id) or {}
             item = (task.get('context') or {}).get('guided_readings', {}).get(side, {}).get(storage_key, {})
             return (not self._stopping.is_set() and not task.get('archived_at')
-                    and task.get('status') not in {'CANCELLED', 'PAUSED'} and item.get('ref') == ref)
+                    and task.get('status') not in {'CANCELLED', 'PAUSED'} and item.get('ref') == ref
+                    and (task.get('context') or {}).get('guided',{}).get('reading_epoch') == reading.get('reading_epoch'))
         try:
             if not current():
                 return
@@ -301,6 +315,7 @@ class HandoffReadings:
                             guide={'platform':reading['platform'],'title':reading['title']}
                         request,images=cart_isolation.image_request(self,task_id,guide,frame)
                         request.update(_reading_frame=ref,platform=reading['platform'])
+                        request['missing_information']=pages.cart_gaps(facts,ref)
                         answer = self.engine.call('page_info', task_id,request,
                             images=images, cancelled=lambda: not current())
                         data = answer.get('data') or {}
@@ -364,12 +379,12 @@ class HandoffReadings:
                 else:
                     words = self._frame_words(frame)
                     raw_offers = (data.get('discount') or {}).get('offers', [])
-                    facts, empty = read_offers(native, words, raw_offers if valid_page else [], ref)
+                    facts, empty = read_offers(native, words, raw_offers if valid_page else [], ref,frame)
                     if not valid_page:
                         facts['candidates'] = raw_offers
                         facts['issues'].append({'source':'page','reason':'viewer_not_confirmed','ref':ref})
                     discount = data.get('discount') or {}
-                    facts['display_price'] = display_price(discount.get('display_price'), words, ref) if valid_page else None
+                    facts['display_price'] = display_price(discount.get('display_price'), words, ref,frame) if valid_page else None
                     facts['unknowns'] = discount.get('unknowns') or []
                     if independently_visible and valid_page and (facts.get('candidates') or (discount.get('display_price') or {}).get('amount_minor') is not None and not facts['display_price']):
                         from dealpilot_algorithm.guided_contract import execution_contract
@@ -382,16 +397,14 @@ class HandoffReadings:
                                 corrected = self.engine.call('page_info',task_id,repair,images=[str(path)],cancelled=lambda:not current()).get('data') or {}
                                 corrected_page=corrected.get('page') or {}
                                 if not offer_page_supported(corrected_page,reading['platform'],independently_visible): break
-                                extra, _ = read_offers({},words,(corrected.get('discount') or {}).get('offers',[]),ref)
-                                if extra['offers']:
-                                    facts['offers'] = list({o['text']:o for o in [*facts['offers'],*extra['offers']]}.values())
-                                    facts['candidates']=extra.get('candidates',[])
-                                    facts['issues']=extra['issues']
-                                facts['display_price'] = facts['display_price'] or display_price((corrected.get('discount') or {}).get('display_price'),words,ref)
+                                extra, _ = read_offers({},words,(corrected.get('discount') or {}).get('offers',[]),ref,frame)
+                                merge_repair(facts,extra)
+                                facts['display_price'] = facts['display_price'] or display_price((corrected.get('discount') or {}).get('display_price'),words,ref,frame)
                                 self.store.event(task_id,'GUIDED_OFFER_REREAD',message='已按缺失字段补读原优惠截图',data={'frame_ref':ref,'accepted':len(extra['offers'])})
                             except Exception as error:
                                 facts['issues'].append({'source':'repair','reason':'reread_failed','detail':str(error)[:180],'ref':ref})
                     facts['missing_information'] = [{'field':'offer_evidence','reason':i['reason'],'evidence_ref':ref,
+                        'source_text':i.get('text'),'scope':'saved_offer_region','blocks_cart_quote':False,
                         'suggested_action':'reread_saved_region'} for i in facts['issues']]
                     offers = facts['offers']
                     status = 'partial' if facts['issues'] else 'read' if offers else 'empty' if empty else 'unreadable'
@@ -435,3 +448,7 @@ class HandoffReadings:
         finally:
             with self._condition:
                 self._reading_jobs.discard(key)
+                task=self.store.get_task(task_id) or {}
+                epoch=(task.get('context') or {}).get('guided',{}).get('reading_epoch')
+                if epoch != reading.get('reading_epoch'):
+                    self._resume_readings(task_id)

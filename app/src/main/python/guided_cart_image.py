@@ -138,7 +138,16 @@ def supplement(facts, model, words, frame, title, quantity, read_crop=None, allo
     if type(qty) is not int or qty<1: return result('quantity_missing')
     def quantities(records, bare=False):
         pattern=r'(?:数量[:： ]*|[×xX]\s*)'+('?' if bare else '')+r'(\d+)(?:件)?'
-        return [(int(m[1]),r['bounds']) for r in records if (m:=re.fullmatch(pattern,r['text'].strip()))]
+        found=[]
+        for row in records:
+            text=row['text'].strip()
+            match=re.fullmatch(pattern,text)
+            # ML Kit can merge the trailing quantity into the title. Require
+            # an explicit quantity suffix; never extract a model number/capacity.
+            if not match:
+                match=re.search(r'(?:\s+[xX]\s*|×\s*|数量[:： ]*)(\d+)(?:件)?$',text)
+            if match: found.append((int(match[1]),row['bounds']))
+        return found
     found=quantities(local_records(qty_box,local),True) if inside(qty_box,rect) else []
     if not found: found=quantities(local)
     crop_used=False
