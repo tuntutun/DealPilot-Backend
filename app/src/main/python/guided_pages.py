@@ -416,7 +416,9 @@ def selected_sku(observation):
                 'center': [(box[0]+box[2])//2, (box[1]+box[3])//2], 'clickable': True}
         return node, spec, quantity
     nodes = [n for n in observation.get('targets', []) if n.get('id') == bound.get('targetRef')
-             and n.get('clickable') and (n.get('native_target') or {}).get('enabled', True)]
+             and n.get('clickable') and (n.get('native_target') or {}).get('enabled', True)
+             and n['bounds'][2]-n['bounds'][0] >= observation['width']*.25
+             and n['center'][1] > observation['height']*.75]
     return (nodes[0], spec, quantity) if len(nodes) == 1 else None
 
 

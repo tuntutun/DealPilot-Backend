@@ -66,7 +66,10 @@ internal object SelectedSkuCart {
         val footer = nodes.filter { cy(it) > height * .8 }.map(::caption)
         if (footer.count { it in setOf("客服", "购物车", "店铺", "收藏") } >= 2) return null
         val buttons = nodes.filter { it.optBoolean("clickable") && it.optBoolean("enabled") && !it.optBoolean("editable") &&
-            cy(it) > height * .48 && it.optJSONObject("bounds")?.let { r -> r.optInt("bottom") - r.optInt("top") <= height * .16 } == true }
+            cy(it) > height * .75 && it.optJSONObject("bounds")?.let { r ->
+                r.optInt("bottom") - r.optInt("top") <= height * .16 &&
+                    r.optInt("right") - r.optInt("left") >= state.optInt("width") * .25
+            } == true }
         val byRef = nodes.associateBy { it.optString("ref") }
         val modeHeading = nodes.any { n ->
             !n.optBoolean("clickable") && cy(n) in 0..(height * .68).toInt() && caption(n) in modeHeadings &&

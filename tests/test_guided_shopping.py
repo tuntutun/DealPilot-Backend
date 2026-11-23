@@ -212,6 +212,15 @@ class ShoppingBridge:
 
 
 class GuidedFlowTests(unittest.TestCase):
+    def test_live_jd_home_recommendation_icon_does_not_stop_search(self):
+        state=json.loads((ROOT/'tests/fixtures/jd-home-045.json').read_text())
+        self.bridge.views['home']=state['targets']
+        self.bridge.metadata['home']={k:state[k] for k in ('width','height','selectedSkuAdd')}
+        self.task('JD',text='华为手机')
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:4],['open_app','OPEN_SEARCH','TYPE_SEARCH','SUBMIT_SEARCH'])
+        self.assertNotIn('ADD_SELECTED_SKU',self.bridge.operations)
+
     def test_each_search_resume_can_return_to_shop_without_replaying_search(self):
         self.bridge.views['home'] = []
         self.task('JD')
