@@ -62,6 +62,18 @@ class CartIsolationFlowTests(unittest.TestCase):
         self.assertFalse(any(a.endswith('CART_ROW') for a in self.bridge.operations))
         self.assertIsNone(self.store.get_task(self.id).get('result'))
 
+    def test_new_cart_frame_cannot_reuse_identity_from_same_title_and_spec(self):
+        invite=self.prepare(checked=True)
+        calls=[]
+        def review(*args,**kwargs):
+            calls.append(args)
+            return {'data':{'target_identity_supported':len(calls)==1,'configuration_supported':True,'quantity_supported':True}}
+        self.cart_reviewer.side_effect=review
+        self.choose(invite,'add_selected');self.wait('open_cart','ERROR')
+        self.assertGreaterEqual(len(calls),2)
+        self.assertEqual(self.bridge.operations.count('DESELECT_CART_ROW'),1)
+        self.assertIsNone(self.store.get_task(self.id).get('result'))
+
     def test_offscreen_other_selection_is_cleared_then_target_is_found_again(self):
         invite=self.selected_panel(after='top')
         self.bridge.views['top']=cart_nodes(target_checked=True,other=False,count=2)

@@ -62,7 +62,7 @@ def review_selected_cart(runtime, task_id, guide, frame, facts, current):
     facts['selection_review_required'] = True
     facts['selection_image_supported'] = False
     pages.bind_selected_price(facts)
-    key = [ref, facts.get('title'), facts.get('shop'), facts.get('spec'), facts.get('quantity')]
+    key = [ref, (frame or {}).get('observation_id'), facts.get('title'), facts.get('shop'), facts.get('spec'), facts.get('quantity')]
     saved = selection.get('cart_image_review') or {}
     if saved.get('key') == key and saved.get('supported'):
         facts.update(selection_image_supported=True, expected_quantity=facts['quantity'])
