@@ -26,6 +26,21 @@ android {
     sourceSets.getByName("main").java.srcDir(rootProject.file("dependencies/frontend/android/src/main/java"))
     sourceSets.getByName("test").resources.srcDir(rootProject.file("tests/fixtures"))
     buildFeatures { buildConfig = true }
+    // CI signs every test APK with one fixed key so a newer build installs over the
+    // previous one and keeps the phone's saved model keys. Local builds without the
+    // variables keep using the machine's own debug key.
+    val signingStore = providers.environmentVariable("DEALPILOT_SIGNING_STORE_FILE").orNull
+    if (signingStore != null) {
+        val signingPassword = providers.environmentVariable("DEALPILOT_SIGNING_PASSWORD").get()
+        signingConfigs.create("dealpilotTest") {
+            storeFile = file(signingStore)
+            storeType = "pkcs12"
+            storePassword = signingPassword
+            keyAlias = providers.environmentVariable("DEALPILOT_SIGNING_ALIAS").orElse("dealpilot-test").get()
+            keyPassword = signingPassword
+        }
+        buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("dealpilotTest")
+    }
 }
 chaquopy {
     defaultConfig {
