@@ -113,7 +113,8 @@ class GuidedShopping(HandoffReadings):
             return
         if guide.get('selected_add_handoff') and not task.get('manual_request'):
             dispatched = (guide.get('add_evidence') or {}).get('dispatch')
-            guide['step'] = 'open_cart' if dispatched in {'sent', 'reserved', 'uncertain'} else 'add_selected'
+            guide['step'] = ('add_selected' if guide.get('selected_transition_pending')
+                             else 'open_cart' if dispatched in {'sent', 'reserved', 'uncertain'} else 'add_selected')
             guide['message'] = '正在恢复自动加购核价流程'
             guide['pictures'] = {k:v for k,v in guide.get('pictures', {}).items() if v}
             if guide['step'] == 'open_cart':
@@ -406,6 +407,8 @@ class GuidedShopping(HandoffReadings):
             evidence = guide['add_evidence']
             evidence['dispatch'] = ('sent' if result.get('ok') else 'not_sent' if result.get('sent') is False else 'uncertain')
             evidence['action_receipt'] = {k: result.get(k) for k in ('status', 'sent', 'ok', 'error', 'detail', 'error_type')}
+            if guide.get('selected_transition_pending') and guide.get('selected_transitions'):
+                guide['selected_transitions'][-1].update(dispatch=evidence['dispatch'], action_receipt=evidence['action_receipt'])
             self._save(task_id, context, generation)
         else:
             result = self.device.execute(task_id, serial, request, observation)
@@ -743,20 +746,22 @@ class GuidedShopping(HandoffReadings):
                          '\n'.join(filter(None, [message, hint])), ['add_selected', 'finish'])
 
     def _add_selected(self, task_id, context, generation, observation):
+        from guided_selected_cart import POLICY, can_continue, removed_own_overlay
         guide = context['guided']
         handoff = guide.get('selected_add_handoff')
         if not handoff or handoff != guide.get('command_id'):
             return self._guide_add(task_id, context, generation, '请在当前规格面板交接。')
-        if pages.page(observation) == 'CART' or pages.add_facts(observation, [])['receipt']:
+        if pages.page(observation) == 'CART' or pages.add_facts(observation, [])['receipt'] or (guide.get('add_evidence') or {}).get('receipt'):
             guide.update(step='open_cart', from_add=True)
             return self._guide_cart(task_id, context, generation, observation)
+        pending = guide.get('selected_transition_pending')
         frame = current = None
         for attempt in range(MAX_ATTEMPTS):
             if attempt:
                 self._pause(task_id, .4)
                 observation = self._guide_read(task_id, context, generation)
             observation, frame = self._handoff_frame(task_id, context, generation, observation, 'selection',
-                'selection:%s:%d:%d' % (handoff, (guide.get('selected_add_attempts') or {}).get(handoff, 0), attempt))
+                'selection:' + handoff + ':' + uuid.uuid4().hex)
             current = pages.selected_sku(observation)
             guide['selection_observation'] = {'frame_ref': (frame or {}).get('observation_id')}
             if frame:
@@ -765,37 +770,66 @@ class GuidedShopping(HandoffReadings):
                 # A user may have already added while an older invitation was visible.
                 # Record the receipt and continue to the cart, never add again.
                 if seen.get('receipt'):
-                    guide['add_evidence'] = {**seen, 'frame_ref': frame['observation_id'], 'user_reported': True}
+                    guide['add_evidence'] = {**(guide.get('add_evidence') or {}), **seen, 'frame_ref': frame['observation_id'], 'user_reported': not pending}
                     guide.update(step='open_cart', from_add=False)
                     return self._guide_cart(task_id, context, generation, observation)
             if frame and current:
                 break
         else:
+            if pending:
+                guide.update(step='open_cart', from_add=False, selected_transition_pending=False)
+                return self._guide_cart(task_id, context, generation, observation)
             self._save(task_id, context, generation)
             if not frame:
                 raise RuntimeError('规格画面保存失败，尚未点击加购；这是画面读取故障，不是规格未确认。')
             raise RuntimeError('已保存规格画面，但未找到可用的加购按钮，尚未点击加购。')
         node, spec, quantity = current
+        operation = pages.selected_operation(observation)
+        transitions = guide.setdefault('selected_transitions', [])
+        if pending:
+            previous = transitions[-1]
+            if not can_continue(previous, operation) or (guide.get('add_evidence') or {}).get('receipt'):
+                guide.update(step='open_cart', from_add=False, selected_transition_pending=False)
+                return self._guide_cart(task_id, context, generation, observation)
+            guide['selected_transition_pending'] = False
+        step = len(transitions) + 1
+        if step > POLICY['max_transitions']:
+            raise RuntimeError('加购页面反复跳转，已保留每一步证据。')
         product = next((pages.label(n) for n in frame['targets'] if re.search(
             r'/(?:ware_name|product_name|item_title|detail_title)$', n.get('resource_id') or '', re.I)), None)
+        prior = guide.get('add_evidence') or {}
+        preserve = prior.get('selection_frame_ref') and prior.get('selection_frame_operation') != 'entry'
         evidence = guide['add_evidence'] = {
-            'handoff_id': handoff, 'selection_frame_ref': frame['observation_id'], 'product_title': product or guide.get('title'),
-            'spec': spec, 'quantity': quantity,
-            'dispatch': 'reserved', 'prior_cart_quantity': pages.sku_cart_quantity(frame), 'receipt': None,
+            **prior, 'handoff_id': handoff,
+            'selection_frame_ref': prior['selection_frame_ref'] if preserve else frame['observation_id'],
+            'selection_frame_operation': prior.get('selection_frame_operation') if preserve else operation,
+            'product_title': product or prior.get('product_title') or guide.get('title'),
+            'spec': prior.get('spec') if preserve else spec, 'quantity': prior.get('quantity') if preserve else quantity,
+            'dispatch': 'reserved', 'prior_cart_quantity': prior.get('prior_cart_quantity', pages.sku_cart_quantity(frame)), 'receipt': prior.get('receipt'),
         }
         action = pages.tap(node, 'ADD_SELECTED_SKU', pages.label(node))
         from dealpilot_algorithm.guided_contract import execution_contract
         retry = execution_contract()['retry']
         attempts = guide.setdefault('selected_add_attempts', {})
-        attempt = attempts.get(handoff, 0) + 1
+        attempt_key = handoff if step == 1 else handoff + ':step' + str(step)
+        attempt = attempts.get(attempt_key, 0) + 1
         if attempt > retry['max_attempts']:
             raise RuntimeError('加购按钮恢复次数已用完，已保留失败原因与规格图。')
-        attempts[handoff] = attempt
+        attempts[attempt_key] = attempt
+        transition = {'step': step, 'operation': operation, 'frame_ref': frame['observation_id'],
+                      'dispatch': 'reserved', 'attempt': attempt}
+        transitions.append(transition)
+        guide['selected_transition_pending'] = True
+        guide['message'] = {'entry':'正在打开加购入口', 'confirm':'正在确认你已选好的规格', 'add':'正在加入购物车，随后自动核价'}[operation]
+        self.store.event(task_id, 'GUIDED_SELECTED_TRANSITION', message=guide['message'], data=transition)
         self._guide_action(task_id, context, generation, frame, action,
-                           key='ADD_SELECTED_SKU:' + handoff + ':' + str(attempt), selected_handoff=handoff)
+                           key='ADD_SELECTED_SKU:' + handoff + ':step%d:%d' % (step, attempt), selected_handoff=handoff)
         if evidence['dispatch'] == 'not_sent':
+            guide['selected_transition_pending'] = False
+            transitions.pop()
+            self._save(task_id, context, generation)
             error = evidence['action_receipt'].get('error')
-            if error in retry['recoverable_errors'] and attempt < retry['max_attempts']:
+            if (error in retry['recoverable_errors'] or removed_own_overlay(evidence['action_receipt'])) and attempt < retry['max_attempts']:
                 self._pause(task_id, .3)
                 return self._add_selected(task_id, context, generation, self._guide_read(task_id, context, generation))
             raise RuntimeError('手机未执行加购：%s。已保存规格图和原始失败原因。' % (error or '点击被拒绝'))
@@ -812,6 +846,10 @@ class GuidedShopping(HandoffReadings):
                 o['package'] not in shop or receipt(o)[0] or pages.page(o) == 'CART', waits=(.10, .22, .40))
         if after['package'] not in shop:
             self._guide_block(task_id, context, generation, '已发起本次加购。请回到购物 App 核对购物车。')
+        if operation != 'add' and evidence['dispatch'] == 'sent' and not receipt(after)[0] and pages.page(after) != 'CART':
+            self._save(task_id, context, generation)
+            return self._add_selected(task_id, context, generation, after)
+        guide['selected_transition_pending'] = False
         value, source = receipt(after)
         if value:
             evidence.update(receipt=value, receipt_source=source)

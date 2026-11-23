@@ -98,7 +98,7 @@ def page(observation):
         return 'OFFER_PANEL'
     if any('全选' in t for t in labels) and any('结算' in t for t in labels):
         return 'CART'
-    if selected_sku(observation) or (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
+    if (selected_sku(observation) and selected_operation(observation) != 'entry') or (any(SPEC.match(s) for s in labels) and any(s in {'确定', '确认规格', '完成选择'} for s in labels)
             and any(s in {'数量', '购买数量', '加入购物车'} or s.startswith('商品数量') for s in labels)):
         return 'SKU_PANEL'
     assessed = search.assess(observation)
@@ -400,6 +400,10 @@ def add_facts(observation, records):
     quantities = {int(m[1]) for s in lines if (m := re.fullmatch(r'(?:购买数量|商品数量|数量)[:： ]*(\d+)\s*件?', s))}
     return {'spec': '、'.join(specifications) or None, 'quantity': next(iter(quantities)) if len(quantities) == 1 else None,
             'receipt': next((s for s in lines if RECEIPT.fullmatch(s)), None)}
+
+
+def selected_operation(observation):
+    return (observation.get('native_state') or {}).get('selectedSkuAdd', {}).get('operation', 'add')
 
 
 def selected_sku(observation):

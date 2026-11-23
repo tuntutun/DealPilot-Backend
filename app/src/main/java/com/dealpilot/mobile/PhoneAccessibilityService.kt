@@ -255,6 +255,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     CartSurface.evidence(state,cart != null,header)?.let { state.put("cartPageEvidence",it) }
                     if (packages != null) {
                         if (skuAddMode.active(pkg, android.os.SystemClock.elapsedRealtime())) state.put("skuOpenedForAdd", true)
+                        if (skuAddMode.purchasing(pkg, android.os.SystemClock.elapsedRealtime())) state.put("skuOpenedForPurchase", true)
                         SelectedSkuCart.find(state)?.let { state.put("selectedSkuAdd", it.json()) }
                         val now = android.os.SystemClock.elapsedRealtime()
                         val click = skuClick
@@ -398,7 +399,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                             val bridge = (application as MobileApplication).controller.bridge
                             val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } }
                                 catch (_: Exception) { JSONArray() }
-                            val button = VisualSkuAdd.find(rows, bitmap.width, bitmap.height)
+                            val button = VisualSkuAdd.find(rows, bitmap.width, bitmap.height, after.optBoolean("skuOpenedForAdd"), after.optBoolean("skuOpenedForPurchase"))
                             if (button != null) {
                                 val ref = destination.nameWithoutExtension.removePrefix("screen-")
                                 visualSkuFrame = VisualSkuFrame(guidedTask,ref,after.optString("packageName"),after.optInt("windowId"),
@@ -697,7 +698,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             refused(current)?.let { return it }
             val bitmap = screenshot()
             val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } } finally { bitmap.recycle() }
-            val button = VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"))
+            val button = VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"),current.optBoolean("skuOpenedForAdd"),current.optBoolean("skuOpenedForPurchase"))
             if (button != proof.button || VisualSkuAdd.contentKey(rows,current.optInt("height")) != proof.content)
                 return receipt(false,false,"selection_image_changed")
             current = snapshot(allowed)
@@ -717,7 +718,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                         override fun onCompleted(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(true) }
                         override fun onCancelled(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(false) }
                     },handler)
-                if (sent) skuClick = SkuClick(taskId,args.getString("selected_sku_handoff"),proof.pkg,sequence,android.os.SystemClock.elapsedRealtime())
+                if (sent) {
+                    skuClick = SkuClick(taskId,args.getString("selected_sku_handoff"),proof.pkg,sequence,android.os.SystemClock.elapsedRealtime())
+                    if (proof.button.operation == "entry") skuAddMode.clicked(proof.pkg,listOf("加入购物车"),android.os.SystemClock.elapsedRealtime())
+                }
                 if (!sent && continuation.isActive) continuation.resume(false)
             } } ?: false
             return receipt(ok,sent,if (ok) null else "gesture_not_confirmed")
@@ -774,7 +778,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (adding) { skuFrame = null; skuAddMode.clear() }
             val accepted = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             if (accepted) {
-                if (adding) skuClick = SkuClick(taskId, args.getString("selected_sku_handoff"), pkg, before, now)
+                if (adding) {
+                    skuClick = SkuClick(taskId, args.getString("selected_sku_handoff"), pkg, before, now)
+                    if (SelectedSku.from(expected)?.operation == "entry") skuAddMode.clicked(pkg,listOf("加入购物车"),now)
+                }
                 else cartTransition.sent(taskId, pkg, root.windowId, now)
             }
             return receipt(accepted, accepted, if (accepted) null else "semantic_click_unavailable")

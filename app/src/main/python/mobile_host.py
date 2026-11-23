@@ -119,8 +119,8 @@ def _device_type(adb, targets_for_state):
                     'tree': {'requested': True, 'status': 'ok', 'truncated': bool(state.get('truncated'))},
                     'evidence_source': 'android_accessibility_and_screenshot', 'visual_status': 'CAPTURED',
                     'timings': [], 'desktop_required': False}
-                if guided and surface == 'search':
-                    (directory / ('search-' + observation_id + '.json')).write_text(
+                if guided and (surface == 'search' or surface == 'add_selected' and picture):
+                    (directory / (('search-' if surface == 'search' else 'selection-') + observation_id + '.json')).write_text(
                         json.dumps(observation, ensure_ascii=False), encoding='utf-8')
                 with self._guard:
                     if guided:
@@ -170,7 +170,8 @@ def _device_type(adb, targets_for_state):
             if intent == 'ADD_SELECTED_SKU':
                 from dealpilot_algorithm.guided_contract import execution_contract
                 authorized = {f'{task_id}:{side}:ADD_SELECTED_SKU:{handoff}{suffix}'
-                    for side in ('SOURCE', 'TARGET') for suffix in [''] + [':' + str(n) for n in range(1, execution_contract()['retry']['max_attempts'] + 1)]}
+                    for side in ('SOURCE', 'TARGET') for suffix in [''] + [':' + str(n) for n in range(1, execution_contract()['retry']['max_attempts'] + 1)]
+                    + [f':step{step}:{attempt}' for step in range(1, 5) for attempt in range(1, 4)]}
                 selection = pages.selected_sku(observation)
                 if (not handoff or not re.fullmatch(r'[a-f0-9]{32}', handoff) or not selection
                         or observation['surface'] != 'add_selected' or not Path(observation.get('screenshot_path') or '').is_file()
