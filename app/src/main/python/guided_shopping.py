@@ -15,6 +15,7 @@ import guided_cart_image as cart_image
 from guided_readings import HandoffReadings, review_selected_cart
 from guided_offer_scan import OfferScan, surface_name
 import native_navigation as nav
+import guided_search as search
 
 
 LABELS = {
@@ -557,9 +558,11 @@ class GuidedShopping(HandoffReadings):
         for _ in range(len(SEARCH_INPUTS) * MAX_ATTEMPTS + 1):
             if observation['package'] not in shop:
                 break
-            assessment = nav.assess(observation) or {}
+            assessment = search.assess(observation)
             scope = pages.search_scope(observation, assessment)
             kind = pages.page(observation)
+            self.store.event(task_id, 'GUIDED_SEARCH_SURFACE', message='读取站内搜索页面与控件',
+                             data={**search.diagnostic(observation, assessment, scope), 'page': kind})
             if ('SUBMIT_SEARCH' in guide['dispatches'] and pages.empty_results(observation)
                     and nav.key(pages.result_query(observation, assessment)) in {'', nav.key(query)}):
                 raise RuntimeError('平台搜索「%s」未返回匹配商品。' % query)
@@ -584,9 +587,7 @@ class GuidedShopping(HandoffReadings):
                 break
             if kind == 'SEARCH_INPUT' and (guide.get('global_entry') or scope == 'GLOBAL'):
                 assessment['search_scope'] = 'GLOBAL'
-            proposal = (nav.operation(observation, assessment, {
-                'navigation_intent': 'SEARCH', 'platform': platform, 'search_query': query,
-            }, context) or {}).get('action')
+            proposal = search.operation(observation, assessment, query, context)
             if not proposal and kind == 'SEARCH_RESULTS':
                 proposal = pages.tap(pages.search_caption(observation), 'OPEN_SEARCH', '站内搜索栏')
             intent = (proposal or {}).get('native_intent')
@@ -627,7 +628,13 @@ class GuidedShopping(HandoffReadings):
         last = guide.get('last_search_action') or {}
         reason = last.get('error') or ''
         detail = '（%s）' % reason if reason else ''
-        raise RuntimeError('AI 未能核实「%s」的站内搜索结果，已停在搜索阶段%s。' % (query, detail))
+        checkpoint = ('搜索已提交，但尚未读到对应结果' if 'SUBMIT_SEARCH' in guide['dispatches'] else
+                      '搜索词已输入，但尚未提交' if 'TYPE_SEARCH' in guide['dispatches'] else
+                      '搜索入口已点击，但尚未完成输入' if 'OPEN_SEARCH' in guide['dispatches'] else
+                      '尚未定位到可用的站内搜索入口')
+        self.store.event(task_id, 'GUIDED_SEARCH_STOP', message=checkpoint,
+                         data={'page': pages.page(observation), 'dispatches': guide['dispatches'], 'error': reason})
+        raise RuntimeError('搜索「%s」中断：%s%s。' % (query, checkpoint, detail))
 
     def _guide_after(self, task_id, context, generation, ready, waits=None):
         waits = waits or ((0.20, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (.25, .40, .65, 1.0))

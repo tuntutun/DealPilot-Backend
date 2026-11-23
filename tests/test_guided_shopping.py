@@ -212,6 +212,14 @@ class ShoppingBridge:
 
 
 class GuidedFlowTests(unittest.TestCase):
+    def test_jd_dynamic_search_bar_reaches_results(self):
+        from test_guided_search import jd_home
+        self.bridge.views['home'] = jd_home()
+        self.task('JD', text='华为手机')
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:4], ['open_app','OPEN_SEARCH','TYPE_SEARCH','SUBMIT_SEARCH'])
+        self.assertTrue(any(e['kind']=='GUIDED_SEARCH_SURFACE' for e in self.store.events(self.id)))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.tmp.name) / 'tasks', Path(self.tmp.name) / 'library')
