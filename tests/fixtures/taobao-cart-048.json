@@ -1,0 +1,207 @@
+{
+  "title": "【12期免息 下单享优先发】小米 Xiaomi 18 Pro Max手机官方旗舰新品新款上市官...",
+  "models": [
+    {
+      "target_found": true,
+      "product_title": "超级立减【12期免息 下单享优",
+      "shop": "小米鸿萌专卖店",
+      "configuration": [
+        {
+          "key": "星河蓝",
+          "value": "星河蓝"
+        },
+        {
+          "key": "12GB+256GB",
+          "value": "12GB+256GB"
+        }
+      ],
+      "quantity": 1,
+      "total_minor": 0,
+      "total_text": "¥0",
+      "price_label": "店铺优惠后¥6999 ¥7070",
+      "selected_target_only": false,
+      "selected_count": 0,
+      "condition_flags": [
+        "超级立减71元",
+        "换新补贴高至600元",
+        "所有商品行勾选框均为未选中状态"
+      ],
+      "target_x": 544,
+      "target_y": 248,
+      "row_bounds": [
+        133,
+        211,
+        951,
+        313
+      ],
+      "checkbox_bounds": [
+        51,
+        172,
+        95,
+        194
+      ],
+      "quantity_bounds": [
+        859,
+        211,
+        951,
+        233
+      ]
+    },
+    {
+      "target_found": true,
+      "product_title": "【12期免息 下单享优先发】小米 Xiaomi 18 Pro Max手机官方旗舰新品新款上市官...",
+      "shop": "小米鸿萌专卖店",
+      "configuration": [
+        {
+          "key": "规格",
+          "value": "星河蓝;12GB+256GB"
+        }
+      ],
+      "quantity": 1,
+      "total_minor": 0,
+      "total_text": "¥0",
+      "price_label": null,
+      "selected_target_only": false,
+      "selected_count": 0,
+      "condition_flags": [
+        "所有商品行勾选框均为未选中状态",
+        "超级立减71元已应用",
+        "换新补贴高至600元为待申领状态"
+      ],
+      "target_x": null,
+      "target_y": null,
+      "row_bounds": [
+        130,
+        214,
+        956,
+        315
+      ],
+      "checkbox_bounds": [
+        38,
+        248,
+        99,
+        271
+      ],
+      "quantity_bounds": []
+    },
+    {
+      "target_found": true,
+      "product_title": "【12期免息 下单享优先发】小米 Xiaomi 18 Pro Max手机官方旗舰新品新款上市官...",
+      "shop": null,
+      "configuration": [
+        {
+          "key": "颜色",
+          "value": "星河蓝"
+        },
+        {
+          "key": "内存容量",
+          "value": "12GB+256GB"
+        }
+      ],
+      "quantity": 1,
+      "total_minor": 0,
+      "total_text": "¥0",
+      "price_label": "店铺优惠后¥6999，划线原价¥7070",
+      "selected_target_only": false,
+      "selected_count": 0,
+      "condition_flags": [
+        "未勾选任何商品，所有优惠均未结算",
+        "可见优惠：超级立减71元、换新补贴高至600元"
+      ],
+      "target_x": 240,
+      "target_y": 260,
+      "row_bounds": [
+        44,
+        210,
+        952,
+        314
+      ],
+      "checkbox_bounds": [
+        44,
+        248,
+        100,
+        271
+      ],
+      "quantity_bounds": []
+    }
+  ],
+  "words": [
+    {
+      "text": "全选",
+      "bounds": [
+        166,
+        2603,
+        248,
+        2643
+      ]
+    },
+    {
+      "text": "起级立减 【12期免息下单享优",
+      "bounds": [
+        492,
+        587,
+        1077,
+        629
+      ]
+    },
+    {
+      "text": "星河蓝;12GB+256GB >",
+      "bounds": [
+        495,
+        665,
+        903,
+        704
+      ]
+    },
+    {
+      "text": "超级立减71元換新补贴高至600元",
+      "bounds": [
+        494,
+        742,
+        1068,
+        779
+      ]
+    },
+    {
+      "text": "店铺优惠后¥%999 ¥7070",
+      "bounds": [
+        494,
+        814,
+        992,
+        862
+      ]
+    },
+    {
+      "text": "明细>",
+      "bounds": [
+        1104,
+        824,
+        1208,
+        864
+      ]
+    },
+    {
+      "text": "合计:¥0",
+      "bounds": [
+        636,
+        2603,
+        796,
+        2651
+      ]
+    },
+    {
+      "text": "结算",
+      "bounds": [
+        992,
+        2598,
+        1082,
+        2647
+      ]
+    }
+  ],
+  "image_dimensions": {
+    "width": 1280,
+    "height": 2772
+  },
+  "source": "0.5.48 Taobao failure: original target row/footer pixels; unrelated cart items removed"
+}

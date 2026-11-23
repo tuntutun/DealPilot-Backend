@@ -1,8 +1,9 @@
 """Locate opaque cart rows using image geometry and independent OCR evidence."""
 import re
+import copy
 
 import guided_pages as pages
-from guided_offer_regions import texts_match, local_records
+from guided_offer_regions import local_records, valid_records, fragment_matches
 from guided_offer_surface import inside
 
 
@@ -30,35 +31,125 @@ def checkbox_state(frame, bounds):
     return None
 
 
-def supplement(facts, model, words, frame, title, quantity):
-    if facts.get('title') or not model.get('target_found') or not pages.cart_name_matches(title,model.get('product_title')):
+def contract(data, schema):
+    """Coordinate units are part of the JSON output, not a prompt convention."""
+    if data.get('subtask') != 'CART_FACTS' or not data.get('runtime_contract'):
         return
-    rect=model.get('row_bounds')
+    cart = schema['properties']['data']['properties']['cart']
+    cart['properties']['coordinate_space'] = {'type': 'string', 'enum': ['normalized_1000']}
+    cart['required'].append('coordinate_space')
+    for key in ('row_bounds','checkbox_bounds','quantity_bounds'):
+        cart['properties'][key]['items']['maximum']=1000
+        cart['properties'][key]['description']=cart['properties'][key]['description'].replace('原图矩形','0..1000 归一化坐标矩形')
+    data['cart_geometry'] = {'image_dimensions': data.get('image_dimensions'),
+        'output_coordinate_space':'normalized_1000','coordinate_extent':{'width':1000,'height':1000},
+        'bounds_order': ['left', 'top', 'right', 'bottom'], 'unknown_bounds': [],
+        'row_includes': ['item_checkbox', 'title', 'configuration', 'quantity'],
+        'row_excludes': ['shop_header', 'other_item', 'footer']}
+
+
+def _geometry(model, words, frame, title):
+    """Resolve one scale against independent title and configuration geometry."""
     w,h=frame['width'],frame['height']
-    if not isinstance(rect,list) or len(rect)!=4 or not all(type(n) is int for n in rect): return
-    if not inside(rect,[0,int(h*.08),w,int(h*.87)]) or rect[3]-rect[1]>h*.6: return
-    matching=[r for r in words if pages.cart_name_matches(title,r.get('text'))]
-    if not matching or not all(inside(r.get('bounds',[]),rect) for r in matching): return
+    matching=[r for r in valid_records(words) if pages.cart_name_matches(title,r['text'])]
+    if not matching: return None, 'title_ocr_missing'
+    configs=[str(v['value']) for v in model.get('configuration',[]) if v.get('value')]
+    if not configs: return None, 'configuration_missing'
+    space=model.get('coordinate_space')
+    if space not in {None,'pixels','normalized_1000'}: return None, 'coordinate_space_invalid'
+    candidates=[]
+    for units in ([space] if space else ['pixels','normalized_1000']):
+        candidate=copy.deepcopy(model)
+        for key in ('row_bounds','checkbox_bounds','quantity_bounds'):
+            box=candidate.get(key)
+            if not isinstance(box,list) or len(box)!=4 or not all(type(v) is int for v in box):
+                candidate[key]=[]; continue
+            if units=='normalized_1000':
+                candidate[key]=[round(box[0]*w/1000),round(box[1]*h/1000),round(box[2]*w/1000),round(box[3]*h/1000)]
+        rect=candidate.get('row_bounds')
+        if not inside(rect,[0,int(h*.08),w,int(h*.87)]) or rect[3]-rect[1]>h*.6: continue
+        # Small edge rounding must not cut a title in half. Never reach another row.
+        margin=min(int(h*.01),max(r['bounds'][3]-r['bounds'][1] for r in matching)//2)
+        expanded=[max(0,rect[0]-margin),max(int(h*.08),rect[1]-margin),min(w,rect[2]+margin),min(int(h*.87),rect[3]+margin)]
+        if not all(inside(r['bounds'],expanded) for r in matching): continue
+        if max(r['bounds'][1] for r in matching)-min(r['bounds'][1] for r in matching)>h*.06: continue
+        if not all(fragment_matches(v,local_records(expanded,words)) for v in configs): continue
+        # Reconstruct the gutter from pixels; model boxes often omit it or point at a shop.
+        candidate.update(row_bounds=[0,expanded[1],w,expanded[3]],coordinate_space=units)
+        candidates.append(candidate)
+    unique={tuple(c['row_bounds']):c for c in candidates}
+    return (next(iter(unique.values())),None) if len(unique)==1 else (None,'row_geometry_ambiguous' if unique else 'row_geometry_unsupported')
+
+
+def _checkbox(frame, rect):
+    """Find a unique ring/fill in the row gutter, excluding the shop header."""
+    from PIL import Image
+    w=frame['width']; left,top,right,bottom=0,rect[1],int(w*.15),rect[3]
+    with Image.open(frame['screenshot_path']) as im:
+        im=im.convert('RGB').crop((left,top,right,bottom))
+        pixels=im.load(); pending=set()
+        for y in range(im.height):
+            for x in range(im.width):
+                r,g,b=pixels[x,y]
+                if (max(r,g,b)-min(r,g,b)<25 and 70<(r+g+b)/3<230) or (r>180 and 30<g<190 and b<130 and r>g*1.2):
+                    pending.add((x,y))
+    candidates=[]
+    while pending:
+        seed=pending.pop(); stack=[seed]; component=[seed]
+        while stack:
+            x,y=stack.pop()
+            for p in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                if p in pending: pending.remove(p); stack.append(p); component.append(p)
+        xs,ys=zip(*component)
+        box=[min(xs)-2,top+min(ys)-2,max(xs)+3,top+max(ys)+3]
+        if inside(box,rect) and checkbox_state(frame,box) is not None: candidates.append(box)
+    return candidates[0] if len(candidates)==1 else None
+
+
+def supplement(facts, model, words, frame, title, quantity, read_crop=None):
+    def result(reason, **detail):
+        evidence={'frame_ref':frame['observation_id'],'reason':reason,**detail}
+        facts['image_diagnostic']=evidence
+        return evidence
+    if facts.get('title') or not model.get('target_found') or not pages.cart_name_matches(title,model.get('product_title')):
+        return result('native_row_present' if facts.get('title') else 'target_identity_missing')
+    model,reason=_geometry(model,words,frame,title)
+    if reason: return result(reason)
+    rect=model['row_bounds']
+    w,h=frame['width'],frame['height']
     local=local_records(rect,words)
     configs=[str(v['value']) for v in model.get('configuration',[]) if v.get('value')]
-    if not configs or not all(any(texts_match(v,r['text']) for r in local) for v in configs): return
     qty=model.get('quantity')
     qty_box=model.get('quantity_bounds')
-    if type(qty) is not int or qty<1 or not isinstance(qty_box,list) or not inside(qty_box,rect): return
-    qty_words=local_records(qty_box,local)
-    if not any(re.fullmatch(r'(?:数量[:： ]*|[×xX]\s*)?'+str(qty)+r'(?:件)?',r['text'].strip()) for r in qty_words): return
-    box=model.get('checkbox_bounds')
-    selected=checkbox_state(frame,box) if isinstance(box,list) and inside(box,rect) else None
+    if type(qty) is not int or qty<1: return result('quantity_missing')
+    def quantities(records, bare=False):
+        pattern=r'(?:数量[:： ]*|[×xX]\s*)'+('?' if bare else '')+r'(\d+)(?:件)?'
+        return [(int(m[1]),r['bounds']) for r in records if (m:=re.fullmatch(pattern,r['text'].strip()))]
+    found=quantities(local_records(qty_box,local),True) if inside(qty_box,rect) else []
+    if not found: found=quantities(local)
+    crop_used=False
+    if not found and read_crop:
+        # Read only this row, not quantities in siblings; returned boxes are mapped to original pixels.
+        crop=[int(w*.65),rect[1],w,rect[3]]
+        found=quantities(local_records(crop,read_crop(frame,crop)))
+        crop_used=True
+    if len(found)!=1 or found[0][0]!=qty: return result('quantity_ocr_unsupported',crop_used=crop_used)
+    qty_box=found[0][1]
+    box=_checkbox(frame,rect)
+    selected=checkbox_state(frame,box) if box else None
+    if selected is None: return result('item_checkbox_ambiguous',row_bounds=rect)
     facts.update(title=model['product_title'], row_bounds=rect, spec='、'.join(configs),quantity=qty,
         matching_rows=1, selected=selected, image_row_ref=frame['observation_id'], checkbox_bounds=box,
-        row_evidence={'source':'image_and_ocr','ref':frame['observation_id']})
+        row_evidence={'source':'image_and_ocr','ref':frame['observation_id'],'coordinate_space':model['coordinate_space'],
+                      'quantity_bounds':qty_box,'quantity_crop_used':crop_used})
     pages.read_cart_total(facts,words,h,quantity)
     pages.bind_selected_price(facts)
+    return result('supported',coordinate_space=model['coordinate_space'],quantity_crop_used=crop_used)
 
 
 def selection_action(facts, frame):
     if (not frame or facts.get('image_row_ref') != frame['observation_id'] or facts.get('selected') is not False
-            or not facts.get('selected_sku_in_cart') or facts.get('selected_count') != 0):
+            or not facts.get('selected_sku_in_cart') or facts.get('selected_count') not in {None,0}):
         return None
     box=facts.get('checkbox_bounds')
     if checkbox_state(frame,box) is not False: return None

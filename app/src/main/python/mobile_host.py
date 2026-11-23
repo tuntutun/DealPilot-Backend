@@ -319,6 +319,24 @@ class AndroidTextReader:
             target = Path(path).with_name('ocr-' + oid + '.json')
             target.write_text(json.dumps(result, ensure_ascii=False))
 
+    def read_crop(self, frame, bounds):
+        """OCR a saved row crop and map its evidence back to original image pixels."""
+        from PIL import Image
+        from guided_offer_surface import inside
+        from guided_offer_regions import valid_records
+        if not inside(bounds,[0,0,frame['width'],frame['height']]):
+            return []
+        l,t,r,b=bounds
+        ref=hashlib.sha256((frame['observation_id']+':'+str(bounds)+':2x').encode()).hexdigest()[:32]
+        path=Path(frame['screenshot_path']).with_name('crop-'+ref+'.png')
+        if not path.is_file():
+            with Image.open(frame['screenshot_path']) as source:
+                source.crop(bounds).resize(((r-l)*2,(b-t)*2),Image.Resampling.LANCZOS).save(path)
+        response=self.read({'screenshot_path':str(path),'observation_id':ref}) or {}
+        return [{**row,'bounds':[l+round(row['bounds'][0]/2),t+round(row['bounds'][1]/2),
+                                l+round(row['bounds'][2]/2),t+round(row['bounds'][3]/2)],
+                 'crop_ref':ref,'source_frame_ref':frame['observation_id']} for row in valid_records(response.get('records',[]))]
+
     def close(self):
         self.cache.clear()
 
@@ -357,6 +375,8 @@ def _map_search_refs(answer, sources):
 def _visual_evidence_contract(input_data, schema):
     """Give the model short, explicit aliases for this request's evidence only."""
     data, contract = copy.deepcopy(input_data), copy.deepcopy(schema)
+    import guided_cart_image
+    guided_cart_image.contract(data, contract)
     if data.get('subtask') in {'DETAIL_OFFER_ENTRY', 'CANDIDATES_SCORED', 'CART_FACTS'}:
         # Replays of earlier requests need the same separation as new reads.
         for key in ('selected_candidate', 'chosen_candidate'):
