@@ -12,6 +12,7 @@ from dealpilot_algorithm.recovery import MAX_ATTEMPTS, submitted_product_link
 from dealpilot_algorithm.workflow import _needs_current_product
 import guided_pages as pages
 import guided_cart_image as cart_image
+import guided_cart_isolation as cart_isolation
 from guided_readings import HandoffReadings, review_selected_cart
 from guided_offer_scan import OfferScan, surface_name
 import native_navigation as nav
@@ -78,6 +79,8 @@ class GuidedShopping(HandoffReadings):
     def _guide_restore(self, task):
         guide = task['context']['guided']
         guide['resume_attempt_id'] = uuid.uuid4().hex
+        if guide.get('cart_isolation'):
+            guide.setdefault('cart_isolation_history',[]).append(guide.pop('cart_isolation'))
         last = guide.get('last_search_action') or {}
         if (guide.get('step') == 'search' and last.get('intent') in SEARCH_INPUTS
                 and last.get('sent') is False):
@@ -115,6 +118,8 @@ class GuidedShopping(HandoffReadings):
         if guide.get('selected_add_handoff') and (not task.get('manual_request') or
                 guide.get('step') == 'blocked' and guide.get('resume_step') in {'add', 'read_cart', 'open_cart'}):
             dispatched = (guide.get('add_evidence') or {}).get('dispatch')
+            if dispatched == 'not_sent':
+                guide['selected_retry_id']=uuid.uuid4().hex
             guide['step'] = ('add_selected' if guide.get('selected_transition_pending')
                              else 'open_cart' if dispatched in {'sent', 'reserved', 'uncertain'} else 'add_selected')
             guide['command_id'] = guide['selected_add_handoff']
@@ -826,6 +831,7 @@ class GuidedShopping(HandoffReadings):
         retry = execution_contract()['retry']
         attempts = guide.setdefault('selected_add_attempts', {})
         attempt_key = handoff if step == 1 else handoff + ':step' + str(step)
+        if guide.get('selected_retry_id'):attempt_key+=':retry:'+guide['selected_retry_id']
         attempt = attempts.get(attempt_key, 0) + 1
         if attempt > retry['max_attempts']:
             raise RuntimeError('加购按钮恢复次数已用完，已保留失败原因与规格图。')
@@ -837,7 +843,8 @@ class GuidedShopping(HandoffReadings):
         guide['message'] = {'entry':'正在打开加购入口', 'confirm':'正在确认你已选好的规格', 'add':'正在加入购物车，随后自动核价'}[operation]
         self.store.event(task_id, 'GUIDED_SELECTED_TRANSITION', message=guide['message'], data=transition)
         self._guide_action(task_id, context, generation, frame, action,
-                           key='ADD_SELECTED_SKU:' + handoff + ':step%d:%d' % (step, attempt), selected_handoff=handoff)
+                           key='ADD_SELECTED_SKU:' + handoff + ':step%d:%d' % (step, attempt)
+                               + (':retry:'+guide['selected_retry_id'] if guide.get('selected_retry_id') else ''), selected_handoff=handoff)
         if evidence['dispatch'] == 'not_sent':
             guide['selected_transition_pending'] = False
             transitions.pop()
@@ -1067,21 +1074,25 @@ class GuidedShopping(HandoffReadings):
         quantity = selection.get('quantity') if selected_spec else None
         quantity = quantity or self.store.get_task(task_id)['input'].get('quantity', 1)
         facts = pages.cart_facts(observation, guide.get('title'), quantity, selected_spec)
-        if frame and not facts.get('title'):
+        rows=pages.cart_rows(observation)
+        if guide.get('selected_add_handoff'):facts['isolation_required']=True
+        needs_other_rows=(guide.get('selected_add_handoff') and facts.get('selected_count') not in {None,0}
+            and not (facts.get('selected') is True and facts.get('selected_count')==1)
+            and len(rows)<2)
+        if frame and (not facts.get('title') or needs_other_rows):
             words = self._frame_words(frame)
             pages.read_cart_total(facts, words, frame['height'], quantity)
             try:
-                answer = self.engine.call('page_info', task_id, {
-                    'subtask':'CART_FACTS', 'platform':guide['platform'], 'input_refs':[frame['observation_id']],
-                    'expected_product':{'product_title':guide.get('title')},
-                    'image_dimensions':{'width':frame['width'],'height':frame['height']}},
-                    images=[frame['screenshot_path']], cancelled=lambda:self._stopping.is_set())
+                request,images=cart_isolation.image_request(self,task_id,guide,frame)
+                answer = self.engine.call('page_info', task_id,request,
+                    images=images, cancelled=lambda:self._stopping.is_set())
                 data=answer.get('data') or {}; view=data.get('page') or {}
                 if (view.get('platform')==guide['platform'] and view.get('page_type')=='CART' and view.get('page_loaded') is not False
                         and not any(o.get('blocking') for o in view.get('overlays',[]))):
                     diagnostic=cart_image.supplement(facts,data.get('cart') or {},words,frame,guide.get('title'),quantity,
-                        read_crop=self.text_reader.read_crop)
+                        read_crop=self.text_reader.read_crop,allow_other_rows=len(images)>1)
                     self.store.event(task_id,'GUIDED_CART_IMAGE_EVIDENCE',message='购物车图像证据校验',data=diagnostic)
+                    rows+=cart_isolation.visible_image_rows(data.get('cart') or {},words,frame,self.text_reader.read_crop)
             except Exception as error:
                 self.store.event(task_id,'GUIDED_CART_IMAGE_PENDING',message='购物车图片读取尚未完成',
                     data={'frame_ref':frame['observation_id'],'reason':type(error).__name__,'detail':str(error)[:180]})
@@ -1089,17 +1100,21 @@ class GuidedShopping(HandoffReadings):
             lambda: not self._stopping.is_set() and self.store.get_task(task_id)['status'] not in {'PAUSED', 'CANCELLED'})
         if facts.get('selection_image_supported'):
             quantity = facts['quantity']
-        if (guide.get('selected_add_handoff') and not facts.get('selected') and not guide.get('cart_selection_sent')
-                and guide.get('cart_selection_attempts',0) < MAX_ATTEMPTS):
-            action = pages.cart_selection_action(observation, facts) or cart_image.selection_action(facts, frame)
-            if action:
-                guide['cart_selection_attempts'] = guide.get('cart_selection_attempts',0)+1
-                if self._guide_action(task_id, context, generation, observation, action,
-                                      key='SELECT_CART_ROW:' + guide['selected_add_handoff']+':'+str(guide['cart_selection_attempts'])):
-                    guide.update(step='reread_cart',command_id=uuid.uuid4().hex,automatic_cart=False)
-                    observation = self._guide_after(task_id, context, generation, lambda o:
-                        pages.cart_facts(o, guide.get('title'), quantity, selected_spec).get('selected') is True)
-                    return self._guide_cart(task_id, context, generation, observation)
+        action=cart_isolation.next_action(guide,facts,rows,observation,frame)
+        if action:
+            state=guide['cart_isolation'];before_view=cart_isolation.viewport(observation,None)
+            guide['message']=action['target_text']
+            self._save(task_id,context,generation)
+            self.store.event(task_id,'GUIDED_CART_ISOLATION',message=guide['message'],data={
+                'handoff':state['handoff'],'run':state['run'],'action':state['actions'],
+                'intent':action['native_intent'],'frame_ref':(frame or {}).get('observation_id'),
+                'selected_count':facts.get('selected_count'),'target_verified':bool(facts.get('selected_sku_in_cart'))})
+            self._guide_action(task_id,context,generation,observation,action,
+                key=action['native_intent']+':'+state['run']+':'+str(state['actions']))
+            guide.update(step='reread_cart',command_id=uuid.uuid4().hex,automatic_cart=False)
+            observation=self._guide_after(task_id,context,generation,lambda o:
+                o['package'] not in shop or (before_view is not None and cart_isolation.viewport(o,None)!=before_view))
+            return self._guide_cart(task_id,context,generation,observation)
         pages.reconcile_add(selection, facts)
         self.store.event(task_id, 'GUIDED_CART_OBSERVED', message='记录购物车目标行、勾选数量和合计',
                          data={'observation_id': observation['observation_id'], 'frame_ref': (frame or {}).get('observation_id'),
@@ -1174,7 +1189,8 @@ class GuidedShopping(HandoffReadings):
             'cart_diagnostics': guide.get('cart_diagnostics', []),
         }
         from dealpilot_algorithm.guided_contract import execution_contract
-        verified = bool(guide.get('cart_frame_ref') and guide.get('cart') and not pages.missing_cart(guide['cart']))
+        verified = bool(guide.get('cart_frame_ref') and guide.get('cart') and not pages.missing_cart(guide['cart'])
+                        and guide['cart'].get('target_total_minor') is not None and guide['cart'].get('selected_sku_in_cart'))
         completion = execution_contract()['completion']
         status = completion['closed_task_status']
         result = {'result_kind': 'GUIDED_SHOPPING', 'summary': note,

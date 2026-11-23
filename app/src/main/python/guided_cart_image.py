@@ -41,6 +41,11 @@ def contract(data, schema):
     for key in ('row_bounds','checkbox_bounds','quantity_bounds'):
         cart['properties'][key]['items']['maximum']=1000
         cart['properties'][key]['description']=cart['properties'][key]['description'].replace('原图矩形','0..1000 归一化坐标矩形')
+    keys=['product_title','shop','configuration','quantity','row_bounds','checkbox_bounds','quantity_bounds']
+    cart['properties']['visible_items']={'type':'array','maxItems':20,'items':{'type':'object',
+        'properties':{k:copy.deepcopy(cart['properties'][k]) for k in keys},'required':keys,'additionalProperties':False},
+        'description':'当前购物车可见的各商品行，包括未勾选和已勾选项；排除店铺标题和全选。所有坐标属于 current_cart 图片。'}
+    cart['required'].append('visible_items')
     data['cart_geometry'] = {'image_dimensions': data.get('image_dimensions'),
         'output_coordinate_space':'normalized_1000','coordinate_extent':{'width':1000,'height':1000},
         'bounds_order': ['left', 'top', 'right', 'bottom'], 'unknown_bounds': [],
@@ -48,7 +53,7 @@ def contract(data, schema):
         'row_excludes': ['shop_header', 'other_item', 'footer']}
 
 
-def _geometry(model, words, frame, title):
+def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=True):
     """Resolve one scale against independent title and configuration geometry."""
     w,h=frame['width'],frame['height']
     matching=[r for r in valid_records(words) if pages.cart_name_matches(title,r['text'])]
@@ -71,9 +76,18 @@ def _geometry(model, words, frame, title):
         # Small edge rounding must not cut a title in half. Never reach another row.
         margin=min(int(h*.01),max(r['bounds'][3]-r['bounds'][1] for r in matching)//2)
         expanded=[max(0,rect[0]-margin),max(int(h*.08),rect[1]-margin),min(w,rect[2]+margin),min(int(h*.87),rect[3]+margin)]
-        if not all(inside(r['bounds'],expanded) for r in matching): continue
-        if max(r['bounds'][1] for r in matching)-min(r['bounds'][1] for r in matching)>h*.06: continue
+        in_row=[r for r in matching if inside(r['bounds'],expanded)]
+        if not in_row or (not allow_other_rows and len(in_row)!=len(matching)): continue
+        if max(r['bounds'][1] for r in in_row)-min(r['bounds'][1] for r in in_row)>h*.06: continue
         if not all(fragment_matches(v,local_records(expanded,words)) for v in configs): continue
+        if allow_other_rows and unique_sku:
+            other_matches=[]
+            for anchor in matching:
+                if anchor in in_row:continue
+                top=anchor['bounds'][1]
+                bottom=min([r['bounds'][1] for r in matching if r['bounds'][1]>top+h*.02]+[int(top+h*.14)])
+                if all(fragment_matches(v,local_records([0,top,w,bottom],words)) for v in configs):other_matches.append(anchor)
+            if other_matches:continue
         # Reconstruct the gutter from pixels; model boxes often omit it or point at a shop.
         candidate.update(row_bounds=[0,expanded[1],w,expanded[3]],coordinate_space=units)
         candidates.append(candidate)
@@ -106,14 +120,14 @@ def _checkbox(frame, rect):
     return candidates[0] if len(candidates)==1 else None
 
 
-def supplement(facts, model, words, frame, title, quantity, read_crop=None):
+def supplement(facts, model, words, frame, title, quantity, read_crop=None, allow_other_rows=False, unique_sku=True):
     def result(reason, **detail):
         evidence={'frame_ref':frame['observation_id'],'reason':reason,**detail}
         facts['image_diagnostic']=evidence
         return evidence
     if facts.get('title') or not model.get('target_found') or not pages.cart_name_matches(title,model.get('product_title')):
         return result('native_row_present' if facts.get('title') else 'target_identity_missing')
-    model,reason=_geometry(model,words,frame,title)
+    model,reason=_geometry(model,words,frame,title,allow_other_rows,unique_sku)
     if reason: return result(reason)
     rect=model['row_bounds']
     w,h=frame['width'],frame['height']
@@ -138,7 +152,7 @@ def supplement(facts, model, words, frame, title, quantity, read_crop=None):
     box=_checkbox(frame,rect)
     selected=checkbox_state(frame,box) if box else None
     if selected is None: return result('item_checkbox_ambiguous',row_bounds=rect)
-    facts.update(title=model['product_title'], row_bounds=rect, spec='、'.join(configs),quantity=qty,
+    facts.update(title=model['product_title'], shop=model.get('shop'),row_bounds=rect, spec='、'.join(configs),quantity=qty,
         matching_rows=1, selected=selected, image_row_ref=frame['observation_id'], checkbox_bounds=box,
         row_evidence={'source':'image_and_ocr','ref':frame['observation_id'],'coordinate_space':model['coordinate_space'],
                       'quantity_bounds':qty_box,'quantity_crop_used':crop_used})

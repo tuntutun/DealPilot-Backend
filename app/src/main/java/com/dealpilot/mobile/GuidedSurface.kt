@@ -139,14 +139,15 @@ internal object GuidedSurface {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
                 (searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||
                     kind == "tap" && intent == "OPEN_SEARCH" && SearchEntryGuard.stable(expected,current,searchControl))
-            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "SELECT_CART_ROW") &&
+            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)
             if (!search && !navigation) return false
         }
-        if (kind == "tap" && intent == "SELECT_CART_ROW") return (boundNavigationTarget || visualCart) && isCart(current)
+        if (kind == "tap" && intent in setOf("SELECT_CART_ROW","DESELECT_CART_ROW")) return (boundNavigationTarget || visualCart) && isCart(current)
         if (kind == "swipe") return canCapture(current) && when (intent) {
             "FIND_OFFER_ENTRY" -> detailSurface(current) && !offerSurface(current)
             "SCROLL_OFFER_CONTENT" -> offerSurface(current) || visualOffer && detailSurface(current)
+            "SCROLL_CART_CONTENT" -> visualCart && isCart(current)
             else -> false
         }
         if (kind == "tap" && intent in setOf("OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW")) return boundNavigationTarget && offerSurface(current) || visualOffer

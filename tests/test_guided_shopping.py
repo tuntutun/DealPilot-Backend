@@ -1374,12 +1374,17 @@ class CartEvidenceTests(unittest.TestCase):
         self.assertFalse(pages.spec_conflict('512GB','12GB / 512GB'))
         self.assertTrue(pages.spec_conflict('512GB / 12GB','12GB / 512GB'))
 
-    def test_same_name_multiple_rows_and_quantity_mismatch_need_user_help(self):
+    def test_handoff_spec_disambiguates_siblings_but_duplicate_skus_and_wrong_quantity_block(self):
         bridge = ShoppingBridge(); bridge.page = 'cart'
         raw = bridge.state()
         raw['targets'] += [node('row2',TITLE,600),node('qty2','商品数量1件',700,'row2'),node('spec2','规格：256GB',650,'row2')]
         frame = {'width':500,'height':1000,'targets':targets_for_state(raw)}
         facts = pages.cart_facts(frame,TITLE,1,'512GB')
+        self.assertEqual(facts['matching_rows'],1)
+        self.assertEqual(facts['target_total_minor'],28000)
+        next(n for n in raw['targets'] if n['ref']=='spec2')['text']='规格：512GB'
+        frame['targets']=targets_for_state(raw)
+        facts=pages.cart_facts(frame,TITLE,1,'512GB')
         self.assertEqual(facts['matching_rows'],2)
         self.assertIsNone(facts['target_total_minor'])
         raw['targets'] = [n for n in raw['targets'] if n['ref'] not in {'row2','qty2','spec2'}]

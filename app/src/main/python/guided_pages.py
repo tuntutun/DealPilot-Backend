@@ -667,7 +667,10 @@ def cart_facts(observation, title, quantity, selected_spec=None):
             or SPEC.match(label(n)))), None)
 
     rows = [(candidate, *find_row(candidate)) for candidate in candidates]
-    # Multiple matching rows remain ambiguous even if one happens to expose more SKU text.
+    # A confirmed handoff SKU can disambiguate same-title rows, but not duplicate exact SKUs.
+    if len(rows)>1 and selected_spec:
+        exact=[r for r in rows if same_spec(row_spec(r[1]),selected_spec)]
+        if len(exact)==1:rows=exact
     candidate, row, scope = rows[0] if len(rows) == 1 else (None, [], None)
     row_text = [label(n) for n in row]
     qty = next(
@@ -752,6 +755,39 @@ def cart_selection_action(observation, facts):
     return None
 
 
+def cart_rows(observation):
+    """Identify individual native item scopes; shop/all-select controls never qualify."""
+    nodes=observation.get('targets',[]);by_id={n['id']:n for n in nodes};found={}
+    def path(n):
+        seen=[]
+        while n and n['id'] not in seen and len(seen)<40:
+            seen.append(n['id']);n=by_id.get(n.get('parent_id'))
+        return seen
+    paths={n['id']:path(n) for n in nodes}
+    quantity=re.compile(r'商品数量\s*(\d+)件|^数量[:： ]*(\d+)$|^[×xX]\s*(\d+)$')
+    for q in nodes:
+        m=quantity.search(label(q))
+        if not m:continue
+        for parent in paths[q['id']][1:]:
+            group=[n for n in nodes if parent in paths[n['id']]]
+            if any(re.search(r'全选|结算',label(n)) for n in group):break
+            if sum(bool(quantity.search(label(n))) for n in group)!=1:break
+            checks=[n for n in group if n.get('clickable') and type(n.get('checked')) is bool
+                    and not re.search(r'全选|店铺|结算',label(n))]
+            if len(checks)!=1:continue
+            titles=[n for n in group if label(n) and not quantity.search(label(n)) and n not in checks
+                    and not SPEC.match(label(n)) and not re.match(r'^[¥￥]|^(?:合计|优惠|满\d|还差)',label(n))]
+            if not titles:continue
+            title=label(next((n for n in titles if n['id']==parent),titles[0]))
+            spec=next((label(n) for n in group if SPEC.match(label(n)) or str(n.get('resource_id') or '').endswith(('/j_','/sku','/sku_info'))),None)
+            found[parent]={'title':title,'spec':spec,'quantity':int(next(v for v in m.groups() if v)),
+                'selected':checks[0]['checked'],'checkbox_target':checks[0],
+                'row_bounds':[min(n['bounds'][0] for n in group),min(n['bounds'][1] for n in group),
+                              max(n['bounds'][2] for n in group),max(n['bounds'][3] for n in group)]}
+            break
+    return list(found.values())
+
+
 def read_cart_total(facts, words, height, quantity):
     footer = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height*.65]
     from guided_offer_regions import valid_records
@@ -781,6 +817,8 @@ def missing_cart(facts):
                ('selected_count', '勾选件数'), ('cart_total_minor', '合计')] if facts.get(key) is None]
     if facts.get('selected') is not True:
         missing.append('目标商品的勾选')
+    if facts.get('isolation_required') and facts.get('selected_count') != 1:
+        missing.append('仅勾选本轮商品')
     if facts.get('matching_rows', 0) > 1:
         missing[0:1] = ['多个名称相符的商品行，请让本次商品单独可见']
     if facts.get('selection_review_required') and not facts.get('selection_image_supported'):

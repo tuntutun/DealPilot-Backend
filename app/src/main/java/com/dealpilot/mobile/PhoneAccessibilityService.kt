@@ -403,7 +403,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                             if (button != null) {
                                 val ref = destination.nameWithoutExtension.removePrefix("screen-")
                                 visualSkuFrame = VisualSkuFrame(guidedTask,ref,after.optString("packageName"),after.optInt("windowId"),
-                                    button,VisualSkuAdd.contentKey(rows,bitmap.height))
+                                    button,VisualSkuAdd.contentKey(rows,bitmap.height),VisualSkuAdd.contentTop(rows,bitmap.width,bitmap.height))
                                 after.put("selectedSkuAdd", button.json())
                             }
                             after.put("selectionImageText", rows)
@@ -520,8 +520,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val height = expected.getInt("height")
                 val y1 = args.getInt("y1")
                 val y2 = args.getInt("y2")
+                val cartScroll=args.optString("native_intent")=="SCROLL_CART_CONTENT"
                 if (args.getInt("x1") != args.getInt("x2") || args.getInt("x1") !in width/8..width*7/8 ||
-                    y2 < height*.08 || y1 > height*.94 || y1-y2 < height*.07) return receipt(false,false,"guided_scroll_bounds")
+                    if(cartScroll) { !CartIsolationGuard.scroll(width,height,args.getInt("x1"),y1,y2) }
+                    else { y2 < height*.08 || y1 > height*.94 || y1-y2 < height*.07 }) return receipt(false,false,"guided_scroll_bounds")
                 val node = rebound?.live
                 if (node != null) {
                     if (!node.refresh() || !node.isScrollable) return receipt(false,false,"target_changed")
@@ -534,19 +536,27 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
             }
             if (args.has("visual_cart_ref")) {
-                if (kind!="tap" || args.optString("native_intent")!="SELECT_CART_ROW" || target!=null ||
+                val cartScroll=kind=="swipe" && args.optString("native_intent")=="SCROLL_CART_CONTENT"
+                val cartTap=kind=="tap" && args.optString("native_intent") in setOf("SELECT_CART_ROW","DESELECT_CART_ROW")
+                if (!(cartScroll || cartTap) || target!=null ||
                     lastGuidedFrame != (taskId to args.optString("visual_cart_ref"))) return receipt(false,false,"cart_image_stale")
                 fun box(name:String): Rect? {
                     val a=args.optJSONArray(name) ?: return null
                     return if(a.length()==4) Rect(a.optInt(0),a.optInt(1),a.optInt(2),a.optInt(3)) else null
                 }
-                val row=box("cart_row_bounds") ?: return receipt(false,false,"cart_row_missing")
-                val check=box("cart_checkbox_bounds") ?: return receipt(false,false,"cart_checkbox_missing")
+                val row=box(if(cartScroll) "cart_content_bounds" else "cart_row_bounds") ?: return receipt(false,false,"cart_row_missing")
                 val w=expected.optInt("width"); val h=expected.optInt("height")
-                if (row.left<0 || row.right>w || row.top<h*.08 || row.bottom>h*.87 || row.height()>h*.6 ||
-                    !row.contains(check) || check.right>w*.15 || check.width()<w*.018 || check.width()>w*.09 ||
-                    check.height()<=0 || check.width().toDouble()/check.height() !in .7..1.4 ||
-                    !check.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"cart_checkbox_invalid")
+                if (cartScroll) {
+                    if(row.left<0 || row.right>w || row.top<h*.17 || row.bottom>h*.86 || row.height()<=0 ||
+                        !row.contains(args.optInt("x1"),args.optInt("y1")) || !row.contains(args.optInt("x2"),args.optInt("y2")))
+                        return receipt(false,false,"cart_scroll_invalid")
+                } else {
+                    val check=box("cart_checkbox_bounds") ?: return receipt(false,false,"cart_checkbox_missing")
+                    if (row.left<0 || row.right>w || row.top<h*.08 || row.bottom>h*.87 || row.height()>h*.6 ||
+                        !row.contains(check) || check.right>w*.15 || check.width()<w*.018 || check.width()>w*.09 ||
+                        check.height()<=0 || check.width().toDouble()/check.height() !in .7..1.4 ||
+                        !check.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"cart_checkbox_invalid")
+                }
                 val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
                     ?: return receipt(false,false,"cart_image_missing")
                 val fresh=try { screenshot() } catch (_: Exception) { saved.recycle(); return receipt(false,false,"cart_image_unavailable") }
@@ -566,14 +576,15 @@ class PhoneAccessibilityService : AccessibilityService() {
                 } finally { saved.recycle(); fresh.recycle() }
                 val current=snapshot()
                 if (!unchanged || !sameSurface(expected,current) || !GuidedSurface.isCart(current) ||
-                    !GuidedSurface.canCapture(current) || pointCovered(current,args.optInt("x"),args.optInt("y"),true))
+                    !GuidedSurface.canCapture(current) || pointCovered(current,args.optInt(if(cartScroll) "x1" else "x"),args.optInt(if(cartScroll) "y1" else "y"),true))
                     return receipt(false,false,"cart_image_changed")
                 lastGuidedFrame=null
             }
-            if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_cart_ref") && args.optString("native_intent") == "SELECT_CART_ROW") {
+            if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_cart_ref") && args.optString("native_intent") in setOf("SELECT_CART_ROW","DESELECT_CART_ROW")) {
                 val node = rebound?.live ?: return receipt(false,false,"cart_checkbox_missing")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser || !node.isClickable || !node.isCheckable ||
-                    node.isChecked || target?.opt("checked") != false) return receipt(false,false,"cart_checkbox_changed")
+                    !CartIsolationGuard.checkbox(args.optString("native_intent"),node.isChecked,target?.opt("checked"),target?.optString("text").orEmpty()))
+                    return receipt(false,false,"cart_checkbox_changed")
                 markDispatched(id)
                 val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 return receipt(result,result,if (result) null else "semantic_click_unavailable")
@@ -697,10 +708,21 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             refused(current)?.let { return it }
             val bitmap = screenshot()
-            val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } } finally { bitmap.recycle() }
-            val button = VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"),current.optBoolean("skuOpenedForAdd"),current.optBoolean("skuOpenedForPurchase"))
-            if (button != proof.button || VisualSkuAdd.contentKey(rows,current.optInt("height")) != proof.content)
-                return receipt(false,false,"selection_image_changed")
+            val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+            val comparison = try {
+                val rows=withContext(Dispatchers.IO) { bridge.imageText(bitmap) }
+                val button=VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"),current.optBoolean("skuOpenedForAdd"),current.optBoolean("skuOpenedForPurchase"))
+                val sameButton=SkuImageGuard.sameButton(proof.button,button,bitmap.width,bitmap.height)
+                val pixels=if(saved!=null && saved.width==bitmap.width && saved.height==bitmap.height)
+                    SkuImageGuard.compare(bitmap.width,bitmap.height,proof.contentTop,
+                        minOf(bitmap.height,(proof.button.bottom+bitmap.height*.02).toInt()),saved::getPixel,bitmap::getPixel)
+                    else SkuImageGuard.Result(false,0,0,0,0)
+                JSONObject().put("button_supported",sameButton).put("content_top",proof.contentTop)
+                    .put("samples",pixels.samples).put("changed",pixels.changed).put("accent_changed",pixels.accentChanged)
+                    .put("max_tile_changes",pixels.maxTileChanges).put("pixels_stable",pixels.stable)
+            } finally { saved?.recycle();bitmap.recycle() }
+            if (!comparison.getBoolean("button_supported") || !comparison.getBoolean("pixels_stable"))
+                return receipt(false,false,"selection_image_changed").put("detail",comparison)
             current = snapshot(allowed)
             refused(current)?.let { return it }
             val nativeLabels = textsAt(applicationRoot(),proof.button.x,proof.button.y,
