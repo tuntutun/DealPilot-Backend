@@ -130,13 +130,15 @@ internal object GuidedSurface {
         return if (supported) null else "capture_surface_unconfirmed"
     }
     fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,
-                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false, boundNavigationTarget: Boolean = false, visualOffer: Boolean = false, visualCart: Boolean = false): Boolean {
+                otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false, boundNavigationTarget: Boolean = false, visualOffer: Boolean = false, visualCart: Boolean = false,
+                searchControl: JSONObject? = null): Boolean {
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false
         if (!sameContent(expected, current)) {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
-                searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) }
+                (searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||
+                    kind == "tap" && intent == "OPEN_SEARCH" && SearchEntryGuard.stable(expected,current,searchControl))
             val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "SELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)
             if (!search && !navigation) return false

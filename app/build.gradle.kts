@@ -11,8 +11,8 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.5.46-guided"
+        versionCode = 48
+        versionName = "0.5.47-guided"
         buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -24,6 +24,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     sourceSets.getByName("main").assets.srcDir(rootProject.file("kernel"))
     sourceSets.getByName("main").java.srcDir(rootProject.file("dependencies/frontend/android/src/main/java"))
+    sourceSets.getByName("test").resources.srcDir(rootProject.file("tests/fixtures"))
     buildFeatures { buildConfig = true }
 }
 chaquopy {

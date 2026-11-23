@@ -77,6 +77,14 @@ def picture_key(observation):
 class GuidedShopping(HandoffReadings):
     def _guide_restore(self, task):
         guide = task['context']['guided']
+        last = guide.get('last_search_action') or {}
+        if (guide.get('step') == 'search' and last.get('intent') in SEARCH_INPUTS
+                and last.get('sent') is False):
+            intent = last['intent']
+            guide['dispatches'] = [k for k in guide['dispatches'] if k != intent]
+            guide.setdefault('search_attempts', {}).pop(intent, None)
+            guide['search_retry_id'] = uuid.uuid4().hex
+            self.store.update_task(task['id'], {'context':task['context']})
         # 0.5.34 used the same invitation for incomplete searches and real results.
         # On explicit resume, retire only the former; keep all previously sent actions.
         invitation = task.get('manual_request') or {}
@@ -389,7 +397,8 @@ class GuidedShopping(HandoffReadings):
             **action,
             'guided': True,
             'platform': guide['platform'],
-            'request_id': task_id + ':' + context['runtime']['side'] + ':' + key + (':%d' % attempt if attempt > 1 else ''),
+            'request_id': task_id + ':' + context['runtime']['side'] + ':' + key + (':%d' % attempt if attempt > 1 else '')
+                + (':' + guide['search_retry_id'] if search_input and guide.get('search_retry_id') else ''),
         }
         serial = context['runtime']['serial']
         if selected_handoff:
@@ -632,6 +641,10 @@ class GuidedShopping(HandoffReadings):
                       '搜索词已输入，但尚未提交' if 'TYPE_SEARCH' in guide['dispatches'] else
                       '搜索入口已点击，但尚未完成输入' if 'OPEN_SEARCH' in guide['dispatches'] else
                       '尚未定位到可用的站内搜索入口')
+        if last.get('sent') is False and last.get('intent') in SEARCH_INPUTS:
+            checkpoint = {'OPEN_SEARCH':'搜索入口已定位，但点击未发出',
+                          'TYPE_SEARCH':'已定位输入框，但输入未发出',
+                          'SUBMIT_SEARCH':'搜索词已输入，但提交未发出'}[last['intent']]
         self.store.event(task_id, 'GUIDED_SEARCH_STOP', message=checkpoint,
                          data={'page': pages.page(observation), 'dispatches': guide['dispatches'], 'error': reason})
         raise RuntimeError('搜索「%s」中断：%s%s。' % (query, checkpoint, detail))
