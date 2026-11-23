@@ -54,9 +54,13 @@ jobs:
         run: |
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
           for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; do
-            actual=$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            report=$("$apksigner" verify --print-certs "$apk" 2>&1) || { printf '%s\n' "$report"; exit 1; }
+            actual=$(printf '%s\n' "$report" | grep -m1 -oE 'certificate SHA-256 digest: [0-9a-f]{64}' | awk '{print $NF}' || true)
             echo "$apk $actual"
-            test "$actual" = "$(tr -d '[:space:]' < tools/test-signing-cert.sha256)"
+            if [ "$actual" != "$(tr -d '[:space:]' < tools/test-signing-cert.sha256)" ]; then
+              printf '%s\n' "$report"
+              exit 1
+            fi
           done
       - name: APK and lint report
         if: always()
