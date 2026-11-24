@@ -53,6 +53,41 @@ def contract(data, schema):
         'row_excludes': ['shop_header', 'other_item', 'footer']}
 
 
+def _configuration_matches(value, records, title):
+    return fragment_matches(value,records) or (pages.cart_name_matches(title,value)
+        and any(pages.cart_name_matches(value,r['text']) for r in records))
+
+
+def _ocr_geometry(model, words, frame, title, allow_other_rows):
+    """Recover a row from independent OCR anchors, never reinterpret coordinate units."""
+    if model.get('coordinate_space') != 'normalized_1000':return None
+    w,h=frame['width'],frame['height']
+    records=valid_records(words)
+    anchors=[r for r in records if pages.cart_name_matches(title,r['text']) and h*.08<r['bounds'][1]<h*.8]
+    configs=[str(v['value']) for v in model.get('configuration',[]) if v.get('value')]
+    if not configs or (len(anchors)>1 and not allow_other_rows):return None
+    candidates=[]
+    for anchor in anchors:
+        box=anchor['bounds'];line=box[3]-box[1]
+        top=max(int(h*.08),box[1]-min(int(h*.01),line//2))
+        end=min(int(box[1]+h*.14),int(h*.85))
+        # A different product/store starts a new row. Its attributes cannot
+        # support this candidate even when color and capacity happen to agree.
+        boundaries=[r['bounds'][1] for r in records if r['bounds'][1]>box[3]+line
+                    and (re.search(r'旗舰店|专卖店|自营店',r['text']) or r in anchors)]
+        if boundaries:end=min(end,min(boundaries)-4)
+        local=local_records([0,top,w,end],records)
+        if not all(_configuration_matches(v,local,title) for v in configs):continue
+        evidence=[r for r in local if any(_configuration_matches(v,[r],title) for v in configs)]
+        bottom=min(end,max([box[3]]+[r['bounds'][3] for r in evidence])+max(line*4,int(h*.045)))
+        rect=[0,top,w,bottom]
+        # This independent geometry must locate exactly one physical item
+        # checkbox. A store checkbox or an ambiguous pair cannot authorize it.
+        candidates.append({**copy.deepcopy(model),'row_bounds':rect,'quantity_bounds':[],
+                           'coordinate_space':'pixels','geometry_source':'ocr_anchors'})
+    return candidates[0] if len(candidates)==1 and _checkbox(frame,candidates[0]['row_bounds']) is not None else None
+
+
 def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=True):
     """Resolve one scale against independent title and configuration geometry."""
     w,h=frame['width'],frame['height']
@@ -79,19 +114,22 @@ def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=Tru
         in_row=[r for r in matching if inside(r['bounds'],expanded)]
         if not in_row or (not allow_other_rows and len(in_row)!=len(matching)): continue
         if max(r['bounds'][1] for r in in_row)-min(r['bounds'][1] for r in in_row)>h*.06: continue
-        if not all(fragment_matches(v,local_records(expanded,words)) for v in configs): continue
+        if not all(_configuration_matches(v,local_records(expanded,words),title) for v in configs): continue
         if allow_other_rows and unique_sku:
             other_matches=[]
             for anchor in matching:
                 if anchor in in_row:continue
                 top=anchor['bounds'][1]
                 bottom=min([r['bounds'][1] for r in matching if r['bounds'][1]>top+h*.02]+[int(top+h*.14)])
-                if all(fragment_matches(v,local_records([0,top,w,bottom],words)) for v in configs):other_matches.append(anchor)
+                if all(_configuration_matches(v,local_records([0,top,w,bottom],words),title) for v in configs):other_matches.append(anchor)
             if other_matches:continue
         # Reconstruct the gutter from pixels; model boxes often omit it or point at a shop.
         candidate.update(row_bounds=[0,expanded[1],w,expanded[3]],coordinate_space=units)
         candidates.append(candidate)
     unique={tuple(c['row_bounds']):c for c in candidates}
+    if not unique:
+        recovered=_ocr_geometry(model,words,frame,title,allow_other_rows)
+        if recovered:return recovered,None
     return (next(iter(unique.values())),None) if len(unique)==1 else (None,'row_geometry_ambiguous' if unique else 'row_geometry_unsupported')
 
 
@@ -121,14 +159,22 @@ def _checkbox(frame, rect):
 
 
 def supplement(facts, model, words, frame, title, quantity, read_crop=None, allow_other_rows=False, unique_sku=True):
+    # A visible but unresolved candidate calls for local repair, not scrolling.
+    # This flag grants no permission to click or publish a quote.
+    facts['cart_target_presence']=('visible_candidate' if model.get('target_found') is True
+        or any(pages.cart_name_matches(title,r['text']) for r in valid_records(words)) else 'not_visible')
     def result(reason, **detail):
         evidence={'frame_ref':frame['observation_id'],'reason':reason,**detail}
         facts['image_diagnostic']=evidence
         return evidence
     if facts.get('title') or not model.get('target_found') or not pages.cart_name_matches(title,model.get('product_title')):
         return result('native_row_present' if facts.get('title') else 'target_identity_missing')
+    original=model
     model,reason=_geometry(model,words,frame,title,allow_other_rows,unique_sku)
     if reason: return result(reason)
+    if _checkbox(frame,model['row_bounds']) is None:
+        recovered=_ocr_geometry(original,words,frame,title,allow_other_rows)
+        if recovered:model=recovered
     rect=model['row_bounds']
     w,h=frame['width'],frame['height']
     local=local_records(rect,words)
@@ -164,6 +210,7 @@ def supplement(facts, model, words, frame, title, quantity, read_crop=None, allo
     facts.update(title=model['product_title'], shop=model.get('shop'),row_bounds=rect, spec='、'.join(configs),quantity=qty,
         matching_rows=1, selected=selected, image_row_ref=frame['observation_id'], checkbox_bounds=box,
         row_evidence={'source':'image_and_ocr','ref':frame['observation_id'],'coordinate_space':model['coordinate_space'],
+                      'geometry_source':model.get('geometry_source','model_box_with_ocr'),
                       'quantity_bounds':qty_box,'quantity_crop_used':crop_used})
     pages.read_cart_total(facts,words,h,quantity)
     pages.bind_selected_price(facts)

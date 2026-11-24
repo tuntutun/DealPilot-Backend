@@ -1,12 +1,16 @@
 """Read visible shopping facts; none of these functions dispatch input."""
 from decimal import Decimal
 from difflib import SequenceMatcher
+import json
+from pathlib import Path
 import re
 import unicodedata
 
 import native_navigation as nav
 import guided_search as search
 from cart_perception import PACKAGES, assess_cart, cart_activity
+
+CART_IDENTITY = json.loads(Path(__file__).with_name('cart_identity_policy.json').read_text())
 
 
 SENSITIVE = re.compile(
@@ -74,10 +78,13 @@ def cart_footer_records(words, height):
     checkout=[r for r in records if r['bounds'][1]>=height*.73
               and re.fullmatch(r'(?:去)?结算(?:[（(]\d+[)）])?',r.get('text','').strip())]
     for row in records:
-        box=row['bounds']; text=row.get('text','').strip()
-        if (box[1]>=height*.73 and re.match(r'^台计[:：\s]*[¥￥]',text)
+        box=row['bounds']; original=row.get('text','').strip()
+        text=re.sub(r'^[|｜丨¦\s]+', '', original)
+        if (box[1]>=height*.73 and re.match(r'^(?:台计|合计|总计)[:：\s]*[¥￥]',text)
                 and any(min(box[3],c['bounds'][3])>max(box[1],c['bounds'][1]) for c in checkout)):
-            row.update(text='合计'+text[2:], original_text=text, label_repair='cart_total_label')
+            corrected=('合计'+text[2:]) if text.startswith('台计') else text
+            if corrected != original:
+                row.update(text=corrected, original_text=original, label_repair='cart_total_label')
     return records
 
 
@@ -613,22 +620,35 @@ def matches_title(left, right):
     )
 
 
+def cart_title_key(value):
+    text=unicodedata.normalize('NFKC',str(value or '')).casefold()
+    for alias, canonical in CART_IDENTITY['brand_aliases'].items():
+        text=re.sub(r'(?<![a-z])'+re.escape(alias)+r'(?![a-z])',canonical,text)
+    for observed, canonical in CART_IDENTITY['title_word_variants'].items():
+        text=text.replace(observed,canonical)
+    # Retailer names alone cannot identify a product, even when the detail
+    # title includes the retailer as a suffix.
+    for suffix in CART_IDENTITY['retailer_suffixes']:
+        text=text.replace(suffix,'')
+    return _key(text)
+
+
 def cart_name_matches(known, visible):
     """Match a meaningful visible fragment; cart titles need not repeat the full detail title."""
-    left, right = _key(known), _key(visible)
+    left, right = cart_title_key(known), cart_title_key(visible)
     if not left or not right:
         return False
     # Similar model names (e.g. iPhone 17 vs 18) must not match by brand alone.
     def models(value):
-        return {a: b for a, b in re.findall(r'([a-z]{2,})(\d+)', value)}
+        return {a: b for a, b in re.findall(r'([a-z]{2,}|小米|华为|荣耀|红米)(\d+)', value)}
     a, b = models(left), models(right)
     if any(a[k] != b[k] for k in a.keys() & b.keys()):
         return False
     match = SequenceMatcher(None, left, right, autojunk=False).find_longest_match()
     overlap = left[match.a:match.a + match.size]
-    minimum = 4 if len(re.findall(r'[\u4e00-\u9fff]', overlap)) >= 4 else 8
+    minimum = CART_IDENTITY['minimum_product_fragment'] if len(re.findall(r'[\u4e00-\u9fff]', overlap)) >= 4 else 8
     shortest = min(len(left), len(right))
-    return match.size >= minimum and (match.size == shortest if shortest < 8 else match.size / shortest >= .65)
+    return match.size >= minimum and (match.size == shortest if shortest < 8 else match.size / shortest >= CART_IDENTITY['minimum_fragment_ratio'])
 
 
 def _amount(value):
