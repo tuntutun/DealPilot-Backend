@@ -13,6 +13,7 @@ POLICY=json.loads(Path(__file__).with_name('cart_isolation_policy.json').read_te
 
 def model_contract(contract):
     contract['cart']['isolation']=copy.deepcopy(POLICY)
+    contract['cart']['identity']=copy.deepcopy(pages.CART_IDENTITY)
     contract['selection']['sequence']=['save_selection_image','add_selected_sku','open_cart',*POLICY['sequence']]
 
 
@@ -116,6 +117,7 @@ def next_action(guide, facts, rows, observation, frame):
         action=pages.cart_selection_action(observation,facts) or row_action(facts,observation,frame,False)
         if action:return _reserve(state,{**action,'cart_expected_checked':False},view)
     # Evidence gaps on an otherwise visible target need a reread, not a blind scroll.
+    if not supported and facts.get('cart_target_presence') == 'visible_candidate':return None
     if facts.get('spec_conflict') or facts.get('matching_rows',0)>1:return None
     if facts.get('title') and not supported:return None
     if facts.get('selected_count') is None and facts.get('selected') is True:return None

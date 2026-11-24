@@ -1,0 +1,703 @@
+{
+  "source": "0.5.51 incident. Original first product row and footer pixels/OCR; unrelated rows masked. Crop OCR is exercised separately on the test phone.",
+  "title": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+  "frames": {
+    "unselected": {
+      "width": 1280,
+      "height": 2772,
+      "words": [
+        {
+          "text": "17:32 D",
+          "bounds": [
+            112,
+            68,
+            282,
+            104
+          ]
+        },
+        {
+          "text": "く购物车(1)",
+          "bounds": [
+            61,
+            192,
+            368,
+            252
+          ]
+        },
+        {
+          "text": "超级立减",
+          "bounds": [
+            60,
+            345,
+            291,
+            389
+          ]
+        },
+        {
+          "text": "降价",
+          "bounds": [
+            436,
+            346,
+            516,
+            387
+          ]
+        },
+        {
+          "text": "O天猫小米官方旗舰店:",
+          "bounds": [
+            32,
+            471,
+            657,
+            538
+          ]
+        },
+        {
+          "text": "分组",
+          "bounds": [
+            660,
+            342,
+            743,
+            388
+          ]
+        },
+        {
+          "text": "全选",
+          "bounds": [
+            166,
+            2603,
+            248,
+            2643
+          ]
+        },
+        {
+          "text": "黑银色;16GB+1TB>",
+          "bounds": [
+            494,
+            665,
+            842,
+            705
+          ]
+        },
+        {
+          "text": "公令100",
+          "bounds": [
+            815,
+            62,
+            1159,
+            105
+          ]
+        },
+        {
+          "text": "小米17ultra侠卡版手机官方旗舰",
+          "bounds": [
+            494,
+            588,
+            1110,
+            629
+          ]
+        },
+        {
+          "text": "换新补贴高至1200元立减500元退货宝",
+          "bounds": [
+            494,
+            741,
+            1194,
+            779
+          ]
+        },
+        {
+          "text": "店辅优惠后¥9499¥9999",
+          "bounds": [
+            494,
+            814,
+            996,
+            861
+          ]
+        },
+        {
+          "text": "Q对比管理",
+          "bounds": [
+            845,
+            196,
+            1218,
+            254
+          ]
+        },
+        {
+          "text": "常购",
+          "bounds": [
+            891,
+            346,
+            971,
+            387
+          ]
+        },
+        {
+          "text": "7筛选",
+          "bounds": [
+            1081,
+            343,
+            1218,
+            387
+          ]
+        },
+        {
+          "text": "台计: ¥0",
+          "bounds": [
+            636,
+            2603,
+            796,
+            2652
+          ]
+        },
+        {
+          "text": "明细〉",
+          "bounds": [
+            1104,
+            824,
+            1209,
+            864
+          ]
+        },
+        {
+          "text": "结算",
+          "bounds": [
+            993,
+            2598,
+            1082,
+            2647
+          ]
+        }
+      ],
+      "models": [
+        {
+          "target_found": true,
+          "product_title": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": "小米官方旗舰店",
+          "configuration": [
+            {
+              "key": "颜色",
+              "value": "黑银色"
+            },
+            {
+              "key": "存储容量",
+              "value": "16GB+1TB"
+            }
+          ],
+          "quantity": 1,
+          "total_minor": 0,
+          "total_text": "¥0",
+          "price_label": null,
+          "selected_target_only": false,
+          "selected_count": 0,
+          "condition_flags": [
+            "当前无任何商品被勾选",
+            "目标商品未处于选中状态",
+            "全选框为未选中状态"
+          ],
+          "target_x": 64,
+          "target_y": 261,
+          "row_bounds": [
+            128,
+            208,
+            970,
+            325
+          ],
+          "checkbox_bounds": [
+            40,
+            248,
+            105,
+            275
+          ],
+          "quantity_bounds": [
+            901,
+            210,
+            965,
+            232
+          ],
+          "coordinate_space": "normalized_1000",
+          "visible_items": [
+            {
+              "product_title": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+              "shop": "小米官方旗舰店",
+              "configuration": [
+                {
+                  "key": "颜色",
+                  "value": "黑银色"
+                },
+                {
+                  "key": "存储容量",
+                  "value": "16GB+1TB"
+                }
+              ],
+              "quantity": 1,
+              "row_bounds": [
+                128,
+                208,
+                970,
+                325
+              ],
+              "checkbox_bounds": [
+                40,
+                248,
+                105,
+                275
+              ],
+              "quantity_bounds": [
+                901,
+                210,
+                965,
+                232
+              ]
+            }
+          ]
+        },
+        {
+          "target_found": true,
+          "product_title": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": "小米官方旗舰店",
+          "configuration": [
+            {
+              "key": "颜色",
+              "value": "黑银色"
+            },
+            {
+              "key": "容量",
+              "value": "16GB+1TB"
+            }
+          ],
+          "quantity": 1,
+          "total_minor": 0,
+          "total_text": "合计¥0.00",
+          "price_label": null,
+          "selected_target_only": false,
+          "selected_count": 0,
+          "condition_flags": [
+            "换新补贴高至1200元",
+            "立减500元",
+            "退货宝",
+            "当前未勾选任何商品行"
+          ],
+          "target_x": 544,
+          "target_y": 266,
+          "row_bounds": [
+            100,
+            76,
+            750,
+            116
+          ],
+          "checkbox_bounds": [
+            33,
+            90,
+            83,
+            99
+          ],
+          "quantity_bounds": [
+            705,
+            75,
+            755,
+            84
+          ],
+          "coordinate_space": "normalized_1000",
+          "visible_items": [
+            {
+              "product_title": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+              "shop": "小米官方旗舰店",
+              "configuration": [
+                {
+                  "key": "颜色",
+                  "value": "黑银色"
+                },
+                {
+                  "key": "容量",
+                  "value": "16GB+1TB"
+                }
+              ],
+              "quantity": 1,
+              "row_bounds": [
+                100,
+                76,
+                750,
+                116
+              ],
+              "checkbox_bounds": [
+                33,
+                90,
+                83,
+                99
+              ],
+              "quantity_bounds": [
+                705,
+                75,
+                755,
+                84
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "selected": {
+      "width": 1280,
+      "height": 2772,
+      "words": [
+        {
+          "text": "17:33回…",
+          "bounds": [
+            116,
+            58,
+            342,
+            101
+          ]
+        },
+        {
+          "text": "く购物车(1)",
+          "bounds": [
+            61,
+            190,
+            366,
+            255
+          ]
+        },
+        {
+          "text": "超级立减",
+          "bounds": [
+            60,
+            345,
+            291,
+            389
+          ]
+        },
+        {
+          "text": "降价",
+          "bounds": [
+            436,
+            346,
+            516,
+            387
+          ]
+        },
+        {
+          "text": "分组",
+          "bounds": [
+            660,
+            342,
+            743,
+            388
+          ]
+        },
+        {
+          "text": "天猫小米宫方旗舰店>",
+          "bounds": [
+            164,
+            482,
+            665,
+            530
+          ]
+        },
+        {
+          "text": "全选",
+          "bounds": [
+            166,
+            2603,
+            248,
+            2642
+          ]
+        },
+        {
+          "text": "黑银色;16GB+1TB>",
+          "bounds": [
+            494,
+            665,
+            842,
+            705
+          ]
+        },
+        {
+          "text": "小米17ultra侠卡版手机官方旗舰",
+          "bounds": [
+            494,
+            588,
+            1110,
+            629
+          ]
+        },
+        {
+          "text": "换新补贴高至1200元立减500元退货宝",
+          "bounds": [
+            494,
+            741,
+            1194,
+            779
+          ]
+        },
+        {
+          "text": "店辅优惠后¥9499¥9999",
+          "bounds": [
+            494,
+            814,
+            996,
+            861
+          ]
+        },
+        {
+          "text": "Q对比管理",
+          "bounds": [
+            843,
+            194,
+            1220,
+            250
+          ]
+        },
+        {
+          "text": "常购",
+          "bounds": [
+            891,
+            346,
+            971,
+            387
+          ]
+        },
+        {
+          "text": "7筛选",
+          "bounds": [
+            1081,
+            343,
+            1218,
+            387
+          ]
+        },
+        {
+          "text": "合计: ¥9499",
+          "bounds": [
+            528,
+            2578,
+            796,
+            2626
+          ]
+        },
+        {
+          "text": "明细〉",
+          "bounds": [
+            1104,
+            824,
+            1209,
+            864
+          ]
+        },
+        {
+          "text": "共减¥500 1查看明细へ",
+          "bounds": [
+            366,
+            2641,
+            793,
+            2679
+          ]
+        },
+        {
+          "text": "结算(1)",
+          "bounds": [
+            963,
+            2598,
+            1115,
+            2647
+          ]
+        }
+      ],
+      "models": [
+        {
+          "target_found": true,
+          "product_title": "小米17ultra徕卡版手机官方旗舰",
+          "shop": "小米官方旗舰店",
+          "configuration": [
+            {
+              "key": "颜色版本",
+              "value": "黑银色"
+            },
+            {
+              "key": "存储规格",
+              "value": "16GB+1TB"
+            }
+          ],
+          "quantity": 1,
+          "total_minor": 949900,
+          "total_text": "合计¥9499",
+          "price_label": "店铺优惠后¥9499",
+          "selected_target_only": true,
+          "selected_count": 1,
+          "condition_flags": [
+            "已应用立减500元",
+            "可享受换新补贴高至1200元",
+            "附带退货宝服务"
+          ],
+          "target_x": null,
+          "target_y": null,
+          "row_bounds": [
+            29,
+            75,
+            971,
+            381
+          ],
+          "checkbox_bounds": [
+            30,
+            88,
+            78,
+            98
+          ],
+          "quantity_bounds": [
+            600,
+            340,
+            650,
+            370
+          ],
+          "coordinate_space": "normalized_1000",
+          "visible_items": [
+            {
+              "product_title": "小米17ultra徕卡版手机官方旗舰",
+              "shop": "小米官方旗舰店",
+              "configuration": [
+                {
+                  "key": "颜色版本",
+                  "value": "黑银色"
+                },
+                {
+                  "key": "存储规格",
+                  "value": "16GB+1TB"
+                }
+              ],
+              "quantity": 1,
+              "row_bounds": [
+                29,
+                75,
+                971,
+                381
+              ],
+              "checkbox_bounds": [
+                30,
+                88,
+                78,
+                98
+              ],
+              "quantity_bounds": [
+                600,
+                340,
+                650,
+                370
+              ]
+            }
+          ]
+        },
+        {
+          "target_found": true,
+          "product_title": "小米17ultra徕卡版手机官方旗舰",
+          "shop": null,
+          "configuration": [
+            {
+              "key": "颜色",
+              "value": "黑银色"
+            },
+            {
+              "key": "存储版本",
+              "value": "16GB+1TB"
+            }
+          ],
+          "quantity": 1,
+          "total_minor": 949900,
+          "total_text": "合计9499.00元",
+          "price_label": null,
+          "selected_target_only": true,
+          "selected_count": 1,
+          "condition_flags": [
+            "立减500元已生效",
+            "换新补贴高至1200元未生效",
+            "目标商品行已勾选"
+          ],
+          "target_x": 383,
+          "target_y": 218,
+          "row_bounds": [
+            100,
+            75,
+            756,
+            117
+          ],
+          "checkbox_bounds": [
+            29,
+            90,
+            78,
+            98
+          ],
+          "quantity_bounds": [],
+          "coordinate_space": "normalized_1000",
+          "visible_items": [
+            {
+              "product_title": "小米17ultra徕卡版手机官方旗舰",
+              "shop": null,
+              "configuration": [
+                {
+                  "key": "颜色",
+                  "value": "黑银色"
+                },
+                {
+                  "key": "存储版本",
+                  "value": "16GB+1TB"
+                }
+              ],
+              "quantity": 1,
+              "row_bounds": [
+                100,
+                75,
+                756,
+                117
+              ],
+              "checkbox_bounds": [
+                29,
+                90,
+                78,
+                98
+              ],
+              "quantity_bounds": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "final_footer": [
+    {
+      "text": "全选",
+      "bounds": [
+        166,
+        2601,
+        249,
+        2641
+      ]
+    },
+    {
+      "text": "|台计:¥9499",
+      "bounds": [
+        500,
+        2574,
+        812,
+        2625
+      ]
+    },
+    {
+      "text": "共减¥500 1查看明细へ",
+      "bounds": [
+        366,
+        2641,
+        793,
+        2679
+      ]
+    },
+    {
+      "text": "结算(1)",
+      "bounds": [
+        962,
+        2598,
+        1114,
+        2647
+      ]
+    }
+  ]
+}
