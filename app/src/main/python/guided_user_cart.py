@@ -39,8 +39,9 @@ def reading_fingerprint(frame, words):
 def footer_facts(records, height):
     from guided_offer_regions import valid_records
     records=valid_records(records)
-    checkout=[r for r in records if r['bounds'][1]>=height*.73 and
-              re.fullmatch(r'(?:去)?结算(?:[（(]\d+[)）])?',r['text'].strip())]
+    checkout=[r for r in records if r['bounds'][1]>=height*.73 and (
+              re.fullmatch(r'(?:去)?结算(?:[（(]\d+[)）])?',r['text'].strip()) or
+              r['text'].strip().startswith('已') and pages.footer_selection([r['text']]) is not None)]
     band=[r for r in records if r['bounds'][1]>=height*.73 and any(
         abs((r['bounds'][1]+r['bounds'][3]-c['bounds'][1]-c['bounds'][3])/2)<=height*POLICY['footer_max_distance_ratio']
         for c in checkout)]

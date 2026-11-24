@@ -512,6 +512,8 @@ class GuidedFlowTests(unittest.TestCase):
         self.choose(done, 'compare')
         second = self.wait('pick')
         self.assertEqual(second['platform'], 'TAOBAO_FAMILY')
+        first['cart_observing']=False
+        first['purchase']['baseline']['observing']=False
         self.assertEqual(second['context']['platform_reports']['source'], first)
         self.demand.assert_called_once()
         self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'cart', 'cart'])
