@@ -1508,6 +1508,7 @@ def _overlay_task(task):
     guided = context.get('guided')
     if guided:
         from guided_shopping import STEPS
+        from guided_user_cart import POLICY as cart_policy
         return {**{k:task.get(k) for k in ('id','status','side','phase','platform','manual_request','error')},
                 'guided':True,'stage':guided['step'],'step':STEPS.get(guided.get('resume_step') if guided['step']=='blocked' else guided['step'],1),
                 'title':guided.get('title') or guided.get('query') or '站内购物',
@@ -1517,7 +1518,10 @@ def _overlay_task(task):
                                  ('优惠识别中' if guided.get('offer_status') == 'pending' else '')),
                 'result_actions':guided.get('result_actions'),'cart_facts':guided.get('cart_ref') is not None,
                 'quote_status': (task.get('result') or {}).get('quote_status'),
-                'cart_signature':guided.get('cart_signature',''),'alert':((guided.get('cart') or {}).get('threshold') or {}).get('text','')}
+                'cart_signature':guided.get('cart_signature',''), 'cart_selection_owner':guided.get('cart_selection_owner'),
+                'cart_observing':guided.get('cart_observing',False), 'cart_capture_binding':guided.get('cart_capture_binding'),
+                'cart_observe_min_interval_ms':cart_policy['observe_min_interval_ms'],
+                'alert':((guided.get('cart') or {}).get('threshold') or {}).get('text','')}
     return {**{k: task.get(k) for k in ('id', 'status', 'phase', 'side', 'platform', 'manual_request', 'error')},
             'title': candidate.get('title') or demand.get('product_goal') or (task.get('input') or {}).get('text') or '当前购物任务',
             'stage': state.get('stage'),

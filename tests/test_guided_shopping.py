@@ -311,6 +311,14 @@ class GuidedFlowTests(unittest.TestCase):
         until = time.monotonic() + 3
         while time.monotonic() < until:
             task = self.store.get_task(self.id)
+            # Existing scenarios exercise downstream offer/add recovery. Drive
+            # the newly required human handoff explicitly when their assertion
+            # is after it; test_user_cart separately asserts the pause itself.
+            if (step != 'cart_select' and task['status'] == 'HUMAN_WAIT'
+                    and task['context']['guided']['step'] == 'cart_select'
+                    and task['manual_request']['title'] == '请勾选准备结算的商品'):
+                self.choose(task, 'confirm_cart')
+                continue
             if task['status'] == status and task['context']['guided']['step'] == step:
                 return task
             if task['status'] == 'ERROR':
@@ -354,12 +362,12 @@ class GuidedFlowTests(unittest.TestCase):
         done = self.wait('result', 'COMPLETED')
         facts = done['context']['guided']['cart']
         self.assertEqual(
-            (facts['quantity'], facts['target_total_minor'], facts['threshold']['saving_minor']), (1, 28000, 1000)
+            (facts['quantity'], facts['basket_total_minor']), (1, 28000)
         )
-        self.assertIn('512 GB', done['result']['summary'])
-        self.assertIn('仍多花 10 元', done['result']['summary'])
+        self.assertEqual(facts['selected_items'][0]['spec'], '规格：512 GB')
+        self.assertIn('待结算商品', done['result']['summary'])
         self.assertEqual(_overlay_task(done)['cart_signature'], 'cart-state')
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'detail', 'cart'])
+        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'detail', 'cart', 'cart'])
         self.assertNotEqual(done['context']['guided']['add_evidence']['frame_ref'],
                             done['context']['guided_readings']['source']['detail']['ref'])
         self.assertNotIn('observe', self.bridge.calls)
@@ -506,7 +514,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(second['platform'], 'TAOBAO_FAMILY')
         self.assertEqual(second['context']['platform_reports']['source'], first)
         self.demand.assert_called_once()
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'cart'])
+        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'cart', 'cart'])
 
     def test_resume_after_interrupted_picture_requires_new_invitation(self):
         self.task()
@@ -595,7 +603,7 @@ class GuidedFlowTests(unittest.TestCase):
             self.bridge.page = 'receipt'
             self.choose(add, 'open_cart')
             done = self.wait('result', 'COMPLETED')
-            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'receipt', 'cart'])
+            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'receipt', 'cart', 'cart'])
             proof = done['context']['guided']['add_evidence']
             self.assertEqual((proof['spec'], proof['quantity'], proof['receipt']), ('已选：512 GB', 1, '已加入购物车'))
         finally:
@@ -605,7 +613,7 @@ class GuidedFlowTests(unittest.TestCase):
         task = self.store.get_task(self.id)
         self.assertIn('满400减40', task['result']['summary'])
         self.assertEqual(task['result']['platform_reports']['source']['detail_facts']['shop'], '示例店')
-        self.assertEqual(task['context']['guided']['cart']['target_total_minor'], 28000)
+        self.assertEqual(task['context']['guided']['cart']['basket_total_minor'], 28000)
 
     def test_revision_replaces_invitation_and_requires_fresh_confirmation(self):
         self.task(confirm=False)
@@ -628,50 +636,23 @@ class GuidedFlowTests(unittest.TestCase):
         self.wait('pick')
         self.assertEqual(self.bridge.submitted_query, '示例 512GB')
 
-    def test_cart_observer_reads_only_native_evidence_and_partial_result_waits(self):
-        self.task('JD', 'https://item.jd.com/123456.html', confirm=False)
-        first = self.wait('confirm_demand')
-        self.assertEqual(first['manual_request']['review']['url'], 'https://item.jd.com/123456.html')
-        self.choose(first, 'confirm_link')
-        add = self.wait('add')
-        self.bridge.page = 'partial'
-        self.choose(add, 'read_cart', actor='cart_observer')
-        review = self.wait('cart_review')
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel'])
-        self.assertIn('目标商品待核', _overlay_task(review)['cart_summary'])
-        with self.assertRaises(ValueError):
-            self.choose(review, 'reread_cart', actor='cart_observer')
-        self.bridge.page = 'cart'
-        self.bridge.other_checked = True
-        self.choose(review, 'reread_cart')
-        result = self.wait('result', 'COMPLETED')
-        self.assertIn('已选2件合计', _overlay_task(result)['cart_summary'])
-        self.assertIsNone(result['context']['guided']['cart']['target_total_minor'])
 
     def test_saved_cart_image_can_finish_price_after_the_phone_changes(self):
-        entered, release = threading.Event(), threading.Event()
-        self.task('JD', 'https://item.jd.com/123456.html')
-        add = self.wait('add')
-        self.reading('offers')
+        entered,release=threading.Event(),threading.Event()
+        invite=self.selected_panel(after='missing_total');self.choose(invite,'add_selected')
+        waiting=self.wait('cart_select');self.reading('offers')
         def delayed_ocr(frame):
-            entered.set()
-            release.wait(3)
-            return {'records': [{'text': '合计：¥280.00', 'bounds': [20, 871, 250, 896]}]}
-        self.runtime.text_reader.read.side_effect = delayed_ocr
-        self.bridge.page = 'missing_total'
+            entered.set();release.wait(3)
+            return {'records':[{'text':'合计：¥280.00','bounds':[20,871,250,896]},
+                               {'text':'结算(1)','bounds':[300,930,490,970]}]}
+        self.runtime.text_reader.read.side_effect=delayed_ocr
         try:
-            self.choose(add, 'read_cart')
-            pending = self.wait('cart_reading')
-            self.assertIn('正在核价', pending['manual_request']['title'])
-            self.assertNotIn('重新读取', pending['manual_request']['instructions'])
-            self.assertEqual(pending['manual_request']['buttons'], [])
-            self.assertTrue(entered.wait(1))
-            self.bridge.page = 'foreign'
-        finally:
-            release.set()
-        done = self.wait('result', 'COMPLETED')
-        self.assertEqual(done['context']['guided']['cart']['target_total_minor'], 28000)
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'missing_total'])
+            self.choose(waiting,'confirm_cart');self.assertTrue(entered.wait(1));self.bridge.page='foreign'
+        finally: release.set()
+        done=self.wait('result','COMPLETED')
+        self.assertEqual(done['context']['guided']['cart']['basket_total_minor'],28000)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertIsNone(done['context']['guided']['cart']['target_total_minor'])
 
     def test_late_offer_result_stays_with_its_original_platform(self):
         started, release = threading.Event(), threading.Event()
@@ -749,7 +730,7 @@ class GuidedFlowTests(unittest.TestCase):
             self.bridge.page = 'receipt'
             self.choose(add, 'open_cart')
             done = self.wait('result', 'COMPLETED')
-            self.assertEqual(done['context']['guided']['cart']['target_total_minor'], 28000)
+            self.assertEqual(done['context']['guided']['cart']['basket_total_minor'], 28000)
             phone_calls = sum(c in {'execute','guided_state','guided_picture','observe'} for c in self.bridge.calls)
         finally:
             release.set()
@@ -854,15 +835,6 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual([e['route'] for e in guide['offer_evidence']], ['红包详情'])
         self.assertEqual(guide['offer_coverage'], 'complete')
 
-    def test_automatic_cart_race_restores_original_invitation_without_input(self):
-        self.task('JD', 'https://item.jd.com/123456.html')
-        add = self.wait('add')
-        self.bridge.page = 'detail'
-        prior = (list(self.bridge.operations), list(self.bridge.pictures))
-        self.choose(add, 'read_cart', actor='cart_observer')
-        again = self.wait('add')
-        self.assertEqual(again['manual_request']['id'], add['manual_request']['id'])
-        self.assertEqual((self.bridge.operations, self.bridge.pictures), prior)
 
     def test_taobao_add_receipt_and_cart_window_without_select_all_reach_quote(self):
         self.task()
@@ -882,11 +854,11 @@ class GuidedFlowTests(unittest.TestCase):
         done = self.wait('result','COMPLETED')
         self.reading('add')
         self.assertEqual(self.store.get_task(self.id)['context']['guided']['add_evidence']['receipt'],'加购成功')
-        self.assertEqual(done['context']['guided']['cart']['target_total_minor'], 28000)
+        self.assertEqual(done['context']['guided']['cart']['basket_total_minor'], 28000)
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
         checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
         self.assertEqual(checks[-1]['arrival_evidence'],'cart_activity')
-        self.assertTrue(checks[-1]['window_changed'])
+        self.assertTrue(any(check['window_changed'] for check in checks))
         self.assertTrue(checks[-1]['frame_ref'])
 
     def selected_panel(self, after='receipt', spec='512 GB', extra=()):
@@ -912,7 +884,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.fail_dispatch.clear()
         self.runtime.control(self.id,{'action':'resume'})
         task=self.wait('result','COMPLETED')
-        self.assertEqual(task['context']['guided']['command_id'],original)
+        self.assertEqual(task['context']['guided']['selected_add_handoff'],original)
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),2)
         self.assertEqual(task['context']['guided']['add_evidence']['dispatch'],'sent')
 
@@ -925,7 +897,7 @@ class GuidedFlowTests(unittest.TestCase):
         guide = self.wait('result','COMPLETED')['context']['guided']
         self.assertEqual([x['operation'] for x in guide['selected_transitions']], ['entry','add'])
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),2)
-        self.assertEqual(guide['cart']['target_total_minor'],28000)
+        self.assertEqual(guide['cart']['basket_total_minor'],28000)
         self.assertEqual(guide['add_evidence']['spec'],'512 GB')
 
     def test_plain_sku_confirmation_returns_to_detail_then_adds_preserving_original_selection(self):
@@ -987,75 +959,14 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual((evidence['receipt'], evidence['cart_quantity']), ('已加入购物车',1))
         self.assertTrue(all((self.store.data_dir/'tasks'/self.id/('screen-'+ref+'.png')).is_file() for ref in
             (evidence['selection_frame_ref'], evidence['receipt_frame_ref'], guide['cart_frame_ref'])))
-        self.assertEqual(guide['cart']['target_total_minor'],28000)
+        self.assertEqual(guide['cart']['basket_total_minor'],28000)
         with self.assertRaises(ValueError):
             self.choose(invite, 'add_selected')
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
 
-    def test_next_automatically_checks_target_row_and_finishes_without_another_handoff(self):
-        invite = self.selected_panel(after='unselected')
-        self.assertEqual(invite['manual_request']['buttons'][0], {'id':'add_selected','label':'选好了，开始自动核价'})
-        self.assertEqual([b['id'] for b in invite['manual_request']['buttons']], ['add_selected','finish'])
-        self.bridge.page = 'cart'
-        rows = copy.deepcopy(self.bridge.state()['targets'])
-        for n in rows:
-            if n['ref'] == 'check': n.update(checked=False, text='未选中,复选框')
-            if n['ref'] == 'pay': n['text'] = '结算(0)'
-            if n['ref'] == 'total': n['text'] = '合计：¥0.00'
-        self.bridge.views['unselected'] = rows
-        self.bridge.routes['unselected','SELECT_CART_ROW'] = 'cart'
-        self.bridge.page = 'chosen'
-        self.choose(invite, 'add_selected')
-        done = self.wait('result','COMPLETED')
-        self.assertEqual(done['context']['guided']['cart']['target_total_minor'],28000)
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
-        self.assertEqual(self.bridge.operations.count('SELECT_CART_ROW'),1)
-        self.assertIsNone(done['manual_request'])
 
-    def test_cart_row_presence_only_and_wrong_sku_do_not_confirm_add_or_quote(self):
-        invite = self.selected_panel(after='detail', spec='256 GB')
-        self.choose(invite, 'add_selected')
-        review = self.wait('open_cart','ERROR')
-        self.assertIsNone(review['manual_request'])
-        guide = review['context']['guided']
-        self.assertIsNone(guide['cart']['target_total_minor'])
-        self.assertIsNone(guide['add_evidence']['receipt'])
-        self.assertIsNone(guide['add_evidence']['cart_quantity'])
-        self.assertIn('256 GB', str(guide['cart']))
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
 
-    def test_opaque_cart_selects_target_and_recaptures_without_readding(self):
-        from PIL import Image, ImageDraw
-        invite=self.selected_panel(after='opaque')
-        for page in ('opaque','opaque_selected'):
-            self.bridge.views[page]=[]
-            self.bridge.metadata[page]={'cartActivityClass':'com.jd.lib.cart.ShoppingCartNewActivity',
-                                        'cartPageEvidence':'cart_activity'}
-        self.bridge.routes['opaque','SELECT_CART_ROW']='opaque_selected'
-        def picture(page,path):
-            im=Image.new('RGB',(500,1000),'white'); draw=ImageDraw.Draw(im)
-            selected=page=='opaque_selected'
-            draw.ellipse((20,340,44,364),fill=(255,95,0) if selected else 'white',outline=(150,150,150),width=2)
-            im.save(path)
-            self.bridge.frame_text[path]=[
-                {'text':TITLE,'bounds':[100,310,460,340]}, {'text':'512 GB','bounds':[100,360,300,390]},
-                {'text':'1','bounds':[420,410,440,440]},
-                {'text':'结算(1)' if selected else '结算(0)','bounds':[400,920,490,950]},
-                {'text':'合计：¥280.00' if selected else '合计：¥0.00','bounds':[100,920,280,950]}]
-        self.bridge.image=picture
-        self.runtime.text_reader.read.side_effect=lambda frame:{'records':self.bridge.frame_text.get(frame['screenshot_path'],[])}
-        self.page_reader.return_value={'data':{'page':{'platform':'JD','page_type':'CART','page_loaded':True},
-            'cart':{'target_found':True,'product_title':TITLE,'configuration':[{'value':'512 GB'}],
-                'quantity':1,'row_bounds':[10,300,490,470],'checkbox_bounds':[18,338,46,366],
-                'quantity_bounds':[415,405,445,445]}}}
-        self.choose(invite,'add_selected')
-        task=self.wait('result','COMPLETED')
-        self.assertEqual(task['context']['guided']['cart']['target_total_minor'],28000)
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
-        self.assertEqual(self.bridge.operations.count('SELECT_CART_ROW'),1)
-        self.assertIn('opaque_selected',self.bridge.pictures)
-        self.assertIsNone(task['manual_request'])
 
     def test_existing_matching_cart_row_can_be_priced_without_proving_a_new_add(self):
         invite = self.selected_panel(after='cart')
@@ -1063,7 +974,7 @@ class GuidedFlowTests(unittest.TestCase):
         guide = self.wait('result', 'COMPLETED')['context']['guided']
         self.assertEqual(guide['add_evidence']['cart_quantity'],1)
         self.assertIsNone(guide['add_evidence']['receipt'])
-        self.assertEqual(guide['cart']['target_total_minor'],28000)
+        self.assertEqual(guide['cart']['basket_total_minor'],28000)
         self.assertNotIn('OPEN_CART', self.bridge.operations)
 
     def test_an_uncertain_add_stops_without_manual_shopping_and_resume_never_readds(self):
@@ -1123,8 +1034,9 @@ class GuidedFlowTests(unittest.TestCase):
             'cartActivityClass': 'com.jd.lib.cart.ShoppingCartNewActivity'}
         self.bridge.page = 'cart_shell'
         self.choose(add,'open_cart')
-        review = self.wait('cart_review')
-        self.assertIn('已进入购物车',review['manual_request']['title'])
+        waiting=self.wait('cart_select');self.choose(waiting,'confirm_cart')
+        review = self.wait('cart_select')
+        self.assertIn('尚未读全',review['manual_request']['title'])
         self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
         self.assertEqual(self.bridge.pictures[-1],'cart_shell')
         self.assertNotIn('OPEN_CART',self.bridge.operations)
@@ -1140,10 +1052,11 @@ class GuidedFlowTests(unittest.TestCase):
             {'text':'去结算','bounds':[350,882,470,925]}]}
         self.bridge.page = 'receipt'
         self.choose(add,'open_cart')
-        review = self.wait('cart_review')
+        waiting=self.wait('cart_select');self.choose(waiting,'confirm_cart')
+        review = self.wait('cart_select')
         self.assertTrue(review['context']['guided']['cart_frame_ref'])
         self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
-        self.assertEqual(self.bridge.pictures.count('web'),1)
+        self.assertEqual(self.bridge.pictures.count('web'),2)
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
         checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
         self.assertEqual(checks[-1]['arrival_evidence'],'cart_screenshot')
@@ -1169,7 +1082,8 @@ class GuidedFlowTests(unittest.TestCase):
         self.runtime.text_reader.read.return_value = {'records': [
             {'text': '购物车', 'bounds': [32,40,160,100]}, {'text': '购物车还是空的', 'bounds': [120,350,350,430]}]}
         self.choose(wait, 'picture_cart')
-        review = self.wait('cart_review')
+        waiting=self.wait('cart_select');self.choose(waiting,'confirm_cart')
+        review = self.wait('cart_select')
         self.assertTrue(review['context']['guided']['cart_frame_ref'])
         self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
         self.assertEqual(self.bridge.operations.count('OPEN_CART'), 1)
@@ -1221,8 +1135,8 @@ class GuidedFlowTests(unittest.TestCase):
         self.choose(invite, 'add_selected')
         guide = self.wait('result', 'COMPLETED')['context']['guided']
         self.assertIsNone(guide['cart']['spec'])
-        self.assertEqual(guide['cart']['expected_spec'], '512 GB')
-        self.assertEqual(guide['cart']['target_total_minor'], 28000)
+        self.assertEqual(guide['add_evidence']['spec'], '512 GB')
+        self.assertEqual(guide['cart']['basket_total_minor'], 28000)
         self.assertEqual(guide['add_evidence']['cart_quantity'], 1)
         self.assertIsNone(guide['add_evidence']['receipt'])
         self.assertNotIn('规格待核', guide['message'])
@@ -1238,8 +1152,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertTrue(guide['add_evidence']['selection_frame_ref'])
         self.assertEqual(guide['cart']['spec'], '规格：512 GB')
         self.assertEqual(guide['cart']['quantity'], 1)
-        self.cart_reviewer.assert_called_once()
-        self.assertEqual(len(self.cart_reviewer.call_args.kwargs['images']), 2)
+        self.cart_reviewer.assert_not_called()
         self.assertIsNone(done['manual_request'])
 
     def test_opaque_sku_sheet_uses_native_image_bound_add_target(self):
@@ -1252,7 +1165,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.choose(invite, 'add_selected')
         guide = self.wait('result', 'COMPLETED')['context']['guided']
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
-        self.assertEqual(guide['cart']['target_total_minor'], 28000)
+        self.assertEqual(guide['cart']['basket_total_minor'], 28000)
         self.assertTrue(guide['add_evidence']['selection_frame_ref'])
 
     def test_cart_image_review_uses_user_selected_quantity_instead_of_initial_input(self):
@@ -1264,20 +1177,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'chosen'
         self.choose(invite, 'add_selected')
         facts = self.wait('result', 'COMPLETED')['context']['guided']['cart']
-        self.assertEqual(facts['expected_quantity'], 2)
-        self.assertEqual(facts['target_total_minor'], facts['cart_total_minor'])
+        self.assertEqual(facts['selected_items'][0]['quantity'], 2)
+        self.assertEqual(facts['basket_total_minor'], facts['cart_total_minor'])
+        self.assertIsNone(facts['target_total_minor'])
 
-    def test_selection_comparison_failure_happens_in_cart_after_add_without_quoting(self):
-        invite = self.selected_panel(after='cart')
-        self.bridge.metadata['chosen']['selectedSkuAdd'] = {'targetRef': 'add'}
-        self.cart_reviewer.return_value = {'data': {'target_identity_supported': True,
-            'configuration_supported': False, 'quantity_supported': True}}
-        self.choose(invite, 'add_selected')
-        failed = self.wait('open_cart', 'ERROR')
-        guide = failed['context']['guided']
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
-        self.assertIsNone(guide['cart']['target_total_minor'])
-        self.assertFalse(guide['cart']['selection_image_supported'])
 
     def test_selection_picture_is_saved_when_native_sku_metadata_is_missing(self):
         invite = self.selected_panel()
@@ -1309,37 +1212,19 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.page, 'cart')
         self.assertEqual(len([e for e in guide['offer_evidence'] if e['route'].startswith('购物车 /')]), 2)
         self.assertEqual(guide['cart_offer_coverage'], 'complete')
-        self.assertEqual(guide['cart']['target_total_minor'], 28000)
+        self.assertEqual(guide['cart']['basket_total_minor'], 28000)
         self.assertFalse(any(t and '领取' in t for _, _, t in self.bridge.actions))
 
-    def test_failed_background_cart_read_releases_the_pending_state(self):
-        entered, release = threading.Event(), threading.Event()
-        self.task('JD', 'https://item.jd.com/123456.html')
-        add = self.wait('add')
-        self.reading('offers')
-        def fail(frame):
-            entered.set()
-            release.wait(3)
-            raise RuntimeError('reader failed')
-        self.runtime.text_reader.read.side_effect = fail
-        self.bridge.page = 'missing_total'
-        try:
-            self.choose(add,'read_cart')
-            self.wait('cart_reading')
-            self.assertTrue(entered.wait(1))
-        finally:
-            release.set()
-        review = self.wait('cart_review')
-        self.assertIn('合计', review['manual_request']['instructions'])
-        self.assertNotIn('所选规格', review['manual_request']['instructions'])
-        calls = len(self.bridge.calls)
-        context = review['context']
-        context['guided']['step'] = 'cart_reading'
-        self.store.update_task(self.id, {'context':context, 'manual_request':dict(review['manual_request'], buttons=[])})
-        self.runtime._resume_readings(self.id)
-        recovered = self.wait('cart_review')
-        self.assertTrue(recovered['manual_request']['buttons'])
-        self.assertEqual(len(self.bridge.calls),calls)
+    def test_failed_item_detail_read_releases_the_pending_state(self):
+        invite=self.selected_panel(after='no_rows')
+        self.bridge.views['no_rows']=[node('all','全选',900),node('pay','结算(1)',940)]
+        self.bridge.metadata['no_rows']={'cartActivityClass':'com.jd.lib.cart.ShoppingCartNewActivity'}
+        self.choose(invite,'add_selected');waiting=self.wait('cart_select');self.reading('offers')
+        self.page_reader.side_effect=RuntimeError('model unavailable')
+        self.choose(waiting,'confirm_cart');waiting=self.wait('cart_select')
+        self.assertIn('待结算合计',waiting['manual_request']['instructions'])
+        self.assertEqual(waiting['context']['guided']['cart']['item_detail_error'],'RuntimeError')
+        self.assertIsNone(waiting.get('result'))
 
 
 class CartEvidenceTests(unittest.TestCase):

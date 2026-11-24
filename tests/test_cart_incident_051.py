@@ -119,22 +119,65 @@ class IncidentFlowTests(unittest.TestCase):
             'cart':copy.deepcopy(EVIDENCE['frames'][self.bridge.page]['models'][1])}}
         return invite
 
-    def test_handoff_selects_once_then_finishes_from_new_selected_frame(self):
-        invite=self.prepare();self.choose(invite,'add_selected');done=self.wait('result','COMPLETED')
-        self.assertEqual(done['result']['quote_status'],'verified')
-        self.assertEqual(done['context']['guided']['cart']['target_total_minor'],949900)
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
-        self.assertEqual(self.bridge.operations.count('SELECT_CART_ROW'),1)
-        self.assertNotIn('SCROLL_CART_CONTENT',self.bridge.operations)
-        self.assertIsNone(done['manual_request'])
-
-    def test_unreadable_quantity_exhausts_local_rereads_without_losing_visible_row(self):
-        invite=self.prepare();self.runtime.text_reader.read_crop.return_value=[]
-        self.choose(invite,'add_selected');done=self.wait('open_cart','ERROR')
-        self.assertNotIn('SCROLL_CART_CONTENT',self.bridge.operations)
+    def test_user_selects_then_new_image_proves_the_basket_total(self):
+        invite=self.prepare();self.choose(invite,'add_selected');waiting=self.wait('cart_select')
         self.assertNotIn('SELECT_CART_ROW',self.bridge.operations)
-        self.assertIsNone(done.get('result'))
+        self.bridge.page='selected'  # The user selects this item in the shopping app.
+        self.choose(waiting,'confirm_cart');done=self.wait('result','COMPLETED')
+        self.assertEqual(done['result']['quote_status'],'verified')
+        self.assertEqual(done['context']['guided']['cart']['basket_total_minor'],949900)
+        self.assertIsNone(done['context']['guided']['cart']['target_total_minor'])
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertNotIn('SELECT_CART_ROW',self.bridge.operations)
+        self.assertNotIn('SCROLL_CART_CONTENT',self.bridge.operations)
+
+    def test_missing_item_quantity_keeps_total_separate_from_incomplete_details(self):
+        invite=self.prepare();self.runtime.text_reader.read_crop.return_value=[]
+        self.choose(invite,'add_selected');waiting=self.wait('cart_select');self.bridge.page='selected'
+        self.choose(waiting,'confirm_cart');done=self.wait('result','COMPLETED')
+        facts=done['context']['guided']['cart']
+        self.assertEqual(facts['basket_total_minor'],949900)
+        self.assertFalse(facts['item_details_complete'])
+        self.assertFalse(facts['selected_items'])
+        self.assertNotIn('SELECT_CART_ROW',self.bridge.operations)
+
+    def test_opaque_cart_remains_readable_after_arrival_marker_expires(self):
+        invite=self.prepare()
+        self.bridge.routes['chosen','ADD_SELECTED_SKU']='receipt'
+        self.bridge.routes['receipt','OPEN_CART']='unselected'
+        for name in ('unselected','selected'):
+            self.bridge.metadata[name]={'width':1280,'height':2772,'cartDestinationCandidate':True}
+        original_request=self.bridge.request
+        capture_surfaces=[]
+        def native_guard(method,payload):
+            data=json.loads(payload)
+            if method=='guided_picture' and self.bridge.page=='receipt':
+                # Receipt navigation uses the ordinary synthetic bridge frame;
+                # the two cart captures below use the real incident images.
+                render=self.bridge.image
+                try:
+                    self.bridge.image=None
+                    return original_request(method,payload)
+                finally:self.bridge.image=render
+            if method=='guided_picture' and self.bridge.page in {'unselected','selected'}:
+                capture_surfaces.append(data['surface'])
+                if not self.bridge.metadata[self.bridge.page].get('cartDestinationCandidate') and data['surface']!='picture_cart':
+                    return json.dumps({'ok':False,'error':'guided_page_unavailable',
+                        'capture_diagnostics':{'reason':'capture_surface_unconfirmed','target_count':0}})
+            return original_request(method,payload)
+        self.bridge.request=native_guard
+        self.choose(invite,'add_selected');waiting=self.wait('cart_select')
+        self.bridge.page='selected'
+        self.bridge.metadata['selected'].pop('cartDestinationCandidate')
+        self.choose(waiting,'confirm_cart');done=self.wait('result','COMPLETED')
+        first=done['context']['guided']['cart_frame_ref']
+        for _ in range(4):
+            self.choose(done,'read_cart',actor='cart_observer');done=self.wait('result','COMPLETED')
+            self.assertEqual(done['context']['guided']['cart']['basket_total_minor'],949900)
+            self.assertNotEqual(done['context']['guided']['cart_frame_ref'],first)
+        self.assertTrue(all(surface=='picture_cart' for surface in capture_surfaces[1:]))
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertNotIn('SELECT_CART_ROW',self.bridge.operations)
 
 
 if __name__=='__main__':unittest.main()
