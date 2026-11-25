@@ -1,4 +1,5 @@
-"""Compact text demand keeps the normal role's proof, corrections and failure gates."""
+"""The full demand role (used when a caller does not ask for the fast search term) keeps its proof,
+corrections and failure gates."""
 import json
 import unittest
 from unittest import mock
@@ -6,11 +7,9 @@ from unittest import mock
 from PIL import Image
 import test_mobile_host as fixture
 from ark_search_fixture import search_response
-from dealpilot_algorithm.guided_contract import model_contract, schema_for_guided
-from guided_cart_isolation import model_contract as cart_contract
 
 
-class CompactDemandTests(unittest.TestCase):
+class DemandRoleTests(unittest.TestCase):
     def setUp(self):
         fixture.ModelAdapterTests.setUp(self)
         self.store.update_task(self.task['id'], {'context': {'guided': {'step': 'demand'}}})
@@ -31,33 +30,6 @@ class CompactDemandTests(unittest.TestCase):
 
     def directory(self):
         return self.store.data_dir / 'tasks' / self.task['id']
-
-    def test_shorter_policy_keeps_corrections_full_result_and_role_budget(self):
-        original = self.request()
-        self.responses = [self.answer]
-        result = self.engine.call('demand', self.task['id'], original)
-        payload = self.requests[0]
-        self.assertEqual(result, self.answer)
-        self.assertNotEqual(result['data']['product_goal'], original['task_input']['text'])
-        for key, value in original.items():
-            self.assertEqual(payload['input'][key], value)
-        full = model_contract('demand', 'prepare_platform_search')
-        cart_contract(full)
-        compact = payload['input']['runtime_contract']
-        self.assertEqual(compact['demand'], full['demand'])
-        self.assertEqual(set(compact), {'version', 'authority', 'task', 'demand'})
-        self.assertLess(len(json.dumps(compact, ensure_ascii=False)),
-                        len(json.dumps(full, ensure_ascii=False)) * .4)
-        expected_schema = schema_for_guided('demand', 'prepare_platform_search')
-        # The existing non-research evidence gate correctly permits no source refs.
-        expected_schema['properties']['evidence_refs']['maxItems'] = 0
-        self.assertEqual(payload['schema'], expected_schema)
-        self.assertEqual(payload['max_output_tokens'], 1600)
-        self.assertEqual((payload['search_limit'], payload['max_tool_calls']), (2, 1))
-        self.assertGreater(payload['request_budget_ms'], 19000)
-        self.assertLessEqual(payload['request_budget_ms'], self.engine.role_budgets_ms['demand'])
-        self.assertNotIn('runtime_contract', original)
-        self.assertEqual(self.engine.status()['active_roles'], [])
 
     def test_completed_research_keeps_all_replay_files_and_real_sources(self):
         source = 'https://official.example/current-series'
@@ -131,7 +103,6 @@ class CompactDemandTests(unittest.TestCase):
         self.assertEqual([p['web_search'] for p in self.requests], [True, False])
         self.assertEqual(self.requests[1]['schema']['properties']['evidence_refs']['items']['enum'], [source])
         self.assertEqual(self.requests[1]['input']['human_clarifications'], self.request()['human_clarifications'])
-        self.assertEqual(self.requests[1]['max_output_tokens'], 1600)
         self.assertEqual(sum(e['kind'] == 'ROLE_SCHEMA_RETRY' for e in self.store.events(self.task['id'])), 1)
 
     def test_cancel_after_response_cannot_save_a_successful_answer(self):

@@ -127,7 +127,21 @@ class DoubaoRequestsTest {
         assertEquals(1200, clamped.getInt("max_output_tokens"))
     }
 
-    @Test fun compactDemandBoundsOutputAndSearchWithoutDroppingSourceRules() {
+    @Test fun searchTermReadsProductPhotoInTheStrictCallOnly() {
+        val photo = JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,AA=="))
+        val input = input().put("subtask", "search_term").put("images", JSONArray().put("photo.jpg"))
+        val body = DoubaoRequests.body("m", input, JSONArray().put(DoubaoRequests.text(input)).put(photo))
+        val parts = body.getJSONArray("input").getJSONObject(0).getJSONArray("content")
+        assertEquals("input_image", parts.getJSONObject(1).getString("type"))
+        assertEquals("json_schema", body.getJSONObject("text").getJSONObject("format").getString("type"))
+        val role = input().put("images", JSONArray().put("photo.jpg"))
+        try {
+            DoubaoRequests.body("m", role, JSONArray().put(DoubaoRequests.text(role)).put(photo))
+            fail("A role result skipped the collection step")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun demandResearchBoundsOutputAndSearchWithoutDroppingSourceRules() {
         val input = input().put("role", "demand").put("subtask", "prepare_platform_search")
             .put("web_search", true).put("max_output_tokens", 1600)
             .put("search_limit", 2).put("max_tool_calls", 1)

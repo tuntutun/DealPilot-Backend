@@ -10,14 +10,17 @@ internal object DoubaoRequests {
         val research = input.optBoolean("web_search")
         // One call searches and answers in the strict schema: no separate collection text
         // to write and re-read (two calls measured ~16 s; one call 4.7-7.5 s on 2026-11-25).
-        require(collect || (input.optJSONArray("images")?.length() ?: 0) == 0) {
-            "严格结构化输出不能携带图片，以保持采集与结果分离"
-        }
-        require(collect || (0 until content.length()).all { content.getJSONObject(it).optString("type") == "text" }) {
-            "严格结构化输出只接受文本输入"
-        }
         // The search-term request carries its own short rules; adding the role text costs time.
         val brief = input.optString("subtask") == "search_term"
+        // Ark accepts images with a strict schema (0.9-1.8 s, 2026-11-25). Role results
+        // still collect first so page facts and positions are recorded before judging;
+        // a search term has nothing to record, so it reads the product photo directly.
+        require(collect || brief || (input.optJSONArray("images")?.length() ?: 0) == 0) {
+            "严格结构化输出不能携带图片，以保持采集与结果分离"
+        }
+        require(collect || brief || (0 until content.length()).all { content.getJSONObject(it).optString("type") == "text" }) {
+            "严格结构化输出只接受文本输入"
+        }
         val system = input.getString("instructions") + if (brief) {
             ""
         } else if (research && !collect) {
