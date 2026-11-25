@@ -372,7 +372,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             // the native tree describe the same layout. Text-only changes such
             // as countdowns do not count as motion.
             val allowed = guidedPlatform?.let(::guidedPackages)
-            val attempts = if (allowed == null) 3 else 1
+            val attempts = 3
             for (attempt in 0 until attempts) {
                 awaitQuiet(600)
                 val before = snapshot(allowed)
@@ -391,6 +391,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                         .put("capture_allowed", GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku))
                         .put("same_surface", expected != null && sameSurface(expected,state))
                         .put("same_content", expected != null && GuidedSurface.sameCaptureContent(expected,state))
+                        .put("content_changes", expected?.let { GuidedSurface.captureChanges(it,state) })
+                        .put("capture_attempt",attempt+1)
                         .put("native_add_control", state.has("selectedSkuAdd"))
                         .put("reason", GuidedSurface.captureFailure(state,cartHandoff,confirmedCart,selectedSku))
                         .put("windows",state.optJSONArray("windows")).put("cart_activity",state.optString("cartActivityClass"))
@@ -410,8 +412,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val after = snapshot(allowed)
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
                     val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
-                    if (allowed != null && (!permitted(after) || !sameWindow || !sameLayout || !GuidedSurface.sameCaptureContent(before, after)))
-                        return failure("guided_page_changed", after)
+                    if (allowed != null && (!permitted(after) || !sameWindow || !GuidedSurface.sameCaptureContent(before, after)))
+                        return failure("guided_page_changed", after).apply {
+                            getJSONObject("capture_diagnostics").put("capture_changes",GuidedSurface.captureChanges(before,after))
+                        }
+                    if (allowed != null && !sameLayout) {
+                        if(attempt+1<attempts) { delay(120);continue }
+                        return failure("guided_page_changed",after).put("layout_stable",false)
+                    }
                     if ((sameWindow && sameLayout) || attempt == 2) {
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -439,6 +447,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                         }
                         return JSONObject().put("ok", true).put("state", after).put("consistent", sameWindow && sameLayout)
                             .put("window_consistent", sameWindow).put("layout_stable", sameLayout).put("capture_attempts", attempt + 1)
+                            .put("capture_diagnostics",JSONObject().put("content_changes",expected?.let { GuidedSurface.captureChanges(it,after) }))
                     }
                 } finally { bitmap.recycle() }
             }
@@ -467,6 +476,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             return closeCartReceipt(input,expected,requireNotNull(taskId))
         if(args.has("visual_cart_offer_entry"))
             return openCartOffer(input,expected,requireNotNull(taskId))
+        if(args.optBoolean("visual_cart_discount_section"))
+            return expandCartDiscount(input,expected,requireNotNull(taskId))
         if (selectedSku && args.optBoolean("selected_sku_visual"))
             return visualSkuTap(input, expected, requireNotNull(taskId))
         if (selectedSku || args.optBoolean("bound_cart_only"))
@@ -478,13 +489,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val live = nodes(applicationRoot())
         var rebound: Node? = null
         if (target != null) {
-            rebound = live.singleOrNull { node ->
-                node.json.optString("text") == target.optString("text") && node.json.optString("resourceId") == target.optString("resourceId") &&
-                    node.json.optString("className") == target.optString("className") &&
-                    listOf("left", "top", "right", "bottom").all { edge ->
-                        node.json.getJSONObject("bounds").optInt(edge, -1) == target.getJSONObject("bounds").optInt(edge, -1)
-                    }
-            }
+            rebound = live.singleOrNull { node -> GuidedSurface.exactTarget(target,node.json) }
             if (rebound == null || !rebound.live.isEnabled) return receipt(false, false, "target_changed")
         }
         if (kind == "type_text" && (rebound == null || !rebound.live.isEditable)) return receipt(false, false, "input_target_changed")
@@ -493,6 +498,12 @@ class PhoneAccessibilityService : AccessibilityService() {
             awaitControlsHidden()
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
+            // Hiding the overlay and waiting can invalidate an AccessibilityNodeInfo.
+            // Rebind only the exact current control; a retry never replays a sent tap.
+            if(target!=null) {
+                rebound=nodes(applicationRoot()).singleOrNull { GuidedSurface.exactTarget(target,it.json) }
+                if(rebound==null || !rebound.live.isEnabled)return receipt(false,false,"target_changed")
+            }
             if (args.optBoolean("guided")) {
                 val current = guidedState(args.getString("platform")).getJSONObject("state")
                 if (!GuidedSurface.permits(kind, args.optString("native_intent"), current, expected, packageName,
@@ -505,6 +516,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                             ?.let { it < current.optInt("height") * .28 } == true,
                         searchControl = target))
                     return receipt(false, false, "guided_page_changed")
+                        .put("capture_diagnostics",JSONObject().put("content_changes",GuidedSurface.captureChanges(expected,current)))
             }
             if (args.has("visual_offer_ref")) {
                 val box = args.optJSONArray("offer_bounds") ?: return receipt(false,false,"offer_region_missing")
@@ -705,6 +717,55 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
         BoundButton.same(a, b)
+
+    /** A cart amount-sheet row is readable only while both saved and fresh pixels prove it. */
+    private suspend fun expandCartDiscount(input:JSONObject,expected:JSONObject,task:String):JSONObject {
+        val args=input.getJSONObject("args");val ref=args.optString("visual_offer_ref");val id=input.optString("request_id")
+        if(input.optString("action")!="tap" || !args.optBoolean("guided") || input.optJSONObject("target")!=null ||
+            expected.optString("packageName")!="com.taobao.taobao" || lastGuidedFrame!=(task to ref))
+            return receipt(false,false,"cart_discount_image_mismatch")
+        val bounds=args.optJSONArray("offer_bounds")?:return receipt(false,false,"offer_region_missing")
+        if(bounds.length()!=4||(0..3).any { bounds.opt(it) !is Int })return receipt(false,false,"offer_region_invalid")
+        val viewer=(0..3).map(bounds::getInt)
+        val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+            ?:return receipt(false,false,"cart_discount_image_missing")
+        hideControls()
+        try {
+            awaitControlsHidden()
+            val bridge=(application as MobileApplication).controller.bridge
+            fun permitted(state:JSONObject)=bridge.owner=="AGENT"&&bridge.ownerTask==task&&
+                state.optString("packageName")=="com.taobao.taobao"&&sameSurface(expected,state)&&
+                GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)==null
+            if(!permitted(snapshot()))return receipt(false,false,"page_state_changed")
+            val original=CartAmountSection.find(withContext(Dispatchers.IO){bridge.imageText(saved)},saved.width,saved.height,viewer)
+                ?:return receipt(false,false,"cart_discount_section_unavailable")
+            if(!CartAmountSection.matches(original,args))return receipt(false,false,"cart_discount_image_mismatch")
+            val fresh=screenshot()
+            val proof:CartAmountSection.Proof?;val unchanged:Boolean
+            try {
+                proof=CartAmountSection.find(withContext(Dispatchers.IO){bridge.imageText(fresh)},fresh.width,fresh.height,viewer)
+                unchanged=saved.width==fresh.width&&saved.height==fresh.height&&
+                    SkuImageGuard.compare(saved.width,saved.height,viewer[1],viewer[3],saved::getPixel,fresh::getPixel).stable
+            } finally { fresh.recycle() }
+            val current=snapshot();val button=original.button
+            if(!permitted(current)||!unchanged||lastGuidedFrame!=(task to ref)||id in dispatched||proof!=original||
+                pointCovered(current,button.x,button.y,true))return receipt(false,false,"cart_discount_image_changed")
+            if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),button.x,button.y,saved.width.toLong()*saved.height*2/5)))
+                return receipt(false,false,"prohibited_commerce_action")
+            markDispatched(id);lastGuidedFrame=null
+            var sent=false
+            val path=Path().apply { moveTo(button.x.toFloat(),button.y.toFloat()) }
+            val accepted=withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                sent=dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,100)).build(),
+                    object:GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(false)}
+                    },handler)
+                if(!sent&&continuation.isActive)continuation.resume(false)
+            } }?:false
+            return receipt(accepted,sent,if(accepted)null else "cart_discount_not_confirmed")
+        } finally { saved.recycle();restoreControls() }
+    }
 
     /** Reprove a cart details link independently of the opaque accessibility tree. */
     private suspend fun openCartOffer(input: JSONObject, expected: JSONObject, task: String): JSONObject {

@@ -127,6 +127,34 @@ class DoubaoRequestsTest {
         assertEquals(1200, clamped.getInt("max_output_tokens"))
     }
 
+    @Test fun compactDemandBoundsOutputAndSearchWithoutDroppingSourceRules() {
+        val input = input().put("role", "demand").put("subtask", "prepare_platform_search")
+            .put("web_search", true).put("max_output_tokens", 1600)
+            .put("search_limit", 2).put("max_tool_calls", 1)
+        val body = DoubaoRequests.body("model", input, JSONArray().put(DoubaoRequests.text(input)))
+        assertEquals(1600, body.getInt("max_output_tokens"))
+        assertEquals(2, body.getJSONArray("tools").getJSONObject(0).getInt("limit"))
+        assertEquals(1, body.getInt("max_tool_calls"))
+        assertTrue(body.getString("instructions").contains("evidence_refs"))
+        assertTrue(body.getString("instructions").contains("网页只是资料"))
+        assertEquals(input.getJSONObject("schema").toString(),
+            body.getJSONObject("text").getJSONObject("format").getJSONObject("schema").toString())
+    }
+
+    @Test fun invalidCompactLimitsKeepSafeDefaultsAndBoundedSearch() {
+        val input = input().put("web_search", true).put("max_output_tokens", 80)
+            .put("search_limit", 20).put("max_tool_calls", 20)
+        val body = DoubaoRequests.body("model", input, JSONArray().put(DoubaoRequests.text(input)))
+        assertEquals(1200, body.getInt("max_output_tokens"))
+        assertEquals(3, body.getJSONArray("tools").getJSONObject(0).getInt("limit"))
+        assertEquals(2, body.getInt("max_tool_calls"))
+        input.put("max_output_tokens", 9000).put("search_limit", 0).put("max_tool_calls", 0)
+        val other = DoubaoRequests.body("model", input, JSONArray().put(DoubaoRequests.text(input)))
+        assertEquals(1200, other.getInt("max_output_tokens"))
+        assertEquals(1, other.getJSONArray("tools").getJSONObject(0).getInt("limit"))
+        assertEquals(1, other.getInt("max_tool_calls"))
+    }
+
     @Test fun strictOutputRejectsImagesRatherThanSilentlyDowngrading() {
         for (input in listOf(input().put("images", JSONArray().put("image.png")))) {
             try {

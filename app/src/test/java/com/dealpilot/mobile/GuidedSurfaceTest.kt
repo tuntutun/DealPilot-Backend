@@ -6,6 +6,66 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GuidedSurfaceTest {
+    private fun jdDetail()=state("华为笔记本 Pro S","¥7899","已选 丝绒白 16GB 512GB","优惠详情","加入购物车","店铺","距结束 09:02:41","第1张图片，共8张")
+        .put("packageName","com.jingdong.app.mall").put("width",1280).put("height",2772).apply {
+            val array=getJSONArray("targets")
+            for(i in 0 until array.length())array.getJSONObject(i).put("resourceId","com.jd.lib.productdetail:id/x$i")
+                .put("className","android.widget.TextView").put("enabled",true)
+                .put("bounds",JSONObject().put("left",40).put("top",300+i*120).put("right",1000).put("bottom",350+i*120))
+        }
+    @Test fun obfuscatedJdIdsAllowOnlyExplicitTimerAndImagePageChanges() {
+        val before=jdDetail();val after=JSONObject(before.toString())
+        after.getJSONArray("targets").getJSONObject(6).put("text","距结束 09:02:40")
+        after.getJSONArray("targets").getJSONObject(7).put("text","第2张图片，共8张")
+        assertTrue(GuidedSurface.sameCaptureContent(before,after))
+        assertTrue(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",after,before,"workbench",true,boundNavigationTarget=true))
+        assertFalse(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",after,before,"workbench",true))
+        assertFalse(GuidedSurface.permits("tap","CLAIM_PROMOTION",after,before,"workbench",true,boundNavigationTarget=true))
+    }
+    @Test fun unchangedRecognizedTitleCannotHidePriceSkuOrSelectionChanges() {
+        for((index,value) in listOf(0 to "其他笔记本",1 to "¥7999",2 to "已选 蓝色 32GB 1TB",7 to "第2张图片，共9张")) {
+            val before=jdDetail();before.getJSONArray("targets").getJSONObject(0).put("resourceId","shop:id/item_title")
+            val after=JSONObject(before.toString());after.getJSONArray("targets").getJSONObject(index).put("text",value)
+            assertFalse("changed $value",GuidedSurface.sameCaptureContent(before,after))
+        }
+        val before=jdDetail();val after=JSONObject(before.toString())
+        after.getJSONArray("targets").getJSONObject(2).put("selected",true)
+        assertFalse(GuidedSurface.sameCaptureContent(before,after))
+        assertFalse(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",after,before,"workbench",true,boundNavigationTarget=true))
+        assertTrue(GuidedSurface.captureChanges(before,after).getBoolean("selection_changed"))
+    }
+    @Test fun arbitraryCarouselCopyExpiryAndSensitivePagesRemainStrict() {
+        for((old,next) in listOf("有效期至2027-01-01 09:02:41" to "有效期至2027-01-01 09:02:40",
+                "倒计时 有效期至2027-01-01 09:02:41" to "倒计时 有效期至2027-01-01 09:02:40",
+                "满300减20" to "满400减20","蓝色" to "白色","1/16" to "2/16","推荐甲商品" to "推荐乙商品")) {
+            val before=jdDetail();before.getJSONArray("targets").getJSONObject(6).put("text",old)
+            val after=JSONObject(before.toString());after.getJSONArray("targets").getJSONObject(6).put("text",next)
+            assertFalse(GuidedSurface.sameCaptureContent(before,after))
+        }
+        val before=jdDetail();val after=JSONObject(before.toString())
+        after.getJSONArray("targets").getJSONObject(6).put("text","请输入验证码123456")
+        val diag=GuidedSurface.captureChanges(before,after)
+        assertFalse(GuidedSurface.sameCaptureContent(before,after))
+        assertTrue(diag.getBoolean("text_redacted"));assertFalse(diag.toString().contains("123456"))
+    }
+    @Test fun diagnosticIdentifiesPriceAndBoundsChangesAndRemainsBounded() {
+        val before=jdDetail();val after=JSONObject(before.toString())
+        after.getJSONArray("targets").getJSONObject(1).put("text","¥7999")
+        val change=GuidedSurface.captureChanges(before,after)
+        assertTrue(change.getBoolean("price_changed"));assertTrue(change.getBoolean("critical_changed"))
+        assertEquals(1,change.getInt("removed_count"));assertEquals(1,change.getInt("added_count"))
+        assertTrue(change.getJSONArray("added").length()<=6)
+    }
+    @Test fun currentControlMustRebindExactlyAfterOverlayWasHidden() {
+        val target=jdDetail().getJSONArray("targets").getJSONObject(3)
+        assertTrue(GuidedSurface.exactTarget(target,JSONObject(target.toString())))
+        for(key in listOf("text","resourceId","className")) {
+            assertFalse(GuidedSurface.exactTarget(target,JSONObject(target.toString()).put(key,"changed")))
+        }
+        val moved=JSONObject(target.toString());moved.getJSONObject("bounds").put("top",999)
+        assertFalse(GuidedSurface.exactTarget(target,moved))
+        assertFalse(GuidedSurface.exactTarget(target,JSONObject(target.toString()).put("enabled",false)))
+    }
     @Test fun hiddenProgressFlagNeverExemptsAWindowStillInTheInventory() {
         val box=JSONObject().put("left",49).put("top",377).put("right",1115).put("bottom",2067)
         val s=state().put("width",1280).put("height",2772).put("windowId",246)

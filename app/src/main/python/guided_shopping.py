@@ -506,6 +506,10 @@ class GuidedShopping(HandoffReadings):
             self._save(task_id, context, generation)
         else:
             result = self.device.execute(task_id, serial, request, observation)
+        if intent in {'OPEN_DISCOUNT_PANEL','OPEN_OFFER_SECTION','CLOSE_OFFER_VIEW'}:
+            guide['last_offer_action'] = {'key':key,'intent':intent,'source':observation['observation_id'],
+                'sent':result.get('sent'),'accepted':result.get('ok') is True,'error':result.get('error')}
+            self._save(task_id,context,generation)
         if intent == 'OPEN_CART':
             guide['cart_navigation'] = {'key': key, 'sent': result.get('sent'), 'accepted': result.get('ok'), 'error': result.get('error'), 'detail': result.get('detail')}
             self._save(task_id, context, generation)
@@ -524,6 +528,7 @@ class GuidedShopping(HandoffReadings):
                 'accepted': bool(result.get('ok')),
                 'error': result.get('error'),
                 'detail': result.get('detail'),
+                'capture_diagnostics': result.get('capture_diagnostics'),
                 'request_id': request['request_id'],
                 'target_text': action.get('target_text'),
                 'input_text': action.get('text') if intent == 'TYPE_SEARCH' else None,
@@ -812,7 +817,8 @@ class GuidedShopping(HandoffReadings):
         self._save(task_id, context, generation)
         self.store.event(task_id, 'GUIDED_HANDOFF_FRAME', message='已保存交接画面' if frame else '交接画面保存失败',
                          duration_ms=round((time.monotonic() - started) * 1000),
-                         data={'step': guide['step'], 'section': section, 'page': pages.page(observation), 'frame_ref': seen[stamp]})
+                         data={'step': guide['step'], 'section': section, 'page': pages.page(observation), 'frame_ref': seen[stamp],
+                               'capture_diagnostics': (frame or {}).get('capture_diagnostics')})
         if frame:
             return frame, frame
         fresh = self._guide_read(task_id, context, generation)

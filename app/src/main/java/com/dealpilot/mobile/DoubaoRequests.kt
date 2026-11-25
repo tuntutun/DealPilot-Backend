@@ -49,7 +49,8 @@ internal object DoubaoRequests {
         }
         return JSONObject().put("model", model).put("stream", false).put("store", false)
             .put("thinking", JSONObject().put("type", "disabled"))
-            .put("max_output_tokens", input.optInt("max_output_tokens", 0).takeIf { it in 16..8192 }
+            // Only the search-term call may ask for a tiny answer; other roles keep a safe floor.
+            .put("max_output_tokens", input.optInt("max_output_tokens", 0).takeIf { it in (if (brief) 16 else 256)..8192 }
                 ?: if (research) 1200 else if (collect) 4096 else 8192)
             .put("instructions", system)
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", nativeContent))).apply {

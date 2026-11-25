@@ -111,6 +111,7 @@ def _device_type(adb, targets_for_state):
                     'package': state['packageName'], 'surface': surface, 'targets': targets,
                     'text': '\n'.join(t['text'] for t in targets if t.get('text')),
                     'native_state': state, 'foreground': foreground,
+                    'capture_diagnostics': response.get('capture_diagnostics'),
                     'input_allowed': bool(state.get('screenReady') and response.get('consistent')),
                     'capture_consistency': {
                         'status': 'stable' if response.get('consistent') else
@@ -913,12 +914,22 @@ class MobileModelEngine:
                 raise EngineError('角色请求已取消')
             self.pin(task_id)
             guided = bool((self.store.get_task(task_id).get('context') or {}).get('guided'))
+            compact_demand = (guided and role == 'demand'
+                              and input_data.get('subtask') == 'prepare_platform_search' and not images)
             if guided:
                 from dealpilot_algorithm.guided_contract import model_contract, schema_for_guided
                 # A trusted contract replaces old human-add/field-rule prompts.
                 input_data['runtime_contract'] = model_contract(role, input_data.get('subtask'), input_data.get('_parallel_section'))
-                from guided_cart_isolation import model_contract as cart_contract
-                cart_contract(input_data['runtime_contract'])
+                if compact_demand:
+                    # Text demand does not need cart geometry or offer-reading policy.
+                    # Keep the complete demand policy, user corrections and result schema;
+                    # it still uses this role's evidence, validation and retry pipeline.
+                    contract = input_data['runtime_contract']
+                    input_data['runtime_contract'] = {key: contract[key]
+                        for key in ('version', 'authority', 'task', 'demand')}
+                else:
+                    from guided_cart_isolation import model_contract as cart_contract
+                    cart_contract(input_data['runtime_contract'])
                 instructions, selected = '你是 DealPilot 的业务处理角色。完成本次结构化任务。', []
             else:
                 instructions, selected = self._instructions(role, task_id, input_data)
@@ -966,6 +977,10 @@ class MobileModelEngine:
                        'schema': schema, 'images': transport, 'web_search': research,
                        # A web search runs inside the one strict call; only images are collected first.
                        'response_mode': 'collect' if transport else 'structure'}
+            if compact_demand:
+                # Leave room for intent, explicit requirements and actual source URLs.
+                # Only tool fan-out/output size changes; the role deadline is unchanged.
+                payload.update(max_output_tokens=1600, search_limit=2, max_tool_calls=1)
             if visual_collection:
                 # The collector cannot see the result contract; tell it, in words,
                 # which observable facts and positions the result will need.

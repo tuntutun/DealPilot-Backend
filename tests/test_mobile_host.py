@@ -138,6 +138,16 @@ class DeviceAdapterTests(unittest.TestCase):
             self.assertEqual(image.size, (400, 800))
         self.assertFalse(self.observation['desktop_required'])
         self.assertEqual(self.observation['native_state']['windowId'], 7)
+        request = self.bridge.request
+        changes = {'content_changes': {'changed_count': 1, 'content_compatible': True}}
+        def diagnosed(method, payload):
+            answer = json.loads(request(method, payload))
+            if method == 'observe':
+                answer['capture_diagnostics'] = changes
+            return json.dumps(answer)
+        self.bridge.request = diagnosed
+        captured = self.device.observe('task', 'android-local')
+        self.assertEqual(captured['capture_diagnostics'], changes)
 
 
 
