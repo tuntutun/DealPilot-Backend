@@ -1,0 +1,2799 @@
+{
+ "source": "0.5.66 run 2026-11-25 09:40, Taobao home. \"before\" is the home page; \"popup\" is the same page after a 限时福利 poplayer appeared and swallowed the search-bar tap.",
+ "before": {
+  "observation_id": "073be9ab79f743669e0a5cf1ccdbcdee",
+  "package": "com.taobao.taobao",
+  "width": 1080,
+  "height": 2340,
+  "targets": [
+   {
+    "id": "n0",
+    "parent_id": null,
+    "text": "",
+    "resource_id": null,
+    "class": "androidx.viewpager.widget.ViewPager",
+    "bounds": [
+     0,
+     315,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     1239
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n1",
+    "parent_id": "n0",
+    "text": "",
+    "resource_id": null,
+    "class": "androidx.recyclerview.widget.RecyclerView",
+    "bounds": [
+     0,
+     315,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     1239
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n2",
+    "parent_id": "n1",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.HorizontalScrollView",
+    "bounds": [
+     26,
+     315,
+     1054,
+     684
+    ],
+    "center": [
+     540,
+     499
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n3",
+    "parent_id": "n2",
+    "text": "百亿补贴",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     26,
+     315,
+     202,
+     499
+    ],
+    "center": [
+     114,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n4",
+    "parent_id": "n2",
+    "text": "淘宝秒杀",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     239,
+     315,
+     415,
+     499
+    ],
+    "center": [
+     327,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n5",
+    "parent_id": "n2",
+    "text": "淘宝直播",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     452,
+     315,
+     628,
+     499
+    ],
+    "center": [
+     540,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n6",
+    "parent_id": "n2",
+    "text": "天猫超市",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     665,
+     315,
+     841,
+     499
+    ],
+    "center": [
+     753,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n7",
+    "parent_id": "n2",
+    "text": "新人特惠",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     878,
+     315,
+     1054,
+     499
+    ],
+    "center": [
+     966,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n8",
+    "parent_id": "n2",
+    "text": "红包签到",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     26,
+     499,
+     202,
+     683
+    ],
+    "center": [
+     114,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n9",
+    "parent_id": "n2",
+    "text": "芭芭农场",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     239,
+     499,
+     415,
+     683
+    ],
+    "center": [
+     327,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n10",
+    "parent_id": "n2",
+    "text": "领淘金币",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     452,
+     499,
+     628,
+     683
+    ],
+    "center": [
+     540,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n11",
+    "parent_id": "n2",
+    "text": "充值中心",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     665,
+     499,
+     841,
+     683
+    ],
+    "center": [
+     753,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n12",
+    "parent_id": "n2",
+    "text": "试用领取",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     878,
+     499,
+     1054,
+     683
+    ],
+    "center": [
+     966,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n13",
+    "parent_id": "n1",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     736,
+     1080,
+     840
+    ],
+    "center": [
+     540,
+     788
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n14",
+    "parent_id": "n13",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.ScrollView",
+    "bounds": [
+     253,
+     736,
+     728,
+     840
+    ],
+    "center": [
+     490,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n15",
+    "parent_id": "n14",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     253,
+     736,
+     728,
+     840
+    ],
+    "center": [
+     490,
+     788
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n16",
+    "parent_id": "n15",
+    "text": "好物立减，大牌9折起",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     270,
+     759,
+     626,
+     817
+    ],
+    "center": [
+     448,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n17",
+    "parent_id": "n13",
+    "text": "福利",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     774,
+     763,
+     848,
+     813
+    ],
+    "center": [
+     811,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n18",
+    "parent_id": "n13",
+    "text": "立即查看",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     881,
+     763,
+     1029,
+     813
+    ],
+    "center": [
+     955,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n19",
+    "parent_id": "n1",
+    "text": "苹果星球支架防摔新款创意手机壳",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     46,
+     1390,
+     505,
+     1439
+    ],
+    "center": [
+     275,
+     1414
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n20",
+    "parent_id": "n1",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     552,
+     863,
+     1057,
+     1584
+    ],
+    "center": [
+     804,
+     1223
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n21",
+    "parent_id": "n1",
+    "text": "闪魔适用小米17/18promax背屏膜",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     46,
+     2138,
+     505,
+     2164
+    ],
+    "center": [
+     275,
+     2151
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n22",
+    "parent_id": "n1",
+    "text": "【重磅新品】小米官方米家扫地机器人6max拖地扫拖自清洁一体机",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     575,
+     2134,
+     1034,
+     2164
+    ],
+    "center": [
+     804,
+     2149
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n23",
+    "parent_id": "n0",
+    "text": "popViewIdentifier",
+    "resource_id": "com.taobao.taobao:id/homepage_pop_view",
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     2060,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n24",
+    "parent_id": "n23",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     2060,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     2112
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n25",
+    "parent_id": "n24",
+    "text": "27号晚8点开卖",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     209,
+     2087,
+     458,
+     2137
+    ],
+    "center": [
+     333,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n26",
+    "parent_id": "n24",
+    "text": ",距活动开始",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     458,
+     2087,
+     653,
+     2137
+    ],
+    "center": [
+     555,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n27",
+    "parent_id": "n24",
+    "text": "2天2小时",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     653,
+     2087,
+     808,
+     2137
+    ],
+    "center": [
+     730,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n28",
+    "parent_id": "n24",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     996,
+     2071,
+     1077,
+     2152
+    ],
+    "center": [
+     1036,
+     2111
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n29",
+    "parent_id": "n28",
+    "text": "뉜",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     1010,
+     2085,
+     1062,
+     2137
+    ],
+    "center": [
+     1036,
+     2111
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n30",
+    "parent_id": null,
+    "text": "",
+    "resource_id": "com.taobao.taobao:id/multi_tab",
+    "class": "android.widget.HorizontalScrollView",
+    "bounds": [
+     0,
+     90,
+     1044,
+     199
+    ],
+    "center": [
+     522,
+     144
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n31",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     0,
+     90,
+     186,
+     193
+    ],
+    "center": [
+     93,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n32",
+    "parent_id": "n31",
+    "text": "关注,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     49,
+     111,
+     141,
+     172
+    ],
+    "center": [
+     95,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n33",
+    "parent_id": "n32",
+    "text": "关注",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     49,
+     111,
+     141,
+     172
+    ],
+    "center": [
+     95,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n34",
+    "parent_id": "n30",
+    "text": "推荐,已选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     186,
+     107,
+     290,
+     176
+    ],
+    "center": [
+     238,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n35",
+    "parent_id": "n34",
+    "text": "推荐",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     186,
+     107,
+     290,
+     176
+    ],
+    "center": [
+     238,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n36",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     335,
+     90,
+     531,
+     193
+    ],
+    "center": [
+     433,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n37",
+    "parent_id": "n36",
+    "text": "闪购,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     335,
+     111,
+     503,
+     172
+    ],
+    "center": [
+     419,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n38",
+    "parent_id": "n37",
+    "text": "闪购",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     335,
+     111,
+     427,
+     172
+    ],
+    "center": [
+     381,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n39",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     531,
+     90,
+     651,
+     193
+    ],
+    "center": [
+     591,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n40",
+    "parent_id": "n39",
+    "text": "国补,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     531,
+     111,
+     623,
+     172
+    ],
+    "center": [
+     577,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n41",
+    "parent_id": "n40",
+    "text": "国补",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     531,
+     111,
+     623,
+     172
+    ],
+    "center": [
+     577,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n42",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     651,
+     90,
+     817,
+     193
+    ],
+    "center": [
+     734,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n43",
+    "parent_id": "n42",
+    "text": "件件减,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     651,
+     111,
+     789,
+     172
+    ],
+    "center": [
+     720,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n44",
+    "parent_id": "n43",
+    "text": "件件减",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     651,
+     111,
+     789,
+     172
+    ],
+    "center": [
+     720,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n45",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     817,
+     90,
+     937,
+     193
+    ],
+    "center": [
+     877,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n46",
+    "parent_id": "n45",
+    "text": "飞猪,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     817,
+     111,
+     909,
+     172
+    ],
+    "center": [
+     863,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n47",
+    "parent_id": "n46",
+    "text": "飞猪",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     817,
+     111,
+     909,
+     172
+    ],
+    "center": [
+     863,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n48",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     937,
+     90,
+     1044,
+     193
+    ],
+    "center": [
+     990,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n49",
+    "parent_id": "n48",
+    "text": "穿搭,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     937,
+     111,
+     1029,
+     172
+    ],
+    "center": [
+     983,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n50",
+    "parent_id": "n49",
+    "text": "穿搭",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     937,
+     111,
+     1029,
+     172
+    ],
+    "center": [
+     983,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n51",
+    "parent_id": null,
+    "text": "扫一扫",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     54,
+     216,
+     132,
+     294
+    ],
+    "center": [
+     93,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n52",
+    "parent_id": null,
+    "text": "搜索栏",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     184,
+     209,
+     756,
+     302
+    ],
+    "center": [
+     470,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n53",
+    "parent_id": null,
+    "text": "拍立淘",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     756,
+     221,
+     825,
+     290
+    ],
+    "center": [
+     790,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n54",
+    "parent_id": null,
+    "text": "搜索",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     851,
+     212,
+     1044,
+     298
+    ],
+    "center": [
+     947,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n55",
+    "parent_id": null,
+    "text": "",
+    "resource_id": "android:id/tabhost",
+    "class": "android.widget.TabHost",
+    "bounds": [
+     0,
+     2142,
+     1080,
+     2296
+    ],
+    "center": [
+     540,
+     2219
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n56",
+    "parent_id": "n55",
+    "text": "首页",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     2142,
+     216,
+     2296
+    ],
+    "center": [
+     108,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n57",
+    "parent_id": "n56",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     36,
+     2153,
+     179,
+     2296
+    ],
+    "center": [
+     107,
+     2224
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n58",
+    "parent_id": "n57",
+    "text": "跳转到猜你喜欢",
+    "resource_id": "com.taobao.taobao:id/iv_image",
+    "class": "android.widget.ImageView",
+    "bounds": [
+     52,
+     2175,
+     162,
+     2285
+    ],
+    "center": [
+     107,
+     2230
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n59",
+    "parent_id": "n55",
+    "text": "视频",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     216,
+     2142,
+     432,
+     2296
+    ],
+    "center": [
+     324,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n60",
+    "parent_id": "n59",
+    "text": "视频",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     294,
+     2235,
+     354,
+     2276
+    ],
+    "center": [
+     324,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n61",
+    "parent_id": "n55",
+    "text": "消息",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     432,
+     2142,
+     648,
+     2296
+    ],
+    "center": [
+     540,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n62",
+    "parent_id": "n61",
+    "text": "2",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     561,
+     2164,
+     616,
+     2219
+    ],
+    "center": [
+     588,
+     2191
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n63",
+    "parent_id": "n61",
+    "text": "消息",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     510,
+     2235,
+     570,
+     2276
+    ],
+    "center": [
+     540,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n64",
+    "parent_id": "n55",
+    "text": "购物车",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     648,
+     2142,
+     864,
+     2296
+    ],
+    "center": [
+     756,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n65",
+    "parent_id": "n64",
+    "text": "购物车",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     711,
+     2235,
+     801,
+     2276
+    ],
+    "center": [
+     756,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n66",
+    "parent_id": "n55",
+    "text": "我的淘宝",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     864,
+     2142,
+     1080,
+     2296
+    ],
+    "center": [
+     972,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n67",
+    "parent_id": "n66",
+    "text": "我的淘宝",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     912,
+     2235,
+     1032,
+     2276
+    ],
+    "center": [
+     972,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   }
+  ]
+ },
+ "popup": {
+  "observation_id": "cf68d79038e94c6eaead8296ee990474",
+  "package": "com.taobao.taobao",
+  "width": 1080,
+  "height": 2340,
+  "targets": [
+   {
+    "id": "n0",
+    "parent_id": null,
+    "text": "",
+    "resource_id": null,
+    "class": "androidx.viewpager.widget.ViewPager",
+    "bounds": [
+     0,
+     315,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     1239
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n1",
+    "parent_id": "n0",
+    "text": "",
+    "resource_id": null,
+    "class": "androidx.recyclerview.widget.RecyclerView",
+    "bounds": [
+     0,
+     315,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     1239
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n2",
+    "parent_id": "n1",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.HorizontalScrollView",
+    "bounds": [
+     26,
+     315,
+     1054,
+     684
+    ],
+    "center": [
+     540,
+     499
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n3",
+    "parent_id": "n2",
+    "text": "百亿补贴",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     26,
+     315,
+     202,
+     499
+    ],
+    "center": [
+     114,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n4",
+    "parent_id": "n2",
+    "text": "淘宝秒杀",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     239,
+     315,
+     415,
+     499
+    ],
+    "center": [
+     327,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n5",
+    "parent_id": "n2",
+    "text": "淘宝直播",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     452,
+     315,
+     628,
+     499
+    ],
+    "center": [
+     540,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n6",
+    "parent_id": "n2",
+    "text": "天猫超市",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     665,
+     315,
+     841,
+     499
+    ],
+    "center": [
+     753,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n7",
+    "parent_id": "n2",
+    "text": "新人特惠",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     878,
+     315,
+     1054,
+     499
+    ],
+    "center": [
+     966,
+     407
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n8",
+    "parent_id": "n2",
+    "text": "红包签到",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     26,
+     499,
+     202,
+     683
+    ],
+    "center": [
+     114,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n9",
+    "parent_id": "n2",
+    "text": "芭芭农场",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     239,
+     499,
+     415,
+     683
+    ],
+    "center": [
+     327,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n10",
+    "parent_id": "n2",
+    "text": "领淘金币",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     452,
+     499,
+     628,
+     683
+    ],
+    "center": [
+     540,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n11",
+    "parent_id": "n2",
+    "text": "充值中心",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     665,
+     499,
+     841,
+     683
+    ],
+    "center": [
+     753,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n12",
+    "parent_id": "n2",
+    "text": "试用领取",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     878,
+     499,
+     1054,
+     683
+    ],
+    "center": [
+     966,
+     591
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n13",
+    "parent_id": "n1",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     736,
+     1080,
+     840
+    ],
+    "center": [
+     540,
+     788
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n14",
+    "parent_id": "n13",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.ScrollView",
+    "bounds": [
+     253,
+     736,
+     728,
+     840
+    ],
+    "center": [
+     490,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n15",
+    "parent_id": "n14",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     253,
+     736,
+     728,
+     840
+    ],
+    "center": [
+     490,
+     788
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n16",
+    "parent_id": "n15",
+    "text": "好物立减，大牌9折起",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     270,
+     759,
+     626,
+     817
+    ],
+    "center": [
+     448,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n17",
+    "parent_id": "n13",
+    "text": "福利",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     774,
+     763,
+     848,
+     813
+    ],
+    "center": [
+     811,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n18",
+    "parent_id": "n13",
+    "text": "立即查看",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     881,
+     763,
+     1029,
+     813
+    ],
+    "center": [
+     955,
+     788
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n19",
+    "parent_id": "n1",
+    "text": "苹果星球支架防摔新款创意手机壳",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     46,
+     1390,
+     505,
+     1439
+    ],
+    "center": [
+     275,
+     1414
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n20",
+    "parent_id": "n1",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     552,
+     863,
+     1057,
+     1584
+    ],
+    "center": [
+     804,
+     1223
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n21",
+    "parent_id": "n1",
+    "text": "闪魔适用小米17/18promax背屏膜",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     46,
+     2138,
+     505,
+     2164
+    ],
+    "center": [
+     275,
+     2151
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n22",
+    "parent_id": "n1",
+    "text": "【重磅新品】小米官方米家扫地机器人6max拖地扫拖自清洁一体机",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     575,
+     2134,
+     1034,
+     2164
+    ],
+    "center": [
+     804,
+     2149
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n23",
+    "parent_id": "n0",
+    "text": "popViewIdentifier",
+    "resource_id": "com.taobao.taobao:id/homepage_pop_view",
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     2060,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n24",
+    "parent_id": "n23",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     2060,
+     1080,
+     2164
+    ],
+    "center": [
+     540,
+     2112
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n25",
+    "parent_id": "n24",
+    "text": "27号晚8点开卖",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     209,
+     2087,
+     458,
+     2137
+    ],
+    "center": [
+     333,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n26",
+    "parent_id": "n24",
+    "text": ",距活动开始",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     458,
+     2087,
+     653,
+     2137
+    ],
+    "center": [
+     555,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n27",
+    "parent_id": "n24",
+    "text": "2天2小时",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     653,
+     2087,
+     808,
+     2137
+    ],
+    "center": [
+     730,
+     2112
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n28",
+    "parent_id": "n24",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     996,
+     2071,
+     1077,
+     2152
+    ],
+    "center": [
+     1036,
+     2111
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n29",
+    "parent_id": "n28",
+    "text": "뉜",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     1010,
+     2085,
+     1062,
+     2137
+    ],
+    "center": [
+     1036,
+     2111
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n30",
+    "parent_id": null,
+    "text": "",
+    "resource_id": "com.taobao.taobao:id/multi_tab",
+    "class": "android.widget.HorizontalScrollView",
+    "bounds": [
+     0,
+     90,
+     1044,
+     199
+    ],
+    "center": [
+     522,
+     144
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n31",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     0,
+     90,
+     186,
+     193
+    ],
+    "center": [
+     93,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n32",
+    "parent_id": "n31",
+    "text": "关注,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     49,
+     111,
+     141,
+     172
+    ],
+    "center": [
+     95,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n33",
+    "parent_id": "n32",
+    "text": "关注",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     49,
+     111,
+     141,
+     172
+    ],
+    "center": [
+     95,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n34",
+    "parent_id": "n30",
+    "text": "推荐,已选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     186,
+     107,
+     290,
+     176
+    ],
+    "center": [
+     238,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n35",
+    "parent_id": "n34",
+    "text": "推荐",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     186,
+     107,
+     290,
+     176
+    ],
+    "center": [
+     238,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n36",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     335,
+     90,
+     531,
+     193
+    ],
+    "center": [
+     433,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n37",
+    "parent_id": "n36",
+    "text": "闪购,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     335,
+     111,
+     503,
+     172
+    ],
+    "center": [
+     419,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n38",
+    "parent_id": "n37",
+    "text": "闪购",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     335,
+     111,
+     427,
+     172
+    ],
+    "center": [
+     381,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n39",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     531,
+     90,
+     651,
+     193
+    ],
+    "center": [
+     591,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n40",
+    "parent_id": "n39",
+    "text": "国补,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     531,
+     111,
+     623,
+     172
+    ],
+    "center": [
+     577,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n41",
+    "parent_id": "n40",
+    "text": "国补",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     531,
+     111,
+     623,
+     172
+    ],
+    "center": [
+     577,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n42",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     651,
+     90,
+     817,
+     193
+    ],
+    "center": [
+     734,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n43",
+    "parent_id": "n42",
+    "text": "件件减,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     651,
+     111,
+     789,
+     172
+    ],
+    "center": [
+     720,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n44",
+    "parent_id": "n43",
+    "text": "件件减",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     651,
+     111,
+     789,
+     172
+    ],
+    "center": [
+     720,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n45",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     817,
+     90,
+     937,
+     193
+    ],
+    "center": [
+     877,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n46",
+    "parent_id": "n45",
+    "text": "飞猪,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     817,
+     111,
+     909,
+     172
+    ],
+    "center": [
+     863,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n47",
+    "parent_id": "n46",
+    "text": "飞猪",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     817,
+     111,
+     909,
+     172
+    ],
+    "center": [
+     863,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n48",
+    "parent_id": "n30",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     937,
+     90,
+     1044,
+     193
+    ],
+    "center": [
+     990,
+     141
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n49",
+    "parent_id": "n48",
+    "text": "穿搭,未选中",
+    "resource_id": null,
+    "class": "android.widget.LinearLayout",
+    "bounds": [
+     937,
+     111,
+     1029,
+     172
+    ],
+    "center": [
+     983,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n50",
+    "parent_id": "n49",
+    "text": "穿搭",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     937,
+     111,
+     1029,
+     172
+    ],
+    "center": [
+     983,
+     141
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n51",
+    "parent_id": null,
+    "text": "扫一扫",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     54,
+     216,
+     132,
+     294
+    ],
+    "center": [
+     93,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n52",
+    "parent_id": null,
+    "text": "搜索栏",
+    "resource_id": null,
+    "class": "android.view.View",
+    "bounds": [
+     184,
+     209,
+     756,
+     302
+    ],
+    "center": [
+     470,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n53",
+    "parent_id": null,
+    "text": "拍立淘",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     756,
+     221,
+     825,
+     290
+    ],
+    "center": [
+     790,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n54",
+    "parent_id": null,
+    "text": "搜索",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     851,
+     212,
+     1044,
+     298
+    ],
+    "center": [
+     947,
+     255
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n55",
+    "parent_id": null,
+    "text": "",
+    "resource_id": "android:id/tabhost",
+    "class": "android.widget.TabHost",
+    "bounds": [
+     0,
+     2142,
+     1080,
+     2296
+    ],
+    "center": [
+     540,
+     2219
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n56",
+    "parent_id": "n55",
+    "text": "首页",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     0,
+     2142,
+     216,
+     2296
+    ],
+    "center": [
+     108,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n57",
+    "parent_id": "n56",
+    "text": "",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     36,
+     2153,
+     179,
+     2296
+    ],
+    "center": [
+     107,
+     2224
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n58",
+    "parent_id": "n57",
+    "text": "跳转到猜你喜欢",
+    "resource_id": "com.taobao.taobao:id/iv_image",
+    "class": "android.widget.ImageView",
+    "bounds": [
+     52,
+     2175,
+     162,
+     2285
+    ],
+    "center": [
+     107,
+     2230
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n59",
+    "parent_id": "n55",
+    "text": "视频",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     216,
+     2142,
+     432,
+     2296
+    ],
+    "center": [
+     324,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n60",
+    "parent_id": "n59",
+    "text": "视频",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     294,
+     2235,
+     354,
+     2276
+    ],
+    "center": [
+     324,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n61",
+    "parent_id": "n55",
+    "text": "消息",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     432,
+     2142,
+     648,
+     2296
+    ],
+    "center": [
+     540,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n62",
+    "parent_id": "n61",
+    "text": "2",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     561,
+     2164,
+     616,
+     2219
+    ],
+    "center": [
+     588,
+     2191
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n63",
+    "parent_id": "n61",
+    "text": "消息",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     510,
+     2235,
+     570,
+     2276
+    ],
+    "center": [
+     540,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n64",
+    "parent_id": "n55",
+    "text": "购物车",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     648,
+     2142,
+     864,
+     2296
+    ],
+    "center": [
+     756,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n65",
+    "parent_id": "n64",
+    "text": "购物车",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     711,
+     2235,
+     801,
+     2276
+    ],
+    "center": [
+     756,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n66",
+    "parent_id": "n55",
+    "text": "我的淘宝",
+    "resource_id": null,
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     864,
+     2142,
+     1080,
+     2296
+    ],
+    "center": [
+     972,
+     2219
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n67",
+    "parent_id": "n66",
+    "text": "我的淘宝",
+    "resource_id": null,
+    "class": "android.widget.TextView",
+    "bounds": [
+     912,
+     2235,
+     1032,
+     2276
+    ],
+    "center": [
+     972,
+     2255
+    ],
+    "clickable": false,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n68",
+    "parent_id": null,
+    "text": "",
+    "resource_id": "com.taobao.taobao:id/poplayer_native_state_id",
+    "class": "android.widget.FrameLayout",
+    "bounds": [
+     115,
+     642,
+     965,
+     1653
+    ],
+    "center": [
+     540,
+     1147
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n69",
+    "parent_id": "n68",
+    "text": "限时福利砸中你",
+    "resource_id": null,
+    "class": "android.widget.ImageView",
+    "bounds": [
+     115,
+     642,
+     965,
+     1653
+    ],
+    "center": [
+     540,
+     1147
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   },
+   {
+    "id": "n70",
+    "parent_id": null,
+    "text": "关闭按钮",
+    "resource_id": null,
+    "class": "android.widget.ImageView",
+    "bounds": [
+     488,
+     1713,
+     592,
+     1817
+    ],
+    "center": [
+     540,
+     1765
+    ],
+    "clickable": true,
+    "enabled": true,
+    "editable": false
+   }
+  ]
+ }
+}

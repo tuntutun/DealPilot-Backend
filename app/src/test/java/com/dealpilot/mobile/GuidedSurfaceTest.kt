@@ -112,6 +112,25 @@ class GuidedSurfaceTest {
         assertFalse(GuidedSurface.permits("tap","OPEN_SEARCH",verified,verified,"workbench",true))
         assertTrue(GuidedSurface.permits("tap","OPEN_DISCOUNT_PANEL",before,before,"workbench",true))
     }
+    @Test fun popupCloseNeedsASmallMidScreenCloseControl() {
+        fun close(label: String, left: Int, top: Int, size: Int, clickable: Boolean = true) = JSONObject().put("text", label)
+            .put("clickable", clickable).put("bounds", JSONObject().put("left", left).put("top", top).put("right", left + size).put("bottom", top + size))
+        fun home(vararg extra: JSONObject) = state("首页", "购物车", "我的淘宝", "限时福利砸中你").put("width", 1080).put("height", 2340).apply {
+            extra.forEach { getJSONArray("targets").put(it) }
+        }
+        // Recorded Taobao poplayer: "关闭按钮" 104 px below the dialog body.
+        val popup = home(close("关闭按钮", 488, 1713, 104))
+        assertTrue(GuidedSurface.popupClose(popup))
+        assertTrue(GuidedSurface.permits("tap", "CLOSE_POPUP", popup, popup, "workbench", true, boundNavigationTarget = true))
+        assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", popup, popup, "workbench", true, boundNavigationTarget = false))
+        assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", popup, popup, "workbench", false, boundNavigationTarget = true))
+        // No close control, a toolbar close at the very top, a huge or inert one: not a popup close.
+        for (state in listOf(home(), home(close("关闭", 20, 60, 100)), home(close("关闭", 0, 900, 600)),
+                home(close("关闭", 488, 1713, 104, clickable = false)), home(close("立即领取", 488, 1713, 104)))) {
+            assertFalse(GuidedSurface.popupClose(state))
+            assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", state, state, "workbench", true, boundNavigationTarget = true))
+        }
+    }
     @Test fun taobaoChevronAllowsTheNamedViewerOnly() {
         assertTrue(GuidedSurface.namedOfferChevron("큚 查看优惠"))
         assertTrue(GuidedSurface.namedOfferChevron("优惠详情，按钮"))

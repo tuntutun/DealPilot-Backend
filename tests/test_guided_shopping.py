@@ -235,6 +235,50 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations.count('RESUME_SHOP'), 2)
         self.assertEqual(self.bridge.operations.count('SUBMIT_SEARCH'), 1)
 
+    def popup_home(self):
+        # Shape of the recorded 2026-11-25 Taobao 限时福利 poplayer, scaled to 500x1000.
+        rows = [node('home', '首页', 910), node('cart', '购物车', 920), node('mine', '我的淘宝', 940),
+                node('search', '搜索框', 40, resource='shop:id/search'),
+                node('pop', '限时福利砸中你', resource='com.taobao.taobao:id/poplayer_native_state_id',
+                     bounds={'left': 53, 'top': 274, 'right': 447, 'bottom': 706}),
+                node('popclose', '关闭按钮', bounds={'left': 226, 'top': 732, 'right': 274, 'bottom': 776})]
+        return rows
+
+    def test_home_popup_is_closed_before_the_search_bar_is_tapped(self):
+        self.bridge.views['popup_home'] = self.popup_home()
+        self.bridge.routes[('app', 'open_app')] = 'popup_home'
+        self.bridge.routes[('popup_home', 'OPEN_SEARCH')] = 'popup_home'
+        self.bridge.routes[('popup_home', 'CLOSE_POPUP')] = 'home'
+        self.task()
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:5], ['open_app', 'CLOSE_POPUP', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.assertEqual(self.bridge.actions[1], ('popup_home', 'CLOSE_POPUP', '关闭按钮'))
+        popup = next(e for e in self.store.events(self.id) if e['kind'] == 'GUIDED_POPUP')
+        self.assertIn('限时福利砸中你', popup['data']['texts'])
+
+    def test_search_tap_swallowed_by_a_new_popup_is_sent_once_more_after_closing_it(self):
+        self.bridge.views['popup_home'] = self.popup_home()
+        self.bridge.views['home_again'] = [n for n in self.popup_home() if n['ref'] not in {'pop', 'popclose'}]
+        # The popup appears as the search bar is tapped; the tap goes into it.
+        self.bridge.routes[('home', 'OPEN_SEARCH')] = 'popup_home'
+        self.bridge.routes[('popup_home', 'CLOSE_POPUP')] = 'home_again'
+        self.task()
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:6],
+                         ['open_app', 'OPEN_SEARCH', 'CLOSE_POPUP', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+
+    def test_a_popup_that_will_not_close_stops_for_the_user_after_two_closes(self):
+        self.bridge.views['popup_home'] = self.popup_home()
+        self.bridge.routes[('app', 'open_app')] = 'popup_home'
+        self.bridge.routes[('popup_home', 'CLOSE_POPUP')] = 'popup_home'
+        self.task()
+        until = time.monotonic() + 3
+        while time.monotonic() < until and self.store.get_task(self.id)['status'] not in {'ERROR', 'PAUSED'}:
+            time.sleep(.02)
+        task = self.store.get_task(self.id)
+        self.assertEqual(self.bridge.operations, ['open_app', 'CLOSE_POPUP', 'CLOSE_POPUP'])
+        self.assertIn('弹窗挡住了搜索栏', task.get('error') or '')
+
     def test_jd_dynamic_search_bar_reaches_results(self):
         from test_guided_search import jd_home
         self.bridge.views['home'] = jd_home()

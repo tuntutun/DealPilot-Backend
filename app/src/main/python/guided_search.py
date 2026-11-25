@@ -73,6 +73,58 @@ def operation(observation, assessment, query, context):
             'platform': nav.PLATFORMS.get(observation['package']), 'search_query': query}, context) or {}).get('action')
 
 
+# Close controls a shop draws under or on a promotion popup. Recorded 2026-11-25 on
+# Taobao home: a "限时福利砸中你" poplayer with a separate "关闭按钮" below it. The
+# shared kernel only knew "关闭/跳过/×" next to red-packet wording, so the search-bar
+# tap went into the popup's backdrop and the search stopped.
+POPUP_CLOSES = {'关闭', '关闭按钮', '关闭弹窗', '关闭广告', '关闭浮层', '关闭窗口', '×', '✕', '✖', '跳过', '跳过广告'}
+
+
+def _label(node):
+    return re.sub(r'\s+', '', str(node.get('text') or node.get('description') or ''))
+
+
+def blocking_popup(observation):
+    """The close control of a modal popup over a shop page, or None.
+
+    A popup is a large dialog body (or a shop poplayer container) in the middle of
+    the screen with one small close control on or just below it. Only closing is
+    offered; the popup's own buttons (领取/收下/查看) are never touched.
+    """
+    w, h = observation.get('width') or 0, observation.get('height') or 0
+    if not w or not h:
+        return None
+    nodes = observation.get('targets', [])
+
+    def size(n):
+        l, t, r, b = n['bounds']
+        return r - l, b - t
+
+    closes = [n for n in nodes if n.get('clickable') and n.get('enabled', True) and _label(n) in POPUP_CLOSES
+              and size(n)[0] <= w * .16 and size(n)[1] <= h * .09
+              and h * .15 < (n['bounds'][1] + n['bounds'][3]) / 2 < h * .92]
+    if not closes:
+        return None
+    bodies = [n for n in nodes if n['bounds'][1] > h * .12 and (
+        'poplayer' in str(n.get('resource_id') or '').lower()
+        or n.get('clickable') and size(n)[0] >= w * .5 and h * .2 <= size(n)[1] <= h * .8)]
+    found = {}
+    for close in closes:
+        cx, cy = (close['bounds'][0] + close['bounds'][2]) / 2, (close['bounds'][1] + close['bounds'][3]) / 2
+        if any(b['bounds'][0] <= cx <= b['bounds'][2] and b['bounds'][1] - h * .12 <= cy <= b['bounds'][3] + h * .12
+               and b is not close for b in bodies):
+            found.setdefault(tuple(close['bounds']), close)
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
+def popup_texts(observation, close):
+    """Short texts near the popup, for the event log only."""
+    h = observation.get('height') or 0
+    top, bottom = close['bounds'][1] - h * .5, close['bounds'][3]
+    return [_label(n)[:30] for n in observation.get('targets', [])
+            if _label(n) and top <= n['bounds'][1] <= bottom][:8]
+
+
 def diagnostic(observation, assessment, scope):
     state = observation.get('native_state') or {}
     return {'observation_id': observation['observation_id'], 'package': observation['package'],

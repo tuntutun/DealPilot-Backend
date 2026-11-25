@@ -46,6 +46,8 @@ LABELS = {
 }
 APP = 'com.dealpilot.mobile'
 SEARCH_INPUTS = {'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'}
+# A shop popup over the search page is closed at most this many times per search.
+POPUP_CLOSE_LIMIT = 2
 STEPS = {
     'demand': 1, 'confirm_demand': 1, 'search': 2, 'pick': 3,
     'detail': 4, 'read_offers': 4, 'offers_wait': 4, 'picture_offers': 4, 'detail_ready': 4, 'detail_return': 4,
@@ -134,6 +136,8 @@ class GuidedShopping(HandoffReadings):
             guide['purchase']=purchase_report(guide)
         self.store.update_task(task['id'], {'context':task['context']})
         guide['resume_attempt_id'] = uuid.uuid4().hex
+        # A new popup after an explicit resume gets its own bounded closes.
+        guide.pop('popup_closes', None)
         if guide.get('cart_isolation'):
             guide.setdefault('cart_isolation_history',[]).append(guide.pop('cart_isolation'))
         last = guide.get('last_search_action') or {}
@@ -718,6 +722,10 @@ class GuidedShopping(HandoffReadings):
             kind = pages.page(observation)
             self.store.event(task_id, 'GUIDED_SEARCH_SURFACE', message='读取站内搜索页面与控件',
                              data={**search.diagnostic(observation, assessment, scope), 'page': kind})
+            close = search.blocking_popup(observation)
+            if close and 'SUBMIT_SEARCH' not in guide['dispatches']:
+                observation = self._close_search_popup(task_id, context, generation, observation, close)
+                continue
             if ('SUBMIT_SEARCH' in guide['dispatches'] and pages.empty_results(observation)
                     and nav.key(pages.result_query(observation, assessment)) in {'', nav.key(query)}):
                 raise RuntimeError('平台搜索「%s」未返回匹配商品。' % query)
@@ -794,6 +802,35 @@ class GuidedShopping(HandoffReadings):
         self.store.event(task_id, 'GUIDED_SEARCH_STOP', message=checkpoint,
                          data={'page': pages.page(observation), 'dispatches': guide['dispatches'], 'error': reason})
         raise RuntimeError('搜索「%s」中断：%s%s。' % (query, checkpoint, detail))
+
+    def _close_search_popup(self, task_id, context, generation, observation, close):
+        """Close a shop popup over the search page, then let a swallowed search-bar tap go again.
+
+        Bounded by POPUP_CLOSE_LIMIT per search; after that the user closes it.
+        Only the popup's close control is tapped, never its own buttons.
+        """
+        guide = context['guided']
+        closes = guide.get('popup_closes', 0)
+        if closes >= POPUP_CLOSE_LIMIT:
+            self._guide_block(task_id, context, generation, '购物 App 的弹窗挡住了搜索栏，自动关闭未成功，请手动关闭弹窗。')
+        guide['popup_closes'] = closes + 1
+        self.store.event(task_id, 'GUIDED_POPUP', message='购物 App 弹窗挡住了搜索栏，先关闭弹窗',
+                         data={'observation_id': observation['observation_id'], 'close': close.get('bounds'),
+                               'texts': search.popup_texts(observation, close), 'attempt': guide['popup_closes']})
+        self._guide_action(task_id, context, generation, observation, pages.tap(close, 'CLOSE_POPUP', '关闭首页弹窗'),
+                           key='CLOSE_POPUP:%d' % guide['popup_closes'])
+        observation = self._guide_after(task_id, context, generation, lambda o: not search.blocking_popup(o))
+        # A search-bar tap sent while the popup was up went into the popup: the page
+        # never left the home page. Only that idempotent tap is released, with a new
+        # request identity; typed or submitted input is never replayed.
+        if (not search.blocking_popup(observation) and pages.page(observation) != 'SEARCH_INPUT'
+                and 'OPEN_SEARCH' in guide['dispatches']
+                and not {'TYPE_SEARCH', 'SUBMIT_SEARCH'} & set(guide['dispatches'])):
+            guide['dispatches'].remove('OPEN_SEARCH')
+            guide.setdefault('search_attempts', {}).pop('OPEN_SEARCH', None)
+            guide['search_retry_id'] = uuid.uuid4().hex
+        self._save(task_id, context, generation)
+        return observation
 
     def _guide_after(self, task_id, context, generation, ready, waits=None):
         waits = waits or ((0.20, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (.25, .40, .65, 1.0))
