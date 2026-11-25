@@ -1,0 +1,298 @@
+{
+  "note": "Actual 0.5.53 incident evidence. Image retains only target row and checkout footer; unrelated shopping/address content removed. Full-frame MLKit drops the footer decimal and quantity stepper signs. Crop OCR success is tested separately with explicit records; no simulated crop result is presented as device validation.",
+  "ref": "ba461e8fda814d44a9190028c323573b",
+  "width": 1280,
+  "height": 2772,
+  "words": [
+    {
+      "text": "|Apple 授权经销商",
+      "bounds": [
+        155,
+        776,
+        282,
+        798
+      ]
+    },
+    {
+      "text": "官方",
+      "bounds": [
+        171,
+        1046,
+        211,
+        1066
+      ]
+    },
+    {
+      "text": "nE品",
+      "bounds": [
+        171,
+        1073,
+        211,
+        1090
+      ]
+    },
+    {
+      "text": "快亮头",
+      "bounds": [
+        254,
+        1065,
+        300,
+        1077
+      ]
+    },
+    {
+      "text": "入会司享 皇可享。",
+      "bounds": [
+        253,
+        1078,
+        386,
+        1090
+      ]
+    },
+    {
+      "text": "A[创作",
+      "bounds": [
+        429,
+        1053,
+        461,
+        1063
+      ]
+    },
+    {
+      "text": "C全选",
+      "bounds": [
+        28,
+        2450,
+        198,
+        2497
+      ]
+    },
+    {
+      "text": "7天价保",
+      "bounds": [
+        525,
+        962,
+        651,
+        995
+      ]
+    },
+    {
+      "text": "Apple/苹果 iPhone 18 Pro Max",
+      "bounds": [
+        521,
+        772,
+        1153,
+        818
+      ]
+    },
+    {
+      "text": "¥10999",
+      "bounds": [
+        522,
+        1127,
+        647,
+        1157
+      ]
+    },
+    {
+      "text": "冰川蓝色,256GB,官方标配",
+      "bounds": [
+        542,
+        871,
+        1050,
+        911
+      ]
+    },
+    {
+      "text": "¥10788新人到手价",
+      "bounds": [
+        521,
+        1039,
+        908,
+        1097
+      ]
+    },
+    {
+      "text": "已亨首购礼金减211>",
+      "bounds": [
+        510,
+        1191,
+        889,
+        1232
+      ]
+    },
+    {
+      "text": "1078800",
+      "bounds": [
+        646,
+        2414,
+        904,
+        2467
+      ]
+    },
+    {
+      "text": "共减¥211.00 |明组>",
+      "bounds": [
+        591,
+        2492,
+        909,
+        2524
+      ]
+    },
+    {
+      "text": "1",
+      "bounds": [
+        1073,
+        1053,
+        1082,
+        1078
+      ]
+    },
+    {
+      "text": "去结算(1)",
+      "bounds": [
+        992,
+        2451,
+        1180,
+        2497
+      ]
+    }
+  ],
+  "answer": {
+    "status": "SUCCESS",
+    "summary": "京东购物车已加载，仅勾选1件Apple iPhone 18 Pro Max，底部合计10788元，关键事实均有当前截图支持。",
+    "data": {
+      "page": {
+        "platform": "JD",
+        "page_type": "CART",
+        "page_loaded": true,
+        "search_query": null,
+        "search_scope": "UNKNOWN",
+        "overlays": [],
+        "selected_product_visible": true,
+        "description": "当前为京东购物车页面，主体内容已完整加载，无登录弹窗、验证码、黑屏或骨架屏遮挡，目标商品行及底部结算栏均清晰可读。",
+        "landmarks": [
+          {
+            "label": "底部全选框",
+            "x": 59,
+            "y": 894
+          },
+          {
+            "label": "目标商品勾选框",
+            "x": 73,
+            "y": 337
+          },
+          {
+            "label": "底部合计区域",
+            "x": 606,
+            "y": 885
+          },
+          {
+            "label": "优惠明细入口",
+            "x": 667,
+            "y": 910
+          },
+          {
+            "label": "去结算按钮",
+            "x": 849,
+            "y": 893
+          }
+        ]
+      },
+      "cart": {
+        "target_found": true,
+        "product_title": "Apple/苹果 iPhone 18 Pro Max",
+        "shop": "Apple产品教育旗舰店",
+        "configuration": [
+          {
+            "key": "颜色",
+            "value": "冰川蓝色"
+          },
+          {
+            "key": "容量",
+            "value": "256GB"
+          },
+          {
+            "key": "版本",
+            "value": "官方标配"
+          }
+        ],
+        "quantity": 1,
+        "total_minor": 1078800,
+        "total_text": "合计（免运费）：¥10788.00",
+        "price_label": "新人到手价：¥10788.00",
+        "selected_target_only": true,
+        "selected_count": 1,
+        "condition_flags": [
+          "已享首购礼金减211元",
+          "仅目标商品行被勾选，其余商品行未被勾选"
+        ],
+        "target_x": 73,
+        "target_y": 337,
+        "row_bounds": [
+          39,
+          266,
+          722,
+          414
+        ],
+        "checkbox_bounds": [
+          39,
+          294,
+          75,
+          315
+        ],
+        "quantity_bounds": [
+          590,
+          333,
+          722,
+          362
+        ],
+        "coordinate_space": "normalized_1000",
+        "visible_items": [
+          {
+            "product_title": "Apple/苹果 iPhone 18 Pro Max",
+            "shop": "Apple产品教育旗舰店",
+            "configuration": [
+              {
+                "key": "颜色",
+                "value": "冰川蓝色"
+              },
+              {
+                "key": "容量",
+                "value": "256GB"
+              },
+              {
+                "key": "版本",
+                "value": "官方标配"
+              }
+            ],
+            "quantity": 1,
+            "row_bounds": [
+              39,
+              266,
+              722,
+              414
+            ],
+            "checkbox_bounds": [
+              39,
+              294,
+              75,
+              315
+            ],
+            "quantity_bounds": [
+              590,
+              333,
+              722,
+              362
+            ]
+          }
+        ]
+      }
+    },
+    "evidence_refs": [
+      "ba461e8fda814d44a9190028c323573b"
+    ],
+    "missing_fields": [],
+    "conflicts": []
+  }
+}

@@ -20,7 +20,10 @@ def identify(observation, frame, records):
     close = [r for r in records if r.get('text', '').strip() in {'X', 'x', '×', '✕', '✖', '关闭'}
              and len(r.get('bounds', [])) == 4 and r['bounds'][0] > w * .7 and r['bounds'][1] < h * .7]
     heading = pages.panel_heading(observation)
-    if not (pages.breakdown(labels) or heading and any(pages.OFFER.search(s) for s in labels)):
+    tab_rows=[r for r in records if r['text'].strip().replace('亨','享') in OFFER_TABS]
+    tab_strip=any(len({r['text'].strip().replace('亨','享') for r in tab_rows
+        if min(first['bounds'][3],r['bounds'][3])>max(first['bounds'][1],r['bounds'][1])})>=2 for first in tab_rows)
+    if not (pages.breakdown(labels) or (heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
         return None
     if len(close) != 1:
         # Accessible viewers retain their native scoped controls. Never invent
@@ -126,3 +129,60 @@ def expand(observation, records, visited):
                 'x':(box[0]+box[2])//2,'y':(t+b)//2,'visual_offer_ref':surface['ref'],
                 'offer_bounds':surface['bounds'],'visual_offer_control':box}
     return None
+
+
+OFFER_TABS = ('已享受优惠', '可再享优惠', '开通立享')
+
+
+def tabs(observation, frame, records):
+    """Read JD's fixed drawer tab strip, never the similarly named membership CTA.
+
+    At least two short labels must share one header row. A tab is visited only
+    when its red underline is present in this saved image, not because a tap
+    was dispatched or because the page has stopped scrolling.
+    """
+    surface=observation.get('offer_surface')
+    if not surface or not frame: return None
+    from guided_offer_regions import valid_records
+    height=surface['bounds'][3]-surface['bounds'][1]
+    candidates=[]
+    for row in valid_records(records):
+        label=row['text'].strip().replace('亨','享')
+        box=row['bounds']
+        if (label in OFFER_TABS and inside(box,surface['bounds'])
+                and surface['close_bounds'][3] <= box[1]
+                and box[3] <= surface['bounds'][1]+height*.15
+                and box[2]-box[0] <= frame['width']*.4):
+            candidates.append({'name':label,'bounds':box})
+    groups=[]
+    for first in candidates:
+        a=first['bounds']
+        group=[r for r in candidates if min(a[3],r['bounds'][3])>max(a[1],r['bounds'][1])]
+        if len({r['name'] for r in group})>=2:
+            groups.append(group)
+    if not groups:
+        return {'expected':list(OFFER_TABS),'controls':{},'selected':None,'ref':frame['observation_id']} if candidates else None
+    group=min(groups,key=lambda rows:min(r['bounds'][1] for r in rows))
+    controls={r['name']:r['bounds'] for r in group}
+    selected=[]
+    from PIL import Image
+    with Image.open(frame['screenshot_path']) as image:
+        image=image.convert('RGB')
+        for name,box in controls.items():
+            l,t,r,b=box; line=b-t; center=(l+r)//2
+            strip=image.crop((max(l,center-int((r-l)*.35)),b+2,
+                              min(r,center+int((r-l)*.35)),min(frame['height'],b+int(line*.95))))
+            red=sum(1 for red,green,blue in strip.getdata() if red>175 and green<130 and blue<150 and red>green*1.6)
+            if red>max(10,(r-l)*.15): selected.append(name)
+    return {'expected':list(OFFER_TABS),'controls':controls,
+            'selected':selected[0] if len(selected)==1 else None,'ref':frame['observation_id']}
+
+
+def tab_action(observation, group, name):
+    surface=observation.get('offer_surface')
+    box=group.get('controls',{}).get(name) if group else None
+    if not surface or not box or name not in OFFER_TABS or surface['ref']!=group['ref']: return None
+    l,t,r,b=box
+    return {'type':'tap','native_intent':'OPEN_OFFER_SECTION','target_text':name,
+            'x':(l+r)//2,'y':(t+b)//2,'visual_offer_ref':surface['ref'],
+            'offer_bounds':surface['bounds'],'visual_offer_control':box,'visual_offer_tab':True}

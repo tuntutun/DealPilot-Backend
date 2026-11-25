@@ -159,9 +159,35 @@ def _device_type(adb, targets_for_state):
         def add_selected_sku(self, task_id, serial, proposal, observation, handoff):
             return self._execute(task_id, serial, proposal, observation, 'AGENT', handoff)
 
+        def bind_selected_sku(self, task_id, serial, observation, handoff, candidate):
+            serial = self._select_serial(serial)
+            with self._lock(serial):
+                self._owner_check(serial, 'AGENT', task_id)
+                record = self._observation_check(task_id, serial, observation)
+                saved = record['payload']
+                if (saved.get('surface') != 'add_selected' or not re.fullmatch(r'[a-f0-9]{32}', handoff or '')
+                        or candidate.get('frame_ref') != saved.get('observation_id')
+                        or not Path(saved.get('screenshot_path') or '').is_file()):
+                    raise adb.ADBError('selection_image_mismatch', '图片定位不属于当前规格交接')
+                response = _rpc(self.bridge, 'bind_selected_sku', {'task_id': str(task_id), 'handoff': handoff,
+                    'frame_ref': saved['observation_id'], 'platform': saved['guided_platform'],
+                    'expected': saved['native_state'], 'candidate': candidate})
+                bound = response.get('selectedSkuAdd')
+                if not isinstance(bound, dict) or not bound.get('visual') or not bound.get('modelLocated'):
+                    raise adb.ADBError('selection_image_mismatch', '手机未绑定本次图片定位')
+                saved['native_state']['selectedSkuAdd'] = bound
+                saved['native_state']['selectedSkuModelHandoff'] = handoff
+                return copy.deepcopy(saved)
+
         def _guided_tap(self, task_id, proposal, observation, handoff):
             import guided_pages as pages
             intent = proposal.get('native_intent')
+            if intent == 'CLOSE_CART_RECEIPT':
+                from guided_selected_action import receipt_close
+                expected = receipt_close(observation)
+                if not expected or any(proposal.get(k) != v for k,v in expected.items()):
+                    raise adb.ADBError('receipt_image_mismatch', '加购成功提示已变化')
+                return self._validate_action(proposal, {**observation,'targets':[]})
             if (proposal.get('visual_offer_ref') == observation.get('observation_id')
                     and intent in {'SCROLL_OFFER_CONTENT','CLOSE_OFFER_VIEW','OPEN_OFFER_SECTION'}):
                 # The original native tree can be behind an opaque drawer.
@@ -201,6 +227,12 @@ def _device_type(adb, targets_for_state):
             x, y = self._point(*node['center'], observation['width'], observation['height'])
             others = [n for n in observation['targets'] if n['id'] != node['id'] and n.get('clickable')
                       and n['bounds'][0] <= x < n['bounds'][2] and n['bounds'][1] <= y < n['bounds'][3]]
+            if intent == 'OPEN_CART':
+                # Fixed cart chrome can overlap a background social-proof label.
+                # This exemption applies only after binding an exact cart control;
+                # mixed labels containing purchase/payment/claim text still block.
+                popularity = re.compile(r'(?:超|已有)?\d+(?:\.\d+)?[万千亿]?\+?人(?:已)?加购[>›]?')
+                others = [n for n in others if not popularity.fullmatch(re.sub(r'[,，\s]', '', str(n.get('text') or '')))]
             self._business_check('tap', {}, others)
             return 'tap', {'guided': True, 'platform': platform, 'native_intent': intent, 'target_id': node['id'],
                            'target_text': pages.label(node), 'x': x, 'y': y, **extra}
@@ -413,7 +445,7 @@ def _constrain_evidence(schema, refs):
                 child['items'] = {'type': 'string', 'enum': list(refs)}
             else:
                 child['maxItems'] = 0
-        elif key == 'evidence_ref':
+        elif key in {'evidence_ref', 'frame_ref'}:
             child['enum'] = list(refs) or ['']
         _constrain_evidence(child, refs)
     if 'items' in schema:
@@ -426,7 +458,7 @@ def _map_visual_evidence(answer, aliases):
         for key, value in answer.items():
             if key == 'evidence_refs' and isinstance(value, list):
                 answer[key] = [aliases.get(ref, ref) if isinstance(ref, str) else ref for ref in value]
-            elif key == 'evidence_ref' and isinstance(value, str):
+            elif key in {'evidence_ref', 'frame_ref'} and isinstance(value, str):
                 answer[key] = aliases.get(value, value)
             else:
                 _map_visual_evidence(value, aliases)
@@ -920,6 +952,11 @@ class MobileModelEngine:
                     validate_shape(answer, schema)
                     if visual_collection:
                         anchors = _position_anchors(payload['input'].get('collected_observation'), input_data)
+                        if input_data.get('subtask') == 'LOCATE_SELECTED_ADD_ACTION':
+                            from guided_selected_action import collection_supports
+                            action = (answer.get('data') or {}).get('action')
+                            if action and not collection_supports(action,payload['input'].get('collected_observation')):
+                                raise EngineError('加购操作原文与位置未在本次原图同一条采集记录中得到支持')
                         answer, ungrounded = _ground_positions(answer, schema, anchors, input_data.get('image_size'))
                         if ungrounded:
                             validate_shape(answer, schema)

@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 
 
 def canonical(text):
-    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥'))
+    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥').replace('満', '满'))
 
 
 def valid_records(records):
@@ -78,6 +78,12 @@ def fragment_matches(fragment, records):
         return False
     if any(texts_match(fragment,r['text']) for r in records):
         return True
+    # A missing currency glyph is recoverable only for a standalone amount in
+    # one coupon card. The caller still checks the card label and exact value.
+    if re.fullmatch(r'[¥￥]\s*\d+(?:\.\d{1,2})?', fragment):
+        number = re.sub(r'[¥￥\s]', '', fragment)
+        if any(re.fullmatch(r'\d+(?:\.\d{1,2})?', r['text'].strip()) and r['text'].strip() == number for r in records):
+            return True
     parts = fragment.split()
     if len(parts)>1 and all(any(texts_match(p,r['text']) for r in records) for p in parts):
         return True
@@ -93,6 +99,24 @@ def fragment_matches(fragment, records):
                 if after[0]-before[2]>max(before[3]-before[1],after[3]-after[1]): break
                 text+=row[j]['text']
                 if texts_match(fragment,text): return True
+    # ML Kit splits wrapped paragraphs and vertical two-line CTA labels. Join
+    # contiguous lines in the SAME column only, bounded to six lines; never
+    # concatenate unrelated OCR order or bridge the gap between coupon cards.
+    for first in ordered:
+        current=first; text=first['text']
+        for _ in range(5):
+            a=current['bounds']; following=[]
+            for row in ordered:
+                b=row['bounds']; height=max(a[3]-a[1],b[3]-b[1])
+                overlap=min(a[2],b[2])-max(a[0],b[0])
+                if 0 <= b[1]-a[3] <= height and overlap >= min(a[2]-a[0],b[2]-b[0])*.65:
+                    following.append(row)
+            if not following: break
+            nearest=min(r['bounds'][1] for r in following)
+            following=[r for r in following if r['bounds'][1] == nearest]
+            if len(following)!=1: break
+            current=following[0]; text+=current['text']
+            if texts_match(fragment,text): return True
     return False
 
 
@@ -100,6 +124,10 @@ def resolve(row, records):
     fragments=row.get('source_fragments')
     if not isinstance(fragments,list) or not 1<=len(fragments)<=20:
         return None
+    # Chevron decorations carry no offer meaning. Ignoring only punctuation
+    # cannot excuse a missing number, condition, status, or CTA word.
+    fragments=[s for s in fragments if isinstance(s,str) and canonical(s)]
+    if not fragments: return None
     local=local_records(row.get('evidence_bounds'),records)
     if local and all(fragment_matches(s,local) for s in fragments):
         return {'bounds':row['evidence_bounds'],'records':local,'binding':'model_region'}

@@ -158,6 +158,52 @@ def _checkbox(frame, rect):
     return candidates[0] if len(candidates)==1 else None
 
 
+def _stepper_quantities(records, frame, rect):
+    """Accept bare digits only between a visible minus and plus in this row."""
+    from PIL import Image
+    w=frame['width']
+    candidates=[r for r in valid_records(records) if re.fullmatch(r'[1-9]\d{0,2}',r['text'].strip())
+                and inside(r['bounds'],rect) and r['bounds'][0]>=w*.65
+                and r.get('source_frame_ref',frame['observation_id'])==frame['observation_id']]
+    found=[]
+    with Image.open(frame['screenshot_path']) as source:
+        if source.size!=(frame['width'],frame['height']):return []
+        source=source.convert('RGB')
+        for row in candidates:
+            l,t,r,b=row['bounds']; line=b-t; center=(t+b)/2
+            area=[max(int(w*.6),l-int(w*.12)),max(rect[1],t-line),min(w,r+int(w*.12)),min(rect[3],b+line)]
+            im=source.crop(area);pending=set()
+            for y in range(im.height):
+                for x in range(im.width):
+                    pixel=im.getpixel((x,y))
+                    if max(pixel)-min(pixel)<25 and 60<sum(pixel)/3<230:
+                        pending.add((x,y))
+            minus=[];plus=[]
+            while pending:
+                seed=pending.pop();stack=[seed];component={seed}
+                while stack:
+                    x,y=stack.pop()
+                    for p in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                        if p in pending:pending.remove(p);stack.append(p);component.add(p)
+                xs,ys=zip(*component);left,top,right,bottom=min(xs),min(ys),max(xs)+1,max(ys)+1
+                width,height=right-left,bottom-top
+                cx=area[0]+(left+right)/2;cy=area[1]+(top+bottom)/2
+                if not (.45*line<=width<=2*line and abs(cy-center)<=line*.6):continue
+                if cx<l and width/max(height,1)>=2.5 and height<=line*.5:
+                    minus.append(cx)
+                elif cx>r and .7<=width/max(height,1)<=1.4 and height>=line*.6:
+                    # A plus must contain crossing bars, not a round badge/digit.
+                    mx,my=(left+right-1)//2,(top+bottom-1)//2
+                    horizontal=sum((x,my) in component for x in range(left,right))/width
+                    vertical=sum((mx,y) in component for y in range(top,bottom))/height
+                    if horizontal>.75 and vertical>.75 and len(component)<width*height*.7:
+                        plus.append(cx)
+            midpoint=(l+r)/2
+            if len(minus)==len(plus)==1 and .5<(midpoint-minus[0])/(plus[0]-midpoint)<2:
+                found.append((int(row['text'].strip()),row['bounds']))
+    return found
+
+
 def supplement(facts, model, words, frame, title, quantity, read_crop=None, allow_other_rows=False, unique_sku=True):
     # A visible but unresolved candidate calls for local repair, not scrolling.
     # This flag grants no permission to click or publish a quote.
@@ -196,11 +242,13 @@ def supplement(facts, model, words, frame, title, quantity, read_crop=None, allo
         return found
     found=quantities(local_records(qty_box,local),True) if inside(qty_box,rect) else []
     if not found: found=quantities(local)
+    if not found: found=_stepper_quantities(local,frame,rect)
     crop_used=False
     if not found and read_crop:
         # Read only this row, not quantities in siblings; returned boxes are mapped to original pixels.
         crop=[int(w*.65),rect[1],w,rect[3]]
-        found=quantities(local_records(crop,read_crop(frame,crop)))
+        cropped=local_records(crop,read_crop(frame,crop))
+        found=quantities(cropped) or _stepper_quantities(cropped,frame,rect)
         crop_used=True
     if len(found)!=1 or found[0][0]!=qty: return result('quantity_ocr_unsupported',crop_used=crop_used)
     qty_box=found[0][1]

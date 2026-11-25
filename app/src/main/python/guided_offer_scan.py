@@ -51,6 +51,8 @@ class OfferScan:
         self.issues = []
         self.scope = scope
         self.observation = None
+        self.completed_routes = set()
+        self.tab_coverage = {}
 
     def read(self):
         observation = self.runtime._guide_read(*self.args)
@@ -141,11 +143,60 @@ class OfferScan:
             return
         ref = frame['observation_id']
         self.guide['offer_ref'] = ref
-        evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature, 'scope': self.scope})
+        tabs=viewer.tabs(observation,frame,self.runtime._frame_words(frame))
+        selected=tabs.get('selected') if tabs else None
+        evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature, 'scope': self.scope,
+                         'tab':selected, 'tab_selection_verified':bool(selected)})
         self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。' % (route, len(evidence))
         self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty, 'surface': observation.get('offer_surface')})
 
-    def browse(self, observation, route, frame=None, parent=None):
+    def browse_tabs(self, observation, route, frame, group):
+        coverage={'expected':group['expected'], 'visited':[], 'completed':[], 'evidence_refs':{}}
+        self.tab_coverage[route]=coverage
+        field='offer_tab_coverage' if self.scope=='detail' else 'cart_offer_tab_coverage'
+        self.guide[field]=self.tab_coverage
+        if not group['controls']:
+            self.save(observation,frame,route,viewport(observation,frame))
+        initial=group.get('selected')
+        order=([initial] if initial else [])+[name for name in group['expected'] if name!=initial]
+        for name in order:
+            if self.pages_seen>=32:
+                self.issues.append('已到单次浏览上限，后续页签待核')
+                break
+            if not group or name not in group['controls']:
+                self.issues.append(name+'页签未能定位，覆盖不完整')
+                continue
+            if group.get('selected')!=name:
+                action=viewer.tab_action(observation,group,name)
+                if not action or not self.action(observation,action,'offer-tab:'+route+':'+name):
+                    self.issues.append(name+'页签未能打开')
+                    continue
+                self.runtime._pause(self.args[0],.3)
+                observation,frame=self.probe(self.read(),'offer-tab:'+route+':'+name)
+                group=viewer.tabs(observation,frame,self.runtime._frame_words(frame)) if frame else None
+            if not group or group.get('selected')!=name:
+                self.issues.append(name+'页签选中状态未由截图确认')
+                continue
+            branch=route+' / '+name
+            ref=frame['observation_id']
+            observation=self.browse(observation,branch,frame,parent=surface_name(observation),tab_pass=True)
+            if any(e['ref']==ref and e['route']==branch for e in self.guide.get('offer_evidence',[])):
+                coverage['visited'].append(name)
+                coverage['evidence_refs'][name]=[e['ref'] for e in self.guide['offer_evidence']
+                    if e['route']==branch and e.get('scope','detail')==self.scope]
+            if branch in self.completed_routes:
+                coverage['completed'].append(name)
+            if observation['package']!=self.package or not surface_name(observation): break
+            observation,frame=self.probe(observation,'offer-tab-next:'+route+':'+name)
+            group=viewer.tabs(observation,frame,self.runtime._frame_words(frame)) if frame else None
+        missing=[name for name in coverage['expected'] if name not in coverage['visited'] or name not in coverage['completed']]
+        if missing:
+            self.issues.append('优惠页签尚未完整核实：'+'、'.join(missing))
+        else:
+            self.completed_routes.add(route)
+        return observation
+
+    def browse(self, observation, route, frame=None, parent=None, tab_pass=False):
         seen = set()
         if frame:
             observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
@@ -160,6 +211,10 @@ class OfferScan:
             if observation['package'] != self.package or surface_name(observation) != section:
                 self.issues.append('优惠页面已切换')
                 break
+            if frame and not tab_pass:
+                group=viewer.tabs(observation,frame,self.runtime._frame_words(frame))
+                if group:
+                    return self.browse_tabs(observation,route,frame,group)
             signature = viewport(observation, frame)
             if signature in seen:
                 stationary += 1
@@ -168,6 +223,7 @@ class OfferScan:
                     self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉已无新增内容',
                         data={'frame_ref': frame['observation_id'], 'basis': 'viewer_unchanged_after_bounded_scrolls',
                               'surface': observation.get('offer_surface')})
+                    self.completed_routes.add(route)
                     break
                 if not observation.get('offer_surface'):
                     self.issues.append('优惠内容未变化，尚未确认页底')
@@ -192,6 +248,8 @@ class OfferScan:
                     continue
                 self.issues.append(expand['target_text']+'未能展开')
             for name in list(pages.browse_links(observation)):
+                if name in viewer.OFFER_TABS:
+                    continue  # These tabs require saved-image selection proof above.
                 branch = route + ' / ' + name
                 if branch in self.visited or name in route.split(' / ') or name in {section, parent}:
                     continue
@@ -230,6 +288,7 @@ class OfferScan:
                     self.issues.append('返回后未核实原优惠页面')
                     return observation
             if pages.at_bottom(observation):
+                self.completed_routes.add(route)
                 break
             move = viewer.scroll(observation) or pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
             if move and observation.get('visual_breakdown'):
@@ -263,12 +322,12 @@ class OfferScan:
         self.observation = current
         count = len(self.guide.get('offer_evidence', []))
         coverage = '已保存 %s 张优惠截图' % count
-        coverage += '。' + '。'.join(dict.fromkeys(self.issues)) if self.issues else '，已浏览至页底'
+        coverage += '。' + '。'.join(dict.fromkeys(self.issues)) if self.issues else '，已浏览可见优惠页签与各页内容'
         self.guide.update(offer_coverage_note=coverage, offer_coverage='partial' if self.issues else 'complete')
         if not count and not self.guide.get('offer_text_only'):
             self.guide['offer_status'] = 'unopened'
         self.runtime.store.event(self.args[0], 'GUIDED_OFFER_COVERAGE', message=coverage,
-                                 data={'frames': count, 'coverage': self.guide['offer_coverage']})
+                                 data={'frames': count, 'coverage': self.guide['offer_coverage'], 'tabs':self.tab_coverage})
         return coverage
 
     def restore(self, kind):
@@ -349,5 +408,5 @@ class OfferScan:
                               '已保存可见优惠说明' if names else '当前画面未见独立的优惠说明入口')
         self.guide.update(cart_offer_note=note, cart_offer_coverage='partial' if self.issues else 'complete' if names else 'not_visible')
         self.runtime.store.event(self.args[0], 'GUIDED_CART_OFFER_COVERAGE', message=note,
-                                 data={'coverage': self.guide['cart_offer_coverage'], 'viewers': names})
+                                 data={'coverage': self.guide['cart_offer_coverage'], 'viewers': names, 'tabs':self.tab_coverage})
         return note

@@ -454,6 +454,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         val args = input.getJSONObject("args")
         if (kind !in setOf("tap", "swipe", "type_text", "back", "open_app", "open_link")) return receipt(false, false, "unsupported_action")
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
+        if(args.optString("native_intent")=="CLOSE_CART_RECEIPT")
+            return closeCartReceipt(input,expected,requireNotNull(taskId))
         if (selectedSku && args.optBoolean("selected_sku_visual"))
             return visualSkuTap(input, expected, requireNotNull(taskId))
         if (selectedSku || args.optBoolean("bound_cart_only"))
@@ -507,10 +509,13 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val control=args.optJSONArray("visual_offer_close") ?: args.optJSONArray("visual_offer_control")
                         ?: return receipt(false,false,"offer_control_missing")
                     val c=Rect(control.optInt(0),control.optInt(1),control.optInt(2),control.optInt(3))
-                    val close=args.has("visual_offer_close") && args.optString("native_intent")=="CLOSE_OFFER_VIEW" && c.width()<=w*.2
+                    val tab=args.optBoolean("visual_offer_tab") && !args.has("visual_offer_close") &&
+                        args.optString("native_intent")=="OPEN_OFFER_SECTION" && c.width()<=w*.4 &&
+                        GuidedSurface.readOnlyOfferTab(args.optString("target_text"),rect.top,rect.bottom,c.top,c.bottom)
+                    val close=args.has("visual_offer_close") && !args.optBoolean("visual_offer_tab") && args.optString("native_intent")=="CLOSE_OFFER_VIEW" && c.width()<=w*.2
                     val expand=args.has("visual_offer_control") && args.optString("native_intent")=="OPEN_OFFER_SECTION" &&
-                        args.optString("target_text") in setOf("已享优惠详情","展开优惠明细","查看全部优惠") && c.width()<=w*.55
-                    if (!(close || expand) || !rect.contains(c) || c.height()>h*.1 ||
+                        !args.optBoolean("visual_offer_tab") && args.optString("target_text") in setOf("已享优惠详情","展开优惠明细","查看全部优惠") && c.width()<=w*.55
+                    if (!(close || expand || tab) || !rect.contains(c) || c.height()>h*.1 ||
                         !c.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"offer_control_invalid")
                 }
             }
@@ -690,7 +695,78 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
         BoundButton.same(a, b)
 
-    /** Empty shopping WebViews use an exact Add caption from two on-device image reads. */
+    /** Dismiss a freshly verified success sheet without following its checkout-labelled CTA. */
+    private suspend fun closeCartReceipt(input: JSONObject, expected: JSONObject, task: String): JSONObject {
+        val args=input.getJSONObject("args");val ref=args.optString("visual_receipt_ref");val id=input.optString("request_id")
+        if(input.optString("action")!="tap" || !args.optBoolean("guided") || expected.optString("packageName")!="com.jingdong.app.mall" ||
+            lastGuidedFrame!=(task to ref))return receipt(false,false,"receipt_image_mismatch")
+        val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+            ?: return receipt(false,false,"receipt_image_missing")
+        hideControls()
+        try {
+            awaitControlsHidden()
+            val bridge=(application as MobileApplication).controller.bridge
+            val before=snapshot(guidedPackages(args.optString("platform")))
+            if(bridge.owner!="AGENT" || bridge.ownerTask!=task || !sameSurface(expected,before) ||
+                GuidedSurface.captureFailure(before,selectedHandoff=true)!=null)return receipt(false,false,"page_state_changed")
+            val original=CartReceiptClose.find(withContext(Dispatchers.IO){bridge.imageText(saved)},saved.width,saved.height)
+                ?: return receipt(false,false,"receipt_close_unavailable")
+            val box=args.optJSONArray("receipt_close_bounds")
+            if(box==null || box.toString()!=JSONArray(listOf(original.left,original.top,original.right,original.bottom)).toString() ||
+                args.optInt("x")!=original.x || args.optInt("y")!=original.y)return receipt(false,false,"receipt_image_mismatch")
+            val fresh=screenshot()
+            val verified=try { CartReceiptClose.find(withContext(Dispatchers.IO){bridge.imageText(fresh)},fresh.width,fresh.height) }
+                finally { fresh.recycle() }
+            val current=snapshot(guidedPackages(args.optString("platform")))
+            if(bridge.owner!="AGENT" || bridge.ownerTask!=task || lastGuidedFrame!=(task to ref) || id in dispatched ||
+                !sameSurface(expected,current) || GuidedSurface.captureFailure(current,selectedHandoff=true)!=null ||
+                !SkuImageGuard.sameButton(original,verified,saved.width,saved.height) || pointCovered(current,original.x,original.y,true))
+                return receipt(false,false,"receipt_image_changed")
+            if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),original.x,original.y,saved.width.toLong()*saved.height*2/5)))
+                return receipt(false,false,"prohibited_commerce_action")
+            markDispatched(id)
+            var sent=false
+            val path=Path().apply { moveTo(original.x.toFloat(),original.y.toFloat()) }
+            val accepted=withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                sent=dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,100)).build(),
+                    object:GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(false)}
+                    },handler)
+                if(!sent && continuation.isActive)continuation.resume(false)
+            } } ?: false
+            return receipt(accepted,sent,if(accepted)null else "gesture_not_confirmed")
+        } finally { saved.recycle();restoreControls() }
+    }
+
+    suspend fun bindSelectedSku(input: JSONObject, owner: String, ownerTask: String?): JSONObject {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val task=input.optString("task_id");val ref=input.optString("frame_ref");val handoff=input.optString("handoff")
+        if (owner!="AGENT" || ownerTask!=task) return receipt(false,false,"manual_owner")
+        if (!Regex("[a-f0-9]{32}").matches(handoff) || lastGuidedFrame != (task to ref))
+            return receipt(false,false,"selection_image_mismatch")
+        val expected=input.optJSONObject("expected") ?: return receipt(false,false,"selection_image_mismatch")
+        val current=snapshot(guidedPackages(input.optString("platform")))
+        if (!sameSurface(expected,current) || current.optString("packageName") !in guidedPackages(input.optString("platform")) ||
+            GuidedSurface.captureFailure(current,selectedHandoff=true)!=null)
+            return receipt(false,false,"selection_window_changed")
+        val file=lastGuidedPicture?.takeIf { it.nameWithoutExtension=="screen-$ref" }
+            ?: return receipt(false,false,"selection_image_missing")
+        val bitmap=android.graphics.BitmapFactory.decodeFile(file.path) ?: return receipt(false,false,"selection_image_missing")
+        try {
+            val bridge=(application as MobileApplication).controller.bridge
+            val rows=withContext(Dispatchers.IO) { bridge.imageText(bitmap) }
+            if (bridge.owner!="AGENT" || bridge.ownerTask!=task || lastGuidedFrame != (task to ref))
+                return receipt(false,false,"selection_image_mismatch")
+            val button=ModelSkuAction.bind(input.optJSONObject("candidate") ?: JSONObject(),ref,bitmap.width,bitmap.height,rows,
+                current.optBoolean("skuOpenedForPurchase")) ?: return receipt(false,false,"selection_model_action_unsafe")
+            visualSkuFrame=VisualSkuFrame(task,ref,current.optString("packageName"),current.optInt("windowId"),button,
+                VisualSkuAdd.contentKey(rows,bitmap.height),VisualSkuAdd.contentTop(rows,bitmap.width,bitmap.height),handoff)
+            return JSONObject().put("ok",true).put("selectedSkuAdd",button.json())
+        } finally { bitmap.recycle() }
+    }
+
+    /** Both deterministic and model-located controls require an unchanged saved selection image. */
     private suspend fun visualSkuTap(input: JSONObject, expected: JSONObject, taskId: String): JSONObject {
         val args = input.getJSONObject("args")
         val proof = visualSkuFrame ?: return receipt(false,false,"selection_image_missing")
@@ -726,7 +802,9 @@ class PhoneAccessibilityService : AccessibilityService() {
             val comparison = try {
                 val rows=withContext(Dispatchers.IO) { bridge.imageText(bitmap) }
                 val button=VisualSkuAdd.find(rows,current.optInt("width"),current.optInt("height"),current.optBoolean("skuOpenedForAdd"),current.optBoolean("skuOpenedForPurchase"))
-                val sameButton=SkuImageGuard.sameButton(proof.button,button,bitmap.width,bitmap.height)
+                val sameButton=if(proof.button.modelLocated)
+                    ModelSkuAction.stillSafe(proof.button,rows,current.optBoolean("skuOpenedForPurchase"),bitmap.height)
+                    else SkuImageGuard.sameButton(proof.button,button,bitmap.width,bitmap.height)
                 val pixels=if(saved!=null && saved.width==bitmap.width && saved.height==bitmap.height)
                     SkuImageGuard.compare(bitmap.width,bitmap.height,proof.contentTop,
                         minOf(bitmap.height,(proof.button.bottom+bitmap.height*.02).toInt()),saved::getPixel,bitmap::getPixel)
@@ -834,7 +912,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val inside = within || n == button
             val inertParent = n in ancestors && n.childCount > 1 && !n.isClickable && !n.isEditable && !n.isCheckable
             val ownLabel = adding && (n == button || within && !n.isClickable)
-            if (listOfNotNull(n.text, n.contentDescription).any { CommerceControlPolicy.blocksBoundClick(it.toString(), inertParent, ownLabel) })
+            if (listOfNotNull(n.text, n.contentDescription).any { CommerceControlPolicy.blocksBoundClick(it.toString(), inertParent, ownLabel, readOnlyCart = !adding) })
                 return true
             return (0 until n.childCount).any { i -> n.getChild(i)?.let { blocked(it, depth + 1, inside) } == true }
         }

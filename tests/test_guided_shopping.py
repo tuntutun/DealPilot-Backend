@@ -902,7 +902,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(guide['cart']['basket_total_minor'],28000)
         self.assertEqual(guide['add_evidence']['spec'],'512 GB')
 
-    def test_plain_sku_confirmation_returns_to_detail_then_adds_preserving_original_selection(self):
+    def test_plain_sku_confirmation_without_receipt_inspects_cart_without_adding_again(self):
         invite = self.selected_panel(after='cart')
         self.bridge.views['confirm'] = [node('heading','套餐',500),node('confirm','确定',900)]
         self.bridge.metadata['confirm'] = {'selectedSkuAdd': {'targetRef':'confirm','operation':'confirm','spec':'512 GB','quantity':1}}
@@ -912,11 +912,11 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'confirm'
         self.choose(invite,'add_selected')
         guide = self.wait('result','COMPLETED')['context']['guided']
-        self.assertEqual([x['operation'] for x in guide['selected_transitions']], ['confirm','entry','add'])
+        self.assertEqual([x['operation'] for x in guide['selected_transitions']], ['confirm'])
         self.assertEqual(guide['add_evidence']['selection_frame_ref'],guide['selected_transitions'][0]['frame_ref'])
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),3)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
 
-    def test_opaque_confirm_entry_and_submit_get_fresh_action_frames(self):
+    def test_opaque_confirmation_without_receipt_never_replays_detail_add(self):
         invite = self.selected_panel(after='cart')
         for name, operation, label in [('confirm','confirm','确定'),('detail','entry','加入购物车'),('chosen','add','确定')]:
             self.bridge.views[name] = []
@@ -928,8 +928,8 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page='confirm'
         self.choose(invite,'add_selected')
         guide=self.wait('result','COMPLETED')['context']['guided']
-        self.assertEqual(len(set(t['frame_ref'] for t in guide['selected_transitions'])),3)
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),3)
+        self.assertEqual(len(set(t['frame_ref'] for t in guide['selected_transitions'])),1)
+        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
 
     def test_detail_entry_that_adds_directly_does_not_click_again(self):
         invite = self.selected_panel(after='receipt')
