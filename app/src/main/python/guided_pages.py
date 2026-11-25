@@ -114,6 +114,9 @@ def cart_photo_kind(frame, words):
     assessment = assess_cart(frame, {'observation_id': frame['observation_id'], 'records': words})
     if assessment:
         return 'obstructed' if assessment['overlays'] else 'cart_screenshot'
+    from guided_offer_surface import jd_cart_footer_proof
+    if jd_cart_footer_proof(frame,words):
+        return 'cart_screenshot'
     # An empty cart has neither a subtotal nor a checkout button.
     header = any(len(r.get('bounds', [])) == 4 and r['bounds'][1] < frame['height']*.20 and
                  r['bounds'][0] < frame['width']*.65 and re.fullmatch(r'(?:我的)?购物车(?:[（(]\d+[)）])?', label(r))

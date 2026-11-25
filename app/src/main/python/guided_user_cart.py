@@ -247,12 +247,12 @@ def read(runtime, task_id, guide, frame, current):
             if not model.get('visible_items') and model.get('product_title'):
                 model['visible_items'] = [model.copy()]
             if not rows:
-                rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop)
+                rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop, partial_details=True)
             if facts.get('cart_total_minor') is None and frame['observation_id'] in answer.get('evidence_refs',[]):
                 recover_footer_total(facts,model,words,frame,runtime.text_reader.read_crop)
     if not current():
         return None
-    items = [{k: row.get(k) for k in ('title', 'shop', 'spec', 'quantity', 'row_bounds')}
+    items = [{k: row.get(k) for k in ('title', 'shop', 'spec', 'quantity', 'row_bounds', 'details_missing', 'row_evidence')}
              for row in rows if row.get('selected') is True]
     if unchanged and not rows:
         items=previous.get('selected_items',[])
@@ -261,7 +261,7 @@ def read(runtime, task_id, guide, frame, current):
     # item detail when both interpretations agree; the observed basket amount is
     # independently grounded in the footer, not in a sum of item list prices.
     complete = bool(type(count) is int and count > 0 and len(items) == count
-                    and all(item.get('quantity') == 1 for item in items))
+                    and all(item.get('quantity') == 1 and not item.get('details_missing') for item in items))
     facts.update(quote_scope=POLICY['quote_scope'], user_handoff=guide.get('user_cart_ack'),
                  basket_total_minor=facts.get('cart_total_minor'), target_total_minor=None,
                  selected_items=items, item_details_complete=complete, isolation_required=False,

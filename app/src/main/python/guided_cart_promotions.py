@@ -12,7 +12,7 @@ from guided_offer_regions import valid_records
 
 MONEY = r'(\d+(?:\.\d{1,2})?)'
 RULE = re.compile(r'(每)?满\s*[¥￥]?\s*' + MONEY + r'\s*(元|件)?\s*[,，]?\s*(?:可|立|再|享)?减\s*[¥￥]?\s*' + MONEY)
-APPLIED = re.compile(r'(?:满减已减|已减|共减|优惠减|已优惠|已省|共优惠|合计优惠|总优惠)\s*[:：]?\s*[¥￥]?\s*' + MONEY)
+APPLIED = re.compile(r'(?:满减已减|已减|共[减減]|优惠减|已优惠|已省|共优惠|合计优惠|总优惠)\s*[:：]?\s*[¥￥]?\s*' + MONEY)
 GAP = re.compile(r'(?:还差|再买|再购|再凑|再购满)\s*[¥￥]?\s*' + MONEY + r'\s*(元|件)?[^。；;\n]{0,22}?(?:可再减|可减|多减|再减|再省|立减|减)\s*[¥￥]?\s*' + MONEY)
 CONTEXT = re.compile(r'满减|每满|满\s*[¥￥]?\d|凑单|还差')
 APPLIED_STATE = re.compile(r'已满足|已享|已参与|已减|已优惠|共减|满减已减')

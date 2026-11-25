@@ -52,6 +52,34 @@ def tab_records(records):
     return result
 
 
+def jd_cart_footer_proof(frame, records):
+    """Read-only JD cart identity when OCR joins its heading with delivery text.
+
+    The bare decimal is an identity landmark, never authority for a quote.
+    """
+    if not frame or frame.get('package') != 'com.jingdong.app.mall':
+        return False
+    import guided_cart_footer as footer
+    from guided_offer_regions import valid_records
+    rows=valid_records(records);w,h=frame['width'],frame['height']
+    pairs=[(footer.normalized(row['text']),row['bounds']) for row in rows]
+    if sum(b[1]<h*.2 and b[0]<w*.65 and bool(re.match(r'^[^\u4e00-\u9fffA-Za-z0-9]*(?:我的)?购物车\(\d{1,4}\)',name)) for name,b in pairs)!=1:
+        return False
+    checkout=footer.checkout_records(rows,h)
+    if len(checkout)!=1 or not (footer.checkout_count(checkout[0]['text']) or 0)>0:
+        return False
+    box=checkout[0]['bounds']
+    if box[0]<w*.55 or box[3]>h*.985:
+        return False
+    if not any(b[1]>=h*.85 and b[2]<w*.4 and re.fullmatch(r'[O0〇○]?全选',name)
+        and abs((b[1]+b[3]-box[1]-box[3])/2)<=h*.065 for name,b in pairs):
+        return False
+    totals=[b for name,b in pairs if re.fullmatch(r'[¥￥*]?\d{1,8}\.\d{2}',name)
+        and b[1]>=h*.85 and b[3]<=h*.985 and b[0]>=w*.3 and b[2]<=box[0]-w*.04
+        and b[3]-b[1]<=h*.045 and abs((b[1]+b[3]-box[1]-box[3])/2)<=h*.065]
+    return len(totals)==1
+
+
 def cart_entry(frame, records):
     """Locate only the cart footer's read-only details, to the left of checkout.
 
@@ -74,9 +102,12 @@ def cart_entry(frame, records):
     if check[0]<w*.55 or check[3]>h*.985:
         return None
     found=[]
+    jd_proof=jd_cart_footer_proof(frame,rows)
     for row in rows:
         text=footer.normalized(row['text'])
         match=re.fullmatch(r'(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\d+(?:\.\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?',text)
+        if not match and jd_proof:
+            match=re.fullmatch(r'共[减減][¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›]?',text)
         if not match:
             continue
         l,t,r,b=row['bounds']
@@ -85,7 +116,7 @@ def cart_entry(frame, records):
             continue
         name=match[1];unit=(r-l)/len(text)
         box=[int(l+unit*match.start(1)),t,int(l+unit*match.end(1)),b]
-        if box[0]<w*.15 or box[2]>check[0]-w*.04 or box[2]-box[0]<w*.06:
+        if box[0]<w*.15 or box[2]>check[0]-w*.04 or box[2]-box[0]<w*(.03 if name=='明细' else .06):
             continue
         found.append({'type':'tap','native_intent':'OPEN_DISCOUNT_PANEL','target_text':name,
             'x':(box[0]+box[2])//2,'y':(t+b)//2,'visual_offer_ref':frame['observation_id'],

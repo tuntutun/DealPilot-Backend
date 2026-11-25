@@ -125,6 +125,13 @@ def _device_type(adb, targets_for_state):
                 if guided and (surface == 'search' or surface == 'add_selected' and picture):
                     (directory / (('search-' if surface == 'search' else 'selection-') + observation_id + '.json')).write_text(
                         json.dumps(observation, ensure_ascii=False), encoding='utf-8')
+                if guided and surface in {'detail', 'read_offers', 'picture_offers'} and not picture:
+                    # Keep two bounded local snapshots so a rejected offer capture
+                    # can be replayed against the real controls, even without an image.
+                    current = directory / 'state-read_offers-current.json'
+                    if current.is_file():
+                        current.replace(directory / 'state-read_offers-previous.json')
+                    current.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
                 with self._guard:
                     if guided:
                         observation['guided_platform'] = guided
@@ -936,7 +943,9 @@ class MobileModelEngine:
             self.store.event(task_id, 'ROLE_START', role='demand', step_id=request_id,
                              message='豆包联网确认型号并给出搜索词' if research else
                              '豆包看图生成站内搜索词' if transport else '豆包生成站内搜索词',
-                             data={**info, 'web_search': research, 'model': self.worker_model, 'budget_ms': budget_ms})
+                             data={**info, 'web_search': research, 'model': self.worker_model, 'budget_ms': budget_ms,
+                                   'original_images': list(images or []), 'sent_images': transport,
+                                   'input_refs': input_data.get('input_refs') or []})
             ledger = ledger_for(self)
             scope = model_scope('demand', self.store.get_task(task_id), input_data)
             while True:
