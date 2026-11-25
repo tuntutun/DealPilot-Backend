@@ -580,6 +580,9 @@ class GuidedShopping(HandoffReadings):
         try:
             answer = self._call('demand', task_id, generation, {
                 'subtask': 'prepare_platform_search', 'web_search': research,
+                # A text request only needs one search term back: short prompt, ~1 s
+                # without search. Image requests keep the full vision role.
+                'fast_search_term': True,
                 # Earlier purchases are reference data; this request decides the goal.
                 'purchase_history': guided_preferences.recent(self.store.data_dir),
                 'purchase_history_note': '用户此前在本应用勾选核价的商品，仅在本次需求含糊时参考品牌、规格习惯；不能替代或改写本次需求。',
@@ -609,15 +612,20 @@ class GuidedShopping(HandoffReadings):
         sources = self.engine.research_sources(task_id) if research else []
         refs = set(answer.get('evidence_refs') or [])
         cited = [s for s in sources if s.get('url') in refs]
-        if research and not url and not cited:
-            raise RuntimeError('联网资料尚不能核实本次要求的最新款，未提交未经核实的搜索词。')
+        unverified = research and not url and not cited
+        if unverified:
+            # The user confirms the term before anything is typed; an uncited current-model
+            # answer is shown with a check note instead of ending the task.
+            note = '联网未取得可核验来源，请核对搜索词里的型号是否为当前在售款'
+            demand['unknowns'] = list(dict.fromkeys([*(demand.get('unknowns') or []), note]))
         context.update(demand=demand, source_platform=platform,
                        target_platform='JD' if platform == 'TAOBAO_FAMILY' else 'TAOBAO_FAMILY',
                        source_search_query=query, current_product_resolution={
                            'web_search': research, 'checked_as_of': today, 'sources': cited,
                            'temporal_requirement': temporal})
         guide.update(step='confirm_demand', platform=platform, query=query, url=url,
-                     message=('已核实当前型号' if research else '需求已整理') + '，请核对后开始')
+                     message=('型号未能联网核实' if unverified else '已核实当前型号' if research else '需求已整理')
+                             + '，请核对后开始')
         self._save(task_id, context, generation, phase='DEMAND', platform=platform)
         self.store.event(task_id, 'GUIDED_DEMAND_READY', role='demand', message=guide['message'],
                          data={'query': query, 'platform': platform, 'sources': cited})

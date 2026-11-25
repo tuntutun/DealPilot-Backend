@@ -425,6 +425,29 @@ def _research_response(outer):
     return '\n'.join(content), sources
 
 
+SEARCH_TERM_RULES = ('把用户的购物需求改写成一个电商站内搜索词：保留品牌、型号、关键规格，去掉口语。'
+                     '用户点名了平台就填 source_platform（淘宝/天猫为 TAOBAO_FAMILY，京东为 JD），否则填 UNKNOWN。只输出 JSON。')
+SEARCH_TERM_WEB = '需求要“最新/新款/今年”时，先搜索一次确认当前在售的具体型号，再用该型号作搜索词。'
+SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['search_query', 'source_platform'],
+                      'properties': {'search_query': {'type': 'string', 'maxLength': 60},
+                                     'source_platform': {'type': 'string', 'enum': ['TAOBAO_FAMILY', 'JD', 'UNKNOWN']}}}
+
+
+def _first_json_object(text):
+    """With a search tool attached, Ark may prefix stray text to the JSON; read the object."""
+    text = str(text or '')
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char == '{':
+            try:
+                value, _ = decoder.raw_decode(text[index:])
+            except ValueError:
+                continue
+            if isinstance(value, dict):
+                return value
+    return None
+
+
 def _keep_cited(answer, sources, input_refs):
     """Drop evidence refs the search did not actually return; a typed URL is not a source."""
     if not isinstance(answer, dict):
@@ -765,6 +788,9 @@ class MobileModelEngine:
         _rpc(self.bridge, 'cancel', {'task_id': task_id})
 
     def call(self, role, task_id, input_data, images=None, cancelled=None):
+        if (role == 'demand' and input_data.get('subtask') == 'prepare_platform_search'
+                and input_data.get('fast_search_term') and not images):
+            return self._search_term(task_id, input_data, cancelled)
         if role != 'page_info' or input_data.get('subtask') != 'DETAIL_OFFER_ENTRY' or input_data.get('_parallel_section'):
             return self._call_single(role, task_id, input_data, images, cancelled)
         # Readers share immutable evidence; only the workflow may move the phone.
@@ -792,6 +818,80 @@ class MobileModelEngine:
         result['status'] = next((s for s in ('FAILED', 'WAITING_USER', 'PARTIAL') if s in statuses), 'SUCCESS')
         result['summary'] = left['summary'] + '；' + right['summary']
         return result
+
+    def _search_term(self, task_id, input_data, cancelled=None):
+        """Turn a text request into one search term with a short prompt.
+
+        The full role prompt and result contract were ~5k input tokens for a
+        two-word answer. Measured on 2026-11-25 with doubao-seed-2-1-lite:
+        this prompt answers in ~1.0 s without search and ~2.0-2.6 s with one
+        Ark web_search of two results (search latency dominates).
+        """
+        from agents import EngineError
+        research = bool(input_data.get('web_search'))
+        request_id = uuid.uuid4().hex
+        started = time.monotonic()
+        request = {'需求': ((input_data.get('task_input') or {}).get('text') or '').strip(),
+                   '补充': [c.get('note') for c in input_data.get('human_clarifications') or [] if c.get('note')],
+                   '今天': input_data.get('current_date')}
+        history = input_data.get('purchase_history') or []
+        if history:
+            request['以往购买（仅在需求含糊时参考）'] = [h.get('chosen') for h in history[:3]]
+        if not request['需求'] and not request['补充']:
+            raise EngineError('需求为空，未生成搜索词')
+        instructions = SEARCH_TERM_RULES + (SEARCH_TERM_WEB if research else '')
+        payload = {'request_id': request_id, 'task_id': task_id, 'role': 'demand', 'subtask': 'search_term',
+                   'instructions': instructions, 'input': request, 'schema': SEARCH_TERM_SCHEMA, 'images': [],
+                   'web_search': research, 'response_mode': 'structure', 'request_budget_ms': 12000,
+                   'max_output_tokens': 80, 'search_limit': 2, 'max_tool_calls': 1}
+        self.store.event(task_id, 'ROLE_START', role='demand', step_id=request_id,
+                         message='豆包联网确认型号并给出搜索词' if research else '豆包生成站内搜索词',
+                         data={'request_id': request_id, 'subtask': 'search_term', 'web_search': research,
+                               'model': self.worker_model})
+        response, attempts = None, 0
+        while response is None:
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+            try:
+                attempts += 1
+                response = _rpc(self.bridge, 'model', payload)
+            except RuntimeError as error:
+                if attempts >= 2 or not TRANSIENT_TRANSPORT.search(str(error)):
+                    self.store.event(task_id, 'ROLE_END', role='demand', step_id=request_id, status='FAILED',
+                                     message='模型请求失败：' + str(error)[:240],
+                                     data={'request_id': request_id, 'subtask': 'search_term'})
+                    raise
+        sources, unknowns = [], []
+        if research:
+            try:
+                _, sources = _research_response(response.get('research_response') or {})
+            except RuntimeError as error:
+                # Ark sometimes answers a current-model question without a citation
+                # (1 in 3 runs on 2026-11-25). The term is still shown, marked for the
+                # user to check in the confirmation card, instead of failing the task.
+                unknowns.append('联网未取得可核验来源，请核对搜索词里的型号是否为当前在售款')
+                self.store.event(task_id, 'ROLE_SEARCH_UNCITED', role='demand', step_id=request_id,
+                                 message=str(error)[:160], data={'request_id': request_id})
+            with self._lock:
+                self._research_sources[task_id] = sources
+        found = _first_json_object(response.get('content'))
+        query = ' '.join(str((found or {}).get('search_query') or '').split())
+        if not query:
+            raise EngineError('模型未给出可用的站内搜索词')
+        platform = (found or {}).get('source_platform')
+        answer = {'status': 'SUCCESS', 'summary': '站内搜索词：' + query,
+                  'evidence_refs': [s['url'] for s in sources], 'missing_fields': [], 'conflicts': [],
+                  'data': {'product_goal': request['需求'] or query,
+                           'source_platform': platform if platform in {'TAOBAO_FAMILY', 'JD'} else 'UNKNOWN',
+                           'search_query': query, 'requirements': [], 'unknowns': unknowns}}
+        self._last_success, self._last_error = datetime.now(timezone.utc).isoformat(), None
+        self.store.event(task_id, 'ROLE_END', role='demand', step_id=request_id, status='SUCCESS',
+                         duration_ms=round((time.monotonic() - started) * 1000, 3), message=answer['summary'],
+                         data={'request_id': request_id, 'subtask': 'search_term', 'status': 'SUCCESS',
+                               'output': answer, 'usage': response.get('usage'), 'attempts': attempts,
+                               'transport_timings': [response.get('timings') or {}],
+                               'web_search': research, 'search_sources': sources})
+        return answer
 
     def _call_single(self, role, task_id, input_data, images=None, cancelled=None):
         from agents import AgentEngine, EngineError, ModelOutputError, validate_shape

@@ -450,17 +450,24 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.submitted_query, TITLE)
         self.demand.assert_called_once()
 
-    def test_latest_product_needs_a_source_before_shopping(self):
+    def test_uncited_latest_product_waits_for_the_user_to_check_the_model(self):
+        # Nothing is typed before confirmation; an uncited current-model term is
+        # shown with a check note instead of ending the task.
         self.engine.research_sources.return_value = []
         self.task(text='最新款笔记本', confirm=False)
-        self.assertIn('最新款', self.wait('demand', 'ERROR')['error'])
+        task = self.wait('confirm_demand')
+        self.assertIn('核对搜索词里的型号', ' '.join(task['context']['demand']['unknowns']))
+        ready = next(e for e in self.store.events(self.id) if e['kind'] == 'GUIDED_DEMAND_READY')
+        self.assertEqual(ready['message'], '型号未能联网核实，请核对后开始')
         self.assertEqual(self.bridge.operations, [])
 
-    def test_current_on_sale_requirement_requires_actual_cited_sources(self):
+    def test_current_on_sale_requirement_searches_and_flags_missing_sources(self):
         self.engine.research_sources.return_value = []
         self.task(text='当前在售的轻薄本', confirm=False)
-        self.assertIn('未经核实', self.wait('demand', 'ERROR')['error'])
+        task = self.wait('confirm_demand')
         self.assertTrue(self.demand.call_args.args[2]['web_search'])
+        self.assertTrue(self.demand.call_args.args[2]['fast_search_term'])
+        self.assertEqual(task['context']['current_product_resolution']['sources'], [])
         self.assertEqual(self.bridge.operations, [])
 
     def test_named_product_does_not_reuse_old_research_or_claim_web_verification(self):
