@@ -807,8 +807,21 @@ class GuidedShopping(HandoffReadings):
         self._save(task_id, context, generation)
         started = time.monotonic()
         frame = self._guide_read(task_id, context, generation, picture=True, expected=observation['native_state'])
-        if frame and (picture_key(frame) == fingerprint or (section in {'offers', 'detail', 'add', 'add_receipt', 'selection'}
-                and pages.same_capture_surface(observation, frame))):
+        diagnostics = copy.deepcopy((frame or {}).get('capture_diagnostics'))
+        accepted = bool(frame and (picture_key(frame) == fingerprint or
+            (section in {'offers', 'detail', 'add', 'add_receipt', 'selection'}
+             and pages.same_capture_surface(observation, frame))))
+        if frame and not accepted:
+            reason = (self._user_cart_capture_rejection(task_id, context, generation, observation, frame)
+                      if section == 'cart' else 'picture_fingerprint_changed')
+            accepted = reason is None
+            if accepted:
+                frame['verified_cart_photo'] = True
+            diagnostics = {**(diagnostics or {}), 'post_capture_guard': {
+                'status': 'accepted' if accepted else 'rejected',
+                'reason': reason or 'native_user_cart_and_current_image_verified',
+                'frame_ref': frame['observation_id']}}
+        if accepted:
             seen[stamp] = frame['observation_id']
         else:
             if frame:
@@ -818,13 +831,28 @@ class GuidedShopping(HandoffReadings):
         self.store.event(task_id, 'GUIDED_HANDOFF_FRAME', message='已保存交接画面' if frame else '交接画面保存失败',
                          duration_ms=round((time.monotonic() - started) * 1000),
                          data={'step': guide['step'], 'section': section, 'page': pages.page(observation), 'frame_ref': seen[stamp],
-                               'capture_diagnostics': (frame or {}).get('capture_diagnostics')})
+                               'capture_diagnostics': diagnostics})
         if frame:
             return frame, frame
         fresh = self._guide_read(task_id, context, generation)
         if fresh['package'] != observation['package']:
             self._guide_block(task_id, context, generation, '已离开本次购物 App，请回到购物页面。')
         return fresh, None
+
+    def _user_cart_capture_rejection(self, task_id, context, generation, before, frame):
+        reason = user_cart.native_capture_rejection(task_id, context['guided'], before, frame)
+        if reason:
+            return reason
+        from PIL import Image
+        try:
+            with Image.open(frame['screenshot_path']) as picture:
+                if picture.size != (frame['width'], frame['height']):
+                    return 'cart_image_dimensions_changed'
+        except (OSError, KeyError):
+            return 'cart_image_unavailable'
+        kind = pages.cart_photo_kind(frame, self._frame_words(frame))
+        self._check(task_id, generation)
+        return None if kind == 'cart_screenshot' else 'current_cart_image_unconfirmed'
 
     def _frame_words(self, frame):
         return (self.text_reader.read(frame) or {}).get('records', []) if frame else []

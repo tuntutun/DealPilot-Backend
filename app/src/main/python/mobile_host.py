@@ -122,6 +122,14 @@ def _device_type(adb, targets_for_state):
                     'tree': {'requested': True, 'status': 'ok', 'truncated': bool(state.get('truncated'))},
                     'evidence_source': 'android_accessibility_and_screenshot', 'visual_status': 'CAPTURED',
                     'timings': [], 'desktop_required': False}
+                if (guided and picture and isinstance(expected, dict) and expected
+                        and response.get('consistent') is True and response.get('window_consistent') is True
+                        and response.get('layout_stable') is True):
+                    # Native guided_picture already checked AGENT/task ownership,
+                    # the complete expected content, and both capture surfaces.
+                    from guided_user_cart import native_capture_receipt
+                    observation['guided_capture_receipt'] = native_capture_receipt(
+                        task_id, guided, expected, observation_id)
                 if guided and (surface == 'search' or surface == 'add_selected' and picture):
                     (directory / (('search-' if surface == 'search' else 'selection-') + observation_id + '.json')).write_text(
                         json.dumps(observation, ensure_ascii=False), encoding='utf-8')

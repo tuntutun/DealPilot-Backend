@@ -24,6 +24,56 @@ def same_capture(binding, state):
                     for key in POLICY['capture_binding']))
 
 
+def native_capture_receipt(task_id, platform, expected, frame_ref):
+    """Bind a successful guided_picture response to its entire expected snapshot."""
+    return {'source': 'native_guided_picture', 'task_id': str(task_id), 'platform': platform,
+            'frame_ref': frame_ref,
+            'expected_digest': hashlib.sha256(json.dumps(expected, sort_keys=True,
+                ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()}
+
+
+def native_capture_rejection(task_id, guide, before, frame):
+    """A read-only user cart exception, never permission for the legacy selection path."""
+    cart_handoff = guide.get('user_cart_ack') or (guide.get('command_id') and
+        guide.get('step') in {'open_cart', 'read_cart', 'reread_cart', 'refresh', 'picture_cart'})
+    if (guide.get('cart_selection_owner') != 'user' or not cart_handoff or guide.get('automatic_cart')):
+        return 'user_cart_handoff_required'
+    raw = frame.get('native_state') or {}
+    expected = before.get('native_state') or {}
+    ref = frame.get('observation_id')
+    if (not ref or ref == before.get('observation_id') or frame.get('task_id') != str(task_id)
+            or frame.get('guided_capture_receipt') != native_capture_receipt(task_id,
+                guide.get('platform'), expected, ref)):
+        return 'native_capture_receipt_mismatch'
+    consistency = frame.get('capture_consistency') or {}
+    if (frame.get('ok') is not True or frame.get('input_allowed') is not True
+            or raw.get('screenReady') is not True or expected.get('screenReady') is not True
+            or consistency.get('status') != 'stable' or consistency.get('layout_stable') is not True):
+        return 'native_capture_not_stable'
+    if (not all(expected.get(key) is not None and raw.get(key) == expected[key]
+                for key in POLICY['capture_binding'])
+            or any(o.get('package') != (o.get('native_state') or {}).get('packageName')
+                   or any(o.get(k) != (o.get('native_state') or {}).get(k) for k in ('width', 'height'))
+                   for o in (before, frame))
+            or pages.PACKAGES.get(frame.get('package')) != guide.get('platform')):
+        return 'native_capture_surface_changed'
+    changes = (frame.get('capture_diagnostics') or {}).get('content_changes') or {}
+    # critical_changed is diagnostic: native may normalize a permitted changing
+    # caption while its raw critical-text signature differs. Its compatibility
+    # verdict, plus independent price/selection guards, is authoritative here.
+    if (changes.get('content_compatible') is not True
+            or any(changes.get(key) is not False for key in
+                   ('selection_changed', 'price_changed'))):
+        return 'native_capture_content_changed'
+    for current in (before, frame):
+        kind = pages.page(current)
+        confirmed = same_capture(guide.get('cart_capture_binding'), current.get('native_state'))
+        if ((current.get('native_state') or {}).get('protectedShop') or
+                kind != 'CART' and not (kind == 'UNKNOWN' and confirmed)):
+            return 'native_cart_surface_unconfirmed'
+    return None
+
+
 def reading_fingerprint(frame, words):
     from PIL import Image
     with Image.open(frame['screenshot_path']) as picture:
