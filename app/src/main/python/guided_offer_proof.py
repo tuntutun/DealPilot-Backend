@@ -97,7 +97,7 @@ def read_offers(native, records, model, ref, dimensions=None):
     accepted, issues, supported_sources = {}, [], set()
     for row, source in candidates:
         raw = str(row.get('text') or '').strip()
-        if not raw or not pages.TERM.search(raw):
+        if not raw or not (pages.TERM.search(raw) or pages.subsidy_claim(raw)):
             continue
         regional = region_proof(row, records) if source == 'model' else None
         if not supported(raw) and not regional:
@@ -153,3 +153,30 @@ def read_offers(native, records, model, ref, dimensions=None):
     candidates = [dict(o) for o in model if o.get('evidence_ref') == ref
                   and canonical(o.get('source_text')) not in supported_sources]
     return {'offers': list(accepted.values()), 'issues': issues, 'candidates': candidates}, empty
+
+
+def detail_subsidies(native_rows, records, ref, dimensions=None):
+    """Read standalone subsidy rows on the saved product page with the same pixel proof.
+
+    Only subsidy rows are considered, so other product-page banners do not turn
+    into offer issues. An OCR-only subsidy line is kept as a gap to confirm.
+    """
+    from guided_cart_promotions import lines as visual_lines
+    # A subsidy row spreads its caption, rate, cap and claim button across the
+    # width of one visual row, so it is compared with whole rows.
+    rows = visual_lines(records, split_columns=False)
+    facts, _ = read_offers({'offers': [r for r in native_rows if pages.subsidy_claim(r.get('text'))]},
+                           rows, [], ref, dimensions)
+    facts['offers'] = [o for o in facts['offers'] if pages.subsidy_claim(o.get('text'))]
+    facts['issues'] = [i for i in facts['issues'] if pages.subsidy_claim(i.get('text'))]
+    for row in facts['offers']:
+        row.update(kind='SUBSIDY', source_surface='product_detail')
+    accepted = [canonical(o['text']) for o in facts['offers']]
+    for line in rows:
+        key = canonical(line['text'])
+        if pages.subsidy_claim(line['text']) and not any(key in a or a in key for a in accepted):
+            issue = {'source': 'ocr', 'text': line['text'][:200], 'reason': 'needs_independent_confirmation',
+                     'ref': ref, 'surface': 'product_detail'}
+            if not any(canonical(i.get('text')) == key for i in facts['issues']):
+                facts['issues'].append(issue)
+    return facts
