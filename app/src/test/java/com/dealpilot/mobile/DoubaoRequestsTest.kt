@@ -112,6 +112,21 @@ class DoubaoRequestsTest {
         assertSame(outer, result.getJSONObject("research_response"))
     }
 
+    @Test fun searchTermRequestStaysShortAndBounded() {
+        val input = input().put("subtask", "search_term").put("web_search", true)
+            .put("max_output_tokens", 80).put("search_limit", 2).put("max_tool_calls", 1)
+        val body = DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
+        assertEquals(input.getString("instructions"), body.getString("instructions"))
+        assertEquals(80, body.getInt("max_output_tokens"))
+        assertEquals(2, body.getJSONArray("tools").getJSONObject(0).getInt("limit"))
+        assertEquals(1, body.getInt("max_tool_calls"))
+        val wild = input().put("web_search", true).put("search_limit", 9).put("max_tool_calls", 9).put("max_output_tokens", 1)
+        val clamped = DoubaoRequests.body("m", wild, JSONArray().put(DoubaoRequests.text(wild)))
+        assertEquals(3, clamped.getJSONArray("tools").getJSONObject(0).getInt("limit"))
+        assertEquals(2, clamped.getInt("max_tool_calls"))
+        assertEquals(1200, clamped.getInt("max_output_tokens"))
+    }
+
     @Test fun compactDemandBoundsOutputAndSearchWithoutDroppingSourceRules() {
         val input = input().put("role", "demand").put("subtask", "prepare_platform_search")
             .put("web_search", true).put("max_output_tokens", 1600)
