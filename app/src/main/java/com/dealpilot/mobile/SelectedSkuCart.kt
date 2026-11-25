@@ -25,6 +25,8 @@ internal object SelectedSkuCart {
     private val addLabels = setOf("加入购物车", "添加到购物车", "确认加入购物车", "确定加入购物车")
     val confirmLabels = setOf("确定", "确认", "确认规格", "选好了", "完成选择")
     private val modeHeadings = addLabels + setOf("加购商品", "选择加购规格")
+    private val skuHeading = Regex("^(?:更多版本|机身颜色|颜色分类|存储容量|机身内存|购买数量|商品规格|选择规格|选择颜色|颜色|外观|尺码|鞋码|尺寸|型号|版本|套餐)(?:[（(]\\d+[)）])?$")
+    fun isSkuHeading(text: CharSequence?) = skuHeading.matches(GuidedSurface.navigationLabel(text).replace(Regex("\\s+"), ""))
     private val addButtonId = Regex("(?:sku_)?(?:confirm_add_(?:to_)?cart|add_(?:to_)?cart_(?:confirm|button|btn))", RegexOption.IGNORE_CASE)
     private val summary = Regex("^(?:已选择?|当前已选)(?:规格)?[：:\\s]*(.{1,120})$")
     private val optionId = Regex("(?:sku|spec|prop).*(?:item|option|value)|(?:item|option).*(?:sku|spec|prop)", RegexOption.IGNORE_CASE)
@@ -79,7 +81,7 @@ internal object SelectedSkuCart {
                 generateSequence(byRef[n.optString("parentRef")]) { byRef[it.optString("parentRef")] }
                     .take(40).none { it.optBoolean("clickable") }
         }
-        val sheet = options.any { Regex("^(?:更多版本|机身颜色|颜色分类|存储容量|机身内存|购买数量|商品规格|选择规格|颜色|外观|尺码|尺寸|型号|版本|套餐)(?:[（(]\\d+[)）])?$").matches(it) }
+        val sheet = options.any(::isSkuHeading)
         val controls = buttons.filter { n ->
             val name = caption(n)
             name in addLabels || (name in confirmLabels && !state.optBoolean("skuOpenedForPurchase") && (modeHeading || state.optBoolean("skuOpenedForAdd") || addButtonId.matches(id(n)) || sheet) &&

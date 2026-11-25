@@ -400,7 +400,8 @@ class HandoffReadings:
                 else:
                     words = self._frame_words(frame)
                     raw_offers = (data.get('discount') or {}).get('offers', [])
-                    facts, empty = read_offers(native, words, raw_offers if valid_page else [], ref,frame)
+                    facts, empty = read_offers(native, words, raw_offers if valid_page else [], ref,frame,
+                                              allow_observed_rewards=valid_page)
                     if not valid_page:
                         facts['candidates'] = raw_offers
                         facts['issues'].append({'source':'page','reason':'viewer_not_confirmed','ref':ref})

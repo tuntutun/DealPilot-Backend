@@ -2,6 +2,7 @@
 import json
 import hashlib
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import guided_pages as pages
@@ -51,6 +52,66 @@ def footer_facts(records, height):
     return facts
 
 
+def recover_footer_total(facts, model, words, frame, read_crop):
+    """Bind an unlabeled footer price to checkout and independent image OCR.
+
+    Some carts render only a currency amount beside checkout. A vision answer
+    supplies the candidate amount, but cannot repair missing decimal punctuation
+    by itself: full-frame or enlarged-crop OCR must read the same amount.
+    """
+    from guided_offer_regions import valid_records, local_records
+    ref=frame['observation_id']
+    def result(reason, **extra):
+        facts['footer_diagnostic']={'frame_ref':ref,'reason':reason,**extra}
+    expected=model.get('total_minor')
+    count=facts.get('selected_count')
+    if ('cart_total_minor' in facts.get('footer_conflicts',[]) or
+            type(expected) is not int or expected<0 or type(count) is not int or count<=0 or
+            type(model.get('selected_count')) is not int or model['selected_count']!=count):
+        return result('footer_candidate_unconfirmed')
+    w,h=frame['width'],frame['height']
+    records=valid_records(words)
+    checkout=[r for r in records if r['bounds'][1]>=h*.73 and
+              re.fullmatch(r'(?:去)?结算[（(]%d[)）]' % count,r['text'].strip())]
+    boxes={tuple(r['bounds']) for r in checkout}
+    if len(boxes)!=1:
+        return result('checkout_geometry_unconfirmed')
+    box=list(next(iter(boxes)))
+    crop=[int(w*.2),max(int(h*.73),box[1]-int(h*.035)),box[0],min(h,box[3]+int(h*.02))]
+    if crop[2]<=crop[0]:
+        return result('checkout_geometry_unconfirmed')
+    def amounts(rows):
+        found=[]
+        for row in local_records(crop,rows):
+            if row.get('source_frame_ref',ref)!=ref:
+                continue
+            # Bare integers such as OCR "1078800" never establish decimal
+            # placement. Discount summaries and membership teasers are excluded.
+            text=row['text'].strip()
+            match=re.fullmatch(r'(?:[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(\d+(?:,\d{3})*\.\d{1,2}))',text)
+            # Discount-detail amounts may be split from "共减" by OCR. They
+            # sit below the primary checkout line and cannot become its total.
+            primary_line=(row['bounds'][1]+row['bounds'][3])/2 <= (box[1]+box[3])/2+(box[3]-box[1])*.2
+            if match and primary_line and abs(row['bounds'][3]-box[3])<=h*.035:
+                found.append((int(Decimal((match[1] or match[2]).replace(',',''))*100),row))
+        return found
+    found=amounts(records)
+    crop_used=False
+    if not found and read_crop:
+        try:
+            found=amounts(valid_records(read_crop(frame,crop)))
+            crop_used=True
+        except Exception as error:
+            return result('footer_crop_unavailable',error=type(error).__name__)
+    values={value for value,row in found}
+    if values!={expected}:
+        return result('footer_amount_conflict' if values else 'footer_amount_ocr_unsupported',crop_used=crop_used)
+    facts['cart_total_minor']=expected
+    facts['total_evidence']=[{'text':row['text'],'bounds':row['bounds'],'source_frame_ref':ref,
+                              'crop_ref':row.get('crop_ref'),'source':'checkout_image_ocr'} for value,row in found]
+    result('supported',crop_used=crop_used,checkout_bounds=box)
+
+
 def read(runtime, task_id, guide, frame, current):
     from guided_offer_regions import valid_records
     words = valid_records(runtime._frame_words(frame))
@@ -69,7 +130,8 @@ def read(runtime, task_id, guide, frame, current):
                    fingerprint==previous.get('reading_fingerprint') and
                    all(facts.get(key)==previous.get(key) for key in ('selected_count','cart_total_minor')))
     # Native rows and pixel-bound image rows are two sources, never two items.
-    if not rows and not unchanged and facts.get('selected_count') != 0:
+    if ((not rows and not unchanged or facts.get('cart_total_minor') is None)
+            and facts.get('selected_count') != 0):
         try:
             answer = runtime.engine.call('page_info', task_id, {
                 'subtask': 'CART_FACTS', 'platform': guide['platform'],
@@ -85,11 +147,17 @@ def read(runtime, task_id, guide, frame, current):
             return None
         data = answer.get('data') or {}
         page = data.get('page') or {}
-        if page.get('page_type') == 'CART' and page.get('platform') == guide['platform']:
+        if (page.get('page_type') == 'CART' and page.get('platform') == guide['platform'] and
+                ('evidence_refs' not in answer or frame['observation_id'] in answer['evidence_refs'])):
             model = data.get('cart') or {}
             if not model.get('visible_items') and model.get('product_title'):
                 model['visible_items'] = [model.copy()]
-            rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop)
+            if not rows:
+                rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop)
+            if facts.get('cart_total_minor') is None and frame['observation_id'] in answer.get('evidence_refs',[]):
+                recover_footer_total(facts,model,words,frame,runtime.text_reader.read_crop)
+    if not current():
+        return None
     items = [{k: row.get(k) for k in ('title', 'shop', 'spec', 'quantity', 'row_bounds')}
              for row in rows if row.get('selected') is True]
     if unchanged and not rows:

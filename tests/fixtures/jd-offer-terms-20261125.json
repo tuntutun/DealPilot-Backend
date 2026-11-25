@@ -1,0 +1,513 @@
+{
+  "ref": "dc2f1c94d8ce4acc92624007d78b557a",
+  "dimensions": {
+    "width": 1280,
+    "height": 2772
+  },
+  "ocr": [
+    {
+      "text": "已亨受优惠",
+      "bounds": [
+        57,
+        624,
+        257,
+        663
+      ]
+    },
+    {
+      "text": "可再享优惠",
+      "bounds": [
+        55,
+        774,
+        287,
+        822
+      ]
+    },
+    {
+      "text": "国家贴息",
+      "bounds": [
+        68,
+        879,
+        189,
+        908
+      ]
+    },
+    {
+      "text": "5折",
+      "bounds": [
+        163,
+        932,
+        241,
+        990
+      ]
+    },
+    {
+      "text": "|折优",
+      "bounds": [
+        202,
+        955,
+        235,
+        1042
+      ]
+    },
+    {
+      "text": "白条优惠",
+      "bounds": [
+        124,
+        1016,
+        276,
+        1053
+      ]
+    },
+    {
+      "text": "20",
+      "bounds": [
+        146,
+        1195,
+        252,
+        1256
+      ]
+    },
+    {
+      "text": "|白条券",
+      "bounds": [
+        156,
+        1285,
+        249,
+        1315
+      ]
+    },
+    {
+      "text": "10",
+      "bounds": [
+        147,
+        1459,
+        253,
+        1525
+      ]
+    },
+    {
+      "text": "白条券",
+      "bounds": [
+        137,
+        1546,
+        263,
+        1584
+      ]
+    },
+    {
+      "text": "|白条券",
+      "bounds": [
+        140,
+        1812,
+        267,
+        1848
+      ]
+    },
+    {
+      "text": "可再亨优惠",
+      "bounds": [
+        343,
+        624,
+        547,
+        663
+      ]
+    },
+    {
+      "text": "开通立享",
+      "bounds": [
+        630,
+        624,
+        794,
+        663
+      ]
+    },
+    {
+      "text": "享国家消费贴息优惠,白条24期",
+      "bounds": [
+        393,
+        930,
+        1028,
+        976
+      ]
+    },
+    {
+      "text": "息费5折,最高省息费1423.92元",
+      "bounds": [
+        393,
+        991,
+        1032,
+        1037
+      ]
+    },
+    {
+      "text": "満4000元可用",
+      "bounds": [
+        374,
+        1198,
+        699,
+        1243
+      ]
+    },
+    {
+      "text": "2026.12.02前有效",
+      "bounds": [
+        378,
+        1260,
+        710,
+        1300
+      ]
+    },
+    {
+      "text": "满2000元可用",
+      "bounds": [
+        373,
+        1462,
+        698,
+        1510
+      ]
+    },
+    {
+      "text": "2026.12.02前有效",
+      "bounds": [
+        392,
+        1528,
+        694,
+        1564
+      ]
+    },
+    {
+      "text": "満899元可用",
+      "bounds": [
+        392,
+        1730,
+        651,
+        1774
+      ]
+    },
+    {
+      "text": "2026.12.02前有效",
+      "bounds": [
+        392,
+        1791,
+        692,
+        1831
+      ]
+    },
+    {
+      "text": "旧换新补贴购此商品后30天内回收旧品享至高¥1050专属补",
+      "bounds": [
+        105,
+        1979,
+        1119,
+        2017
+      ]
+    },
+    {
+      "text": "「下单返9折券实付满1元,收货后返满1打9折,先到先得,",
+      "bounds": [
+        103,
+        2167,
+        1098,
+        2206
+      ]
+    },
+    {
+      "text": "点击跳转活动落地页(仅app可跳转)",
+      "bounds": [
+        317,
+        2220,
+        949,
+        2268
+      ]
+    },
+    {
+      "text": "白条",
+      "bounds": [
+        1124,
+        940,
+        1194,
+        976
+      ]
+    },
+    {
+      "text": "购买",
+      "bounds": [
+        1121,
+        992,
+        1195,
+        1028
+      ]
+    },
+    {
+      "text": "立即",
+      "bounds": [
+        1122,
+        1206,
+        1191,
+        1242
+      ]
+    },
+    {
+      "text": "领取",
+      "bounds": [
+        1122,
+        1258,
+        1195,
+        1294
+      ]
+    },
+    {
+      "text": "立即",
+      "bounds": [
+        1122,
+        1472,
+        1193,
+        1507
+      ]
+    },
+    {
+      "text": "领取",
+      "bounds": [
+        1121,
+        1525,
+        1195,
+        1560
+      ]
+    },
+    {
+      "text": "|返京豆京东购物返京豆,订单完成后最高可返 539京豆。特殊",
+      "bounds": [
+        82,
+        2352,
+        1173,
+        2395
+      ]
+    },
+    {
+      "text": "渠道订单不参与购物返豆,以订单实际返豆为准。",
+      "bounds": [
+        230,
+        2413,
+        1061,
+        2453
+      ]
+    },
+    {
+      "text": "立即",
+      "bounds": [
+        1121,
+        1737,
+        1192,
+        1773
+      ]
+    },
+    {
+      "text": "领取",
+      "bounds": [
+        1121,
+        1790,
+        1194,
+        1826
+      ]
+    }
+  ],
+  "offers": [
+    {
+      "label": "国家贴息白条24期息费5折优惠",
+      "type": "PAYMENT",
+      "kind": "PAYMENT",
+      "amount_minor": null,
+      "threshold_minor": null,
+      "percent_off": 50,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "白条24期息费5折，最高省息费1423.92元",
+      "applied": "CONDITIONAL",
+      "source_text": "国家贴息 5折 白条优惠 享国家消费贴息优惠，白条24期息费5折，最高省息费1423.92元 白条购买",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        38,
+        314,
+        958,
+        396
+      ],
+      "source_fragments": [
+        "国家贴息",
+        "5折",
+        "白条优惠",
+        "享国家消费贴息优惠，白条24期息费5折，最高省息费1423.92元",
+        "白条购买"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "满4000元减20元白条券",
+      "type": "PLATFORM_COUPON",
+      "kind": "PLATFORM_COUPON",
+      "amount_minor": 2000,
+      "threshold_minor": 400000,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "满4000元可用，2026.12.02前有效",
+      "applied": "CONDITIONAL",
+      "source_text": "¥20 白条券 满4000元可用 2026.12.02前有效 立即领取",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        38,
+        411,
+        958,
+        493
+      ],
+      "source_fragments": [
+        "¥20",
+        "白条券",
+        "满4000元可用",
+        "2026.12.02前有效",
+        "立即领取"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "满2000元减10元白条券",
+      "type": "PLATFORM_COUPON",
+      "kind": "PLATFORM_COUPON",
+      "amount_minor": 1000,
+      "threshold_minor": 200000,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "满2000元可用，2026.12.02前有效",
+      "applied": "CONDITIONAL",
+      "source_text": "¥10 白条券 满2000元可用 2026.12.02前有效 立即领取",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        38,
+        506,
+        958,
+        587
+      ],
+      "source_fragments": [
+        "¥10",
+        "白条券",
+        "满2000元可用",
+        "2026.12.02前有效",
+        "立即领取"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "满899元减5元白条券",
+      "type": "PLATFORM_COUPON",
+      "kind": "PLATFORM_COUPON",
+      "amount_minor": 500,
+      "threshold_minor": 89900,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "满899元可用，2026.12.02前有效",
+      "applied": "CONDITIONAL",
+      "source_text": "¥5 白条券 满899元可用 2026.12.02前有效 立即领取",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        38,
+        601,
+        958,
+        682
+      ],
+      "source_fragments": [
+        "¥5",
+        "白条券",
+        "满899元可用",
+        "2026.12.02前有效",
+        "立即领取"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "旧换新至高1050元专属补贴",
+      "type": "SUBSIDY",
+      "kind": "SUBSIDY",
+      "amount_minor": 105000,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "ITEM",
+      "state": "UNKNOWN",
+      "stacking": "UNKNOWN",
+      "condition": "购此商品后30天内回收旧品享至高¥1050专属补贴",
+      "applied": "CONDITIONAL",
+      "source_text": "旧换新补贴 购此商品后30天内回收旧品享至高¥1050专属补贴 >",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        40,
+        699,
+        958,
+        754
+      ],
+      "source_fragments": [
+        "旧换新补贴",
+        "购此商品后30天内回收旧品享至高¥1050专属补贴",
+        ">"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "下单实付满1元返9折券",
+      "type": "OTHER",
+      "kind": "OTHER",
+      "amount_minor": null,
+      "threshold_minor": 100,
+      "percent_off": 10,
+      "scope": "PLATFORM",
+      "state": "UNKNOWN",
+      "stacking": "UNKNOWN",
+      "condition": "实付满1元，收货后返满1打9折券，先到先得，仅app可跳转",
+      "applied": "CONDITIONAL",
+      "source_text": "下单返9折券 实付满1元，收货后返满1打9折券，先到先得，点击跳转活动落地页（仅app可跳转） >",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        40,
+        760,
+        958,
+        827
+      ],
+      "source_fragments": [
+        "下单返9折券",
+        "实付满1元，收货后返满1打9折券，先到先得，点击跳转活动落地页（仅app可跳转）",
+        ">"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "订单完成最高返539京豆",
+      "type": "COINS",
+      "kind": "COINS",
+      "amount_minor": 539,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "UNKNOWN",
+      "stacking": "UNKNOWN",
+      "condition": "京东购物返京豆，订单完成后最高可返539京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准",
+      "applied": "CONDITIONAL",
+      "source_text": "返京豆 京东购物返京豆，订单完成后最高可返539京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。",
+      "evidence_ref": "dc2f1c94d8ce4acc92624007d78b557a",
+      "evidence_bounds": [
+        40,
+        832,
+        958,
+        903
+      ],
+      "source_fragments": [
+        "返京豆",
+        "京东购物返京豆，订单完成后最高可返539京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。"
+      ],
+      "coordinate_space": "normalized_1000"
+    }
+  ]
+}

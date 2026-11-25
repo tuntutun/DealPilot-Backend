@@ -4,36 +4,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** An image-bound Add button for shopping sheets whose accessibility tree is empty. */
-internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int, val right: Int, val bottom: Int, val operation: String = "add") {
+internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int, val right: Int, val bottom: Int, val operation: String = "add", val modelLocated: Boolean = false) {
     val x get() = (left + right) / 2
     val y get() = (top + bottom) / 2
     fun json() = JSONObject().put("targetRef", "visual:selected-add").put("visual", true).put("text", label).put("operation", operation)
-        .put("bounds", JSONArray(listOf(left, top, right, bottom)))
+        .put("bounds", JSONArray(listOf(left, top, right, bottom))).put("modelLocated", modelLocated)
     companion object {
         private val protected = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|核对订单|收银台|支付密码")
-        private val headings = Regex("^(?:更多版本|机身颜色|颜色分类|存储容量|机身内存|购买数量|商品规格|选择规格|选择颜色|颜色|外观|尺码|尺寸|型号|版本|套餐)(?:[（(]\\d+[)）])?$")
-        private fun label(row: JSONObject) = row.optString("text").replace(Regex("\\s+"), "")
-        // OCR adds stray brackets and digits around sheet headings and misreads a
-        // glyph ("存储客量"). A heading is a short CJK caption starting with a known word.
-        private val headingWords = listOf("更多版本","机身颜色","颜色分类","存储容量","存储","机身内存","购买数量","商品规格",
-            "选择规格","选择颜色","颜色","外观","尺码","尺寸","型号","版本","套餐")
-        private fun heading(text: String): Boolean {
-            if (headings.matches(text)) return true
-            val core = text.replace(Regex("[^\\u4e00-\\u9fff]"), "")
-            return headingWords.any { core.startsWith(it) && core.length <= it.length + 2 }
-        }
+        private fun label(row: JSONObject) = GuidedSurface.navigationLabel(row.optString("text")).replace(Regex("\\s+"), "")
         fun find(rows: JSONArray, width: Int, height: Int, openedForAdd: Boolean = false, openedForPurchase: Boolean = false): VisualSkuAdd? {
             if (width <= 0 || height <= 0) return null
             val entries = (0 until rows.length()).map { rows.getJSONObject(it) }
             if (entries.any { protected.containsMatchIn(label(it)) }) return null
-            val sheet = entries.any { heading(label(it)) }
+            val sheet = entries.any { SelectedSkuCart.isSkuHeading(label(it)) }
             val footer = entries.filter { (it.optJSONArray("bounds")?.optInt(1) ?: 0) > height*.85 }.map(::label)
             val detail = listOf("店铺", "客服", "购物车", "收藏").count { word -> footer.any { word in it } } >= 2
             if (!sheet && !detail) return null
             return entries.mapNotNull { row ->
-                // The caption is normalized once, so the Python request and a
-                // re-read before the tap compare the same text ("|加入购物车").
-                val name = GuidedSurface.navigationLabel(label(row))
+                val name = label(row)
                 val b = row.optJSONArray("bounds") ?: return@mapNotNull null
                 val confirm = name in SelectedSkuCart.confirmLabels
                 if ((!SelectedSkuCart.isAdd(name) && !(confirm && sheet && !detail && !openedForPurchase)) || b.length() != 4)
@@ -64,11 +52,13 @@ internal data class VisualSkuAdd(val label: String, val left: Int, val top: Int,
 }
 
 internal data class VisualSkuFrame(val task: String, val ref: String, val pkg: String, val window: Int,
-                                   val button: VisualSkuAdd, val content: List<String>, val contentTop: Int = 0) {
+                                   val button: VisualSkuAdd, val content: List<String>, val contentTop: Int = 0,
+                                   val modelHandoff: String? = null) {
     fun matches(taskId: String, request: JSONObject, state: JSONObject): Boolean {
         val args = request.optJSONObject("args") ?: return false
         val handoff = args.optString("selected_sku_handoff")
         return task == taskId && ref == args.optString("selected_sku_frame") &&
+            (modelHandoff == null || modelHandoff == handoff) &&
             Regex("[a-f0-9]{32}").matches(handoff) && args.optBoolean("selected_sku_authorized") &&
             args.optBoolean("selected_sku_visual") && args.optString("target_id") == "visual:selected-add" &&
             args.optString("target_text") == button.label && args.optInt("x",-1) == button.x && args.optInt("y",-1) == button.y &&

@@ -1,6 +1,5 @@
 """Offer facts must be supported by visible pixels, not an occluded accessibility tree."""
 import re
-import unicodedata
 from decimal import Decimal
 import guided_pages as pages
 from dealpilot_algorithm.offers import normalize_offer, parse_amounts
@@ -43,7 +42,7 @@ def offer_page_supported(page, platform, visible_viewer):
 
 
 def canonical(text):
-    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥'))
+    return regions.canonical(text)
 
 
 def region_proof(row, records):
@@ -51,7 +50,7 @@ def region_proof(row, records):
     bound = regions.resolve(row, records)
     if not bound:
         return None
-    fragments = row['source_fragments']
+    fragments = [s for s in row['source_fragments'] if isinstance(s, str) and canonical(s)]
     local = [r['text'] for r in bound['records']]
     if len({a['value'] for line in local for a in parse_amounts(line) if a['role'] == 'DISCOUNT'}) > 1:
         return None
@@ -82,7 +81,52 @@ def display_price(row, records, ref, dimensions=None):
             'source_text': text, 'evidence_ref': ref, 'evidence_bounds': row['evidence_bounds']}
 
 
-def read_offers(native, records, model, ref, dimensions=None):
+def reward_image_records(records, ref, dimensions):
+    if not ref or not isinstance(dimensions,dict):return []
+    w,h=dimensions.get('width'),dimensions.get('height')
+    if type(w) is not int or type(h) is not int or w<=0 or h<=0:return []
+    return [r for r in regions.valid_records(records) if 0<=r['bounds'][0]<r['bounds'][2]<=w
+            and 0<=r['bounds'][1]<r['bounds'][3]<=h and r.get('source_frame_ref',ref)==ref]
+
+
+def observed_rewards(records, ref, dimensions):
+    """Keep explicit non-cash reward lines even when a model omits the offer.
+
+    This is a saved-image OCR observation, not an independently verified credit
+    or a cash discount. Exact units, conditions and pixel provenance travel with
+    it so downstream presentation can retain both the fact and its uncertainty.
+    """
+    rows=reward_image_records(records,ref,dimensions)
+    if not rows:return []
+    h=dimensions['height']
+    pattern=r'(?:最高(?:可)?返|预计(?:可)?(?:得)?|预估(?:可)?(?:得)?|可返|返还|返|奖励|赠送|获赠|可得|获得)\s*((?:\d{1,3}(?:,\d{3})+|\d+))\s*(积分|京豆|淘金币)'
+    result=[]
+    for row in rows:
+        matches={(int(m[1].replace(',','')),m[2]) for m in re.finditer(pattern,row['text'])}
+        if len(matches)!=1:continue
+        quantity,unit=next(iter(matches));parts=[row];last=row['bounds']
+        # Preserve a directly wrapped qualification, never another reward card.
+        for other in sorted(rows,key=lambda r:(r['bounds'][1],r['bounds'][0])):
+            box=other['bounds'];line=last[3]-last[1]
+            if (0<=box[1]-last[3]<=line*.8 and box[0]>=row['bounds'][0]-line
+                    and box[2]<=row['bounds'][2]+line and box[3]-row['bounds'][1]<=h*.12
+                    and re.match(r'渠道|订单|特殊|仅|限|不|以|有效|到账|领取|使用|请以|具体',other['text'].strip())
+                    and not re.search(pattern,other['text'])):
+                parts.append(other);last=box
+        fragments=[r['text'].strip() for r in parts];text='；'.join(fragments)
+        bounds=[min(r['bounds'][0] for r in parts),min(r['bounds'][1] for r in parts),
+                max(r['bounds'][2] for r in parts),max(r['bounds'][3] for r in parts)]
+        result.append({'label':unit+'奖励','kind':'POINTS' if unit=='积分' else 'COINS',
+            'text':text,'source_text':text,'condition':text,'amount_minor':None,'threshold_minor':None,
+            'percent_off':None,'state':'UNKNOWN','applied':'CONDITIONAL','application':'observed',
+            'benefit_type':'points','verification':'image_observed','evidence_origin':'saved_image_ocr',
+            'evidence_ref':ref,'evidence_refs':[ref],'evidence_bounds':bounds,'coordinate_space':'pixels',
+            'evidence_binding':'ocr_reward_region','source_fragments':fragments,
+            'observed_reward':{'quantity':quantity,'unit':unit},'checks':['needs_independent_confirmation']})
+    return result
+
+
+def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_rewards=True):
     model=[pixel_evidence(row,dimensions) for row in model]
     lines = [r.get('text', '').strip() for r in records if r.get('text', '').strip()]
     # OCR can split one line into adjacent fragments. Do not support a claim by
@@ -91,13 +135,19 @@ def read_offers(native, records, model, ref, dimensions=None):
     def supported(text):
         text = canonical(text)
         return bool(text) and any(text in line for line in visible)
-    candidates = [(o, 'native') for o in native.get('offers', [])]
-    candidates += [({**o, 'text': o.get('source_text', '')}, 'model')
-                   for o in model if o.get('evidence_ref') == ref]
+    # Prefer a complete, independently bound card over its short native badge.
+    candidates = [({**o, 'text': o.get('source_text', '')}, 'model')
+                  for o in model if o.get('evidence_ref') == ref]
+    candidates += [(o, 'native') for o in native.get('offers', [])]
     accepted, issues, supported_sources = {}, [], set()
     for row, source in candidates:
         raw = str(row.get('text') or '').strip()
         if not raw or not (pages.TERM.search(raw) or pages.subsidy_claim(raw)):
+            continue
+        if source == 'native' and any(canonical(raw) in text for text in accepted):
+            continue
+        if re.fullmatch(r'(?:下单返|海底捞)?\d+(?:\.\d+)?折(?:券)?', canonical(raw)):
+            issues.append({'source':source, 'text':raw, 'reason':'offer_context_incomplete', 'ref':ref})
             continue
         regional = region_proof(row, records) if source == 'model' else None
         if not supported(raw) and not regional:
@@ -111,8 +161,8 @@ def read_offers(native, records, model, ref, dimensions=None):
             # A currency fragment belongs to this card only when both the model
             # and independent OCR bind its coupon label to the same unique region.
             currency = {int(Decimal(re.sub(r'[¥￥\s]', '', r['text']))*100) for r in bound['records']
-                        if re.fullmatch(r'[¥￥]\s*\d+(?:\.\d{1,2})?', r['text'])}
-            labels = [r['text'] for r in bound['records'] if re.search(r'优惠.?券|立减',r['text'])]
+                        if re.fullmatch(r'[¥￥]?\s*\d+(?:\.\d{1,2})?', r['text'])}
+            labels = [r['text'] for r in bound['records'] if re.search(r'优惠.?券|白条券|立减',r['text'])]
             if len(currency)==1 and labels and row.get('amount_minor') in currency:
                 amounts.append({'role':'DISCOUNT','value':next(iter(currency))})
         for field, role in (('amount_minor', 'DISCOUNT'), ('threshold_minor', 'THRESHOLD'), ('percent_off', 'RATE')):
@@ -136,7 +186,16 @@ def read_offers(native, records, model, ref, dimensions=None):
                 structured['state'] = 'MEMBER_ONLY' if re.search(r'入会|会员', proof) else 'UNKNOWN'
         if bound:
             structured.update(evidence_bounds=bound['bounds'], evidence_binding=bound['binding'],
-                              source_fragments=row['source_fragments'])
+                              source_fragments=[s for s in row['source_fragments'] if canonical(s)])
+        # A verified fragment does not verify a separate model-written condition.
+        # Keep the complete supported text as the condition when necessary.
+        condition=str(structured.get('condition') or '')
+        if not condition or canonical(condition) not in canonical(proof):
+            structured['condition']=proof
+        if structured.get('kind') == 'PAYMENT' and re.search(r'息费|利息|贴息', proof):
+            structured.update(amount_minor=None, benefit_basis='financing_fee', applied='CONDITIONAL')
+            application='conditional'
+            codes=[code for code in codes if code!='AMOUNT_FROM_TEXT']
         structured.update(text=proof, application=application, checks=codes,
                           verification='image_verified', evidence_ref=ref)
         accepted.setdefault(canonical(proof), structured)
@@ -144,6 +203,24 @@ def read_offers(native, records, model, ref, dimensions=None):
             supported_sources.add(canonical(raw))
         else:
             issues.extend({'source':source,'text':raw[:200],'reason':code,'ref':ref} for code in codes)
+    reward_candidates=[]
+    surface=native.get('surface') or {}
+    reward_records=regions.local_records(surface['bounds'],records) if surface.get('bounds') else records
+    for row in observed_rewards(reward_records,ref,dimensions) if allow_observed_rewards else []:
+        key=canonical(row['text'])
+        if any(key in old for old in accepted):continue
+        # A short badge must not hide the complete reward qualification.
+        for old in list(accepted):
+            if old in key and accepted[old].get('kind') in {'POINTS','COINS'}:del accepted[old]
+        accepted[key]=row
+        reward_candidates.append(row)
+        issues.append({'source':'ocr','text':row['text'],'reason':'reward_observed_unconfirmed','ref':ref})
+    if allow_observed_rewards:
+        for row in reward_image_records(reward_records,ref,dimensions):
+            if (re.search(r'积分|京豆|淘金币',row['text']) and
+                    not any(canonical(row['text']) in old for old in accepted)):
+                issues.append({'source':'ocr','text':row['text'],'reason':'reward_details_unconfirmed',
+                               'ref':ref,'evidence_bounds':row['bounds']})
     observed = pages.panel_terms({}, records)
     for row in observed:
         if not any(canonical(row['text']) in key for key in accepted):
@@ -152,6 +229,7 @@ def read_offers(native, records, model, ref, dimensions=None):
     empty = any(pages.EMPTY_OFFERS.fullmatch(s) for s in lines)
     candidates = [dict(o) for o in model if o.get('evidence_ref') == ref
                   and canonical(o.get('source_text')) not in supported_sources]
+    candidates.extend(reward_candidates)
     return {'offers': list(accepted.values()), 'issues': issues, 'candidates': candidates}, empty
 
 

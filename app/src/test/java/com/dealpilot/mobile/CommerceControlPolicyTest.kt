@@ -13,6 +13,14 @@ class CommerceControlPolicyTest {
         for (label in listOf("立即付款", "支付8499元", "确认支付 4000+人付款", "付款4000元", "加入购物车"))
             assertTrue(CommerceControlPolicy.blocked(label))
     }
+    @Test fun popularityBehindBoundCartIsNotAnAddControlButMixedActionsStillBlock() {
+        for (label in listOf("超600人加购", "已有1.2万人加购", "4,000+人已加购 >")) {
+            assertFalse(CommerceControlPolicy.blocksBoundClick(label,false,false,readOnlyCart=true))
+            assertTrue(CommerceControlPolicy.blocksBoundClick(label,false,false))
+        }
+        for (label in listOf("立即加购", "加入购物车", "超600人加购 立即购买", "超600人加购 支付", "超600人加购 领券", "去购物车结算"))
+            assertTrue(CommerceControlPolicy.blocksBoundClick(label,false,false,readOnlyCart=true))
+    }
     @Test fun claimAndMembershipRulesRemainSeparate() {
         for (label in listOf("开心收下", "领取优惠券", "开通会员", "订阅"))
             assertTrue(CommerceControlPolicy.blocked(label))

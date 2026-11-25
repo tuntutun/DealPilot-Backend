@@ -15,6 +15,9 @@ internal object GuidedSurface {
     }
     private val cartControl = Regex("^(?:去|查看|进入|打开我的|打开|我的)?购物车(?:[（(]?\\d+\\+?(?:件(?:商品)?)?[)）]?)?$")
     fun namedCartControl(text: CharSequence?) = cartControl.matches(navigationLabel(text).replace(Regex("[,，\\s]"), ""))
+    fun readOnlyOfferTab(label: String, viewerTop: Int, viewerBottom: Int, controlTop: Int, controlBottom: Int): Boolean =
+        label in setOf("已享受优惠", "可再享优惠", "开通立享") && viewerBottom>viewerTop &&
+            controlTop>=viewerTop && controlBottom>controlTop && controlBottom<=viewerTop+(viewerBottom-viewerTop)*.15
     private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码")
     private fun words(state: JSONObject): List<String> {
         val nodes = state.optJSONArray("targets") ?: return emptyList()

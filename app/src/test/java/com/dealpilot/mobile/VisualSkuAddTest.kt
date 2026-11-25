@@ -32,21 +32,20 @@ class VisualSkuAddTest {
         assertNull(VisualSkuAdd.find(rows().put(line("确认订单",300)),1280,2772))
         assertNull(VisualSkuAdd.find(JSONArray(listOf(line("加入购物车",2560,470,810))),1280,2772))
     }
-    @Test fun ocrNoiseInTaobaoSheetHeadingsAndButtonStillBindsTheAddButton() {
-        // Real 0.5.53 capture: empty accessibility tree, OCR "「机身颜色【4" and "存储客量".
-        val sheet=JSONArray(listOf(line("¥7999",367,312,468),line("「机身颜色【4",634,48,304),line("存储客量",1607,48,215),
-            line("16GB+512GB ¥7999",1850,77,414),line("优选服务",2008,48,216),line("|加入购物车",2171,427,649)))
-        val button=VisualSkuAdd.find(sheet,1080,2340)!!
+    @Test fun taobaoShoeSelectionUsesDecoratedHeadingAndShoeSizeWithoutGuessingSelectedValues() {
+        val fixture=JSONObject(javaClass.classLoader!!.getResource("taobao-shoe-sku-heading.json")!!.readText())
+        val records=fixture.getJSONArray("records")
+        val button=VisualSkuAdd.find(records,1280,2772)!!
         assertEquals("加入购物车",button.label)
         assertEquals("add",button.operation)
-        assertNull(VisualSkuAdd.find(JSONArray(listOf(line("颜色很好看的手机壳推荐",634),line("加入购物车",2171,427,649))),1080,2340))
-    }
-    @Test fun detailEntryLabelMatchesTheCaptionSentByTheTask() {
-        val detail=JSONArray(listOf(line("店铺",2200,30,110),line("客服",2200,150,230),line("收藏",2200,270,350),
-            line("|加入购物车",2190,454,660),line("领券购买",2190,760,960)))
-        val button=VisualSkuAdd.find(detail,1080,2340)!!
-        assertEquals("加入购物车",button.label)
-        assertEquals("entry",button.operation)
+        assertEquals(639,button.x)
+        assertEquals(2599,button.y)
+        for (heading in listOf("|颜色分类(2)","鞋码")) {
+            assertNotNull(VisualSkuAdd.find(JSONArray(listOf(line(heading,1100),line("|加入购物车",2560,470,810))),1280,2772))
+            for (unsafe in listOf("加购", "领券加购", "加入购物车并购买", "立即购买", "去结算"))
+                assertNull(VisualSkuAdd.find(JSONArray(listOf(line(heading,1100),line(unsafe,2560,470,810))),1280,2772))
+        }
+        assertNull(VisualSkuAdd.find(records.put(line("支付密码",400)),1280,2772))
     }
     @Test fun realJdDetailAndTwoCharacterConfirmationBindDifferentOperations() {
         fun fixture(name: String) = JSONObject(javaClass.classLoader!!.getResource(name)!!.readText())

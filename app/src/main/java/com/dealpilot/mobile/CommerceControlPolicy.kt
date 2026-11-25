@@ -35,9 +35,14 @@ object CommerceControlPolicy {
     }
 
     private val toolbarTitles = Regex("店铺|客服|收藏|加入购物车|立即购买|购物车|领券|结算")
+    private val cartPopularity = Regex("(?:超|已有)?\\d+(?:\\.\\d+)?[万千亿]?\\+?人(?:已)?加购[>›]?")
+    fun isCartPopularity(label: String) = cartPopularity.matches(label.replace(Regex("[,，\\s]"), ""))
     /** A non-actionable layout can concatenate its children's labels across the entire toolbar. */
-    fun blocksBoundClick(label: String, inertParent: Boolean, authorizedAddLabel: Boolean): Boolean {
+    fun blocksBoundClick(label: String, inertParent: Boolean, authorizedAddLabel: Boolean, readOnlyCart: Boolean = false): Boolean {
         if (authorizedAddLabel && SelectedSkuCart.isAdd(label)) return false
+        // A detail card behind the fixed cart icon may expose a popularity count
+        // at the same coordinate. Only the already-bound cart navigation permits it.
+        if (readOnlyCart && isCartPopularity(label)) return false
         if (inertParent && toolbarTitles.findAll(label).map { it.value }.distinct().take(2).count() == 2) return false
         return blockedControls(listOf(label))
     }

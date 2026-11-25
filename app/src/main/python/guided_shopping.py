@@ -852,6 +852,7 @@ class GuidedShopping(HandoffReadings):
             return self._guide_cart(task_id, context, generation, observation)
         pending = guide.get('selected_transition_pending')
         frame = current = None
+        model_attempted = False
         for attempt in range(MAX_ATTEMPTS):
             if attempt:
                 self._pause(task_id, .4)
@@ -869,6 +870,13 @@ class GuidedShopping(HandoffReadings):
                     guide['add_evidence'] = {**(guide.get('add_evidence') or {}), **seen, 'frame_ref': frame['observation_id'], 'user_reported': not pending}
                     guide.update(step='open_cart', from_add=False)
                     return self._guide_cart(task_id, context, generation, observation)
+                if not current and not model_attempted:
+                    from guided_selected_action import locate
+                    model_attempted = True
+                    bound = locate(self, task_id, context, generation, frame)
+                    if bound:
+                        observation = frame = bound
+                        current = pages.selected_sku(bound)
             if frame and current:
                 break
         else:
@@ -944,7 +952,9 @@ class GuidedShopping(HandoffReadings):
                 o['package'] not in shop or receipt(o)[0] or pages.page(o) == 'CART', waits=(.10, .22, .40))
         if after['package'] not in shop:
             self._guide_block(task_id, context, generation, '已发起本次加购。请回到购物 App 核对购物车。')
-        if operation != 'add' and evidence['dispatch'] == 'sent' and not receipt(after)[0] and pages.page(after) != 'CART':
+        # A generic confirmation may itself have added the SKU. A missing toast
+        # cannot authorize opening the detail's Add button and adding it again.
+        if operation == 'entry' and evidence['dispatch'] == 'sent' and not receipt(after)[0] and pages.page(after) != 'CART':
             self._save(task_id, context, generation)
             return self._add_selected(task_id, context, generation, after)
         guide['selected_transition_pending'] = False
@@ -1024,6 +1034,13 @@ class GuidedShopping(HandoffReadings):
                     return False
                 key = action['native_intent'] + (':' + trip if trip else '')
                 return self._guide_action(task_id, context, generation, current, action, key=key)
+            from guided_selected_action import receipt_close
+            close_receipt = receipt_close(observation)
+            if close_receipt and not pages.cart_action(observation):
+                if dispatch(observation, close_receipt):
+                    observation = self._guide_after(task_id, context, generation, lambda o:
+                        bool(pages.cart_action(o)) or pages.page(o) == 'CART')
+                    kind = pages.page(observation)
             if (guide.get('from_add', guide['step'] == 'open_cart') and not (guide.get('add_evidence') or {}).get('selection_frame_ref')
                     and kind in {'PRODUCT_DETAIL', 'SKU_PANEL', 'ADD_RECEIPT'}):
                 observation, frame = self._handoff_frame(task_id, context, generation, observation, 'add')
@@ -1270,13 +1287,16 @@ class GuidedShopping(HandoffReadings):
         guide['cart_missing_information'] = pages.cart_gaps(facts, frame['observation_id'])
         self.store.event(task_id, 'GUIDED_USER_CART_OBSERVED', message=guide['cart_summary'], data={
             'frame_ref': frame['observation_id'], 'facts': facts, 'selection_owner': 'user'})
+        # Visible offer evidence is useful even while the checkout total needs a
+        # reread. Bind it to this selection before yielding the phone back.
+        guide['cart_offer_scope'] = 'cart:' + frame['observation_id']
+        guide['quote_pending'] = bool(pages.missing_cart(facts))
+        self._save(task_id, context, generation)
+        OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation)
         if pages.missing_cart(facts):
             self._guide_wait(task_id, context, generation, 'cart_select', '待结算合计尚未读全',
                 '尚未读到：' + '、'.join(pages.missing_cart(facts)) + '。请让购物车底部合计可见后继续。',
                 ['confirm_cart', 'finish'])
-        guide['cart_offer_scope'] = 'cart:' + frame['observation_id']
-        self._save(task_id, context, generation)
-        OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation)
         return self._guide_finish(task_id, context, generation, pages.cart_note(facts))
 
     def _guide_finish(self, task_id, context, generation, note):

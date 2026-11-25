@@ -2,7 +2,7 @@
   "version": "selected-cart/1",
   "max_transitions": 4,
   "max_attempts_per_transition": 3,
-  "transitions": {"entry": ["confirm", "add"], "confirm": ["entry"], "add": []},
+  "transitions": {"entry": ["confirm", "add"], "confirm": [], "add": []},
   "ambiguous_or_unchanged_after_click": "inspect_cart_without_readding",
   "selection_semantic_verification": "cart",
   "repeat_user_confirmation": false,

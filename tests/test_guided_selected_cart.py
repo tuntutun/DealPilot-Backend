@@ -10,6 +10,8 @@ class SelectedTransitionsTest(unittest.TestCase):
         self.assertTrue(can_continue({'dispatch':'sent','operation':'entry'},'add'))
         self.assertFalse(can_continue({'dispatch':'sent','operation':'add'},'entry'))
         self.assertFalse(can_continue({'dispatch':'sent','operation':'entry'},'entry'))
+        self.assertFalse(can_continue({'dispatch':'sent','operation':'confirm'},'entry'))
+        self.assertFalse(can_continue({'dispatch':'sent','operation':'confirm'},'add'))
 
     def test_overlay_retry_requires_positive_own_removed_window_identity(self):
         receipt={'sent':False,'error':'capture_window_obscured','detail':{'window':246,
