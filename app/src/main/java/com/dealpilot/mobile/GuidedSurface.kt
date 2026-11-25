@@ -3,6 +3,7 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 
 internal object GuidedSurface {
+    fun userOwnedCartAction(intent: String) = intent in setOf("SELECT_CART_ROW","DESELECT_CART_ROW","SELECT_ALL_CART","SET_CART_QUANTITY")
     private val offerChevron = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9]*(?:查看优惠|优惠详情|优惠明细|价格明细|优惠管理|查看优惠明细|更多优惠|全部优惠|查看全部优惠|优惠信息|查看红包详情|查看红包明细|查看红包|红包使用规则|红包使用说明|红包详情|红包明细|补贴详情|政府补贴详情)(?:[,，、\\s]*按钮)?$")
     fun namedOfferChevron(label: CharSequence?) = label != null && offerChevron.matches(label.toString().trim())
     private val decorations = Regex("^[^\\u4e00-\\u9fffA-Za-z0-9¥￥]+")
@@ -92,7 +93,12 @@ internal object GuidedSurface {
     fun cartKey(state: JSONObject): String {
         val evidence = words(state).filter { it.contains("选中") || it.contains("数量") || it.contains("合计") ||
             it.contains("结算") || it.contains("还差") || it.startsWith("¥") || it.startsWith("￥") }
-        return java.security.MessageDigest.getInstance("SHA-256").digest(evidence.joinToString("\n").toByteArray())
+        val nodes = state.optJSONArray("targets")
+        val checked = if (nodes == null) emptyList() else (0 until nodes.length()).mapNotNull { i ->
+            val node = nodes.getJSONObject(i)
+            if (node.has("checked")) listOf(node.optString("text"),node.optString("resourceId"),node.opt("checked"),node.opt("bounds")).joinToString("|") else null
+        }
+        return java.security.MessageDigest.getInstance("SHA-256").digest((evidence+checked).joinToString("\n").toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
     private val webShellLabels = setOf("返回", "返回上一页", "关闭", "刷新", "加载中", "加载完成", "网页", "WebView", "淘宝", "天猫", "京东")
@@ -132,6 +138,7 @@ internal object GuidedSurface {
     fun permits(kind: String, intent: String, current: JSONObject, expected: JSONObject, app: String, shop: Boolean,
                 otherSupportedShop: Boolean = false, boundSearchTarget: Boolean = false, boundNavigationTarget: Boolean = false, visualOffer: Boolean = false, visualCart: Boolean = false,
                 searchControl: JSONObject? = null): Boolean {
+        if (userOwnedCartAction(intent)) return false
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false

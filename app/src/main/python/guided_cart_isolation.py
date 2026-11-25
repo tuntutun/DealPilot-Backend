@@ -12,9 +12,10 @@ POLICY=json.loads(Path(__file__).with_name('cart_isolation_policy.json').read_te
 
 
 def model_contract(contract):
-    contract['cart']['isolation']=copy.deepcopy(POLICY)
+    from guided_user_cart import POLICY as user_policy
+    contract['cart']['user_selection']=copy.deepcopy(user_policy)
     contract['cart']['identity']=copy.deepcopy(pages.CART_IDENTITY)
-    contract['selection']['sequence']=['save_selection_image','add_selected_sku','open_cart',*POLICY['sequence']]
+    contract['selection']['sequence']=copy.deepcopy(user_policy['sequence'])
 
 
 def image_request(runtime, task_id, guide, frame):

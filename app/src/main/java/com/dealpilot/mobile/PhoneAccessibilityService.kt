@@ -58,12 +58,16 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var cartWatch: JSONObject? = null
     private var guidedPlatform: String? = null
     private var lastCartEvent = ""
-    private val cartChanged = Runnable {
+    private var shopRevision = 0L
+    private var lastCartObservationAt = 0L
+    private val cartChanged: Runnable = Runnable {
         val task = cartWatch ?: return@Runnable
         if (!screenReady()) return@Runnable
         val root = applicationRoot() ?: return@Runnable
         if (root.packageName?.toString() !in guidedPackages(task.optString("platform"))) return@Runnable
-        if (cartWindow.current(root.packageName?.toString(), root.windowId) == null &&
+        val binding = task.optJSONObject("cart_capture_binding")
+        val boundCart = binding != null && sameSurface(binding, snapshot())
+        if (!boundCart && cartWindow.current(root.packageName?.toString(), root.windowId) == null &&
             root.findAccessibilityNodeInfosByText("全选").none { it.isVisibleToUser }) {
             val screen = Rect().also { root.getBoundsInScreen(it) }
             val hasHeading = root.findAccessibilityNodeInfosByText("购物车").any { n ->
@@ -74,13 +78,19 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (!hasHeading) return@Runnable
         }
         val state = guidedState(task.optString("platform")).getJSONObject("state")
-        if (!state.has("cartSignature")) return@Runnable
-        val token = task.optJSONObject("manual_request")?.optString("id").orEmpty()
-        val signature = if (CartSurface.hasReadableContent(state)) state.getString("cartSignature")
-            else "opaque:${state.optInt("windowId")}:${state.optLong("stateVersion")}"
-        if (token.isEmpty() || (task.optString("stage")=="cart_follow" && signature == task.optString("cart_signature"))) return@Runnable
+        if (!state.has("cartSignature") && !boundCart) return@Runnable
+        val token = (task.optJSONObject("manual_request") ?: task.optJSONObject("result_actions"))?.optString("id").orEmpty()
+        val signature = if (state.has("cartSignature") && CartSurface.hasReadableContent(state)) state.getString("cartSignature")
+            else "opaque:${state.optInt("windowId")}:${state.optLong("shopRevision")}"
+        if (token.isEmpty() || (task.optString("stage") in setOf("cart_follow","result") && signature == task.optString("cart_signature"))) return@Runnable
         val key = task.optString("id")+":"+token+":"+signature
         if (key != lastCartEvent) {
+            if (task.optBoolean("cart_observing")) {
+                val remaining=task.optLong("cart_observe_min_interval_ms",5000).coerceIn(1000,30000)-
+                    (android.os.SystemClock.elapsedRealtime()-lastCartObservationAt)
+                if (remaining>0) { handler.postDelayed(cartChanged,remaining); return@Runnable }
+                lastCartObservationAt=android.os.SystemClock.elapsedRealtime()
+            }
             lastCartEvent = key
             MobileService.guided(this,task.getString("id"),token,"read_cart",true)
         }
@@ -102,6 +112,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
+            if (event?.packageName?.toString() in shops) shopRevision++
             val watch = cartWatch
             if (watch != null && event?.packageName?.toString() in guidedPackages(watch.optString("platform"))) {
                 if (!handler.hasCallbacks(cartChanged)) handler.postDelayed(cartChanged,420)
@@ -238,6 +249,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("progressOverlay",taskOverlay.diagnostics())
             .put("nativeTaskOwnsDevice", false).put("truncated", targets.length() >= maxNodes)
             .put("stable", android.os.SystemClock.elapsedRealtime() - lastEvent >= 180)
+            .put("shopRevision", shopRevision)
             .put("capturedAtMs", System.currentTimeMillis())
             .put("transientSequence", transientTexts.sequence)
             .put("transientTexts", if (packages == null) transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()) else JSONArray())
@@ -432,6 +444,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         check(Looper.myLooper() == Looper.getMainLooper())
         val id = input.getString("request_id")
         if (owner != "AGENT" || taskId != input.getString("task_id")) return receipt(false, false, "manual_owner")
+        if (GuidedSurface.userOwnedCartAction(input.optJSONObject("args")?.optString("native_intent").orEmpty()))
+            return receipt(false, false, "cart_selection_user_owned")
         if (id in dispatched) return receipt(false, false, "action_already_sent")
         if (!screenReady()) return receipt(false, false, "screen_not_ready")
         val expected = input.getJSONObject("expected")
@@ -830,8 +844,10 @@ class PhoneAccessibilityService : AccessibilityService() {
     fun showStatus(status: JSONObject) {
         val candidate = status.optJSONObject("task")
         guidedPlatform = candidate?.takeIf { it.optBoolean("guided") }?.optString("platform")?.takeIf { it in setOf("JD","TAOBAO_FAMILY") }
-        cartWatch = candidate?.takeIf { it.optBoolean("guided") && it.optString("status")=="HUMAN_WAIT" &&
-            it.optString("stage") in setOf("add","cart_wait","cart_follow") }
+        cartWatch = candidate?.takeIf { it.optBoolean("guided") && (
+            it.optString("status")=="HUMAN_WAIT" && it.optString("cart_selection_owner")!="user" &&
+                it.optString("stage") in setOf("add","cart_wait","cart_follow") ||
+            it.optString("status")=="COMPLETED" && it.optString("stage")=="result" && it.optBoolean("cart_observing")) }
         taskOverlay.update(status, overlayAllowed())
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }

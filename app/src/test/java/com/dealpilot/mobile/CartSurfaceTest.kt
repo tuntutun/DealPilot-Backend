@@ -87,4 +87,22 @@ class CartSurfaceTest {
         assertFalse(GuidedSurface.canCapture(state().put("packageName", "other.app"), true, true))
         assertFalse(GuidedSurface.canCapture(state().put("screenReady", false), true, true))
     }
+    @Test fun expiredArrivalMarkerStillAllowsTheUsersExplicitCartRead() {
+        val trip=CartTransition()
+        trip.sent("task",taobao,3,0)
+        assertTrue(trip.candidate("task",taobao,7,1000))
+        assertFalse(trip.candidate("task",taobao,7,70_000))
+        val shell=state().put("targets",JSONArray())
+        assertFalse(GuidedSurface.canCapture(shell,cartHandoff=true))
+        assertTrue(GuidedSurface.canCapture(shell,cartHandoff=true,confirmedCart=true))
+        assertFalse(GuidedSurface.isCart(shell)) // Capture permission does not prove arrival or a price.
+    }
+    @Test fun equalTotalsStillDetectChangedCheckboxSelection() {
+        val s=state("合计:¥280" to 880,"结算(1)" to 940)
+        val checkbox=JSONObject().put("text","商品复选框").put("checked",false)
+        s.getJSONArray("targets").put(checkbox)
+        val before=GuidedSurface.cartKey(s)
+        checkbox.put("checked",true)
+        assertNotEquals(before,GuidedSurface.cartKey(s))
+    }
 }

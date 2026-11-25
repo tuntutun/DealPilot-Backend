@@ -123,73 +123,20 @@ class CartFlowTests(unittest.TestCase):
     confirm_review=flow.GuidedFlowTests.confirm_review
     reading=flow.GuidedFlowTests.reading
 
-    def test_two_app_resumes_take_fresh_cart_frames_without_repeating_add(self):
+    def test_missing_total_repeats_capture_without_readding_or_selecting(self):
         invite=self.selected_panel(after='missing_total')
-        self.choose(invite,'add_selected');self.wait('open_cart','ERROR')
-        captured=self.bridge.pictures.count('missing_total')
-        self.bridge.routes['app','RESUME_SHOP']='missing_total'
-        for _ in range(2):
-            self.bridge.page='app'
-            self.runtime.control(self.id,{'action':'resume'})
-            self.wait('open_cart','ERROR')
-            current=self.bridge.pictures.count('missing_total')
-            self.assertGreater(current,captured);captured=current
-        self.assertEqual(self.bridge.operations.count('RESUME_SHOP'),2)
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
-
-    def test_incident_row_with_bare_checkout_selects_then_reads_fresh_selected_total(self):
-        invite=self.selected_panel(after='opaque',spec='星河蓝;12GB+256GB')
-        task=self.store.get_task(self.id);task['context']['guided']['title']=INCIDENT['title']
-        self.store.update_task(self.id,{'context':task['context']})
-        for page in ('opaque','opaque_selected'):
-            self.bridge.views[page]=[]
-            self.bridge.metadata[page]={'cartActivityClass':'com.jd.lib.cart.ShoppingCartNewActivity',
-                'cartPageEvidence':'cart_activity',**INCIDENT['image_dimensions']}
-        self.bridge.routes['opaque','SELECT_CART_ROW']='opaque_selected'
-        def picture(page,path):
-            with Image.open(FIXTURES/'taobao-cart-048.png') as im:
-                if page=='opaque_selected':ImageDraw.Draw(im).ellipse((55,690,123,758),fill=(255,95,0))
-                im.save(path)
-            words=copy.deepcopy(INCIDENT['words'])
-            if page=='opaque_selected':
-                words=[r for r in words if r['bounds'][1]<2500]+[
-                    {'text':'合计：¥6999','bounds':[630,2590,800,2660]},
-                    {'text':'结算(1)','bounds':[960,2590,1170,2660]}]
-            self.bridge.frame_text[path]=words
-        self.bridge.image=picture
-        self.runtime.text_reader.read.side_effect=lambda f:{'records':self.bridge.frame_text.get(f['screenshot_path'],[])}
-        self.runtime.text_reader.read_crop.return_value=[{'text':'×1','bounds':[1170,590,1215,632]}]
-        self.page_reader.return_value={'data':{'page':{'platform':'JD','page_type':'CART','page_loaded':True},
-            'cart':{**INCIDENT['models'][2],'coordinate_space':'normalized_1000'}}}
-        self.choose(invite,'add_selected');done=self.wait('result','COMPLETED')
-        self.assertEqual(done['context']['guided']['cart']['target_total_minor'],699900)
-        self.assertEqual(self.bridge.operations.count('SELECT_CART_ROW'),1)
-        self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
-        self.assertIn('opaque_selected',self.bridge.pictures)
-        self.assertIsNone(done['manual_request'])
-
-    def test_failed_selection_dispatch_retries_from_fresh_cart_without_readding(self):
-        invite=self.selected_panel(after='unselected')
-        self.bridge.page='cart';rows=copy.deepcopy(self.bridge.state()['targets'])
-        for row in rows:
-            if row['ref']=='check':row.update(checked=False,text='未选中,复选框')
-            if row['ref']=='pay':row['text']='结算(0)'
-            if row['ref']=='total':row['text']='合计：¥0.00'
-        self.bridge.views['unselected']=rows
-        self.bridge.routes['unselected','SELECT_CART_ROW']='cart'
-        original=self.bridge.request;attempts=[]
-        def request(method,payload):
-            data=json.loads(payload)
-            if method=='execute' and data.get('args',{}).get('native_intent')=='SELECT_CART_ROW':
-                attempts.append(data['args']['request_id'])
-                if len(attempts)==1:return json.dumps({'ok':False,'sent':False,'error':'cart_image_changed'})
-            return original(method,payload)
-        self.bridge.request=request;self.bridge.page='chosen'
         self.choose(invite,'add_selected')
-        done=self.wait('result','COMPLETED')
-        self.assertEqual(done['context']['guided']['cart']['target_total_minor'],28000)
-        self.assertEqual(len(attempts),2);self.assertNotEqual(*attempts)
+        wait=self.wait('cart_select')
+        for _ in range(2):
+            captured=len(self.bridge.pictures)
+            self.choose(wait,'confirm_cart')
+            wait=self.wait('cart_select')
+            self.assertIn('待结算合计',wait['manual_request']['instructions'])
+            self.assertGreater(len(self.bridge.pictures),captured)
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
+        self.assertFalse(any(a.endswith('CART_ROW') for a in self.bridge.operations))
+
+
 
 
 if __name__=='__main__':unittest.main()

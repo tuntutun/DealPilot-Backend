@@ -133,23 +133,22 @@ class GenerationFlowTests(unittest.TestCase):
         self.assertGreaterEqual(len(callbacks),2)
         self.assertTrue(callbacks[0]())
 
-    def test_fast_pause_resume_permanently_invalidates_old_cart_review(self):
+    def test_fast_pause_resume_permanently_invalidates_old_cart_read(self):
         invite=self.selected_panel(after='cart')
+        self.choose(invite,'add_selected');waiting=self.wait('cart_select');self.reading('offers')
+        self.bridge.views['cart']=[flow.node('all','全选',900),flow.node('total','合计：¥280.00',875),flow.node('pay','结算(1)',940)]
         started=threading.Event();release=threading.Event();callbacks=[]
-        def review(*args,**kwargs):
+        def read(*args,**kwargs):
             callbacks.append(kwargs['cancelled'])
-            if len(callbacks)==1:
-                started.set();release.wait(3)
-            return {'data':{'target_identity_supported':True,'configuration_supported':True,'quantity_supported':True}}
-        self.cart_reviewer.side_effect=review
-        self.choose(invite,'add_selected')
+            if len(callbacks)==1:started.set();release.wait(3)
+            return {'data':{'page':{'page_type':'CART','platform':'JD'},'cart':{'visible_items':[]}}}
+        self.page_reader.side_effect=read
+        self.choose(waiting,'confirm_cart')
         try:
             self.assertTrue(started.wait(2))
-            self.runtime.control(self.id,{'action':'pause'})
-            self.runtime.control(self.id,{'action':'resume'})
+            self.runtime.control(self.id,{'action':'pause'});self.runtime.control(self.id,{'action':'resume'})
             self.assertTrue(callbacks[0]())
-        finally:
-            release.set()
+        finally: release.set()
         done=self.wait('result','COMPLETED')
         self.assertEqual(done['result']['quote_status'],'verified')
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)

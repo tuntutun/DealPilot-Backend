@@ -149,7 +149,8 @@ def project(context, patch, task):
             from dealpilot_algorithm.purchase import purchase_report
             facts=target.get('cart') or {}
             verified=bool(not target.get('quote_pending') and target.get('cart_frame_ref') and facts and not pages.missing_cart(facts)
-                          and facts.get('selected_sku_in_cart') and facts.get('target_total_minor') is not None)
+                          and (facts.get('quote_scope') == 'user_selected_cart' or
+                               facts.get('selected_sku_in_cart') and facts.get('target_total_minor') is not None))
             target['purchase']=purchase_report(target,quote_verified=verified)
         if guide is not None:
             visible = [offer]

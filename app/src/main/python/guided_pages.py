@@ -635,15 +635,29 @@ def cart_title_key(value):
 
 def cart_name_matches(known, visible):
     """Match a meaningful visible fragment; cart titles need not repeat the full detail title."""
+    # A quantity merged by OCR is not part of the product model.
+    visible = re.sub(r'(?:\s+[xX]|×)\s*\d+(?:件)?\s*$', '', str(visible or ''))
     left, right = cart_title_key(known), cart_title_key(visible)
     if not left or not right:
         return False
     # Similar model names (e.g. iPhone 17 vs 18) must not match by brand alone.
-    def models(value):
-        return {a: b for a, b in re.findall(r'([a-z]{2,}|小米|华为|荣耀|红米)(\d+)', value)}
-    a, b = models(left), models(right)
-    if any(a[k] != b[k] for k in a.keys() & b.keys()):
-        return False
+    pattern = r'([a-z]{2,}|小米|华为|荣耀|红米)(\d+)'
+    known_models = re.findall(pattern, left)
+    complete = set()
+    for token in re.finditer(pattern, right):
+        brand, number = token.groups()
+        expected = {n for b, n in known_models if b == brand}
+        if not expected or number in expected:
+            complete.add((brand, number))
+            continue
+        # A repeated brand can be cut at the right edge: 小米18 Pro小米1.
+        # Require the whole visible title to be a prefix and a prior COMPLETE
+        # occurrence; a lone 小米1 or a different full model still conflicts.
+        clipped = (CART_IDENTITY.get('truncated_repeated_model') == 'known_title_prefix_with_prior_complete_model'
+                   and token.end() == len(right) and left.startswith(right)
+                   and any(n.startswith(number) and (brand, n) in complete for n in expected))
+        if not clipped:
+            return False
     match = SequenceMatcher(None, left, right, autojunk=False).find_longest_match()
     overlap = left[match.a:match.a + match.size]
     minimum = CART_IDENTITY['minimum_product_fragment'] if len(re.findall(r'[\u4e00-\u9fff]', overlap)) >= 4 else 8
@@ -853,6 +867,9 @@ def read_cart_total(facts, words, height, quantity):
 
 
 def missing_cart(facts):
+    if facts.get('quote_scope') == 'user_selected_cart':
+        from guided_user_cart import gaps
+        return gaps(facts)
     missing = [name for key, name in [('title', '目标商品行'), ('quantity', '数量'),
                ('selected_count', '勾选件数'), ('cart_total_minor', '合计')] if facts.get(key) is None]
     if facts.get('selected') is not True:
@@ -896,6 +913,11 @@ def supplement_cart(facts, model, words, title, quantity):
 
 
 def cart_note(facts):
+    if facts.get('quote_scope') == 'user_selected_cart':
+        count, total = facts.get('selected_count'), facts.get('basket_total_minor')
+        return ('你选择的待结算商品：%s，购物车合计 %s。' % (
+            ('已选 %s 件' % count) if count is not None else '件数待核',
+            (yuan(total) + ' 元') if total is not None else '待核'))
     parts = [
         facts.get('title') or '目标商品行待核',
         ('加购前所选：' + facts['expected_spec']) if facts.get('expected_spec') else facts.get('spec'),
@@ -921,6 +943,8 @@ def cart_note(facts):
 
 
 def cart_headline(facts):
+    if facts.get('quote_scope') == 'user_selected_cart':
+        return cart_note(facts)
     identity = re.sub(r'^(?:已选|规格|型号)[:：]\s*', '', facts.get('expected_spec') or facts.get('spec') or facts['title']) if facts.get('title') else '目标商品待核'
     quantity = '×%s' % facts['quantity'] if facts.get('quantity') else ' · 数量待核'
     count, total = facts.get('selected_count'), facts.get('cart_total_minor')
