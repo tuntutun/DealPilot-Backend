@@ -3,11 +3,12 @@ package com.dealpilot.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Business vision and schema results. Search is routed to Qwen before this builder. */
+/** Business vision and schema results. A web search runs as Ark's built-in tool in the same strict call. */
 internal object DoubaoRequests {
     fun body(model: String, input: JSONObject, content: JSONArray): JSONObject {
         val collect = input.optString("response_mode") == "collect"
-        require(!input.optBoolean("web_search")) { "联网搜索必须使用千问，不能发送给豆包" }
+        val search = input.optBoolean("web_search")
+        require(!(search && collect)) { "联网搜索与结果在同一次调用中完成，不单独采集" }
         require(collect || (input.optJSONArray("images")?.length() ?: 0) == 0) {
             "严格结构化输出不能携带图片，以保持采集与结果分离"
         }
@@ -39,6 +40,10 @@ internal object DoubaoRequests {
             .put("max_output_tokens", if (collect) 4096 else 8192)
             .put("instructions", system)
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", nativeContent))).apply {
+                // Two keywords, five results: enough to name the current model, and
+                // the answer is the schema itself, not a long research essay.
+                if (search) put("tools", JSONArray().put(JSONObject().put("type", "web_search")
+                    .put("max_keyword", 2).put("limit", 5)))
                 if (!collect) put("text", JSONObject().put("format", JSONObject().put("type", "json_schema")
                     .put("name", "dealpilot_role").put("strict", true).put("schema", input.getJSONObject("schema"))))
             }
@@ -46,10 +51,11 @@ internal object DoubaoRequests {
 
     fun endpoint(value: String): String = value.trim().trimEnd('/').removeSuffix("/responses") + "/responses"
 
-    fun result(outer: JSONObject, research: Boolean = false): JSONObject {
-        require(!research) { "豆包不处理联网搜索响应" }
+    fun result(outer: JSONObject): JSONObject {
         require(outer.optString("status") == "completed") { "豆包输出未完成，未采用不完整结果" }
         val text = StringBuilder()
+        // Search sources come from Ark's own url_citation annotations, never from the answer text.
+        val sources = JSONArray(); val seen = mutableSetOf<String>()
         val output = outer.getJSONArray("output")
         for (i in 0 until output.length()) {
             val item = output.getJSONObject(i)
@@ -60,10 +66,18 @@ internal object DoubaoRequests {
                 require(part.optString("type") != "refusal") { "豆包拒绝了本次请求" }
                 if (part.optString("type") != "output_text") continue
                 text.append(part.getString("text"))
+                val annotations = part.optJSONArray("annotations") ?: JSONArray()
+                for (k in 0 until annotations.length()) {
+                    val note = annotations.optJSONObject(k) ?: continue
+                    val url = note.optString("url")
+                    if (note.optString("type") != "url_citation" || !url.matches(Regex("https?://\\S+")) || !seen.add(url)) continue
+                    sources.put(JSONObject().put("url", url).put("title", note.optString("title"))
+                        .put("index", sources.length() + 1).put("publish_time", note.optString("publish_time")))
+                }
             }
         }
         require(text.isNotBlank()) { "豆包未返回可读取内容" }
-        return JSONObject().put("content", text.toString())
+        return JSONObject().put("content", text.toString()).put("search_sources", sources)
     }
 
     fun text(input: JSONObject): JSONObject = JSONObject().put("type", "text")

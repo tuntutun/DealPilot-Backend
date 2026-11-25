@@ -6,12 +6,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HybridRoutingTest {
-    @Test fun onlyTheSearchCollectionUsesQwen() {
+    @Test fun webSearchWithTheResultRunsOnDoubaoAndOnlyLegacyCollectionUsesQwen() {
+        assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(true, "structure"))
         assertEquals(ModelProvider.QWEN_SEARCH, ModelProvider.forRequest(true, "collect"))
         assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(false, "collect"))
         assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(false, "structure"))
-        try { ModelProvider.forRequest(true, "structure"); fail("Search allowed during final output") }
-        catch (_: IllegalArgumentException) { }
     }
 
     @Test fun qwenSearchUsesNativeStreamingProtocolWithoutAnOutputContractInMessages() {

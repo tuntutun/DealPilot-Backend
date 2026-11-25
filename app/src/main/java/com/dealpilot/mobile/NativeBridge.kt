@@ -145,8 +145,11 @@ class NativeBridge(private val context: Context, private val vault: SecretVault,
         val started = android.os.SystemClock.elapsedRealtimeNanos()
         fun elapsed(from: Long, to: Long) = (to - from) / 1_000_000.0
         var imageBytes = 0L
-        val research = input.optBoolean("web_search", false)
-        val provider = ModelProvider.forRequest(research, input.optString("response_mode", "structure"))
+        val webSearch = input.optBoolean("web_search", false)
+        val provider = ModelProvider.forRequest(webSearch, input.optString("response_mode", "structure"))
+        // Only the legacy Qwen collection is "research" for transport; an Ark search
+        // is an ordinary strict Doubao call with a tool.
+        val research = provider == ModelProvider.QWEN_SEARCH
         val config = overrideConfig ?: if (research) searchVault.load() else vault.load()
         require(config.provider == provider) { "模型配置与请求分工不一致" }
         if (research && config.apiKey.isBlank()) throw SearchConfigurationRequired()

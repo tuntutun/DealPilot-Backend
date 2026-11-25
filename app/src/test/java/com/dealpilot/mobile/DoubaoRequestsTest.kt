@@ -43,12 +43,37 @@ class DoubaoRequestsTest {
         assertTrue((body.getString("instructions") + body.getJSONArray("input").toString()).contains("input_image"))
     }
 
-    @Test fun searchNeverReachesDoubaoEvenInCollectionMode() {
-        val input = input().put("response_mode", "collect").put("web_search", true)
+    @Test fun searchIsArksBuiltInToolInsideTheStrictCall() {
+        val input = input().put("web_search", true)
+        val body = DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
+        val tool = body.getJSONArray("tools").getJSONObject(0)
+        assertEquals("web_search", tool.getString("type"))
+        assertEquals(2, tool.getInt("max_keyword"))
+        assertEquals("json_schema", body.getJSONObject("text").getJSONObject("format").getString("type"))
+        assertFalse(DoubaoRequests.body("m", input(), JSONArray().put(DoubaoRequests.text(input()))).has("tools"))
         try {
-            DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
-            fail("Search was accepted by the business provider")
-        } catch (error: IllegalArgumentException) { assertTrue(error.message.orEmpty().contains("千问")) }
+            val collect = input().put("response_mode", "collect").put("web_search", true)
+            DoubaoRequests.body("m", collect, JSONArray().put(DoubaoRequests.text(collect)))
+            fail("A separate search collection was accepted")
+        } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun sourcesComeOnlyFromArkCitations() {
+        // Shape of the real 2026-11-25 Ark answer: a web_search_call then a cited message.
+        val outer = JSONObject().put("status", "completed").put("output", JSONArray()
+            .put(JSONObject().put("type", "web_search_call").put("status", "completed"))
+            .put(JSONObject().put("type", "message").put("role", "assistant").put("content", JSONArray().put(
+                JSONObject().put("type", "output_text").put("text", "{\"search_query\":\"小米18 Pro\"}")
+                    .put("annotations", JSONArray()
+                        .put(JSONObject().put("type", "url_citation").put("url", "http://www.ce.cn/a.shtml").put("title", "发布"))
+                        .put(JSONObject().put("type", "url_citation").put("url", "http://www.ce.cn/a.shtml").put("title", "重复"))
+                        .put(JSONObject().put("type", "other").put("url", "https://x.example")))))))
+        val result = DoubaoRequests.result(outer)
+        assertEquals("{\"search_query\":\"小米18 Pro\"}", result.getString("content"))
+        val sources = result.getJSONArray("search_sources")
+        assertEquals(1, sources.length())
+        assertEquals("http://www.ce.cn/a.shtml", sources.getJSONObject(0).getString("url"))
+        assertEquals(1, sources.getJSONObject(0).getInt("index"))
     }
 
     @Test fun responsesEndpointIsNotDuplicated() {
@@ -57,12 +82,12 @@ class DoubaoRequestsTest {
     }
 
     @Test fun responseRejectsIncompleteOutput() {
-        try { DoubaoRequests.result(JSONObject().put("status", "incomplete"), false); fail("Incomplete output accepted") }
+        try { DoubaoRequests.result(JSONObject().put("status", "incomplete")); fail("Incomplete output accepted") }
         catch (_: IllegalArgumentException) { }
     }
 
     @Test fun strictOutputRejectsImagesAndSearchRatherThanSilentlyDowngrading() {
-        for (input in listOf(input().put("images", JSONArray().put("image.png")), input().put("web_search", true))) {
+        for (input in listOf(input().put("images", JSONArray().put("image.png")))) {
             try {
                 DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
                 fail("Unsupported strict input accepted")

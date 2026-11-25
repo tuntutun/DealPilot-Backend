@@ -7,10 +7,10 @@ enum class ModelProvider(val id: String, val label: String, val defaultEndpoint:
     QWEN_SEARCH("qwen_search", "千问联网搜索", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-flash");
 
     companion object {
-        fun forRequest(webSearch: Boolean, mode: String): ModelProvider {
-            require(!webSearch || mode == "collect") { "联网搜索只能用于资料采集" }
-            return if (webSearch) QWEN_SEARCH else DOUBAO
-        }
+        /** Web search runs inside the Doubao (Ark Responses) call with its strict schema.
+         *  The Qwen collection path is kept only for an explicit legacy collect request. */
+        fun forRequest(webSearch: Boolean, mode: String): ModelProvider =
+            if (webSearch && mode == "collect") QWEN_SEARCH else DOUBAO
     }
 }
 

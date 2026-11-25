@@ -396,6 +396,29 @@ def _research_response(outer):
     return outer['content'], sources
 
 
+def _ark_sources(raw):
+    """Search sources are Ark's url_citation annotations, never URLs the answer typed."""
+    sources, seen = [], set()
+    for source in raw if isinstance(raw, list) else []:
+        url = source.get('url') if isinstance(source, dict) else None
+        if isinstance(url, str) and re.match(r'https?://\S+$', url) and url not in seen:
+            seen.add(url)
+            sources.append({'url': url, 'title': source.get('title') or '', 'index': len(sources) + 1,
+                            **({'publish_time': source['publish_time']} if source.get('publish_time') else {})})
+    return sources
+
+
+def _keep_cited(answer, sources, input_refs):
+    """Drop evidence refs the search did not actually return; a typed URL is not a source."""
+    if not isinstance(answer, dict):
+        return answer
+    allowed = {s['url'] for s in sources} | set(input_refs)
+    for obj in [answer] + list((answer.get('data') or {}).get('product_options') or []):
+        if isinstance(obj, dict) and isinstance(obj.get('evidence_refs'), list):
+            obj['evidence_refs'] = [r for r in obj['evidence_refs'] if r in allowed]
+    return answer
+
+
 def _map_search_refs(answer, sources):
     """Resolve only provider-issued citation indexes; never invent a URL."""
     if not isinstance(answer, dict):
@@ -634,7 +657,8 @@ class MobileModelEngine:
         self._research_sources = {}
 
     def research_configuration_required(self):
-        return self._research_info.get('configured') is False
+        # Web search runs as Ark's built-in tool with the Doubao key; no second key.
+        return False
 
     def research_sources(self, task_id):
         with self._lock:
@@ -710,13 +734,13 @@ class MobileModelEngine:
     def status(self):
         info = _rpc(self.bridge, 'info')
         with self._lock:
-            return {'name': '豆包业务 · 千问联网搜索', 'available': info['configured'],
+            return {'name': '豆包业务 · 方舟联网搜索', 'available': info['configured'],
                     'authenticated': info['configured'], 'ready': bool(self._last_success and not self._last_error),
                     'status': ('MODEL_OUTPUT_INVALID' if getattr(self, '_last_error_kind', None) == 'output_contract'
                                else 'MODEL_UNREACHABLE') if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
                     'last_error': self._last_error, 'last_success': self._last_success,
                     'active_roles': list(self._active.values()), 'max_parallel': 3,
-                    'transport': 'on-device HTTPS · Qwen search + Doubao Responses', 'mock': False,
+                    'transport': 'on-device HTTPS · Doubao Responses with Ark web_search', 'mock': False,
                     'model': self.worker_model, 'algorithm_sha256': self._pins.algorithm_hash,
                     'research': info.get('research') or {},
                     'desktop_required': False}
@@ -813,19 +837,21 @@ class MobileModelEngine:
             with self._lock:
                 self._active[request_id] = info
             self.store.event(task_id, 'ROLE_START', role=role, step_id=request_id,
-                             message='千问联网检索，随后由豆包整理结果' if research else '豆包业务角色已启动', data={**info, 'subtask': input_data.get('subtask'),
+                             message='豆包联网检索并整理结果' if research else '豆包业务角色已启动', data={**info, 'subtask': input_data.get('subtask'),
                              'web_search': research,
-                             'collection_provider': 'qwen_search' if research else 'doubao',
-                             'research_model': self._research_info.get('model') if research else None,
+                             'collection_provider': 'ark_web_search' if research else 'doubao',
+                             'research_model': None,
                              'result_provider': 'doubao',
                              'model': self.worker_model, 'input_refs': input_data.get('input_refs', []),
                              'budget_ms': 2 * budget_ms if research else budget_ms, 'request_budget_ms': budget_ms,
                              'original_images': images or [], 'image_transforms': transforms,
                              'queue_ms': round((started - queued_at) * 1000, 3)})
             visual_collection = bool(transport) and not research
+            # A web search is Ark's built-in tool inside the one strict Doubao call:
+            # no separate collection model, no essay to re-read (16 s -> ~5 s observed).
             payload = {**info, 'instructions': instructions, 'input': input_data,
                        'schema': schema, 'images': transport, 'web_search': research,
-                       'response_mode': 'collect' if transport or research else 'structure'}
+                       'response_mode': 'collect' if transport else 'structure'}
             if visual_collection:
                 # The collector cannot see the result contract; tell it, in words,
                 # which observable facts and positions the result will need.
@@ -954,6 +980,10 @@ class MobileModelEngine:
                         timing[name] = value
                 transport_timings.append(timing)
                 try:
+                    if research and payload['web_search']:
+                        search_sources = _ark_sources(response.get('search_sources'))
+                        with self._lock:
+                            self._research_sources[task_id] = search_sources
                     content = response['content']
                     content = content.strip()
                     if content.startswith('```'):
@@ -962,7 +992,8 @@ class MobileModelEngine:
                     if not research:
                         answer = _map_visual_evidence(answer, aliases)
                     if research:
-                        answer = _map_search_refs(answer, search_sources)
+                        answer = _keep_cited(_map_search_refs(answer, search_sources), search_sources,
+                                             input_data.get('input_refs') or [])
                     validate_shape(answer, schema)
                     if visual_collection:
                         anchors = _position_anchors(payload['input'].get('collected_observation'), input_data)
@@ -992,6 +1023,14 @@ class MobileModelEngine:
                     # field contract. The API schema remains the single authority.
                     payload['input'] = {**payload['input'], 'output_to_repair': content,
                                         'validation_failure': str(error)[:180]}
+                    if research and payload['web_search']:
+                        # Repair the format with the sources already found: no second
+                        # search, and the contract only admits those source URLs.
+                        refs = list(dict.fromkeys((input_data.get('input_refs') or [])
+                                                  + [source['url'] for source in search_sources]))
+                        _constrain_evidence(schema, refs)
+                        payload.update(web_search=False, schema=schema)
+                        payload['input']['verified_search_sources'] = search_sources
                     self.store.event(task_id, 'ROLE_SCHEMA_RETRY', role=role,
                                      message='只读结果校验失败，复用采集事实修正；失败后最多重试两次',
                                      data={**info, 'reason': str(error)[:180], 'budget_ms': budget_ms,
