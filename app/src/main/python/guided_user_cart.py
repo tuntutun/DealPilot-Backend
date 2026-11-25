@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import guided_pages as pages
+import guided_cart_promotions as promotions
 from guided_cart_isolation import visible_image_rows
 
 POLICY = json.loads(Path(__file__).with_name('cart_user_selection_policy.json').read_text())
@@ -105,6 +106,8 @@ def read(runtime, task_id, guide, frame, current):
                  selection_review_required=False, image_row_ref=frame['observation_id'], reading_fingerprint=fingerprint)
     if len(items) == 1 and count == 1:
         facts.update({key: items[0].get(key) for key in ('title','spec','quantity','shop')})
+    # Threshold reductions are recorded beside the footer total, never subtracted from it.
+    facts['threshold_promotions'] = promotions.read(frame, words, frame['observation_id'])
     return facts
 
 

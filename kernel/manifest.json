@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "ca1f7222baaf7163126f418eb6d1d789cfd9a4a9f9ddcf93276d80fdaa59fd70",
+  "kernel_id": "baffe9d91abfd73a584f6b35cb22b0a3eaba3ce937406aa8dee0074243ee85b8",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -33,10 +33,15 @@
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
     "DealPilot-Frontend/index.html": "3ce048aab3706793ed8b8ca43b851ee3bf874f61e0d0d9e0fdc4cb5e345cc146",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
-    "DealPilot-Frontend/purchase-summary.js": "a059f07355ead6a246cce8d18d3bc42bcf9bf1eca51197e1a97e0de0504930ee",
-    "DealPilot-Frontend/style.css": "4728695b129080182bff2e1bb3fa28f507a2a043d4b11c8306489531bb30b81a",
+    "DealPilot-Frontend/purchase-summary.js": "152176c60e38c05b0ac76aa23da913b01484642a3e85554f1a9336f70d54c0a4",
+    "DealPilot-Frontend/style.css": "f210cb5833102ef4f02ce25f174075c0ceb5eebe1c4814fa964b425d27f1e85e",
     "DealPilot-Frontend/app.js": "5c0e0644cab5bbfe77cbe2245eda8a2b5ad225b98388ba47ffd210379c8ef856",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
+    "DealPilot-Algorithm/SOURCE.json": "727c3bb3156eb2b0eddd593b14a02cef50a391356cbf59ad3964748ccf4d5263",
+    "DealPilot-Algorithm/README.md": "4be9ffe4bcba23821e95b558b1f9da41847c05c81266a9047859a1a4bfe79e7b",
+    "DealPilot-Algorithm/.gitignore": "9f9c51d4b53ba69193f8043cf4cdf4e7b5eb57ad3e9bb4698d6408e80633988d",
+    "DealPilot-Algorithm/AGENTS.md": "55d5c641a155e29203dfedd1193ee8b7b1153f84094f12516fb4ae2fe1267d22",
+    "DealPilot-Algorithm/.git": "b0bd38698189bdf92fef2debb61f9a58c2eb521788457e9d7a1569ae617100b0",
     "DealPilot-Algorithm/dealpilot_algorithm/cart_selection.py": "2ce79f6b69d3d93d9cd416c0464513508b04bcf6e9364777d74b472438977551",
     "DealPilot-Algorithm/dealpilot_algorithm/guided_contract.py": "cbdebdfe3774137445d457a4933a2566406b1f2f1bf3371e844a8aec20fabfad",
     "DealPilot-Algorithm/dealpilot_algorithm/recovery.py": "86537b1284edb28432b6bc2e5e6f3ba79f7d36114b1382db632f6c53a0c7943f",
@@ -44,7 +49,7 @@
     "DealPilot-Algorithm/dealpilot_algorithm/config.json": "d35644a135a802f65bee0b93ffffbb56850e9fd0a6e92b1367e27937052f2192",
     "DealPilot-Algorithm/dealpilot_algorithm/fused_workflow.py": "96ca32712ac2697af844251a12e33d6cdc4cad4de06238455e81b39c9b862807",
     "DealPilot-Algorithm/dealpilot_algorithm/__init__.py": "32ae94297feb86088ec36d56e1fe33eeeb6b9bd6f4ba78530236228bb00f057b",
-    "DealPilot-Algorithm/dealpilot_algorithm/purchase.py": "985602ec02cec7388c4aa34cd9d400c6727fa9dccdaf4a1f4010a0885cb003b0",
+    "DealPilot-Algorithm/dealpilot_algorithm/purchase.py": "8893ad6167869c5d5752bb12966e4bc79d7acb40058ea2e2f55f8734505b8af0",
     "DealPilot-Algorithm/dealpilot_algorithm/offers.py": "bf4dfdfcec7238eac0585cb89cd4c0ad394641b2c0908c230bd573b87abe88c6",
     "DealPilot-Algorithm/dealpilot_algorithm/contracts.py": "bef62e993cb911d10c49a3097d47172053bab4f671f717a351338d0c4503425e",
     "DealPilot-Algorithm/dealpilot_algorithm/workflow.py": "253f5695ea0d1cd406ac9da435067a8553d0cfc3d5f8ae569d6083835e0a95ac",
@@ -58,7 +63,12 @@
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/planner.txt": "7fee6365be896a9ecd1efb2e16c9449f105e51d1b6103204cbeb7c34c4f8e8ec",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/evidence_reviewer.txt": "e4ca17e01b457213e4372872674f85b14da6e35c5799c1c3d7ae4ffc0d132fe0",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/page_operator.txt": "a4ecfe3f497ea3d0cb49a7501d25beebc3676f2a8fddc7dbb229fadf15dbd4d9",
-    "DealPilot-Algorithm/dealpilot_algorithm/prompts/product_extractor.txt": "525494b94f9c03f172a3180218ec49a6264aef1680c3b300ba7311792cc572bb"
+    "DealPilot-Algorithm/dealpilot_algorithm/prompts/product_extractor.txt": "525494b94f9c03f172a3180218ec49a6264aef1680c3b300ba7311792cc572bb",
+    "DealPilot-Algorithm/tests/test_role_contracts.py": "1f7a81ff0158c6d1631418f62edf4d7ef86f8e7f42e461985337deb5e281f7ac",
+    "DealPilot-Algorithm/tests/test_search_setup.py": "cefa1b875f9d37872c34844c5ceb16b574d8eeef86f431e6f9fdce85a95092d9",
+    "DealPilot-Algorithm/tests/test_purchase.py": "675f334351f0ba04be5c30d28c9c8781e3346786e129211d0d2aa58878e70ab1",
+    "DealPilot-Algorithm/tests/test_guided_contract.py": "e221dc4f848e7b660da3b03fab9f043acd11e7786c70d8c50b330563440b4a16",
+    "DealPilot-Algorithm/.github/workflows/contracts.yml": "52dd8d1e1bbbc82a64a4eb569c29ecd1aa984c8f6b8128f66ec6f027cfb547f2"
   },
   "compatible_pre_cart_recovery": [
     "44e0882f6773123f92b4c3d5b54dc3f4332c9fec",
@@ -79,8 +89,8 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "b51e8b45920ad5ae83875eff00d079965bb0fe9b",
-    "algorithm": "924b5d864d7626eeba5a120970d7a6b4e71e3833"
+    "frontend": "dda30d00c4fa34a24c32990f00578f3b31c13c26",
+    "algorithm": "b353512406cf392bd9d656fcff5c945c7eadde39"
   },
   "compatible_cart_recovery": [
     "567b0b446c0920df0f9386edd032ff16b7d4b276",

@@ -801,7 +801,8 @@ class GuidedShopping(HandoffReadings):
                     return self._offer_wait(task_id, context, generation, '画面上的商品已改变，请回到刚才选的商品。')
                 guide['title'] = guide.get('title') or title
                 guide['identity_ref'] = observation['observation_id']
-                self._queue_reading(task_id, context, generation, 'detail', frame, {'title': title})
+                self._queue_reading(task_id, context, generation, 'detail', frame,
+                                    {'title': title, 'subsidies': pages.standalone_subsidies(observation)})
         scan = OfferScan(self, task_id, context, generation)
         message = scan.run(observation, frame)
         if not scan.restore('PRODUCT_DETAIL'):

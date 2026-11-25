@@ -21,7 +21,7 @@ MONEY = r'([0-9]+(?:\.[0-9]{1,2})?)'
 GAP = re.compile(
     r'(?:还差|再买|再购|再凑|再购满)\s*[¥￥]?\s*' + MONEY + r'\s*元?[^。；;\n]{0,22}?(?:可再减|可减|多减|再减|再省|立减)\s*[¥￥]?\s*' + MONEY
 )
-SECTION = {'红包详情', '红包明细', '红包规则', '红包使用规则', '红包使用说明', '查看红包', '查看红包明细', '查看红包详情', '优惠规则', '优惠说明', '补贴详情', '政府补贴详情', '补贴规则', '活动细则', '凑单规则', '满减详情', '满减规则', '活动详情'}
+SECTION = {'国家补贴详情', '国补详情', '国补规则', '国家补贴规则', '红包详情', '红包明细', '红包规则', '红包使用规则', '红包使用说明', '查看红包', '查看红包明细', '查看红包详情', '优惠规则', '优惠说明', '补贴详情', '政府补贴详情', '补贴规则', '活动细则', '凑单规则', '满减详情', '满减规则', '活动详情'}
 ENTRY = {'查看优惠', '优惠详情', '优惠明细', '价格明细', '优惠管理', '查看优惠明细', '更多优惠', '全部优惠', '查看全部优惠', '优惠详情页', '优惠信息'} | SECTION
 HEADINGS = ENTRY | {'优惠', '优惠券', '商品优惠', '可用优惠', '领券中心', '红包', '我的红包', '价格详情', '优惠与服务', '优惠活动', '优惠权益', '优惠明细及规则'}
 DISMISS = {'关闭', '收起', '关闭优惠', '关闭弹窗', '关闭面板', '关闭窗口', '关闭浮层', '关闭按钮', '返回', '返回上一页'}
@@ -30,6 +30,21 @@ RECEIPT = re.compile(r'^(?:商品|宝贝)?(?:(?:已)?成功加入购物车|已�
 SPEC = re.compile(r'^(?:已选(?:择)?|规格|型号|商品规格|颜色分类|机身内存|存储容量)[:：]\s*(\S.*)')
 EMPTY_OFFERS = re.compile(r'^(?:暂无|没有|无)(?:可用|可享|可领取|更多)?(?:优惠券?|优惠活动|优惠明细|红包)[。！!]?$')
 TERM = re.compile(r'[\d¥￥]|可领取|已领取|已抵扣|已抵减|已使用|限(?:本|购|领|新)|不可叠加|可叠加')
+SUBSIDY = re.compile(r'国家补贴|国补|政府补贴|政府消费补贴|消费券补贴|(?:以旧换新|家电|数码|地方)补贴')
+# Government subsidies are often a separate row with only a claim button and no amount yet.
+CLAIM = re.compile(r'(?<!已)(?:领取|去领|立即领|可领|待领|需领|申领|领资格|领补贴|领国补)')
+
+
+SUBSIDY_AMOUNT = re.compile(r'[¥￥]\s*\d|\d+(?:\.\d+)?\s*(?:元|%|折)|[减补贴]\s*[¥￥]?\d')
+SUBSIDY_PRICE = re.compile(r'(?:国补|补贴)后|国补价|到手价|券后')
+
+
+def subsidy_claim(text):
+    """A subsidy row with a claim control or its own amount; never a 国补后 price or a title."""
+    text = str(text or '')
+    if not SUBSIDY.search(text) or len(text) > 80:
+        return False
+    return bool(CLAIM.search(text) or SUBSIDY_AMOUNT.search(text) and not SUBSIDY_PRICE.search(text))
 
 
 def label(node):
@@ -516,11 +531,12 @@ def reconcile_add(evidence, facts):
 
 def panel_terms(observation, records):
     items = offers(observation) + offers({'targets': records})
-    return list({o['text']: o for o in items if TERM.search(o['text'])}.values())[:24]
+    return list({o['text']: o for o in items if TERM.search(o['text']) or subsidy_claim(o['text'])}.values())[:24]
 
 
 def offer_application(text):
-    if re.search(r'未使用|未抵扣|可领取|待领取|未领取|需领取|需凑单|还差|再买|再凑|满\s*\d', text):
+    if re.search(r'未使用|未抵扣|可领取|待领取|未领取|需领取|需凑单|还差|再买|再凑|满\s*\d', text) or (
+            SUBSIDY.search(text) and CLAIM.search(text)):
         # A threshold may also be explicitly applied in this cart.
         return 'applied' if re.search(r'已抵扣|已抵减|已使用|已减', text) and not re.search(r'未使用|未抵扣', text) else 'conditional'
     if re.search(r'已抵扣|已抵减|已使用|已减|已享优惠|已计入', text):
@@ -591,7 +607,9 @@ def offers(observation):
                 s
                 for s in siblings
                 if s != line
-                and re.fullmatch(r'(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?元|可领取|已领取|已抵扣|限领\d+张|满\d+元可用)', s)
+                and re.fullmatch(r'(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?元|可领取|已领取|已抵扣|限领\d+张|满\d+元可用'
+                                 r'|\d+(?:\.\d+)?%|(?:至高|最高)(?:立?减|补贴?)?\s*[¥￥]?\d+(?:\.\d+)?元?'
+                                 r'|立即领取|去领取|去领|立即领|领取资格|领取补贴)', s)
             ]
             line = '，'.join([line, *details])
         state = (
@@ -917,7 +935,7 @@ def cart_note(facts):
         count, total = facts.get('selected_count'), facts.get('basket_total_minor')
         return ('你选择的待结算商品：%s，购物车合计 %s。' % (
             ('已选 %s 件' % count) if count is not None else '件数待核',
-            (yuan(total) + ' 元') if total is not None else '待核'))
+            (yuan(total) + ' 元') if total is not None else '待核')) + threshold_note(facts)
     parts = [
         facts.get('title') or '目标商品行待核',
         ('加购前所选：' + facts['expected_spec']) if facts.get('expected_spec') else facts.get('spec'),
@@ -942,11 +960,47 @@ def cart_note(facts):
     return '；'.join(p for p in parts if p)
 
 
+def threshold_note(facts):
+    """Describe recorded 满减 rows; the basket total above already reflects the platform's math."""
+    found = facts.get('threshold_promotions') or {}
+    status = {'applied': '已满足', 'gap': '未满足', 'listed': '页面可见'}
+    rows = ['%s（%s）' % (row['text'], status.get(row['status'], '待核')) for row in found.get('promotions', [])]
+    total = found.get('discount_total_minor')
+    if total is not None:
+        rows.append('底部显示共优惠 %s 元' % yuan(total))
+    return ('满减：' + '；'.join(rows) + '。') if rows else ''
+
+
 def cart_headline(facts):
     if facts.get('quote_scope') == 'user_selected_cart':
-        return cart_note(facts)
+        return cart_note({**facts, 'threshold_promotions': None})
     identity = re.sub(r'^(?:已选|规格|型号)[:：]\s*', '', facts.get('expected_spec') or facts.get('spec') or facts['title']) if facts.get('title') else '目标商品待核'
     quantity = '×%s' % facts['quantity'] if facts.get('quantity') else ' · 数量待核'
     count, total = facts.get('selected_count'), facts.get('cart_total_minor')
     scope = '仅本件' if facts.get('target_total_minor') is not None else '已选%s件合计' % count if count is not None else '勾选范围待核'
     return '%s%s · %s%s' % (identity, quantity, scope, ' ¥' + yuan(total) if total is not None else ' · 合计待核')
+
+
+def standalone_subsidies(observation):
+    """Subsidy rows shown on the product page itself, outside any offer drawer.
+
+    A claim button stays a reading; nothing here taps it.
+    """
+    rows = [o for o in offers(observation) if subsidy_claim(o['text'])]
+    lines = {o['text'] for o in rows}
+    nodes = observation.get('targets', [])
+    groups = {}
+    for node in nodes:
+        if node.get('parent_id') and label(node):
+            groups.setdefault(node['parent_id'], []).append(label(node))
+    for node in nodes:
+        name = label(node)
+        if not SUBSIDY.search(name) or any(name in line for line in lines):
+            continue
+        # A bare "国家补贴" caption joins its own row's amount and claim button.
+        siblings = [s for s in groups.get(node.get('parent_id'), []) if s != name][:5]
+        text = '，'.join([name, *[s for s in siblings if TERM.search(s) or CLAIM.search(s)]])
+        if subsidy_claim(text) and text not in lines:
+            lines.add(text)
+            rows.append({'text': text[:200], 'state': '可领取' if CLAIM.search(text) else '是否已使用未知'})
+    return rows[:6]
