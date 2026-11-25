@@ -7,6 +7,28 @@ def inside(box, region):
     return isinstance(box,list) and len(box) == 4 and all(type(v) is int for v in box) and region[0] <= box[0] < box[2] <= region[2] and region[1] <= box[1] < box[3] <= region[3]
 
 
+def tab_records(records):
+    """ML Kit can merge adjacent fixed tab labels into one header-row box.
+
+    Split only a line consisting entirely of the known tabs and whitespace.
+    The split retains that OCR row's geometry; membership promotion text never
+    becomes a tab. Saved-image underline pixels still decide the selected tab.
+    """
+    from guided_offer_regions import valid_records
+    result=[]
+    pattern='|'.join(OFFER_TABS)
+    for row in valid_records(records):
+        text=row['text'].strip().replace('亨','享')
+        matches=list(re.finditer(pattern,text))
+        if not matches or re.sub(pattern,'',text).strip():continue
+        if len({m[0] for m in matches})!=len(matches):continue
+        l,t,r,b=row['bounds']
+        for match in matches:
+            box=[round(l+(r-l)*match.start()/len(text)),t,round(l+(r-l)*match.end()/len(text)),b]
+            result.append({'text':match[0],'bounds':box,'source_bounds':row['bounds']})
+    return result
+
+
 def cart_entry(frame, records):
     """Locate only the cart footer's read-only details, to the left of checkout.
 
@@ -64,7 +86,7 @@ def identify(observation, frame, records):
     image_heading = next((r for r in records if observation.get('cart_offer_probe') and
         r['text'].strip() in {'优惠明细','优惠详情','价格明细','优惠说明','已享优惠'} and
         w*.15 < (r['bounds'][0]+r['bounds'][2])/2 < w*.85 and h*.15 < r['bounds'][1] < h*.8), None)
-    tab_rows=[r for r in records if r['text'].strip().replace('亨','享') in OFFER_TABS]
+    tab_rows=tab_records(records)
     tab_strip=any(len({r['text'].strip().replace('亨','享') for r in tab_rows
         if min(first['bounds'][3],r['bounds'][3])>max(first['bounds'][1],r['bounds'][1])})>=2 for first in tab_rows)
     if not (pages.breakdown(labels) or (heading or image_heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
@@ -95,7 +117,8 @@ def identify(observation, frame, records):
     content = [int(w * .06), close_box[3] + 8, int(w * .94), bottom - 8]
     return {'ref': frame['observation_id'], 'bounds': bounds, 'content_bounds': content,
             'close_bounds': close_box, 'source': 'saved_image',
-            'name': pages.label(heading) if heading else image_heading['text'].strip() if image_heading else '商品优惠明细'}
+            'name': ('京东优惠明细' if observation.get('package')=='com.jingdong.app.mall' and tab_strip else
+                     pages.label(heading) if heading else image_heading['text'].strip() if image_heading else '商品优惠明细')}
 
 
 # Taobao closes its drawer with an estimate disclaimer under the last offer.
@@ -114,8 +137,15 @@ def content_ended(observation, records):
     from guided_offer_regions import valid_records
     left, top, right, bottom = surface['content_bounds']
     rows = [r for r in valid_records(records) if inside(r['bounds'], surface['bounds']) and r['bounds'][1] >= top]
-    if any(DISCLAIMER.search(r['text'].strip()) for r in rows):
-        return True
+    disclaimers=[r for r in rows if DISCLAIMER.search(r['text'].strip())]
+    if disclaimers:
+        edge=min(r['bounds'][1] for r in disclaimers)
+        content=[r for r in rows if r['bounds'][3]<=edge]
+        # The estimate disclaimer is a sticky footer on Taobao. After expanding
+        # applied offers it remains visible while another card is clipped above it.
+        # Require blank space before that footer; its text alone proves no end.
+        if content and edge-max(r['bounds'][3] for r in content)>max(80,(bottom-top)*.08):return True
+        return False
     if len(rows) < 2:
         return False
     return bottom - max(r['bounds'][3] for r in rows) > (bottom - top) * .35
@@ -210,10 +240,9 @@ def tabs(observation, frame, records):
     """
     surface=observation.get('offer_surface')
     if not surface or not frame: return None
-    from guided_offer_regions import valid_records
     height=surface['bounds'][3]-surface['bounds'][1]
     candidates=[]
-    for row in valid_records(records):
+    for row in tab_records(records):
         label=row['text'].strip().replace('亨','享')
         box=row['bounds']
         if (label in OFFER_TABS and inside(box,surface['bounds'])

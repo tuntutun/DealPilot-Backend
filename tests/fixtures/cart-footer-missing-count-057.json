@@ -1,0 +1,89 @@
+{
+  "note": "Redacted footer OCR from two actual captures: ML Kit omitted checkout count 1; selected row is offscreen in second capture. No item/shop/account records retained.",
+  "frames": {
+    "selected_visible": {
+      "width": 1280,
+      "height": 2772,
+      "records": [
+        {
+          "text": "O全选",
+          "bounds": [
+            68,
+            2598,
+            248,
+            2651
+          ]
+        },
+        {
+          "text": "台计: ¥15649.05",
+          "bounds": [
+            450,
+            2579,
+            797,
+            2623
+          ]
+        },
+        {
+          "text": "共减134995 1查看明细へ",
+          "bounds": [
+            343,
+            2641,
+            793,
+            2679
+          ]
+        },
+        {
+          "text": "领券结算()",
+          "bounds": [
+            912,
+            2598,
+            1168,
+            2647
+          ]
+        }
+      ]
+    },
+    "selected_offscreen": {
+      "width": 1280,
+      "height": 2772,
+      "records": [
+        {
+          "text": "O全选",
+          "bounds": [
+            68,
+            2597,
+            248,
+            2650
+          ]
+        },
+        {
+          "text": "台计: ¥15649.05",
+          "bounds": [
+            450,
+            2579,
+            797,
+            2623
+          ]
+        },
+        {
+          "text": "共濾1349951查看明细へ",
+          "bounds": [
+            343,
+            2641,
+            793,
+            2679
+          ]
+        },
+        {
+          "text": "领券结算()",
+          "bounds": [
+            911,
+            2593,
+            1164,
+            2645
+          ]
+        }
+      ]
+    }
+  }
+}

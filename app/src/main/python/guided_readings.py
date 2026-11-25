@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import guided_pages as pages
 import guided_cart_image as cart_image
 import guided_cart_isolation as cart_isolation
-from guided_offer_proof import read_offers, display_price, offer_page_supported, merge_repair, detail_subsidies
+from guided_offer_proof import read_offers, display_price, offer_page_supported, merge_repair, detail_subsidies, observed_rewards, observed_redemptions
 from guided_offer_regions import regions
 
 
@@ -15,13 +15,14 @@ def offer_summary(readings, target):
     parts = [r for key, r in readings.items() if key == 'offers' or key.startswith('offers:')]
     detail = readings.get('detail') or {}
     subsidies = (detail.get('facts') or {}).get('subsidy_offers') or []
+    benefits = (detail.get('facts') or {}).get('benefit_offers') or []
     subsidy_issues = (detail.get('facts') or {}).get('subsidy_issues') or []
-    if not parts and not subsidies and not subsidy_issues:
+    if not parts and not subsidies and not subsidy_issues and not benefits:
         return {}
     scopes = {e['ref']: e.get('scope', 'detail') for e in target.get('offer_evidence', [])}
     parts = [r for r in parts if not scopes.get(r['ref'], '').startswith('cart:') or
              scopes[r['ref']] == target.get('cart_offer_scope')]
-    if not parts and not subsidies and not subsidy_issues:
+    if not parts and not subsidies and not subsidy_issues and not benefits:
         return {'offers': [], 'state': 'unopened', 'note': ''}
     order = {e['ref']: i for i, e in enumerate(target.get('offer_evidence', []))}
     parts.sort(key=lambda r: order.get(r['ref'], len(order)))
@@ -35,8 +36,12 @@ def offer_summary(readings, target):
             row['observed_at'] = reading.get('observed_at')
             if reading['ref'] not in row['evidence_refs']:
                 row['evidence_refs'].append(reading['ref'])
-    for item in subsidies:
-        if any(key[0] == item['text'] for key in rows):
+    for item in subsidies+benefits:
+        matching = [row for key,row in rows.items() if key[0] == item['text']]
+        if matching:
+            for row in matching:
+                if detail['ref'] not in row['evidence_refs']:
+                    row['evidence_refs'].append(detail['ref'])
             continue
         row = rows.setdefault((item['text'], item.get('state')), {**item, 'evidence_refs': [detail['ref']]})
         row['application'] = item.get('application') or pages.offer_application(item['text'])
@@ -63,6 +68,7 @@ def offer_summary(readings, target):
                   if r.get('facts', {}).get('display_price') and not scopes.get(r['ref'], '').startswith('cart:')), None)
     unknowns = list(dict.fromkeys(s for r in parts for s in (r.get('facts') or {}).get('unknowns', [])))
     return {'offers': list(rows.values()), 'state': status, 'note': note, 'issues': issues,
+            'offer_rules': [rule for r in parts for rule in (r.get('facts') or {}).get('offer_rules', [])],
             'display_price': price, 'unknowns': unknowns,
             'candidates':[o for r in parts for o in (r.get('facts') or {}).get('candidates',[])],
             'missing_information':[o for r in parts for o in (r.get('facts') or {}).get('missing_information',[])] + [
@@ -146,6 +152,7 @@ def project(context, patch, task):
                 target['offer_unknowns'] = offer.get('unknowns', [])
                 target['offer_candidates'] = offer.get('candidates', [])
                 target['offer_missing_information'] = offer.get('missing_information', [])
+                target['offer_rules'] = offer.get('offer_rules', [])
             if add.get('facts'):
                 evidence = target.setdefault('add_evidence', {}) or {}
                 if evidence.get('selection_frame_ref'):
@@ -394,6 +401,9 @@ class HandoffReadings:
                     # offer drawer. It is proven against this saved image like drawer rows.
                     subsidy = detail_subsidies(native.get('subsidies') or [], self._frame_words(frame), ref, frame)
                     facts.update(subsidy_offers=subsidy['offers'], subsidy_issues=subsidy['issues'])
+                    if valid_page:
+                        words = self._frame_words(frame)
+                        facts['benefit_offers'] = observed_rewards(words,ref,frame)+observed_redemptions(words,ref,frame)
                     status = 'read' if facts.get('title') else 'unreadable'
                     note = '详情页：' + ' · '.join(filter(None, [facts.get('title') or '商品标题待核', facts.get('shop'),
                         '、'.join(v['value'] for v in facts.get('visible_attributes', []) if v.get('value'))]))

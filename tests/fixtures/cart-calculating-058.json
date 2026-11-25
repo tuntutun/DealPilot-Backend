@@ -1,0 +1,43 @@
+{
+  "source": "5882 checkout footer; product, account and shop content omitted",
+  "width": 1280,
+  "height": 2772,
+  "records": [
+    {
+      "text": "O全选",
+      "bounds": [
+        68,
+        2598,
+        248,
+        2651
+      ]
+    },
+    {
+      "text": "优惠前:¥9999",
+      "bounds": [
+        502,
+        2579,
+        797,
+        2622
+      ]
+    },
+    {
+      "text": "优惠计算中...",
+      "bounds": [
+        567,
+        2641,
+        797,
+        2679
+      ]
+    },
+    {
+      "text": "结算(1)",
+      "bounds": [
+        963,
+        2598,
+        1116,
+        2647
+      ]
+    }
+  ]
+}

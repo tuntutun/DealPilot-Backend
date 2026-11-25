@@ -19,6 +19,13 @@ class CartOfferEntryTest {
         assertTrue(proof.button.right<proof.checkout[0]-50)
         assertEquals("offer_details",proof.button.operation)
     }
+    @Test fun unreadableCheckoutCountRemainsOnlyAnExclusionAnchor() {
+        val rows=rows();rows.getJSONObject(3).put("text","领券结算()")
+        val proof=CartOfferEntry.find(rows,1280,2772)!!
+        assertEquals("查看明细",proof.button.label)
+        assertEquals(684,proof.button.x)
+        assertTrue(proof.button.right<proof.checkout[0]-50)
+    }
     @Test fun mutatedCheckoutOrPurchaseWordsNeverBecomeReadOnlyNavigation() {
         for(label in listOf("领券结算(1)","领券查看明细","查看明细立即购买","查看明细并结算")) {
             val rows=rows();rows.getJSONObject(2).put("text",label)

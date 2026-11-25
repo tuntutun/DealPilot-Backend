@@ -47,6 +47,16 @@ def regions(records):
                   max(v['bounds'][2] for v in group), max(v['bounds'][3] for v in group)]
         result.append({'id': 'offer_region_%d' % len(result), 'bounds': bounds,
                        'records': sorted(group,key=lambda v:(v['bounds'][1],v['bounds'][0]))})
+    # A direct reduction can put its amount and name in one OCR line. Keep the
+    # adjacent qualification/status in that card, excluding the previous coupon.
+    for label in rows:
+        if not re.fullmatch(r'[¥￥]?\s*\d+(?:\.\d{1,2})?\s*立减优惠',label['text'].strip()):continue
+        l,t,r,b=label['bounds'];line=b-t
+        group=[v for v in rows if t-line<=v['bounds'][1] and v['bounds'][3]<=b+line]
+        if sum(bool(re.search(r'优惠.?券|立减优惠',v['text'])) for v in group)!=1:continue
+        bounds=[min(v['bounds'][0] for v in group),min(v['bounds'][1] for v in group),
+                max(v['bounds'][2] for v in group),max(v['bounds'][3] for v in group)]
+        result.append({'id':'offer_region_%d'%len(result),'bounds':bounds,'records':group})
     return result
 
 
@@ -55,6 +65,8 @@ def texts_match(fragment, text):
     # qualification marker still has to agree; no general fuzzy money matching.
     if '积分' in str(fragment) and ('积分' in str(text) or '枳分' in str(text)):
         text=str(text).replace('預计','预计').replace('枳分','积分')
+    if '距到期仅剩' in str(fragment) and '距到期仅利' in str(text):
+        text=str(text).replace('距到期仅利','距到期仅剩')
     a,b = canonical(fragment), canonical(text)
     numbers = re.findall(r'\d+(?:\.\d+)?', str(fragment))
     observed = re.findall(r'\d+(?:\.\d+)?', str(text))

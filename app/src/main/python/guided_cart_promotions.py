@@ -24,7 +24,7 @@ def _minor(value):
 
 
 def canonical(text):
-    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥'))
+    return re.sub(r'[^\w.%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥'))
 
 
 def lines(records, split_columns=True):
@@ -66,7 +66,10 @@ def _box(parts):
 def _corroboration(text, native):
     key = canonical(text)
     # A short native label such as "满减" cannot vouch for a whole line.
-    agree = any(key in n or (len(n) >= 4 and n in key) for n in native if n)
+    numbers = re.findall(r'\d+(?:\.\d+)?', key)
+    agree = any((key in n or (len(n) >= 4 and n in key))
+                and (not numbers or re.findall(r'\d+(?:\.\d+)?', n) == numbers)
+                for n in native if n)
     return 'image_and_tree' if agree else 'image_only'
 
 
@@ -106,7 +109,7 @@ def _record(text, bounds, ref, native, region):
     return row
 
 
-def read(frame, records, ref):
+def read(frame, records, ref, verification_records=None):
     """Return the cart's threshold reductions and its footer discount summary."""
     height = frame['height']
     native = [canonical(n.get('text')) for n in frame.get('targets', []) if n.get('text')]
@@ -123,11 +126,30 @@ def read(frame, records, ref):
         elif footer and APPLIED.search(text):
             seen.add(key)
             match = APPLIED.search(text)
-            summary.append({'text': text[:160], 'amount_minor': _minor(match.group(1)),
+            row={'text': text[:160], 'amount_minor': _minor(match.group(1)),
                             'evidence_ref': ref, 'evidence_bounds': line['bounds'],
-                            'verification': _corroboration(text, native)})
-    amounts = {s['amount_minor'] for s in summary}
+                            'verification': _corroboration(text, native)}
+            if verification_records is not None:
+                # Full-frame ML Kit can drop a decimal in the small discount
+                # caption. A fresh enlarged read must belong to this same row.
+                candidates=[]
+                current=[r for r in verification_records if r.get('source_frame_ref')==ref]
+                for proof in valid_records(current)+lines(current):
+                    b,a=proof['bounds'],line['bounds'];other=APPLIED.search(proof['text'])
+                    if other and min(a[3],b[3])>max(a[1],b[1]) and min(a[2],b[2])>max(a[0],b[0]):
+                        candidates.append((other.group(1),proof))
+                values={value for value,proof in candidates}
+                if len(values)==1:
+                    value=next(iter(values));original=match.group(1)
+                    if value==original or '.' not in original and '.' in value and original==value.replace('.',''):
+                        row.update(amount_minor=_minor(value),verification='image_and_crop',
+                            corroborating_records=[p for v,p in candidates],original_text=text)
+                    else:row.update(amount_minor=None,verification='unconfirmed',reason='discount_ocr_conflict')
+                elif candidates or '.' not in match.group(1) and row['verification']!='image_and_tree':
+                    row.update(amount_minor=None,verification='unconfirmed',reason='discount_decimal_unconfirmed')
+            summary.append(row)
+    amounts = {s['amount_minor'] for s in summary if type(s['amount_minor']) is int}
     return {'promotions': promotions[:12],
             'discount_summary': summary[:4],
             # Conflicting footer figures are kept as rows but not reduced to one number.
-            'discount_total_minor': next(iter(amounts)) if len(amounts) == 1 else None}
+            'discount_total_minor': next(iter(amounts)) if len(amounts) == 1 and all(type(s['amount_minor']) is int for s in summary) else None}

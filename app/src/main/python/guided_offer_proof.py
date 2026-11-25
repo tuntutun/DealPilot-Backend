@@ -33,6 +33,8 @@ def merge_repair(facts, extra):
     facts['issues']=[i for i in facts.get('issues',[]) if canonical(i.get('text')) not in repaired]
     for issue in extra.get('issues',[]):
         if issue not in facts['issues']: facts['issues'].append(issue)
+    for rule in extra.get('offer_rules', []):
+        if rule not in facts.setdefault('offer_rules', []): facts['offer_rules'].append(rule)
 
 
 def offer_page_supported(page, platform, visible_viewer):
@@ -99,9 +101,30 @@ def observed_rewards(records, ref, dimensions):
     rows=reward_image_records(records,ref,dimensions)
     if not rows:return []
     h=dimensions['height']
-    pattern=r'(?:最高(?:可)?返|预计(?:可)?(?:得)?|预估(?:可)?(?:得)?|可返|返还|返|奖励|赠送|获赠|可得|获得)\s*((?:\d{1,3}(?:,\d{3})+|\d+))\s*(积分|京豆|淘金币)'
+    pattern=r'(?:最高(?:可)?返|预计(?:可)?(?:得)?|预估(?:可)?(?:得)?|可返|返还|返|奖励|赠送|获赠|可得|获得)\s*((?:\d{1,3}(?:,\d{3})+|\d+))\s*(天猫积分|积分|京豆|淘金币)'
+    # Only join a short reward heading / unfinished earning statement with its
+    # immediate continuation in the same column, never unrelated offer cards.
+    joined=[]
+    for first in rows:
+        if re.search(pattern,first['text']) or not re.search(r'积分|京豆|淘金币|预计|预估',first['text']):continue
+        parts=[first];current=first
+        for _ in range(2):
+            a=current['bounds'];neighbors=[]
+            for other in rows:
+                b=other['bounds'];line=max(a[3]-a[1],b[3]-b[1])
+                if (0<=b[1]-a[3]<=line*1.2 and min(a[2],b[2])-max(a[0],b[0])>=min(a[2]-a[0],b[2]-b[0])*.65
+                        and re.match(r'(?:购买|预计|预估|可得|获得|\d)',other['text'].strip())
+                        and not re.search(r'优惠券|满\d|立减|已享',other['text'])):neighbors.append(other)
+            if not neighbors:break
+            nearest=min(o['bounds'][1] for o in neighbors);neighbors=[o for o in neighbors if o['bounds'][1]==nearest]
+            if len(neighbors)!=1:break
+            current=neighbors[0];parts.append(current);text=''.join(p['text'].strip() for p in parts)
+            if re.search(pattern,text):
+                joined.append({'text':text,'bounds':[min(p['bounds'][0] for p in parts),min(p['bounds'][1] for p in parts),
+                    max(p['bounds'][2] for p in parts),max(p['bounds'][3] for p in parts)],'source_fragments':[p['text'] for p in parts]})
+                break
     result=[]
-    for row in rows:
+    for row in rows+joined:
         matches={(int(m[1].replace(',','')),m[2]) for m in re.finditer(pattern,row['text'])}
         if len(matches)!=1:continue
         quantity,unit=next(iter(matches));parts=[row];last=row['bounds']
@@ -113,16 +136,32 @@ def observed_rewards(records, ref, dimensions):
                     and re.match(r'渠道|订单|特殊|仅|限|不|以|有效|到账|领取|使用|请以|具体',other['text'].strip())
                     and not re.search(pattern,other['text'])):
                 parts.append(other);last=box
-        fragments=[r['text'].strip() for r in parts];text='；'.join(fragments)
+        fragments=[s for r in parts for s in r.get('source_fragments',[r['text'].strip()])]
+        text='；'.join(r['text'].strip() for r in parts)
         bounds=[min(r['bounds'][0] for r in parts),min(r['bounds'][1] for r in parts),
                 max(r['bounds'][2] for r in parts),max(r['bounds'][3] for r in parts)]
-        result.append({'label':unit+'奖励','kind':'POINTS' if unit=='积分' else 'COINS',
+        result.append({'label':unit+'奖励','kind':'POINTS' if '积分' in unit else 'COINS',
             'text':text,'source_text':text,'condition':text,'amount_minor':None,'threshold_minor':None,
             'percent_off':None,'state':'UNKNOWN','applied':'CONDITIONAL','application':'observed',
             'benefit_type':'points','verification':'image_observed','evidence_origin':'saved_image_ocr',
             'evidence_ref':ref,'evidence_refs':[ref],'evidence_bounds':bounds,'coordinate_space':'pixels',
             'evidence_binding':'ocr_reward_region','source_fragments':fragments,
             'observed_reward':{'quantity':quantity,'unit':unit},'checks':['needs_independent_confirmation']})
+    return result
+
+
+def observed_redemptions(records, ref, dimensions):
+    result=[]
+    for row in reward_image_records(records,ref,dimensions):
+        text=row['text'].strip()
+        if (not re.search(r'(?:淘金币|京豆|天猫积分|积分).{0,18}(?:抵扣|抵现)|(?:抵扣|抵现).{0,18}(?:淘金币|京豆|天猫积分)',text)
+                or re.search(r'余额|已计入|己计入|等权益',text)):continue
+        result.append({'label':'金币与积分抵扣说明','kind':'COINS','text':text,'source_text':text,'condition':text,
+            'amount_minor':None,'threshold_minor':None,'percent_off':None,'state':'UNKNOWN','applied':'UNKNOWN',
+            'application':'observed','benefit_type':'coin_redemption','verification':'image_observed',
+            'evidence_origin':'saved_image_ocr','evidence_binding':'ocr_benefit_region',
+            'evidence_ref':ref,'evidence_refs':[ref],'evidence_bounds':row['bounds'],'coordinate_space':'pixels',
+            'source_fragments':[text],'checks':['needs_independent_confirmation']})
     return result
 
 
@@ -162,6 +201,9 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
             # and independent OCR bind its coupon label to the same unique region.
             currency = {int(Decimal(re.sub(r'[¥￥\s]', '', r['text']))*100) for r in bound['records']
                         if re.fullmatch(r'[¥￥]?\s*\d+(?:\.\d{1,2})?', r['text'])}
+            if row.get('kind')=='DIRECT_DISCOUNT':
+                currency.update(int(Decimal(match[1])*100) for r in bound['records']
+                    if (match:=re.fullmatch(r'[¥￥]?\s*(\d+(?:\.\d{1,2})?)\s*立减优惠',r['text'].strip())))
             labels = [r['text'] for r in bound['records'] if re.search(r'优惠.?券|白条券|立减',r['text'])]
             if len(currency)==1 and labels and row.get('amount_minor') in currency:
                 amounts.append({'role':'DISCOUNT','value':next(iter(currency))})
@@ -206,7 +248,9 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
     reward_candidates=[]
     surface=native.get('surface') or {}
     reward_records=regions.local_records(surface['bounds'],records) if surface.get('bounds') else records
-    for row in observed_rewards(reward_records,ref,dimensions) if allow_observed_rewards else []:
+    from guided_offer_rules import observed_rules
+    offer_rules = observed_rules(reward_records, ref, dimensions) if allow_observed_rewards else []
+    for row in (observed_rewards(reward_records,ref,dimensions)+observed_redemptions(reward_records,ref,dimensions)) if allow_observed_rewards else []:
         key=canonical(row['text'])
         if any(key in old for old in accepted):continue
         # A short badge must not hide the complete reward qualification.
@@ -230,7 +274,8 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
     candidates = [dict(o) for o in model if o.get('evidence_ref') == ref
                   and canonical(o.get('source_text')) not in supported_sources]
     candidates.extend(reward_candidates)
-    return {'offers': list(accepted.values()), 'issues': issues, 'candidates': candidates}, empty
+    return {'offers': list(accepted.values()), 'issues': issues, 'candidates': candidates,
+            'offer_rules': offer_rules}, empty
 
 
 def detail_subsidies(native_rows, records, ref, dimensions=None):

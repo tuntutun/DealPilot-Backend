@@ -143,9 +143,11 @@ class OfferScan:
             break  # Entry search never scrolls the underlying product detail.
         return observation, frame
 
-    def save(self, observation, frame, route, signature):
+    def save(self, observation, frame, route, signature, force=False):
         evidence = self.guide.setdefault('offer_evidence', [])
-        if any(e['route'] == route and e.get('signature') == signature and e.get('scope', 'detail') == self.scope for e in evidence):
+        if any(e['route'] == route and e.get('scope', 'detail') == self.scope
+               and (e.get('ref') == (frame or {}).get('observation_id') or not force and e.get('signature') == signature)
+               for e in evidence):
             return
         offers = pages.panel_terms(observation, [])
         empty = any(pages.EMPTY_OFFERS.fullmatch(s) for s in pages.texts(observation))
@@ -164,6 +166,70 @@ class OfferScan:
                          'tab':selected, 'tab_selection_verified':bool(selected)})
         self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。' % (route, len(evidence))
         self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty, 'surface': observation.get('offer_surface')})
+
+    def scroll_move(self, observation, frame):
+        """JD probes stay below the fixed tab strip and inside the actual viewer."""
+        if observation['package'] != 'com.jingdong.app.mall':
+            return viewer.scroll(observation) or pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
+        surface = observation.get('offer_surface')
+        if surface and frame and surface.get('ref') == frame.get('observation_id'):
+            content = surface.get('content_bounds')
+            if not viewer.inside(content, surface['bounds']):
+                return None
+            left, top, right, bottom = content
+            group = viewer.tabs(observation, frame, self.runtime._frame_words(frame))
+            controls = (group or {}).get('controls') or {}
+            if controls:
+                top = max(top, max(box[3] for box in controls.values()) + int(frame['height']*.025))
+            if bottom - top < frame['height']*.12:
+                return None
+            scoped = {**observation, 'offer_surface': {**surface, 'content_bounds': [left, top, right, bottom]}}
+            return viewer.scroll(scoped)
+        # Never fall back to the product's full-screen scroll container behind
+        # an opaque drawer. A native scroll needs its own visible panel heading.
+        heading, area = pages.panel_heading(observation), pages.scroll_area(observation)
+        if (not heading or not area or area['bounds'][1] < heading['bounds'][3]
+                or not area.get('native_target', {}).get('scrollForward')):
+            return None
+        return pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
+
+    def tab_after_scroll(self, before, before_frame, after, frame, route):
+        """JD tabs are anchors in one scrollable drawer, not separate pages."""
+        group=viewer.tabs(after,frame,self.runtime._frame_words(frame)) if frame else None
+        selected=(group or {}).get('selected');previous=route.split(' / ')[-1]
+        if selected==previous:
+            return False
+        saved_route=route.rsplit(' / ',1)[0]+' / '+(selected or '上滑后页签待核')
+        if frame:
+            self.save(after,frame,saved_route,viewport(after,frame),force=True)
+        proof=None
+        a,b=before.get('offer_surface'),after.get('offer_surface')
+        if (a and b and previous in viewer.OFFER_TABS and selected in viewer.OFFER_TABS
+                and viewer.OFFER_TABS.index(selected)==viewer.OFFER_TABS.index(previous)+1
+                and abs(a['bounds'][1]-b['bounds'][1])<frame['height']*.04
+                and abs(a['close_bounds'][0]-b['close_bounds'][0])<frame['width']*.04):
+            old_group=viewer.tabs(before,before_frame,self.runtime._frame_words(before_frame))
+            if old_group and old_group.get('selected')==previous and old_group.get('controls'):
+                tab_bottom=max(box[3] for box in old_group['controls'].values())
+                from guided_offer_regions import valid_records
+                body=[row for row in valid_records(self.runtime._frame_words(before_frame))
+                      if viewer.inside(row['bounds'],a['bounds']) and row['bounds'][3]<=a['content_bounds'][3]
+                      and row['bounds'][1]>max(a['content_bounds'][1],tab_bottom+20)]
+                starts=[row for row in body if row['text'].strip().replace('亨','享').startswith(previous)]
+                ends=[row for row in body if row['text'].strip().replace('亨','享').startswith(selected)]
+                if len(starts)==1 and len(ends)==1 and starts[0]['bounds'][3]<ends[0]['bounds'][1]:
+                    proof={'route':route,'scope':self.scope,'from_tab':previous,'to_tab':selected,
+                           'before_ref':before_frame['observation_id'],'after_ref':frame['observation_id'],
+                           'section_start_bounds':starts[0]['bounds'],'next_section_bounds':ends[0]['bounds'],
+                           'surface_bounds':a['bounds']}
+        if proof:
+            self.guide.setdefault('offer_tab_transitions',[]).append(proof)
+            self.completed_routes.add(route)
+            self.runtime.store.event(self.args[0],'GUIDED_OFFER_TAB_BOUNDARY',
+                message='已保存分区末尾，上滑进入下一优惠分区，继续核对其余页签',data=proof)
+        else:
+            self.issues.append(previous+'上滑后进入其他分区，原分区边界尚未完整核实')
+        return True
 
     def browse_tabs(self, observation, route, frame, group):
         coverage={'expected':group['expected'], 'visited':[], 'completed':[], 'evidence_refs':{}}
@@ -195,10 +261,11 @@ class OfferScan:
             branch=route+' / '+name
             ref=frame['observation_id']
             observation=self.browse(observation,branch,frame,parent=surface_name(observation),tab_pass=True)
-            if any(e['ref']==ref and e['route']==branch for e in self.guide.get('offer_evidence',[])):
+            saved=[e for e in self.guide.get('offer_evidence',[]) if e['route']==branch
+                   and e.get('scope','detail')==self.scope and e.get('tab')==name and e.get('tab_selection_verified') is True]
+            if saved:
                 coverage['visited'].append(name)
-                coverage['evidence_refs'][name]=[e['ref'] for e in self.guide['offer_evidence']
-                    if e['route']==branch and e.get('scope','detail')==self.scope]
+                coverage['evidence_refs'][name]=list(dict.fromkeys(e['ref'] for e in saved))
             if branch in self.completed_routes:
                 coverage['completed'].append(name)
             if observation['package']!=self.package or not surface_name(observation): break
@@ -213,6 +280,10 @@ class OfferScan:
 
     def browse(self, observation, route, frame=None, parent=None, tab_pass=False):
         seen = set()
+        # This probe is for the product's long JD drawer and its anchored tabs.
+        # Separate native cart subviews with an explicit bottom retain their
+        # independent read-only link tour; they are not that product drawer.
+        needs_first_scroll = observation['package'] == 'com.jingdong.app.mall' and (self.scope=='detail' or tab_pass)
         if frame:
             observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
         stationary = 0
@@ -226,6 +297,14 @@ class OfferScan:
             if observation['package'] != self.package or surface_name(observation) != section:
                 self.issues.append('优惠页面已切换')
                 break
+            if frame and tab_pass:
+                current_tabs = viewer.tabs(observation, frame, self.runtime._frame_words(frame))
+                selected = (current_tabs or {}).get('selected')
+                if selected != route.split(' / ')[-1]:
+                    saved_route = route.rsplit(' / ', 1)[0] + ' / ' + (selected or '上滑后页签待核')
+                    self.save(observation, frame, saved_route, viewport(observation, frame), force=True)
+                    self.issues.append(route.split(' / ')[-1]+'浏览中的页签状态变化，覆盖待核')
+                    break
             if frame and not tab_pass:
                 group=viewer.tabs(observation,frame,self.runtime._frame_words(frame))
                 if group:
@@ -250,6 +329,27 @@ class OfferScan:
             self.save(observation, frame, route, signature)
             if not frame:
                 break
+            if needs_first_scroll:
+                move = self.scroll_move(observation, frame)
+                if not move or not self.action(observation, move, 'offer-first-scroll:'+route):
+                    self.issues.append('京东优惠内容尚未完成上滑核验，覆盖不完整')
+                    break
+                self.runtime._pause(self.args[0], .30)
+                previous, previous_frame = observation, frame
+                observation, frame = self.probe(self.read(), 'offer-first-scroll:'+route)
+                if not frame or observation['package'] != self.package or surface_name(observation) != section:
+                    self.issues.append('上滑后的京东优惠页面未能截图核实')
+                    break
+                if viewer.background_moved(previous, previous_frame, observation, frame):
+                    self.issues.append('优惠上滑落到了商品背景，覆盖不完整')
+                    break
+                if tab_pass and self.tab_after_scroll(previous,previous_frame,observation,frame,route):
+                    break
+                # Preserve the post-gesture frame even if its visible contents
+                # are unchanged; only now may a bottom/fit signal finish it.
+                self.save(observation, frame, route, viewport(observation, frame), force=True)
+                needs_first_scroll = False
+                continue
             expanded = self.guide.setdefault('offer_expanded_controls', [])
             expand = viewer.expand(observation, self.runtime._frame_words(frame), expanded)
             if expand:
@@ -305,13 +405,14 @@ class OfferScan:
             if pages.at_bottom(observation):
                 self.completed_routes.add(route)
                 break
-            if viewer.content_ended(observation, self.runtime._frame_words(frame)):
+            if observation['package'] != 'com.jingdong.app.mall' and viewer.content_ended(observation, self.runtime._frame_words(frame)):
                 # Two proof scrolls of a drawer that already fits on screen cost ~6 s.
                 self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉内容已全部可见',
                     data={'frame_ref': frame['observation_id'], 'basis': 'viewer_content_fits',
                           'surface': observation.get('offer_surface')})
+                self.completed_routes.add(route)
                 break
-            move = viewer.scroll(observation) or pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
+            move = self.scroll_move(observation, frame)
             if move and observation.get('visual_breakdown'):
                 move['visual_offer_ref'] = frame['observation_id']
             if not self.action(observation, move, 'offer-scroll:'+route+':'+signature+':'+str(stationary)):
@@ -324,6 +425,8 @@ class OfferScan:
                 self.issues.append('抽屉未移动但背景发生滚动，已停止并保留当前优惠')
                 self.runtime.store.event(self.args[0], 'GUIDED_OFFER_SCROLL_MISROUTED',
                     message='优惠滑动落到了背景，已停止该动作',data={'frame_ref':frame['observation_id']})
+                break
+            if tab_pass and frame and surface_name(observation)==section and self.tab_after_scroll(previous,previous_frame,observation,frame,route):
                 break
         else:
             self.issues.append('页面已切换，余下内容待核')

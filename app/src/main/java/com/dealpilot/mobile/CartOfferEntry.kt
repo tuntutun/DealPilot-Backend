@@ -8,7 +8,7 @@ internal object CartOfferEntry {
     data class Proof(val button: VisualSkuAdd, val checkout: List<Int>)
     private fun text(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
         .replace(Regex("\\s+"), "").trimStart('|', '丨', '¦')
-    private val checkout = Regex("[^\\d()¥￥]{0,16}结算(?:\\((\\d{1,4})(?:件)?\\))?")
+    private val checkout = Regex("[^\\d()¥￥]{0,16}结算(?:\\((?:(\\d{1,4})(?:件)?)?\\))?")
     private val notControl = Regex("无法|不能|不支持|取消|失败|请勿|无需|退款|说明|规则")
     private val protected = Regex("验证码|安全验证|提交订单|确认订单|核对订单|收银台|支付密码|请先登录|密码登录|手机号登录|滑动验证|拖动滑块|访问受限|账号异常")
     private val details = Regex("(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\\d+(?:\\.\\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?")
