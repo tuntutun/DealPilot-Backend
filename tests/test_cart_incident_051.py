@@ -138,7 +138,9 @@ class IncidentFlowTests(unittest.TestCase):
         facts=done['context']['guided']['cart']
         self.assertEqual(facts['basket_total_minor'],949900)
         self.assertFalse(facts['item_details_complete'])
-        self.assertFalse(facts['selected_items'])
+        self.assertEqual(len(facts['selected_items']),1)
+        self.assertIsNone(facts['selected_items'][0]['quantity'])
+        self.assertIn('商品数量',facts['selected_items'][0]['details_missing'])
         self.assertNotIn('SELECT_CART_ROW',self.bridge.operations)
 
     def test_opaque_cart_remains_readable_after_arrival_marker_expires(self):

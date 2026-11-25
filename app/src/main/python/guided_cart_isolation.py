@@ -36,7 +36,7 @@ def image_request(runtime, task_id, guide, frame):
     return request,images
 
 
-def visible_image_rows(model, words, frame, read_crop):
+def visible_image_rows(model, words, frame, read_crop, partial_details=False):
     rows=[]
     for item in model.get('visible_items',[])[:20]:
         candidate={**item,'target_found':True,'coordinate_space':model.get('coordinate_space')}
@@ -45,6 +45,9 @@ def visible_image_rows(model, words, frame, read_crop):
             read_crop=read_crop,allow_other_rows=True,unique_sku=False)
         if facts.get('title') and type(facts.get('selected')) is bool:
             rows.append(facts)
+        elif partial_details:
+            partial=image.visible_partial_row(candidate,words,frame,read_crop)
+            if partial:rows.append(partial)
     return rows
 
 

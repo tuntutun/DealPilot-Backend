@@ -88,13 +88,13 @@ def _ocr_geometry(model, words, frame, title, allow_other_rows):
     return candidates[0] if len(candidates)==1 and _checkbox(frame,candidates[0]['row_bounds']) is not None else None
 
 
-def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=True):
+def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=True, partial_details=False):
     """Resolve one scale against independent title and configuration geometry."""
     w,h=frame['width'],frame['height']
     matching=[r for r in valid_records(words) if pages.cart_name_matches(title,r['text'])]
     if not matching: return None, 'title_ocr_missing'
     configs=[str(v['value']) for v in model.get('configuration',[]) if v.get('value')]
-    if not configs: return None, 'configuration_missing'
+    if not configs and not partial_details: return None, 'configuration_missing'
     space=model.get('coordinate_space')
     if space not in {None,'pixels','normalized_1000'}: return None, 'coordinate_space_invalid'
     candidates=[]
@@ -114,7 +114,7 @@ def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=Tru
         in_row=[r for r in matching if inside(r['bounds'],expanded)]
         if not in_row or (not allow_other_rows and len(in_row)!=len(matching)): continue
         if max(r['bounds'][1] for r in in_row)-min(r['bounds'][1] for r in in_row)>h*.06: continue
-        if not all(_configuration_matches(v,local_records(expanded,words),title) for v in configs): continue
+        if not partial_details and not all(_configuration_matches(v,local_records(expanded,words),title) for v in configs): continue
         if allow_other_rows and unique_sku:
             other_matches=[]
             for anchor in matching:
@@ -162,9 +162,18 @@ def _stepper_quantities(records, frame, rect):
     """Accept bare digits only between a visible minus and plus in this row."""
     from PIL import Image
     w=frame['width']
-    candidates=[r for r in valid_records(records) if re.fullmatch(r'[1-9]\d{0,2}',r['text'].strip())
-                and inside(r['bounds'],rect) and r['bounds'][0]>=w*.65
-                and r.get('source_frame_ref',frame['observation_id'])==frame['observation_id']]
+    candidates=[]
+    for row in valid_records(records):
+        if not inside(row['bounds'],rect) or row['bounds'][0]<w*.65 or row.get('source_frame_ref',frame['observation_id'])!=frame['observation_id']:
+            continue
+        match=re.fullmatch(r'([1-9]\d{0,2})(\s*\+)?',row['text'].strip())
+        if not match:continue
+        bounds=list(row['bounds'])
+        if match[2]:
+            # OCR sometimes joins the count and the plus. Narrow the candidate
+            # to the leading digit; both stepper bars still need pixel proof.
+            bounds[2]=min(bounds[2],bounds[0]+round((bounds[3]-bounds[1])*.8*len(match[1])))
+        candidates.append({**row,'text':match[1],'bounds':bounds})
     found=[]
     with Image.open(frame['screenshot_path']) as source:
         if source.size!=(frame['width'],frame['height']):return []
@@ -202,6 +211,43 @@ def _stepper_quantities(records, frame, rect):
             if len(minus)==len(plus)==1 and .5<(midpoint-minus[0])/(plus[0]-midpoint)<2:
                 found.append((int(row['text'].strip()),row['bounds']))
     return found
+
+
+def visible_partial_row(model, words, frame, read_crop=None):
+    """Keep independently proved visible fields without granting selection rights.
+
+    A bad colour OCR must not discard a proved title and checkbox. Missing
+    configurations or quantities stay missing and cannot make detail complete.
+    """
+    title=model.get('product_title')
+    candidate,reason=_geometry(model,words,frame,title,True,False,partial_details=True)
+    if reason:return None
+    rect=candidate['row_bounds'];local=local_records(rect,words);w,h=frame['width'],frame['height']
+    anchors=[r for r in local if r['bounds'][0]>=w*.2 and pages.cart_name_matches(title,r['text'])]
+    if len(anchors)!=1:return None
+    # A model rectangle can straddle the preceding item's controls and this
+    # item's title. Re-anchor the read-only window to the observed title before
+    # looking for a checkbox, configuration, or quantity; never borrow upwards.
+    heading=anchors[0]['bounds'];line=heading[3]-heading[1]
+    rect=[rect[0],max(rect[1],heading[1]-line//2),rect[2],min(rect[3],heading[3]+int(h*.18))]
+    local=local_records(rect,words)
+    box=_checkbox(frame,rect);selected=checkbox_state(frame,box) if box else None
+    if selected is None or (box[1]+box[3])/2<heading[1]-line*.5:return None
+    configs=[str(v['value']) for v in model.get('configuration',[]) if v.get('value')]
+    spec='、'.join(configs) if configs and all(_configuration_matches(v,local,title) for v in configs) else None
+    qty=model.get('quantity');found=_stepper_quantities(local,frame,rect);crop_used=False
+    if not found and read_crop:
+        crop=[int(w*.65),rect[1],w,rect[3]]
+        proof=[r for r in local_records(crop,read_crop(frame,crop)) if r.get('source_frame_ref')==frame['observation_id']]
+        found=_stepper_quantities(proof,frame,rect);crop_used=True
+    quantity=qty if type(qty) is int and len(found)==1 and found[0][0]==qty else None
+    missing=(['规格原文'] if not spec else [])+(['商品数量'] if quantity is None else [])
+    return {'title':anchors[0]['text'],'shop':None,'spec':spec,'quantity':quantity,'row_bounds':rect,
+        'selected':selected,'image_row_ref':frame['observation_id'],'details_missing':missing,
+        'row_evidence':{'source':'image_and_ocr','ref':frame['observation_id'],'checkbox_bounds':box,
+            'title_bounds':anchors[0]['bounds'],'quantity_bounds':found[0][1] if quantity is not None else [],
+            'quantity_crop_used':crop_used},
+        'image_diagnostic':{'frame_ref':frame['observation_id'],'reason':'partial_details' if missing else 'supported'}}
 
 
 def supplement(facts, model, words, frame, title, quantity, read_crop=None, allow_other_rows=False, unique_sku=True):

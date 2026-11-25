@@ -92,8 +92,9 @@ internal object GuidedSurface {
         val detail = detailSurface(a) && detailSurface(b)
         val offers = offerSurface(a) && offerSurface(b)
         if ((!detail && !offers) || offerSurface(a) != offerSurface(b)) return false
-        return nodes(a).filter { it.optString("text").isNotBlank() }.map { entry(it,true) }.sorted() ==
-            nodes(b).filter { it.optString("text").isNotBlank() }.map { entry(it,true) }.sorted()
+        val clocks=StructuredCountdown.match(a,b)
+        return nodes(a).filter { it.optString("text").isNotBlank() && it.optString("ref") !in clocks.before }.map { entry(it,true) }.sorted() ==
+            nodes(b).filter { it.optString("text").isNotBlank() && it.optString("ref") !in clocks.after }.map { entry(it,true) }.sorted()
     }
     fun exactTarget(expected: JSONObject, current: JSONObject): Boolean =
         current.optBoolean("enabled",true) &&
@@ -114,6 +115,8 @@ internal object GuidedSurface {
             .map { entry(it,true) }.sorted()
         result.put("price_changed",money(before)!=money(after))
         if(before.optBoolean("protectedShop")||after.optBoolean("protectedShop")||protectedShop(before)||protectedShop(after))return result.put("text_redacted",true)
+        result.put("countdown_context",JSONObject().put("matched_groups",StructuredCountdown.match(before,after).groups)
+            .put("before",StructuredCountdown.context(before)).put("after",StructuredCountdown.context(after)))
         fun summaries(rows:List<JSONObject>)=JSONArray(rows.take(6).map { n -> JSONObject()
             .put("text",n.optString("text").take(96)).put("resource",n.optString("resourceId").take(80))
             .put("bounds",n.optJSONObject("bounds")) })

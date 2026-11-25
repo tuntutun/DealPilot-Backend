@@ -783,7 +783,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 state.optString("packageName") in guidedPackages(args.optString("platform")) &&
                 sameSurface(expected,state) && GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)==null
             if(!permitted(snapshot(guidedPackages(args.optString("platform")))))return receipt(false,false,"page_state_changed")
-            val original=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(saved)},saved.width,saved.height)
+            val original=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(saved)},saved.width,saved.height,expected.optString("packageName"))
                 ?: return receipt(false,false,"cart_offer_entry_unavailable")
             val button=original.button
             if(args.optString("target_text")!=button.label ||
@@ -795,7 +795,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val verified:CartOfferEntry.Proof?
             val unchanged:Boolean
             try {
-                verified=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(fresh)},fresh.width,fresh.height)
+                verified=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(fresh)},fresh.width,fresh.height,expected.optString("packageName"))
                 unchanged=saved.width==fresh.width && saved.height==fresh.height &&
                     SkuImageGuard.compare(saved.width,saved.height,(saved.height*.85).toInt(),(saved.height*.985).toInt(),
                         saved::getPixel,fresh::getPixel).stable

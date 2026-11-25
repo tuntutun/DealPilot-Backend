@@ -250,6 +250,26 @@ class SearchTermTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.ask('', False, {'content': '{}'})
 
+    def test_photo_only_replay_retains_original_evidence_and_sends_a_fresh_copy(self):
+        from replay_role import prepare_replay, replay
+        original = self.photo('original.png', (1600, 2000))
+        reply = {'content': '{"product_goal":"买图里这款手机","search_query":"手机","source_platform":"UNKNOWN"}'}
+        _, sent = self.ask('', False, reply, images=[original])
+        start = next(event for event in self.store.events(self.task['id']) if event['kind'] == 'ROLE_START')
+        prepared = prepare_replay(self.store, self.task['id'], start['data']['request_id'])
+        self.assertEqual(prepared[1], [original])
+        self.assertEqual(start['data']['original_images'], [original])
+        self.assertEqual(start['data']['sent_images'], sent[0]['images'])
+        with mock.patch('mobile_host._rpc', return_value=reply) as rpc:
+            result = replay(self.store, self.engine, self.task['id'], start['data']['request_id'], prepared=prepared)
+        self.assertEqual(result['output']['status'], 'SUCCESS')
+        replay_images = rpc.call_args.args[2]['images']
+        self.assertEqual(len(replay_images), 1)
+        self.assertNotEqual(replay_images, sent[0]['images'])
+        self.assertEqual(Path(replay_images[0]).parent.name, result['run_id'])
+        with Image.open(original) as image:
+            self.assertEqual(image.size, (1600, 2000))
+
 
 if __name__ == '__main__':
     unittest.main()
