@@ -1,4 +1,4 @@
-"""A text or photo request gets one search term from a short prompt (~1-2 s without search)."""
+"""Short search-term calls (text or product photos) preserve corrections, source receipts and bounded execution."""
 import json
 import unittest
 from pathlib import Path
@@ -27,45 +27,8 @@ class SearchTermTests(unittest.TestCase):
                 'purchase_history': [{'chosen': ['小米18 Pro；黑色 16GB+512GB']}]}, images=images)
         return answer, sent
 
-    def photo(self, name, size):
-        path = self.store.data_dir / 'tasks' / self.task['id'] / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        Image.new('RGB', size, 'white').save(path)
-        return str(path)
-
-    def test_product_photo_is_read_in_the_same_single_call_from_a_small_copy(self):
-        original = self.photo('upload.png', (3000, 4000))
-        answer, sent = self.ask('', False, {'content': '{"search_query":"小米18 Pro 白色","source_platform":"UNKNOWN"}'},
-                                images=[original])
-        self.assertEqual(len(sent), 1)
-        payload = sent[0]
-        self.assertEqual(payload['subtask'], 'search_term')
-        self.assertEqual(payload['response_mode'], 'structure')
-        self.assertEqual(payload['schema'], SEARCH_TERM_SCHEMA)
-        self.assertIn('不写价格', payload['instructions'])
-        self.assertLess(len(payload['instructions']), 200)
-        self.assertEqual(len(payload['images']), 1)
-        sent_path = Path(payload['images'][0])
-        self.assertNotEqual(str(sent_path), original)
-        self.assertEqual(sent_path.parent, Path(original).parent)
-        with Image.open(sent_path) as image:
-            self.assertEqual(image.format, 'JPEG')
-            self.assertEqual(max(image.size), 1024)
-        with Image.open(original) as image:
-            self.assertEqual(image.size, (3000, 4000))
-        self.assertEqual(answer['data']['search_query'], '小米18 Pro 白色')
-        self.assertEqual(answer['data']['product_goal'], '小米18 Pro 白色')
-
-    def test_photo_requests_stay_bounded(self):
-        with self.assertRaises(RuntimeError):
-            self.ask('', False, {'content': '{}'}, images=[self.photo('p%d.png' % i, (10, 10)) for i in range(9)])
-        with self.assertRaises(RuntimeError):
-            self.ask('', False, {'content': '{}'}, images=[str(self.store.data_dir / 'missing.png')])
-        with self.assertRaises(RuntimeError):
-            self.ask('', False, {'content': '{}'})
-
     def test_named_product_is_one_short_call_without_search(self):
-        answer, sent = self.ask('小米18 Pro', False, {'content': '{"search_query":"小米18 Pro","source_platform":"UNKNOWN"}'})
+        answer, sent = self.ask('小米18 Pro', False, {'content': '{"product_goal":"小米18 Pro","search_query":"小米18 Pro","source_platform":"UNKNOWN"}'})
         self.assertEqual(len(sent), 1)
         payload = sent[0]
         self.assertEqual(payload['subtask'], 'search_term')
@@ -79,34 +42,213 @@ class SearchTermTests(unittest.TestCase):
 
     def test_current_model_search_keeps_its_cited_source_and_reads_past_stray_text(self):
         url = 'https://www.mi.com/launch'
-        reply = {'content': '>{"search_query": "小米18 Pro", "source_platform": "UNKNOWN"}',
+        reply = {'content': '>{"product_goal":"小米最新手机","search_query": "小米18 Pro", "source_platform": "UNKNOWN"}',
                  'research_response': search_response('{}', url, '小米发布会')}
         answer, sent = self.ask('小米最新手机', True, reply)
         self.assertTrue(sent[0]['web_search'])
         self.assertEqual((sent[0]['search_limit'], sent[0]['max_tool_calls']), (2, 1))
         self.assertEqual(answer['data']['search_query'], '小米18 Pro')
         self.assertEqual(answer['evidence_refs'], [url])
+        self.assertEqual(answer['data']['product_goal'], '小米最新手机')
         self.assertEqual(self.engine.research_sources(self.task['id'])[0]['url'], url)
 
     def test_uncited_search_answer_is_marked_for_the_user_not_failed(self):
         receipt = search_response('{}')
         receipt['output'][1]['content'][0]['annotations'] = []
-        answer, _ = self.ask('苹果最新款笔记本', True, {'content': '{"search_query":"MacBook Pro M5","source_platform":"UNKNOWN"}',
+        answer, _ = self.ask('苹果最新款笔记本', True, {'content': '{"product_goal":"苹果最新款笔记本","search_query":"MacBook Pro M5","source_platform":"UNKNOWN"}',
                                                     'research_response': receipt})
         self.assertEqual(answer['data']['search_query'], 'MacBook Pro M5')
         self.assertEqual(answer['evidence_refs'], [])
         self.assertTrue(answer['data']['unknowns'])
+        self.assertEqual(answer['status'], 'PARTIAL')
 
     def test_platform_named_in_text_and_empty_answer(self):
-        answer, _ = self.ask('京东买个戴森吹风机', False, {'content': '{"search_query":"戴森吹风机","source_platform":"JD"}'})
+        answer, _ = self.ask('京东买个戴森吹风机', False, {'content': '{"product_goal":"京东买戴森吹风机","search_query":"戴森吹风机","source_platform":"JD"}'})
         self.assertEqual(answer['data']['source_platform'], 'JD')
         with self.assertRaises(Exception):
-            self.ask('x', False, {'content': '{"search_query":"  ","source_platform":"UNKNOWN"}'})
+            self.ask('x', False, {'content': '{"product_goal":"x","search_query":"  ","source_platform":"UNKNOWN"}'})
 
     def test_json_object_is_found_after_stray_prefixes(self):
         for text in ['tool根据搜索结果…\n\n{"search_query":"A"}', '["```json\n{"search_query":"A"}', '月{"search_query":"A"}']:
             self.assertEqual(_first_json_object(text), {'search_query': 'A'})
         self.assertIsNone(_first_json_object('没有 JSON'))
+
+    def request(self, **extra):
+        return {'subtask': 'prepare_platform_search', 'web_search': False, 'fast_search_term': True,
+                'task_input': {'text': '京东买华为手机'}, 'current_date': '2026-11-25',
+                'human_clarifications': [{'note': '改成苹果 iPhone 17，预算六千以内'}], **extra}
+
+    def reply(self, **extra):
+        return {'content': json.dumps({'product_goal': '在京东买苹果 iPhone 17，预算六千以内',
+                'search_query': '苹果 iPhone 17', 'source_platform': 'JD'}, ensure_ascii=False), **extra}
+
+    def directory(self):
+        return self.store.data_dir / 'tasks' / self.task['id']
+
+    def test_latest_correction_and_all_evidence_files_are_preserved(self):
+        source = 'https://official.example/phone'
+        request = self.request(web_search=True)
+        reply = self.reply(research_response=search_response('当前型号', source))
+        with mock.patch('mobile_host._rpc', return_value=reply) as rpc:
+            result = self.engine.call('demand', self.task['id'], request)
+        self.assertEqual(rpc.call_count, 1)
+        self.assertIn('苹果 iPhone 17', result['data']['product_goal'])
+        self.assertNotIn('华为', result['data']['product_goal'])
+        self.assertEqual(result['evidence_refs'], [source])
+        event = self.store.events(self.task['id'])[-1]
+        request_id = event['data']['request_id']
+        for prefix, suffix in [('input', 'json'), ('schema', 'json'), ('prompt', 'txt'),
+                               ('collected', 'json'), ('answer', 'json')]:
+            self.assertTrue((self.directory() / f'{prefix}-{request_id}.{suffix}').is_file(), prefix)
+        saved = json.loads((self.directory() / f'input-{request_id}.json').read_text())
+        self.assertEqual(saved['input'], request)
+        self.assertEqual(saved['model_input']['需求'], '京东买华为手机')
+        self.assertIn('改成苹果', (self.directory() / f'prompt-{request_id}.txt').read_text())
+        collected = json.loads((self.directory() / f'collected-{request_id}.json').read_text())
+        self.assertEqual(collected['research_response'], reply['research_response'])
+        self.assertEqual(collected['search_sources'][0]['url'], source)
+        self.assertEqual(json.loads((self.directory() / f'answer-{request_id}.json').read_text()), result)
+        self.assertEqual(event['data']['output_ref'], str(self.directory() / f'answer-{request_id}.json'))
+        self.assertEqual(self.engine.status()['active_roles'], [])
+
+    def test_unfinished_failed_or_missing_search_is_never_accepted(self):
+        for failure in ('in_progress', 'failed', 'failed_call', 'pending_call', 'mixed_pending', 'no_search'):
+            with self.subTest(failure=failure):
+                task = self.store.create_task({'text': '最新手机'})
+                receipt = search_response('型号')
+                if failure in ('in_progress', 'failed'):
+                    receipt['status'] = failure
+                elif failure in ('failed_call', 'pending_call'):
+                    receipt['output'][0]['status'] = 'failed' if failure == 'failed_call' else 'in_progress'
+                elif failure == 'mixed_pending':
+                    receipt['output'].append({'type': 'web_search_call', 'status': 'in_progress'})
+                else:
+                    receipt['output'] = receipt['output'][1:]
+                self.engine._research_sources[task['id']] = [{'url': 'https://stale.example'}]
+                with mock.patch('mobile_host._rpc', return_value=self.reply(research_response=receipt)) as rpc:
+                    with self.assertRaises(RuntimeError):
+                        self.engine.call('demand', task['id'], self.request(web_search=True))
+                self.assertEqual(rpc.call_count, 1)
+                self.assertEqual(self.store.events(task['id'])[-1]['status'], 'FAILED')
+                self.assertEqual(self.engine.research_sources(task['id']), [])
+                directory = self.store.data_dir / 'tasks' / task['id']
+                self.assertEqual(list(directory.glob('answer-*.json')), [])
+                self.assertEqual(len(list(directory.glob('collected-*.json'))), 1)
+
+    def test_short_schema_rejects_wrong_types_length_enum_and_extra_fields(self):
+        base = json.loads(self.reply()['content'])
+        for changes in ({'search_query': 'a' * 61}, {'search_query': ['iPhone']}, {'source_platform': 'AMAZON'},
+                        {'product_goal': 'a' * 101}, {'product_goal': '   '}, {'unknown': True}):
+            with self.subTest(changes=changes):
+                task = self.store.create_task({'text': '手机'})
+                self.engine._research_sources[task['id']] = [{'url': 'https://stale.example'}]
+                with mock.patch('mobile_host._rpc', return_value={'content': json.dumps({**base, **changes})}):
+                    with self.assertRaises(RuntimeError):
+                        self.engine.call('demand', task['id'], self.request())
+                self.assertEqual(self.store.events(task['id'])[-1]['data']['error_kind'], 'output_contract')
+                self.assertEqual(self.engine.research_sources(task['id']), [])
+                self.assertEqual(list((self.store.data_dir / 'tasks' / task['id']).glob('answer-*.json')), [])
+
+    def test_cancellation_before_and_after_rpc_never_publishes_an_answer(self):
+        for when in ('before', 'after'):
+            with self.subTest(when=when):
+                task = self.store.create_task({'text': '手机'})
+                self.engine._research_sources[task['id']] = [{'url': 'https://stale.example'}]
+                stopped = [when == 'before']
+                def respond(*args):
+                    stopped[0] = True
+                    return self.reply()
+                with mock.patch('mobile_host._rpc', side_effect=respond) as rpc:
+                    with self.assertRaisesRegex(RuntimeError, '暂停或取消'):
+                        self.engine.call('demand', task['id'], self.request(), cancelled=lambda: stopped[0])
+                self.assertEqual(rpc.call_count, 0 if when == 'before' else 1)
+                self.assertEqual(self.store.events(task['id'])[-1]['status'], 'CANCELLED')
+                self.assertEqual(self.engine.research_sources(task['id']), [])
+                self.assertEqual(list((self.store.data_dir / 'tasks' / task['id']).glob('answer-*.json')), [])
+                self.assertEqual(self.engine.status()['active_roles'], [])
+
+    def test_cancelled_transport_is_not_retried(self):
+        with mock.patch('mobile_host._rpc', side_effect=RuntimeError('cancelled timeout')) as rpc:
+            with self.assertRaisesRegex(RuntimeError, '暂停或取消'):
+                self.engine.call('demand', self.task['id'], self.request())
+        self.assertEqual(rpc.call_count, 1)
+        self.assertEqual(self.store.events(self.task['id'])[-1]['status'], 'CANCELLED')
+
+    def test_transport_retry_shares_total_deadline(self):
+        now, budgets = [100.0], []
+        def respond(bridge, method, payload):
+            budgets.append(payload['request_budget_ms'])
+            if len(budgets) == 1:
+                now[0] += 12
+                raise RuntimeError('timeout')
+            return self.reply()
+        with mock.patch('mobile_host.time.monotonic', side_effect=lambda: now[0]), \
+             mock.patch('mobile_host._rpc', side_effect=respond):
+            result = self.engine.call('demand', self.task['id'], self.request())
+        self.assertEqual(budgets, [12000, 8000])
+        self.assertEqual(result['status'], 'SUCCESS')
+
+    def test_exhausted_deadline_does_not_retry_or_accept_late_output(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                task = self.store.create_task({'text': '手机'})
+                now = [100.0]
+                def respond(*args):
+                    now[0] += 21
+                    if late:
+                        return self.reply()
+                    raise RuntimeError('timeout')
+                with mock.patch('mobile_host.time.monotonic', side_effect=lambda: now[0]), \
+                     mock.patch('mobile_host._rpc', side_effect=respond) as rpc:
+                    with self.assertRaisesRegex(RuntimeError, '预算已用完'):
+                        self.engine.call('demand', task['id'], self.request())
+                self.assertEqual(rpc.call_count, 1)
+                self.assertEqual(list((self.store.data_dir / 'tasks' / task['id']).glob('answer-*.json')), [])
+
+    def test_unresolved_attempt_limit_survives_repeated_calls(self):
+        with mock.patch('mobile_host._rpc', side_effect=RuntimeError('timeout')) as rpc:
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    self.engine.call('demand', self.task['id'], self.request())
+        self.assertEqual(rpc.call_count, 3)
+        self.assertIn('累计尝试 3 次', self.store.events(self.task['id'])[-1]['message'])
+
+    def photo(self, name, size):
+        path = self.store.data_dir / 'tasks' / self.task['id'] / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new('RGB', size, 'white').save(path)
+        return str(path)
+
+    def test_product_photo_is_read_in_the_same_single_call_from_a_small_copy(self):
+        original = self.photo('upload.png', (3000, 4000))
+        reply = {'content': '{"product_goal":"买图里这款手机","search_query":"小米18 Pro 白色","source_platform":"UNKNOWN"}'}
+        with mock.patch.object(self.engine, '_call_single') as full:
+            answer, sent = self.ask('', False, reply, images=[original])
+        full.assert_not_called()
+        self.assertEqual(len(sent), 1)
+        payload = sent[0]
+        self.assertEqual(payload['subtask'], 'search_term')
+        self.assertEqual(payload['response_mode'], 'structure')
+        self.assertEqual(payload['schema'], SEARCH_TERM_SCHEMA)
+        self.assertIn('不写价格', payload['instructions'])
+        self.assertEqual(len(payload['images']), 1)
+        sent_path = Path(payload['images'][0])
+        self.assertNotEqual(str(sent_path), original)
+        self.assertEqual(sent_path.parent, Path(original).parent)
+        with Image.open(sent_path) as image:
+            self.assertEqual(image.format, 'JPEG')
+            self.assertEqual(max(image.size), 1024)
+        with Image.open(original) as image:
+            self.assertEqual(image.size, (3000, 4000))
+        self.assertEqual(answer['data']['search_query'], '小米18 Pro 白色')
+
+    def test_photo_requests_stay_bounded(self):
+        with self.assertRaises(RuntimeError):
+            self.ask('', False, {'content': '{}'}, images=[self.photo('p%d.png' % i, (10, 10)) for i in range(9)])
+        with self.assertRaises(RuntimeError):
+            self.ask('', False, {'content': '{}'}, images=[str(self.store.data_dir / 'missing.png')])
+        with self.assertRaises(RuntimeError):
+            self.ask('', False, {'content': '{}'})
 
 
 if __name__ == '__main__':
