@@ -49,51 +49,52 @@ class HybridEvidenceTests(unittest.TestCase):
     setUp = fixture.ModelAdapterTests.setUp
     tearDown = fixture.ModelAdapterTests.tearDown
 
-    def test_guided_search_short_query_uses_ark_then_a_single_doubao_search_term(self):
+    def test_guided_search_is_one_doubao_call_with_ark_web_search(self):
         answer = {'status': 'SUCCESS', 'summary': '按共同品类搜索', 'evidence_refs': [],
                   'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '耳机',
                   'source_platform': 'UNKNOWN', 'search_query': '耳机', 'requirements': [], 'unknowns': []}}
         calls = []
         def respond(bridge, method, payload):
             calls.append((payload['response_mode'], payload['web_search']))
-            if payload['response_mode'] == 'collect':
-                return {'research_response': search_response('已检索耳机品类')}
             self.assertNotIn('product_options', payload['schema']['properties']['data']['properties'])
-            return {'content': json.dumps(answer)}
+            return {'content': json.dumps(answer), 'research_response': search_response(json.dumps(answer))}
         with mock.patch('mobile_host._rpc', side_effect=respond):
             result = self.engine.call('demand', self.task['id'],
                                       {'subtask': 'prepare_platform_search', 'web_search': True,
                                        'task_input': {'text': '耳机'}})
-        self.assertEqual(calls, [('collect', True), ('structure', False)])
+        self.assertEqual(calls, [('structure', True)])
         self.assertEqual(result, answer)
 
-    def test_search_then_schema_preserves_sources_and_provider_timings(self):
+    def test_one_call_keeps_cited_sources_and_one_provider_timing(self):
         url = 'https://official.example/current-series'
         answer = {'status': 'PARTIAL', 'summary': '具体配置待核实', 'evidence_refs': [url],
             'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '笔记本',
             'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [], 'clarification_question': None}}
-        research = search_response('官方当前系列，具体配置待核实。', url)
-        replies = [
-            {'ok': True, 'provider': 'doubao_web_search', 'model': 'doubao-fixture', 'research_response': research},
-            {'ok': True, 'provider': 'doubao', 'model': 'doubao-fixture', 'content': json.dumps(answer)}]
         requests = []
         def respond(bridge, method, payload):
             self.assertEqual(method, 'model')
             requests.append(copy.deepcopy(payload))
-            return replies.pop(0)
+            return {'ok': True, 'provider': 'doubao', 'model': 'doubao-fixture', 'content': json.dumps(answer),
+                    'research_response': search_response(json.dumps(answer), url)}
         with mock.patch('mobile_host._rpc', side_effect=respond):
             result = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
         self.assertEqual(result, answer)
-        self.assertEqual(len(requests), 2)
+        self.assertEqual(len(requests), 1)
         self.assertTrue(requests[0]['web_search'])
-        self.assertFalse(requests[1]['web_search'])
-        self.assertEqual(requests[1]['response_mode'], 'structure')
-        self.assertEqual(requests[1]['input']['verified_search_sources'][0]['url'], url)
-        self.assertEqual(requests[1]['schema']['properties']['evidence_refs']['items']['enum'], [url])
+        self.assertEqual(requests[0]['response_mode'], 'structure')
         final = next(event for event in self.store.events(self.task['id']) if event['kind'] == 'ROLE_END')
-        self.assertEqual([timing['provider'] for timing in final['data']['transport_timings']], ['doubao_web_search', 'doubao'])
+        self.assertEqual([timing['provider'] for timing in final['data']['transport_timings']], ['doubao'])
         self.assertEqual(final['data']['search_sources'][0]['url'], url)
-        self.assertNotIn('千问请求失败', json.dumps(final, ensure_ascii=False))
+
+    def test_an_uncited_answer_is_not_a_web_result(self):
+        answer = {'status': 'SUCCESS', 'summary': 'x', 'evidence_refs': [], 'missing_fields': [], 'conflicts': [],
+                  'data': {'product_goal': '手机', 'source_platform': 'UNKNOWN', 'search_query': '手机',
+                           'requirements': [], 'unknowns': []}}
+        receipt = search_response(json.dumps(answer))
+        receipt['output'] = receipt['output'][1:]  # no web_search_call: the model did not search
+        with mock.patch('mobile_host._rpc', return_value={'content': json.dumps(answer), 'research_response': receipt}):
+            with self.assertRaisesRegex(RuntimeError, 'web_search'):
+                self.engine.call('demand', self.task['id'], {'subtask': 'prepare_platform_search', 'web_search': True})
 
     def test_failure_prefix_is_provider_neutral(self):
         with mock.patch('mobile_host._rpc', side_effect=RuntimeError('豆包 HTTP 401')):
@@ -102,23 +103,17 @@ class HybridEvidenceTests(unittest.TestCase):
         self.assertIn('模型请求失败：豆包 HTTP 401', str(caught.exception))
         self.assertNotIn('千问请求失败', str(caught.exception))
 
-    def test_successful_search_leaves_a_full_bounded_formatting_budget(self):
-        clock = [100.0]
+    def test_search_is_one_bounded_call(self):
         budgets = []
         answer = {'status': 'PARTIAL', 'summary': '配置待核实', 'evidence_refs': [],
             'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '手机',
             'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [], 'clarification_question': None}}
         def respond(bridge, method, payload):
             budgets.append(payload['request_budget_ms'])
-            if payload['response_mode'] == 'collect':
-                clock[0] += 12
-                return {'research_response': search_response()}
-            self.assertGreaterEqual(payload['request_budget_ms'], 19000)
-            clock[0] += 9
-            return {'content': json.dumps(answer)}
-        with mock.patch('mobile_host.time.monotonic', side_effect=lambda: clock[0]), mock.patch('mobile_host._rpc', side_effect=respond):
+            return {'content': json.dumps(answer), 'research_response': search_response(json.dumps(answer))}
+        with mock.patch('mobile_host._rpc', side_effect=respond):
             self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
-        self.assertEqual(budgets, [20000, 20000])
+        self.assertEqual(budgets, [20000])
         self.assertNotIn('ROLE_TRANSPORT_RETRY', [e['kind'] for e in self.store.events(self.task['id'])])
 
     def test_one_slow_web_search_is_retried_once_with_a_fresh_window(self):
@@ -131,18 +126,15 @@ class HybridEvidenceTests(unittest.TestCase):
             'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [], 'clarification_question': None}}
         def respond(bridge, method, payload):
             calls.append((payload['response_mode'], payload['request_budget_ms']))
-            if payload['response_mode'] == 'collect':
-                clock[0] += 20
-                if len(calls) == 1:
-                    raise RuntimeError('豆包联网 timeout')
-                return {'research_response': search_response()}
-            self.assertGreaterEqual(payload['request_budget_ms'], 19000)
-            return {'content': json.dumps(answer)}
+            clock[0] += 20
+            if len(calls) == 1:
+                raise RuntimeError('豆包联网 timeout')
+            return {'content': json.dumps(answer), 'research_response': search_response(json.dumps(answer))}
         with mock.patch('mobile_host.time.monotonic', side_effect=lambda: clock[0]), \
                 mock.patch('mobile_host.time.sleep'), mock.patch('mobile_host._rpc', side_effect=respond):
             result = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
         self.assertEqual(result, answer)
-        self.assertEqual([mode for mode, _ in calls], ['collect', 'collect', 'structure'])
+        self.assertEqual([mode for mode, _ in calls], ['structure', 'structure'])
         self.assertEqual([e['kind'] for e in self.store.events(self.task['id'])].count('ROLE_TRANSPORT_RETRY'), 1)
 
     def test_a_second_slow_web_search_still_fails_instead_of_looping(self):

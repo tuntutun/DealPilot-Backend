@@ -8,7 +8,6 @@ enum class ModelProvider(val id: String, val label: String, val defaultEndpoint:
 
     companion object {
         fun forRequest(webSearch: Boolean, mode: String): ModelProvider {
-            require(!webSearch || mode == "collect") { "联网搜索只能用于资料采集" }
             return DOUBAO
         }
     }
