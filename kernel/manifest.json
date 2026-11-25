@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "17c2714a0bd99e72355384e21264a574b51ab2c7df6205b6068415c9c15dc75e",
+  "kernel_id": "deecb939f12e8636d31fd70226277b2a5847441296243eff8698f232bb73b40b",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -32,12 +32,12 @@
     "DealPilot-Backend/retry_policy.py": "42940ad120b6312975342c7f644cea6f20a7d7ec08c64807b347cbfccb8ff5c1",
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
     "DealPilot-Frontend/index.html": "d85ef908b03cfa79c25160f09871c08fb206cc6e9f78967a15231ff85a7780e7",
-    "DealPilot-Frontend/mobile-model.js": "0819fcaa67f7a776d2c87c704c833d1ac25481a38cadf0c05532c440715e0abb",
+    "DealPilot-Frontend/mobile-model.js": "08a2f4c4e330e0a11095cea5b80f8146460335c5f6443c71274ccee50eadd861",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/workbench.html": "7e436e4ac240835454339e19c0e6fe1acc926ab3a179edfdb10980382425d8dd",
-    "DealPilot-Frontend/purchase-summary.js": "b2f0bf548048010734314fc57bcca0a474102ab82787fe6879d705fbe482e2c5",
+    "DealPilot-Frontend/purchase-summary.js": "f91f0110f356b222b5cee6ff1f6df926903ff92f4a0c6e1ef4aee830a70f8532",
     "DealPilot-Frontend/style.css": "f210cb5833102ef4f02ce25f174075c0ceb5eebe1c4814fa964b425d27f1e85e",
-    "DealPilot-Frontend/mobile-app.js": "6f9ddc4d50488788d87a35c77ac1666b1278e8f6cc640e358bc3bf3c637195c2",
+    "DealPilot-Frontend/mobile-app.js": "54852ebac77482f9bc74e259a5e0da6ebd6921af4ff71b94c84c268c4d690efc",
     "DealPilot-Frontend/app.js": "5c0e0644cab5bbfe77cbe2245eda8a2b5ad225b98388ba47ffd210379c8ef856",
     "DealPilot-Frontend/mobile.css": "3625cea01bee72e30c7ab60d1b9ae69b782c32d2418f8043efff232b612b4646",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
@@ -88,7 +88,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "9f8161b67cfe010cc732e884a85ef639780e8928",
+    "frontend": "93f079b30e88fc1f32193b32c0dc752cdea32b03",
     "algorithm": "300dc37389d5ae290da6ae2dbdea3462732cf154"
   },
   "compatible_cart_recovery": [

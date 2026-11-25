@@ -625,6 +625,12 @@ OBSERVABLE_FIELDS = ('page_loaded', 'landmarks', 'identity_bounds', 'footer_boun
                      'evidence_bounds', 'source_fragments', 'display_price')
 COLLECT_POSITION_RULE = ('凡是记录位置，一律写成“名称：中心(x, y)，矩形[左, 上, 右, 下]”，均为原图像素整数；'
                          '看不清或无法确定位置时写“位置未知”，不要估算。')
+# These read-only results come directly from the saved screenshot in one strict
+# call. Their money, item rows and offer terms still require the downstream
+# OCR/native/pixel checks. Detail identity and actionable positions retain the
+# collection step; a schema-valid image answer alone does not verify a fact.
+DIRECT_IMAGE_READS = {('page_info', 'CART_FACTS'), ('page_info', 'READ_OFFERS')}
+
 STRUCTURE_POSITION_RULE = ('\n位置规则：坐标和矩形只能照抄已采集记录或本次输入（文字识别、原生控件）中写出的数值，'
                            '或取其中同一个矩形的中心；记录里没有位置的控件不要列入，可为空的位置填 null，矩形填空数组。')
 POSITION_PAIRS = (('x', 'y'), ('x2', 'y2'), ('panel_x', 'panel_y'), ('target_x', 'target_y'))
@@ -1107,8 +1113,16 @@ class MobileModelEngine:
             if len(images or []) > 8:
                 raise EngineError('单次角色输入最多8张图；拒绝静默丢弃证据')
             transport, transforms = AgentEngine._transport_images(role, images, directory, request_id, input_data.get('subtask'))
+            direct_image = bool(guided and transport and not research
+                                and (role, input_data.get('subtask')) in DIRECT_IMAGE_READS)
+            visual_collection = bool(transport) and not research and not direct_image
+            response_mode = 'collect' if transport and not direct_image else 'structure'
+            if guided and (direct_image or visual_collection):
+                input_data['runtime_contract']['phase'] = ('structure_result' if direct_image else
+                                                          'collect_observable_facts')
             saved = {'request_id': request_id, 'role': role, 'task_id': task_id,
-                     'input': input_data, 'image_transforms': transforms}
+                     'input': input_data, 'image_transforms': transforms,
+                     'direct_image_result': direct_image, 'response_mode': response_mode}
             (directory / ('input-' + request_id + '.json')).write_text(json.dumps(saved, ensure_ascii=False, indent=2))
             (directory / ('schema-' + request_id + '.json')).write_text(json.dumps(schema, ensure_ascii=False))
             (directory / ('prompt-' + request_id + '.txt')).write_text(instructions + '\n' + json.dumps(saved, ensure_ascii=False))
@@ -1126,12 +1140,14 @@ class MobileModelEngine:
                              'model': self.worker_model, 'input_refs': input_data.get('input_refs', []),
                              'budget_ms': 2 * budget_ms if research else budget_ms, 'request_budget_ms': budget_ms,
                              'original_images': images or [], 'image_transforms': transforms,
+                             'direct_image_result': direct_image, 'response_mode': response_mode,
                              'queue_ms': round((started - queued_at) * 1000, 3)})
-            visual_collection = bool(transport) and not research
             payload = {**info, 'instructions': instructions, 'input': input_data,
                        'schema': schema, 'images': transport, 'web_search': research,
-                       # A web search runs inside the one strict call; only images are collected first.
-                       'response_mode': 'collect' if transport else 'structure'}
+                       # A web search runs inside the one strict call; other images are collected first.
+                       'response_mode': response_mode}
+            if direct_image:
+                payload['direct_image_result'] = True
             if visual_collection:
                 # The collector cannot see the result contract; tell it, in words,
                 # which observable facts and positions the result will need.
