@@ -2,9 +2,10 @@
 import copy
 import json
 import shutil
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 import test_mobile_host as fixture
@@ -144,18 +145,62 @@ class DirectImageReadTests(unittest.TestCase):
                     self.assertEqual(payload['input']['runtime_contract']['phase'], 'structure_result')
 
     def test_detail_identity_click_locating_and_unguided_reads_still_collect_first(self):
-        for subtask in ('DETAIL_OFFER_ENTRY','LOCATE_SELECTED_ADD_ACTION'):
-            self.requests.clear()
-            sent = self.read(subtask)
-            self.assertEqual(sent[0]['response_mode'], 'collect')
-            self.assertNotIn('direct_image_result', sent[0])
-            self.assertEqual(sent[1]['response_mode'],'structure')
-            self.assertEqual(sent[1]['images'], [])
-        self.requests.clear()
-        self.store.update_task(self.task['id'], {'context': {}})
-        sent = self.read('CART_FACTS', guided=False)
-        self.assertEqual(sent[0]['response_mode'], 'collect')
-        self.assertNotIn('direct_image_result', sent[0])
+        page={'platform':'TAOBAO_FAMILY','page_type':'PRODUCT_DETAIL','page_loaded':True,
+            'search_query':None,'search_scope':'UNKNOWN','overlays':[],
+            'selected_product_visible':True,'description':'商品详情','landmarks':[]}
+        identity={'page':page,'details':{'product_title':'小米18 Pro','shop':None,
+            'configuration':[],'identity_supported':True},'identity_bounds':[]}
+        discount={'page':page,'discount':{'offers':[],'cart_threshold_notes':[],
+            'need_open_panel':False,'panel_x':None,'panel_y':None,'return_required':False,
+            'summary':'当前未显示完整优惠条款','unknowns':['优惠条款']},'footer_bounds':[]}
+        selected={'frame_ref':'frame','screen_kind':'OTHER','action':None,'selected_summary':None,
+            'quantity':None,'safe_to_tap':False,'reason':'未观察到可执行的加购按钮'}
+        cart={'page':{**page,'page_type':'CART','selected_product_visible':False},
+            'cart':{'target_found':False,'product_title':None,'shop':None,'configuration':[],
+                'quantity':None,'total_minor':None,'total_text':None,'price_label':None,
+                'selected_target_only':False,'selected_count':None,'condition_flags':[],
+                'target_x':None,'target_y':None}}
+        original_request=self.engine.bridge.request
+        for subtask,guided in (('DETAIL_OFFER_ENTRY',True),('LOCATE_SELECTED_ADD_ACTION',True),
+                               ('CART_FACTS',False)):
+            with self.subTest(subtask=subtask):
+                self.requests.clear()
+                context={'guided':{'step':'detail','platform':'TAOBAO_FAMILY'}} if guided else {}
+                self.store.update_task(self.task['id'],{'context':context})
+                # Force the normal CI ordering: both parallel detail readers
+                # collect before either structures. Array adjacency is not a chain.
+                barrier=threading.Barrier(2) if subtask=='DETAIL_OFFER_ENTRY' else None
+                collection='本张原图：小米18 Pro；未显示店铺、规格、优惠条款或加购按钮；位置未知。'
+                def respond(method,payload):
+                    if method!='model':return original_request(method,payload)
+                    request=json.loads(payload)
+                    self.requests.append(request)
+                    if request['response_mode']=='collect':
+                        if barrier:barrier.wait(timeout=5)
+                        return json.dumps({'ok':True,'content':collection})
+                    data=({'identity':identity,'discount':discount}[request['section']]
+                          if subtask=='DETAIL_OFFER_ENTRY' else selected if subtask=='LOCATE_SELECTED_ADD_ACTION' else cart)
+                    return json.dumps({'ok':True,'content':json.dumps({'status':'PARTIAL',
+                        'summary':'已记录当前图可见内容','data':data,'evidence_refs':['frame'],
+                        'missing_fields':['部分信息未显示'],'conflicts':[]})})
+                with patch.object(self.engine.bridge,'request',side_effect=respond):
+                    result=self.engine.call('page_info',self.task['id'],{'subtask':subtask,
+                        'platform':'TAOBAO_FAMILY','input_refs':['frame'],
+                        'product':{'title':'小米18 Pro'}},images=[self.screen()])
+                self.assertEqual(result['status'],'PARTIAL')
+                chains={}
+                for request in self.requests:
+                    chains.setdefault(request['request_id'],[]).append(request)
+                    self.assertNotIn('direct_image_result',request)
+                self.assertEqual(len(chains),2 if barrier else 1)
+                if barrier:
+                    self.assertEqual([r['response_mode'] for r in self.requests[:2]],['collect','collect'])
+                    self.assertEqual({chain[0]['section'] for chain in chains.values()},{'identity','discount'})
+                for chain in chains.values():
+                    self.assertEqual([r['response_mode'] for r in chain],['collect','structure'])
+                    self.assertEqual(len(chain[0]['images']),1)
+                    self.assertEqual(chain[1]['images'],[])
+                    self.assertEqual(chain[1]['input']['collected_observation'],collection)
 
     def test_brand_prefix_is_not_removed_without_separate_badge_evidence(self):
         self.assertFalse(pages.matches_title('天猫精灵智能音箱旗舰版','精灵智能音箱旗舰版'))
