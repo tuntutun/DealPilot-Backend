@@ -1,0 +1,35 @@
+package com.dealpilot.mobile
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeActionPolicyTest {
+    private val local = "http://127.0.0.1:8765/"
+    private fun action(command: String = "dealpilot://settings", source: String? = local, mainFrame: Boolean = true, gesture: Boolean = true) =
+        NativeActionPolicy.action(command, source, local, mainFrame, gesture)
+
+    @Test fun taskRoutesAcceptOnlyBoundedRecordIdsNeverUrlsOrScripts() {
+        assertEquals("0b218065-7bfe-4d11-a182-5b729f52d51c", NativeActionPolicy.taskId("0b218065-7bfe-4d11-a182-5b729f52d51c"))
+        assertEquals("task_12", NativeActionPolicy.taskId("task_12"))
+        for (value in listOf(null, "", "../task", "https://example.com", "task#me", "x'\");alert(1);//", "a".repeat(129)))
+            assertNull(value, NativeActionPolicy.taskId(value))
+    }
+    @Test fun deliberatePrimaryPageLinksHaveOnlyFourNativeDestinations() {
+        for (name in listOf("settings", "accessibility", "runtime", "progress"))
+            assertEquals(name, action("dealpilot://$name", "${local}index.html#me"))
+        assertNull(action("dealpilot://start-shopping"))
+    }
+    @Test fun remotePagesArtifactsFramesAndProgrammaticNavigationsCannotOpenSettings() {
+        for (source in listOf(null, "https://example.com/", "http://127.0.0.1:8766/", "http://localhost:8765/", "${local}artifacts/page.html", "${local}workbench.html"))
+            assertNull(source, action(source = source))
+        assertNull(action(mainFrame = false))
+        assertNull(action(gesture = false))
+    }
+    @Test fun commandParametersAndConfusableOriginsAreRejected() {
+        for (command in listOf("dealpilot://settings?key=x", "dealpilot://settings#x", "dealpilot://settings/path", "dealpilot://settings:80", "dealpilot://user@settings", "https://settings"))
+            assertNull(command, action(command))
+        for (source in listOf("http://user@127.0.0.1:8765/", "http://127.0.0.1.evil.test:8765/", "http://127.0.0.1:8765/%69ndex.html", "not a URL"))
+            assertNull(source, action(source = source))
+        assertFalse(NativeActionPolicy.isLocalUrl(local, "http://evil.test:8765/"))
+    }
+}

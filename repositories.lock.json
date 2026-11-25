@@ -4,12 +4,12 @@
     "frontend": {
       "directory": "DealPilot-BaXianAPP-Frontend",
       "repository": "https://github.com/tuntutun/DealPilot-BaXianAPP-Frontend.git",
-      "commit": "dda30d00c4fa34a24c32990f00578f3b31c13c26"
+      "commit": "4349f1258aad831e9ef6d1baa411d8c294142917"
     },
     "algorithm": {
       "directory": "DealPilot-BaXianAPP-Algorithm",
       "repository": "https://github.com/tuntutun/DealPilot-BaXianAPP-Algorithm.git",
-      "commit": "b353512406cf392bd9d656fcff5c945c7eadde39"
+      "commit": "f379603666ad0e8dba25264e505ddd8c6a7c373c"
     }
   }
 }

@@ -17,6 +17,22 @@ class OverlayProgressTest {
         assertTrue(progress.choices.isEmpty())
         assertFalse(progress.body.contains("等待你操作"))
     }
+    @Test fun guidedSummaryKeepsInstructionsAndBackendActionIdsWithoutTheFullRoute() {
+        val buttons = JSONArray().put(JSONObject().put("id", "selected_cart_ready").put("label", "已选好，核对合计"))
+            .put(JSONObject().put("id", "refresh_cart").put("label", "重新读取购物车"))
+        val task = JSONObject().put("id", "t").put("guided", true).put("status", "HUMAN_WAIT")
+            .put("platform", "JD").put("stage", "cart").put("step", 6).put("title", "降噪耳机")
+            .put("message", "请先由你勾选待核价商品。")
+            .put("manual_request", JSONObject().put("id", "invitation-1").put("type", "guided_shop")
+                .put("title", "购物车由你勾选").put("buttons", buttons))
+        val progress = OverlayProgress.from(JSONObject().put("task", task))!!
+        assertEquals("invitation-1", progress.invitation)
+        assertEquals(listOf("selected_cart_ready" to "已选好，核对合计", "refresh_cart" to "重新读取购物车"), progress.choices)
+        assertTrue(progress.summary.contains("请先由你勾选待核价商品。"))
+        assertTrue(progress.summary.contains("购物车由你勾选"))
+        assertFalse(progress.summary.contains("完整流程"))
+        assertTrue(progress.body.contains("完整流程"))
+    }
     @Test fun longHandoffAndActualCheckpointRemainReadable() {
         val instruction = "请回到所选商品详情，确认商品型号后继续。".repeat(30)
         val task = JSONObject().put("id", "t").put("status", "PAUSED").put("phase", "DETAIL_OFFER")

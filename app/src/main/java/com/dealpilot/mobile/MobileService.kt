@@ -28,23 +28,35 @@ class MobileService : Service() {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller get() = (application as MobileApplication).controller
+    private var notificationTaskId: String? = null
+    private fun notification(taskId: String?): Notification {
+        val open = PendingIntent.getActivity(this, 0, MainActivity.taskIntent(this, taskId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pause = PendingIntent.getService(this, 1, Intent(this, MobileService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val progress = PendingIntent.getService(this, 2, Intent(this, MobileService::class.java).setAction("show_progress"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Builder(this, "mobile-task").setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("DealPilot · 购物助手")
+            .setContentText(if (taskId == null) "购物助手已就绪 · 点击返回" else "点击查看当前比价 · 可随时暂停")
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(null, "显示进度", progress).build())
+            .addAction(Notification.Action.Builder(null, "暂停任务", pause).build()).build()
+    }
     override fun onCreate() {
         super.onCreate()
         val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notifications.createNotificationChannel(NotificationChannel("mobile-task", "手机任务运行", NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val pause = PendingIntent.getService(this, 1, Intent(this, MobileService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val progress = PendingIntent.getService(this, 2, Intent(this, MobileService::class.java).setAction("show_progress"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        startForeground(71, Notification.Builder(this, "mobile-task").setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("DealPilot 手机测试版").setContentText("任务在手机本地运行 · 点击查看；可随时暂停")
-            .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "显示进度", progress).build())
-            .addAction(Notification.Action.Builder(null, "暂停任务", pause).build()).build())
+        startForeground(71, notification(null))
         scope.launch {
             runCatching { controller.start() }
             while (true) {
                 runCatching { controller.status() }.onSuccess { state ->
-                    withContext(Dispatchers.Main) { PhoneAccessibilityService.instance?.showStatus(state) }
+                    withContext(Dispatchers.Main) {
+                        PhoneAccessibilityService.instance?.showStatus(state)
+                        val taskId = NativeActionPolicy.taskId(state.optJSONObject("task")?.optString("id"))
+                        if (taskId != notificationTaskId) {
+                            notificationTaskId = taskId
+                            notifications.notify(71, notification(taskId))
+                        }
+                    }
                 }
                 delay(1000)
             }

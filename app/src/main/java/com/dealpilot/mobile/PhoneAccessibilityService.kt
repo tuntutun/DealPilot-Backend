@@ -42,7 +42,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val taskOverlay by lazy {
         TaskProgressOverlay(this,
             onPause = { MobileService.send(this, "pause") },
-            onOpen = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) },
+            onOpen = { taskId -> startActivity(MainActivity.taskIntent(this, taskId)) },
             onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) })
     }
     private val screenAwake by lazy { ScreenAwake(this) }

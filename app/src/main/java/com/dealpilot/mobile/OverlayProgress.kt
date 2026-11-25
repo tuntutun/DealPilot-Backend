@@ -13,7 +13,8 @@ internal data class OverlayProgress(
     val guided: Boolean = false,
     val headline: String = "",
     val invitation: String = "",
-    val choices: List<Pair<String,String>> = emptyList()
+    val choices: List<Pair<String,String>> = emptyList(),
+    val summary: String = ""
 ) {
     companion object {
         private val phases = listOf(
@@ -77,7 +78,7 @@ internal data class OverlayProgress(
                     else if (task.text("stage")=="add" && task.text("offer_preview").isNotEmpty()) route[step-1] + " · " + task.text("offer_preview").take(35)
                     else if (task.text("stage")=="confirm_demand") "回任务页确认需求" else route[step-1])
                 return OverlayProgress(id,state,headline,"$state\n$message\n\n完整流程：\n$trail",statusName in setOf("HUMAN_WAIT","RUNNING","QUEUED"),
-                    true,headline,request?.text("id").orEmpty(),actions)
+                    true,headline,request?.text("id").orEmpty(),actions,message)
             }
             if (id.isEmpty() || task.text("status") in setOf("COMPLETED", "CANCELLED", "FAILED", "DONE")) return null
             val request = task.optJSONObject("manual_request")
