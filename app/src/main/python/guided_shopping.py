@@ -18,6 +18,7 @@ from guided_offer_scan import OfferScan, surface_name
 import native_navigation as nav
 import guided_search as search
 import guided_user_cart as user_cart
+import guided_preferences
 
 
 LABELS = {
@@ -574,6 +575,9 @@ class GuidedShopping(HandoffReadings):
         try:
             answer = self._call('demand', task_id, generation, {
                 'subtask': 'prepare_platform_search', 'web_search': research,
+                # Earlier purchases are reference data; this request decides the goal.
+                'purchase_history': guided_preferences.recent(self.store.data_dir),
+                'purchase_history_note': '用户此前在本应用勾选核价的商品，仅在本次需求含糊时参考品牌、规格习惯；不能替代或改写本次需求。',
                 'current_date': today, 'temporal_requirement': temporal,
                 'human_clarifications': [{'type': 'clarify', 'note': c} for c in corrections],
                 'supplement': {'id': guide.get('correction_id')} if corrections else {},
@@ -1388,6 +1392,10 @@ class GuidedShopping(HandoffReadings):
             data={'cart_ref': guide.get('cart_ref'), 'quote_status': result['quote_status']}
         )
         self._owner('NONE', task_id)
+        if (guide.get('cart') or {}).get('quote_scope') == 'user_selected_cart':
+            # The user's selected cart is the final choice; record it after the
+            # result is shown, without a model call or another phone action.
+            guided_preferences.record_later(self.store, task_id, side)
 
     def _run(self, task_id, generation):
         task = self.store.get_task(task_id)

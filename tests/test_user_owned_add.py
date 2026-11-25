@@ -74,3 +74,75 @@ class DemandSearchTests(unittest.TestCase):
         for text in ['小米18 Pro', '索尼WH-1000XM6耳机', '蓝牙耳机', '洗衣机 10公斤 滚筒']:
             self.assertFalse(needs_web_search(text, temporal(text), False), text)
         self.assertFalse(needs_web_search('最新款iPhone', True, True))
+
+
+class PreferenceTests(unittest.TestCase):
+    setUp = flow.GuidedFlowTests.setUp
+    tearDown = flow.GuidedFlowTests.tearDown
+    task = flow.GuidedFlowTests.task
+    choose = flow.GuidedFlowTests.choose
+    wait = flow.GuidedFlowTests.wait
+    confirm_review = flow.GuidedFlowTests.confirm_review
+    reading = flow.GuidedFlowTests.reading
+
+    def finished(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        waiting = self.wait('cart_select')
+        self.bridge.page = 'cart'
+        self.choose(waiting, 'confirm_cart')
+        return self.wait('result', 'COMPLETED')
+
+    def recorded(self):
+        import time
+        for _ in range(60):
+            kinds = [e['kind'] for e in self.store.events(self.id)]
+            if 'PREFERENCE_RECORDED' in kinds or 'PREFERENCE_SKIPPED' in kinds:
+                return kinds
+            time.sleep(.05)
+        return kinds
+
+    def test_selected_cart_is_recorded_in_the_background_and_offered_to_the_next_demand(self):
+        import guided_preferences as prefs
+        result = self.finished()
+        self.assertIsNone(result['manual_request'])
+        self.assertIn('PREFERENCE_RECORDED', self.recorded())
+        rows = prefs.load(self.store.data_dir)
+        self.assertEqual(rows[-1]['task_id'], self.id)
+        self.assertEqual(rows[-1]['source'], 'user_selected_cart')
+        self.assertTrue(rows[-1]['items'][0]['title'])
+        self.assertEqual(rows[-1]['basket_total_minor'], result['context']['guided']['cart']['basket_total_minor'])
+        history = prefs.recent(self.store.data_dir)
+        self.assertEqual(history[0]['platform'], 'JD')
+        # The next demand receives the history as reference data.
+        first = self.id
+        self.task('JD', 'https://item.jd.com/123456.html')
+        self.wait('cart_select')
+        sent = self.demand.call_args.args[2]
+        self.assertEqual(sent['purchase_history'][0]['chosen'], history[0]['chosen'])
+        self.assertIn('不能替代', sent['purchase_history_note'])
+        self.assertNotEqual(first, self.id)
+
+    def test_record_is_replaced_per_task_and_bounded(self):
+        import guided_preferences as prefs
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            for i in range(prefs.KEEP + 5):
+                prefs.save(folder, {'task_id': 't%d' % i, 'items': [{'title': 'x'}]})
+            prefs.save(folder, {'task_id': 't%d' % (prefs.KEEP + 4), 'items': [{'title': 'changed'}]})
+            rows = prefs.load(folder)
+            self.assertEqual(len(rows), prefs.KEEP)
+            self.assertEqual(rows[-1]['items'][0]['title'], 'changed')
+            self.assertEqual(len({r['task_id'] for r in rows}), prefs.KEEP)
+
+    def test_a_failed_recording_never_touches_the_task(self):
+        import guided_preferences as prefs
+        from unittest import mock
+        result = self.finished()
+        self.recorded()
+        with mock.patch.object(prefs, 'save', side_effect=OSError('disk full')):
+            prefs.record_later(self.store, self.id, 'SOURCE').join(2)
+        events = [e for e in self.store.events(self.id) if e['kind'] == 'PREFERENCE_SKIPPED']
+        self.assertTrue(events)
+        self.assertEqual(self.store.get_task(self.id)['status'], result['status'])
