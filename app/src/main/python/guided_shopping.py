@@ -125,7 +125,8 @@ class GuidedShopping(HandoffReadings):
         # 0.5.34 used the same invitation for incomplete searches and real results.
         # On explicit resume, retire only the former; keep all previously sent actions.
         invitation = task.get('manual_request') or {}
-        if (guide['step'] == 'add' and invitation and not guide.get('selection_attempts')
+        if ((AGENT_ADDS_TO_CART or guide.get('selected_add_handoff'))
+                and guide['step'] == 'add' and invitation and not guide.get('selection_attempts')
                 and not (guide.get('add_evidence') or {}).get('dispatch')):
             ids = [item['id'] for item in invitation.get('buttons', [])]
             if 'open_cart' in ids and 'add_selected' not in ids:
@@ -182,9 +183,13 @@ class GuidedShopping(HandoffReadings):
         elif step == 'add_selected' and (guide.get('add_evidence') or {}).get('dispatch') in {'sent', 'reserved', 'uncertain'}:
             stage, choices = 'cart_wait', ['verify_cart', 'finish']
         elif step in {'add', 'add_selected'}:
-            stage, choices = 'add', ['open_cart', 'finish']
-            if not (guide.get('add_evidence') or {}).get('dispatch'):
-                choices.insert(0, 'add_selected')
+            if not AGENT_ADDS_TO_CART and not guide.get('selected_add_handoff'):
+                stage, choices = 'cart_select', ['confirm_cart', 'finish']
+                guide['cart_selection_owner'] = 'user'
+            else:
+                stage, choices = 'add', ['open_cart', 'finish']
+                if not (guide.get('add_evidence') or {}).get('dispatch'):
+                    choices.insert(0, 'add_selected')
         elif guide.get('result_ref'):
             stage, choices = 'pick', ['detail', 'finish']
         else:
@@ -576,8 +581,8 @@ class GuidedShopping(HandoffReadings):
         except RuntimeError as error:
             self._check(task_id, generation)
             if getattr(error, 'error_kind', None) == 'research_configuration':
-                raise RuntimeError('请在模型设置中保存千问联网检索配置，再从需求理解处恢复。') from error
-            raise RuntimeError('联网理解需求未完成，尚未开始站内搜索。' + str(error)) from error
+                raise RuntimeError('请在模型设置中检查豆包配置及火山联网开通状态，再从需求理解处恢复。') from error
+            raise RuntimeError(('联网核实' if research else '整理') + '需求未完成，尚未开始站内搜索。' + str(error)) from error
         demand = answer['data']
         query = ' '.join((demand.get('search_query') or '').split())
         selected = data.get('source_platform')
@@ -591,18 +596,19 @@ class GuidedShopping(HandoffReadings):
         if re.search(r'https?://', query, re.I) or len(query) > 120:
             query = ''
         if not query and not url:
-            raise RuntimeError('联网理解尚未形成可输入的商品搜索词，未打开购物 App。')
-        sources = self.engine.research_sources(task_id)
+            raise RuntimeError('尚未形成可输入的商品搜索词，未打开购物 App。')
+        sources = self.engine.research_sources(task_id) if research else []
         refs = set(answer.get('evidence_refs') or [])
         cited = [s for s in sources if s.get('url') in refs]
-        if temporal and not url and not cited:
+        if research and not url and not cited:
             raise RuntimeError('联网资料尚不能核实本次要求的最新款，未提交未经核实的搜索词。')
         context.update(demand=demand, source_platform=platform,
                        target_platform='JD' if platform == 'TAOBAO_FAMILY' else 'TAOBAO_FAMILY',
                        source_search_query=query, current_product_resolution={
                            'web_search': research, 'checked_as_of': today, 'sources': cited,
                            'temporal_requirement': temporal})
-        guide.update(step='confirm_demand', platform=platform, query=query, url=url, message='联网识别完成，等待你核对需求')
+        guide.update(step='confirm_demand', platform=platform, query=query, url=url,
+                     message=('已核实当前型号' if research else '需求已整理') + '，请核对后开始')
         self._save(task_id, context, generation, phase='DEMAND', platform=platform)
         self.store.event(task_id, 'GUIDED_DEMAND_READY', role='demand', message=guide['message'],
                          data={'query': query, 'platform': platform, 'sources': cited})
@@ -1305,7 +1311,7 @@ class GuidedShopping(HandoffReadings):
         guide['cart_offer_scope'] = 'cart:' + frame['observation_id']
         guide['quote_pending'] = bool(pages.missing_cart(facts))
         self._save(task_id, context, generation)
-        OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation)
+        OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation, frame)
         if pages.missing_cart(facts):
             self._guide_wait(task_id, context, generation, 'cart_select', '待结算合计尚未读全',
                 '尚未读到：' + '、'.join(pages.missing_cart(facts)) + '。请让购物车底部合计可见后继续。',

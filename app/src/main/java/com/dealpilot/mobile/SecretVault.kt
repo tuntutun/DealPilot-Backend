@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 class SecretVault(context: Context, private val provider: ModelProvider = ModelProvider.DOUBAO) {
     // Keep the deployed Doubao store/alias so updating preserves its key.
-    // Search uses a separate store and Keystore key, never the Doubao credential.
+    // The old Qwen search store/alias is retained for compatibility but no longer routed.
     private val preferences = context.getSharedPreferences(if (provider == ModelProvider.DOUBAO) "qwen" else "qwen_search", Context.MODE_PRIVATE)
     private val alias = if (provider == ModelProvider.DOUBAO) "dealpilot.mobile.qwen.v1" else "dealpilot.mobile.qwen.search.v1"
     // Status polling asks for public info every second; avoid a Keystore

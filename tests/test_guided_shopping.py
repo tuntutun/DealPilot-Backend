@@ -456,6 +456,22 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertIn('最新款', self.wait('demand', 'ERROR')['error'])
         self.assertEqual(self.bridge.operations, [])
 
+    def test_current_on_sale_requirement_requires_actual_cited_sources(self):
+        self.engine.research_sources.return_value = []
+        self.task(text='当前在售的轻薄本', confirm=False)
+        self.assertIn('未经核实', self.wait('demand', 'ERROR')['error'])
+        self.assertTrue(self.demand.call_args.args[2]['web_search'])
+        self.assertEqual(self.bridge.operations, [])
+
+    def test_named_product_does_not_reuse_old_research_or_claim_web_verification(self):
+        self.task(text='小米18 Pro', confirm=False)
+        task = self.wait('confirm_demand')
+        self.assertFalse(self.demand.call_args.args[2]['web_search'])
+        self.engine.research_sources.assert_not_called()
+        self.assertEqual(task['context']['current_product_resolution']['sources'], [])
+        ready = next(e for e in self.store.events(self.id) if e['kind'] == 'GUIDED_DEMAND_READY')
+        self.assertEqual(ready['message'], '需求已整理，请核对后开始')
+
     def test_stale_results_stay_in_search_and_resume_verifies_without_resubmitting(self):
         self.bridge.result_caption = '上次的搜索词'
         self.task()

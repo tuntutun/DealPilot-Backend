@@ -41,19 +41,19 @@ class HybridModelDeviceTest {
         } finally { names.forEach { base.deleteSharedPreferences(it) } }
     }
 
-    @Test fun actualQwenSourcesAreStructuredByDoubao() {
+    @Test fun actualDoubaoWebSourcesAreStructuredByTheSameSavedConfiguration() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("liveHybrid") == "true")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val bridge = NativeBridge(context, SecretVault(context))
         val input = JSONObject().put("task_id", "hybrid-read-only-check").put("request_id", UUID.randomUUID().toString())
-            .put("response_mode", "collect").put("web_search", true).put("images", JSONArray()).put("request_budget_ms", 20000)
-            .put("instructions", "检索阿里云百炼官方的联网搜索文档，简要记录主题和真实来源。")
+            .put("response_mode", "collect").put("web_search", true).put("images", JSONArray()).put("request_budget_ms", 45000)
+            .put("instructions", "实际调用 web_search 检索火山方舟官方联网内容插件文档，简要记录主题和真实网页引用。")
             .put("input", JSONObject().put("purpose", "hybrid_read_only_check"))
         val collected = JSONObject(bridge.request("model", input.toString()))
         assertTrue(collected.optString("message"), collected.optBoolean("ok"))
-        assertEquals("qwen_search", collected.getString("provider"))
+        assertEquals("doubao", collected.getString("provider"))
         val research = collected.getJSONObject("research_response")
-        val sources = research.getJSONArray("search_sources")
+        val sources = DoubaoRequests.searchSources(research)
         assertTrue(sources.length() > 0)
         val urls = JSONArray()
         for (i in 0 until sources.length()) urls.put(sources.getJSONObject(i).getString("url"))
@@ -64,7 +64,7 @@ class HybridModelDeviceTest {
                 .put("properties", JSONObject().put("summary", JSONObject().put("type", "string"))
                     .put("evidence_refs", JSONObject().put("type", "array").put("minItems", 1)
                         .put("items", JSONObject().put("type", "string").put("enum", urls)))))
-        input.getJSONObject("input").put("collected_observation", research.getString("content")).put("verified_search_sources", sources)
+        input.getJSONObject("input").put("collected_observation", DoubaoRequests.result(research).getString("content")).put("verified_search_sources", sources)
         val structured = JSONObject(bridge.request("model", input.toString()))
         assertTrue(structured.optString("message"), structured.optBoolean("ok"))
         assertEquals("doubao", structured.getString("provider"))

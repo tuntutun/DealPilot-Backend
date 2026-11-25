@@ -6,8 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HybridRoutingTest {
-    @Test fun onlyTheSearchCollectionUsesQwen() {
-        assertEquals(ModelProvider.QWEN_SEARCH, ModelProvider.forRequest(true, "collect"))
+    @Test fun searchAndVisionShareDoubaoWithoutAllowingSearchInFinalOutput() {
+        assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(true, "collect"))
         assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(false, "collect"))
         assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(false, "structure"))
         try { ModelProvider.forRequest(true, "structure"); fail("Search allowed during final output") }

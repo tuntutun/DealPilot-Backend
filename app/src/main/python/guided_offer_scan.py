@@ -55,6 +55,8 @@ class OfferScan:
         self.observation = None
         self.completed_routes = set()
         self.tab_coverage = {}
+        self.cart_capture = None
+        self.cart_probe_count = 0
 
     def read(self):
         observation = self.runtime._guide_read(*self.args)
@@ -85,15 +87,24 @@ class OfferScan:
 
     def probe(self, observation, scope):
         """Sparse WebViews need one local text read to distinguish inline details from the product."""
-        if observation['package'] != self.package or pages.page(observation) not in {'PRODUCT_DETAIL', 'OFFER_PANEL'}:
+        from guided_user_cart import same_capture
+        cart_bound = self.cart_capture and same_capture(self.cart_capture, observation.get('native_state'))
+        if observation['package'] != self.package or (not cart_bound and pages.page(observation) not in {'PRODUCT_DETAIL', 'OFFER_PANEL'}):
             return observation, None
+        if cart_bound:
+            self.cart_probe_count += 1
+            scope += ':cart-live:%d' % self.cart_probe_count
         observation, frame = self.capture(observation, scope)
         if frame and observation['package'] == self.package and not surface_name(observation):
             words = self.runtime._frame_words(frame)
             if pages.breakdown([r.get('text', '') for r in words]):
                 observation = {**observation, 'visual_breakdown': True}
         if frame:
+            if cart_bound:
+                observation = {**observation, 'cart_offer_probe': True}
             observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
+            if cart_bound and not surface_name(observation) and pages.cart_photo_kind(frame,self.runtime._frame_words(frame)) == 'cart_screenshot':
+                observation = {**observation, 'verified_cart_photo': True}
         return observation, frame
 
     def find(self, observation, frame):
@@ -367,13 +378,17 @@ class OfferScan:
                                             'restore:' + str(self.guide.get('command_id') or '') + ':' + kind + ':' + viewport(current, None)):
                 break
             before = viewport(current, None)
-            current = self.after(lambda o: ready(o) or viewport(o, None) != before)
+            if self.cart_capture and action.get('visual_offer_close'):
+                self.runtime._pause(self.args[0], .3)
+                current = self.read()
+            else:
+                current = self.after(lambda o: ready(o) or viewport(o, None) != before)
             if action.get('visual_offer_close'):
                 current, _ = self.probe(current, 'viewer-close-check')
         self.observation = current
         return ready(current) and not current.get('offer_surface')
 
-    def cart(self, observation):
+    def cart(self, observation, frame=None):
         """Visit explicit read-only viewers on the cart; never follow a claim or add-item link."""
         self.package = observation['package']
         self.observation = observation
@@ -381,14 +396,26 @@ class OfferScan:
         entry = pages.entry(observation)
         if entry and entry.get('clickable') and pages.label(entry) in pages.ENTRY:
             links.setdefault(pages.label(entry), entry)
+        visual = None
+        if frame and frame['observation_id'] == observation['observation_id']:
+            words = self.runtime._frame_words(frame)
+            if pages.cart_photo_kind(frame, words) == 'cart_screenshot':
+                from guided_user_cart import capture_binding
+                self.cart_capture = capture_binding(frame)
+                if not links:
+                    visual = viewer.cart_entry(frame, words)
         names = list(links)
+        if visual:
+            names.append(visual['target_text'])
         if names:
             self.guide['offer_status'] = 'pending'
         for name in names:
             if self.pages_seen >= 32:
                 self.issues.append('已到单次浏览上限，后续内容待核')
                 break
-            current = self.read()
+            # A native read creates a new observation and invalidates the saved
+            # image action. Dispatch this one against its original current frame.
+            current = observation if visual else self.read()
             if pages.page(current) != 'CART' or current['package'] != self.package:
                 self.issues.append('购物车已切换，后续优惠待核')
                 self.observation = current
@@ -402,21 +429,29 @@ class OfferScan:
             if not live:
                 possible = pages.entry(current)
                 live = possible if possible and pages.label(possible) == name else None
-            if not live or not self.action(current, pages.tap(live, 'OPEN_DISCOUNT_PANEL', name), 'cart-view:' + name):
+            action = visual or pages.tap(live, 'OPEN_DISCOUNT_PANEL', name)
+            if not action or not self.action(current, action, 'cart-view:' + name):
                 self.issues.append(name + '未能打开')
                 continue
-            opened = self.after(lambda o: bool(surface_name(o)))
+            if visual:
+                self.runtime._pause(self.args[0], .3)
+                opened = self.read()
+            else:
+                opened = self.after(lambda o: bool(surface_name(o)))
+            opened_frame = None
+            if not surface_name(opened) and self.cart_capture:
+                opened, opened_frame = self.probe(opened, 'cart-view-open:' + name)
             if not surface_name(opened):
                 self.issues.append(name + '打开后的页面未核实')
                 self.observation = opened
                 break
-            self.observation = self.browse(opened, '购物车 / ' + name)
+            self.observation = self.browse(opened, '购物车 / ' + name, opened_frame)
             if not self.restore('CART'):
                 self.issues.append('优惠截图已保留，请自行关闭优惠页面返回购物车')
                 break
         note = '购物车优惠：' + ('。'.join(dict.fromkeys(self.issues)) if self.issues else
-                              '已保存可见优惠说明' if names else '当前画面未见独立的优惠说明入口')
-        self.guide.update(cart_offer_note=note, cart_offer_coverage='partial' if self.issues else 'complete' if names else 'not_visible')
+                              '已保存可见优惠说明' if names else '当前画面尚未定位优惠说明入口，优惠明细待核')
+        self.guide.update(cart_offer_note=note, cart_offer_coverage='partial' if self.issues else 'complete' if names else 'pending')
         self.runtime.store.event(self.args[0], 'GUIDED_CART_OFFER_COVERAGE', message=note,
                                  data={'coverage': self.guide['cart_offer_coverage'], 'viewers': names, 'tabs':self.tab_coverage})
         return note

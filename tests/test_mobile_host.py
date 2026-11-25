@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from ark_search_fixture import search_response
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kernel/DealPilot-Backend'))
@@ -400,7 +401,7 @@ class ModelAdapterTests(unittest.TestCase):
                      'search_query': '华为Mate80 16GB 1TB',
                      'reason': '官方在售型号', 'evidence_refs': [url], 'unknowns': []}],
                 'unknowns': [], 'clarification_question': None}}
-        outer = {'complete': True, 'content': json.dumps(answer), 'search_sources': [{'url': url, 'title': 'Huawei Mate80'}]}
+        outer = search_response(json.dumps(answer), url, 'Huawei Mate80')
         self.research_responses = [outer]
         self.responses = [answer]
         actual = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True, 'input_refs': []})
@@ -408,7 +409,7 @@ class ModelAdapterTests(unittest.TestCase):
         self.assertTrue(self.requests[0]['web_search'])
         self.assertFalse(self.requests[-1]['web_search'])
         self.assertEqual(self.requests[-1]['response_mode'], 'structure')
-        self.assertEqual(self.engine.research_sources(self.task['id']), [{'url': url, 'title': 'Huawei Mate80'}])
+        self.assertEqual(self.engine.research_sources(self.task['id']), [{'url': url, 'title': 'Huawei Mate80', 'index': 1}])
         self.responses = [self.answer]
         self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': ['original-frame']})
         self.assertFalse(self.requests[-1]['web_search'])
@@ -419,8 +420,7 @@ class ModelAdapterTests(unittest.TestCase):
                   'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '笔记本',
                   'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [],
                   'clarification_question': None}}
-        self.research_responses = [{'complete': True, 'content': '{"proposed_goals":[]}',
-                                   'search_sources': [{'url': url, 'title': '官方'}]}]
+        self.research_responses = [search_response('{"proposed_goals":[]}', url, '官方')]
         self.responses = [answer]
         result = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
         self.assertEqual(result, answer)
@@ -438,7 +438,7 @@ class ModelAdapterTests(unittest.TestCase):
 
     def test_repair_transport_failure_does_not_reclassify_research_as_network_unavailable(self):
         from unittest.mock import patch
-        response = {'research_response': {'complete': True, 'content': '{}', 'search_sources': []}}
+        response = {'research_response': search_response('{}')}
         with patch('mobile_host._rpc', side_effect=[response, {'content': '{}'}, RuntimeError('HTTP 503'), RuntimeError('HTTP 503')]):
             with self.assertRaises(RuntimeError) as caught:
                 self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
@@ -446,11 +446,18 @@ class ModelAdapterTests(unittest.TestCase):
 
     def test_missing_or_incomplete_search_cannot_be_promoted_to_actual_sources(self):
         text = '{"evidence_refs":["https://invented.example/model"]}'
-        content, sources = _research_response({'complete': True, 'content': text, 'search_sources': []})
-        self.assertEqual(content, text)
-        self.assertEqual(sources, [])
+        response = search_response(text)
+        response['output'][1]['content'][0]['annotations'] = []
+        with self.assertRaisesRegex(RuntimeError, '引用来源'):
+            _research_response(response)
+        response = search_response(text)
+        response['status'] = 'incomplete'
         with self.assertRaisesRegex(RuntimeError, '未完成'):
-            _research_response({'complete': False, 'content': text})
+            _research_response(response)
+        response = search_response(text)
+        response['output'] = response['output'][1:]
+        with self.assertRaisesRegex(RuntimeError, 'web_search'):
+            _research_response(response)
 
     def test_citation_numbers_map_only_to_actual_provider_sources(self):
         actual = 'https://actual.example/product'
@@ -460,6 +467,18 @@ class ModelAdapterTests(unittest.TestCase):
         self.assertEqual(result['evidence_refs'], [actual])
         self.assertEqual(result['data']['product_options'][0]['evidence_refs'],
                          [actual, '[ref_99]', 'https://invented.example/fake'])
-        _, sources = _research_response({'complete': True, 'content': '{}',
-                                        'search_sources': [{'url': actual, 'title': 'source', 'index': 2}]})
-        self.assertEqual(sources[0]['index'], 2)
+        _, sources = _research_response(search_response('{}', actual, 'source'))
+        self.assertEqual(sources[0]['index'], 1)
+
+    def test_ark_annotations_are_deduplicated_without_promoting_unsafe_or_plain_text_urls(self):
+        response = search_response('已核实 https://invented.example/fake')
+        annotations = response['output'][1]['content'][0]['annotations']
+        annotations += [dict(annotations[0]),
+                        {'type': 'url_citation', 'url': 'javascript:alert(1)'},
+                        {'type': 'url_citation', 'url': 'https://user:secret@example.com'},
+                        {'type': 'unknown', 'url': 'https://invented.example/fake'}]
+        _, sources = _research_response(response)
+        self.assertEqual(sources, [{'url': 'https://official.example/current-series', 'title': '官方系列', 'index': 1}])
+        response['output'].append({'type': 'web_search_call', 'status': 'in_progress'})
+        with self.assertRaisesRegex(RuntimeError, 'web_search'):
+            _research_response(response)

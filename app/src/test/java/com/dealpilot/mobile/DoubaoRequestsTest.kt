@@ -43,12 +43,48 @@ class DoubaoRequestsTest {
         assertTrue((body.getString("instructions") + body.getJSONArray("input").toString()).contains("input_image"))
     }
 
-    @Test fun searchNeverReachesDoubaoEvenInCollectionMode() {
+    @Test fun searchUsesAlreadyEnabledContentPluginWithoutCustomProductOrStrictSchema() {
         val input = input().put("response_mode", "collect").put("web_search", true)
-        try {
-            DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
-            fail("Search was accepted by the business provider")
-        } catch (error: IllegalArgumentException) { assertTrue(error.message.orEmpty().contains("千问")) }
+        val body=DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
+        val tool=body.getJSONArray("tools").getJSONObject(0)
+        assertEquals("web_search",tool.getString("type"))
+        assertEquals(2,tool.getInt("max_keyword"))
+        assertEquals(3,tool.getInt("limit"))
+        assertFalse(tool.has("sources"))
+        assertFalse(body.has("caching"))
+        assertFalse(body.has("text"))
+        assertFalse(body.getBoolean("stream"))
+        assertFalse(body.toString().contains("footer_bounds"))
+    }
+
+    private fun searchResponse() = JSONObject("""{"status":"completed","output":[
+        {"type":"web_search_call","status":"completed","action":{"type":"search","query":"官方资料"}},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"已核实资料。","annotations":[
+        {"type":"url_citation","title":"官方文档","url":"https://docs.volcengine.com/docs/ark/web-search?lang=zh"}]}]}],
+        "usage":{"tool_usage":{"web_search":1}}}""")
+
+    @Test fun responsesEnvelopeKeepsActualSearchAndFlatCitationsForHost() {
+        val outer=searchResponse()
+        assertSame(outer,DoubaoRequests.result(outer,true).getJSONObject("research_response"))
+        assertEquals(1,DoubaoRequests.searchSources(outer).length())
+    }
+
+    @Test fun searchCheckRejectsTextOnlyForgedLinksIncompleteCallsAndUnsafeCitations() {
+        for(kind in listOf("no_call","failed_call","mixed_failed","mixed_pending","text_only","unsafe_url","incomplete")) {
+            val outer=searchResponse()
+            val output=outer.getJSONArray("output")
+            val part=output.getJSONObject(1).getJSONArray("content").getJSONObject(0)
+            when(kind) {
+                "no_call" -> output.getJSONObject(0).put("type","reasoning")
+                "failed_call" -> output.getJSONObject(0).put("status","failed")
+                "mixed_failed" -> output.put(JSONObject().put("type","web_search_call").put("status","failed"))
+                "mixed_pending" -> output.put(JSONObject().put("type","web_search_call").put("status","in_progress"))
+                "text_only" -> { part.remove("annotations");part.put("text","来源 https://docs.volcengine.com") }
+                "unsafe_url" -> part.getJSONArray("annotations").getJSONObject(0).put("url","javascript:alert(1)")
+                "incomplete" -> outer.put("status","incomplete")
+            }
+            try { DoubaoRequests.searchSources(outer);fail(kind) } catch (_:IllegalArgumentException) {}
+        }
     }
 
     @Test fun responsesEndpointIsNotDuplicated() {

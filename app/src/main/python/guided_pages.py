@@ -8,6 +8,7 @@ import unicodedata
 
 import native_navigation as nav
 import guided_search as search
+import guided_cart_footer as cart_footer
 from cart_perception import PACKAGES, assess_cart, cart_activity
 
 CART_IDENTITY = json.loads(Path(__file__).with_name('cart_identity_policy.json').read_text())
@@ -89,9 +90,9 @@ def cart_footer_records(words, height):
 
     Amount characters are never corrected. The original OCR record is retained.
     """
-    records=[dict(r) for r in words if len(r.get('bounds',[]))==4]
-    checkout=[r for r in records if r['bounds'][1]>=height*.73
-              and re.fullmatch(r'(?:去)?结算(?:[（(]\d+[)）])?',r.get('text','').strip())]
+    from guided_offer_regions import valid_records
+    records=valid_records(r for r in (words or []) if isinstance(r,dict) and isinstance(r.get('text'),str))
+    checkout=cart_footer.checkout_records(records,height)
     for row in records:
         box=row['bounds']; original=row.get('text','').strip()
         text=re.sub(r'^[|｜丨¦\s]+', '', original)
@@ -698,7 +699,10 @@ def money_matches(text, minor):
 def footer_selection(lines):
     counts = set()
     for line in lines:
-        hit = re.search(r'结算\s*[(（](\d+)[)）]', line) or re.fullmatch(r'已(?:选(?:择)?|勾选)(?:商品)?[：:\s]*(\d+)\s*件(?:商品|宝贝)?', line.strip())
+        count=cart_footer.checkout_count(line)
+        if count is not None:
+            counts.add(count)
+        hit = re.fullmatch(r'已(?:选(?:择)?|勾选)(?:商品)?[：:\s]*(\d+)\s*件(?:商品|宝贝)?', line.strip())
         if hit:
             counts.add(int(hit[1]))
     return counts.pop() if len(counts) == 1 else None
@@ -865,7 +869,8 @@ def read_cart_total(facts, words, height, quantity):
     # OCR may split the footer label, currency and number. Join adjacent pieces
     # on that same row, never numbers from product rows or unrelated labels.
     for first in records:
-        if not re.fullmatch(r'(?:合计|总计)[:：]?|(?:去)?结算',first['text'].strip()): continue
+        if not (re.fullmatch(r'(?:合计|总计)[:：]?',first['text'].strip()) or
+                cart_footer.checkout_control(first['text'])): continue
         box=first['bounds']; candidates=sorted([r for r in records if r['bounds'][0]>=box[2]
             and min(r['bounds'][3],box[3])>max(r['bounds'][1],box[1])],key=lambda r:r['bounds'][0])
         text=first['text']; previous=box
@@ -873,11 +878,20 @@ def read_cart_total(facts, words, height, quantity):
             if row['bounds'][0]-previous[2]>max(previous[3]-previous[1],row['bounds'][3]-row['bounds'][1])*3: break
             text+=row['text']; footer.append(text); previous=row['bounds']
     totals = {_amount(m[1]) for line in footer if (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', line))}
+    if len(totals)>1:
+        facts['cart_total_minor']=None
+        if 'cart_total_minor' not in facts.setdefault('footer_conflicts',[]):
+            facts['footer_conflicts'].append('cart_total_minor')
     if len(totals) == 1 and facts['cart_total_minor'] is None:
         facts['cart_total_minor'] = totals.pop()
         facts['total_evidence'] = [{'text':r['text'],'original_text':r.get('original_text',r['text']),
             'bounds':r['bounds']} for r in records if re.match(r'^(?:合计|总计)',r['text'])]
-    if facts['selected_count'] is None:
+    counts={count for line in footer if (count:=footer_selection([line])) is not None}
+    if len(counts)>1:
+        facts['selected_count']=None
+        if 'selected_count' not in facts.setdefault('footer_conflicts',[]):
+            facts['footer_conflicts'].append('selected_count')
+    elif facts['selected_count'] is None:
         facts['selected_count'] = footer_selection(footer)
     if facts['selected'] and facts['selected_count'] == 1 and facts['quantity'] == quantity:
         facts['target_total_minor'] = facts['cart_total_minor']

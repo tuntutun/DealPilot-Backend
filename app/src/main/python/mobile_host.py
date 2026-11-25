@@ -183,6 +183,14 @@ def _device_type(adb, targets_for_state):
         def _guided_tap(self, task_id, proposal, observation, handoff):
             import guided_pages as pages
             intent = proposal.get('native_intent')
+            if proposal.get('visual_cart_offer_entry'):
+                from guided_offer_surface import cart_entry
+                rows = _rpc(self.bridge, 'ocr', {'path': observation.get('screenshot_path')})
+                expected = cart_entry(observation, rows.get('records', []))
+                if (not expected or proposal.get('target_id') or
+                        any(proposal.get(k) != v for k,v in expected.items())):
+                    raise adb.ADBError('cart_offer_image_mismatch', '购物车优惠入口已变化')
+                return self._validate_action(proposal, {**observation,'targets':[]})
             if intent == 'CLOSE_CART_RECEIPT':
                 from guided_selected_action import receipt_close
                 expected = receipt_close(observation)
@@ -380,20 +388,40 @@ class AndroidTextReader:
 
 
 def _research_response(outer):
-    """Keep provider search sources separate from the model's own JSON claims."""
-    if outer.get('complete') is not True:
+    """Read actual Ark Responses search receipts, never URLs invented in prose."""
+    from urllib.parse import urlsplit
+    if outer.get('status') != 'completed':
         raise RuntimeError('联网核验输出未完成，未采用不完整结果')
-    sources, seen = [], set()
-    for source in outer.get('search_sources', []):
-        if isinstance(source, dict) and source.get('url') and source['url'] not in seen:
-            current = {'url': source['url'], 'title': source.get('title') or ''}
-            if type(source.get('index')) is int and source['index'] >= 0:
-                current['index'] = source['index']
-            sources.append(current)
-            seen.add(source['url'])
-    if not isinstance(outer.get('content'), str) or not outer['content'].strip():
+    output = outer.get('output') or []
+    searches = [item for item in output if isinstance(item, dict) and item.get('type') == 'web_search_call']
+    if not searches or any(item.get('status') != 'completed' for item in searches):
+        raise RuntimeError('豆包尚未完成火山 web_search，未把模型回答当作联网结果')
+    sources, seen, content = [], set(), []
+    for item in output:
+        if not isinstance(item, dict) or item.get('type') != 'message' or item.get('role') != 'assistant':
+            continue
+        for part in item.get('content') or []:
+            if not isinstance(part, dict) or part.get('type') != 'output_text':
+                continue
+            if isinstance(part.get('text'), str) and part['text'].strip():
+                content.append(part['text'])
+            for annotation in part.get('annotations') or []:
+                if not isinstance(annotation, dict) or annotation.get('type') != 'url_citation':
+                    continue
+                url = annotation.get('url')
+                try:
+                    parsed = urlsplit(url) if isinstance(url, str) else None
+                    valid = parsed and parsed.scheme in {'http', 'https'} and parsed.hostname and not parsed.username
+                except ValueError:
+                    valid = False
+                if valid and url not in seen:
+                    sources.append({'url': url, 'title': annotation.get('title') or '', 'index': len(sources) + 1})
+                    seen.add(url)
+    if not content:
         raise RuntimeError('联网核验没有返回可读取的需求结果')
-    return outer['content'], sources
+    if not sources:
+        raise RuntimeError('火山联网未返回可核验的引用来源，尚不能确认当前型号')
+    return '\n'.join(content), sources
 
 
 def _map_search_refs(answer, sources):
@@ -710,13 +738,13 @@ class MobileModelEngine:
     def status(self):
         info = _rpc(self.bridge, 'info')
         with self._lock:
-            return {'name': '豆包业务 · 千问联网搜索', 'available': info['configured'],
+            return {'name': '豆包模型 · 火山联网搜索', 'available': info['configured'],
                     'authenticated': info['configured'], 'ready': bool(self._last_success and not self._last_error),
                     'status': ('MODEL_OUTPUT_INVALID' if getattr(self, '_last_error_kind', None) == 'output_contract'
                                else 'MODEL_UNREACHABLE') if self._last_error else 'READY' if self._last_success else 'NOT_TESTED',
                     'last_error': self._last_error, 'last_success': self._last_success,
                     'active_roles': list(self._active.values()), 'max_parallel': 3,
-                    'transport': 'on-device HTTPS · Qwen search + Doubao Responses', 'mock': False,
+                    'transport': 'on-device HTTPS · Doubao Responses + web_search', 'mock': False,
                     'model': self.worker_model, 'algorithm_sha256': self._pins.algorithm_hash,
                     'research': info.get('research') or {},
                     'desktop_required': False}
@@ -813,9 +841,9 @@ class MobileModelEngine:
             with self._lock:
                 self._active[request_id] = info
             self.store.event(task_id, 'ROLE_START', role=role, step_id=request_id,
-                             message='千问联网检索，随后由豆包整理结果' if research else '豆包业务角色已启动', data={**info, 'subtask': input_data.get('subtask'),
+                             message='豆包调用火山联网检索，随后整理需求' if research else '豆包业务角色已启动', data={**info, 'subtask': input_data.get('subtask'),
                              'web_search': research,
-                             'collection_provider': 'qwen_search' if research else 'doubao',
+                             'collection_provider': 'doubao_web_search' if research else 'doubao',
                              'research_model': self._research_info.get('model') if research else None,
                              'result_provider': 'doubao',
                              'model': self.worker_model, 'input_refs': input_data.get('input_refs', []),
@@ -887,12 +915,19 @@ class MobileModelEngine:
                             collection_usage = collected.get('usage')
                             observation_record = {'content': observation, 'search_sources': search_sources,
                                                   'usage': collection_usage}
+                            if research:
+                                receipt = collected.get('research_response') or {}
+                                observation_record['web_search_receipt'] = {
+                                    'provider': 'doubao_web_search', 'response_id': receipt.get('id'),
+                                    'status': receipt.get('status'),
+                                    'calls': [{'id': item.get('id'), 'status': item.get('status')}
+                                              for item in receipt.get('output', [])
+                                              if item.get('type') == 'web_search_call']}
                             (directory / ('collected-' + request_id + '.json')).write_text(
                                 json.dumps(observation_record, ensure_ascii=False))
                             payload['input'] = {**input_data, 'collected_observation': observation,
                                                 'verified_search_sources': search_sources}
-                            # Search observations come from Qwen; the final text-only
-                            # schema call always goes to the independent business model.
+                            # Reuse sourced search observations in a text-only schema call.
                             payload.update(response_mode='structure', images=[], web_search=False)
                             if guided:
                                 payload['input']['runtime_contract']['phase'] = 'structure_result'

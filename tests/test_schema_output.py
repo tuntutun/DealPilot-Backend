@@ -7,6 +7,7 @@ from unittest import mock
 
 from PIL import Image
 import test_mobile_host as fixture
+from ark_search_fixture import search_response
 from agents import EngineError, validate_shape
 from dealpilot_algorithm.roles import schema_for
 
@@ -56,8 +57,7 @@ class SchemaOutputTests(unittest.TestCase):
                   'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '笔记本',
                   'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [],
                   'clarification_question': None}}
-        self.research_responses = [{'complete': True, 'content': '官方列出当前笔记本系列，具体配置待核实。',
-                                   'search_sources': [{'url': source, 'title': '官方系列'}]}]
+        self.research_responses = [search_response('官方列出当前笔记本系列，具体配置待核实。', source)]
         self.responses = [[], answer]
         self.assertEqual(self.engine.call('demand', self.task['id'],
             {'subtask': 'propose_purchase_goals', 'web_search': True}), answer)

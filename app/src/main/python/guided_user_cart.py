@@ -7,6 +7,7 @@ from pathlib import Path
 
 import guided_pages as pages
 import guided_cart_promotions as promotions
+import guided_cart_footer as footer
 from guided_cart_isolation import visible_image_rows
 
 POLICY = json.loads(Path(__file__).with_name('cart_user_selection_policy.json').read_text())
@@ -42,13 +43,14 @@ def footer_facts(records, height):
     from guided_offer_regions import valid_records
     records=valid_records(records)
     checkout=[r for r in records if r['bounds'][1]>=height*.73 and (
-              re.fullmatch(r'(?:去)?结算(?:[（(]\d+[)）])?',r['text'].strip()) or
+              footer.checkout_control(r['text']) or
               r['text'].strip().startswith('已') and pages.footer_selection([r['text']]) is not None)]
     band=[r for r in records if r['bounds'][1]>=height*.73 and any(
         abs((r['bounds'][1]+r['bounds'][3]-c['bounds'][1]-c['bounds'][3])/2)<=height*POLICY['footer_max_distance_ratio']
         for c in checkout)]
     facts=pages.cart_facts({'targets': [], 'height':height},'',1)
     pages.read_cart_total(facts,band,height,1)
+    facts.update(footer.checkout_note(records,height))
     return facts
 
 
@@ -71,8 +73,7 @@ def recover_footer_total(facts, model, words, frame, read_crop):
         return result('footer_candidate_unconfirmed')
     w,h=frame['width'],frame['height']
     records=valid_records(words)
-    checkout=[r for r in records if r['bounds'][1]>=h*.73 and
-              re.fullmatch(r'(?:去)?结算[（(]%d[)）]' % count,r['text'].strip())]
+    checkout=[r for r in footer.checkout_records(records,h) if footer.checkout_count(r['text'])==count]
     boxes={tuple(r['bounds']) for r in checkout}
     if len(boxes)!=1:
         return result('checkout_geometry_unconfirmed')
@@ -117,12 +118,21 @@ def read(runtime, task_id, guide, frame, current):
     words = valid_records(runtime._frame_words(frame))
     facts=footer_facts(frame.get('targets',[]),frame['height'])
     independent=footer_facts(words,frame['height'])
+    conflicts=set(facts.get('footer_conflicts',[])) | set(independent.get('footer_conflicts',[]))
     for key in ('selected_count', 'cart_total_minor'):
-        if independent.get(key) is not None and facts.get(key) is not None and independent[key] != facts[key]:
+        if key in conflicts:
+            facts[key]=None
+        elif independent.get(key) is not None and facts.get(key) is not None and independent[key] != facts[key]:
             facts[key] = None
-            facts.setdefault('footer_conflicts', []).append(key)
+            conflicts.add(key)
         elif facts.get(key) is None:
             facts[key]=independent.get(key)
+    if conflicts:
+        facts['footer_conflicts']=sorted(conflicts)
+    # Preserve the actual checkout condition without treating it as a receipt.
+    facts.update({key:independent[key] for key in ('checkout_label','checkout_condition') if key in independent})
+    if independent.get('total_evidence') and facts.get('cart_total_minor')==independent.get('cart_total_minor'):
+        facts['total_evidence']=[{**row,'source_frame_ref':frame['observation_id']} for row in independent['total_evidence']]
     rows = pages.cart_rows(frame)
     fingerprint=reading_fingerprint(frame,words)
     previous=guide.get('cart') or {}

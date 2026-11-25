@@ -1,0 +1,61 @@
+{
+  "width": 1280,
+  "height": 2772,
+  "records": [
+    {
+      "text": "く购物车(17)",
+      "bounds": [
+        63,
+        199,
+        374,
+        255
+      ]
+    },
+    {
+      "text": "O全选",
+      "bounds": [
+        68,
+        2598,
+        248,
+        2651
+      ]
+    },
+    {
+      "text": "合计:¥10900",
+      "bounds": [
+        522,
+        2579,
+        796,
+        2623
+      ]
+    },
+    {
+      "text": "共減201查看明细へ",
+      "bounds": [
+        435,
+        2641,
+        792,
+        2679
+      ]
+    },
+    {
+      "text": "领券结算(1)",
+      "bounds": [
+        912,
+        2574,
+        1168,
+        2623
+      ]
+    },
+    {
+      "text": "1件商品即将售罄",
+      "bounds": [
+        903,
+        2633,
+        1174,
+        2674
+      ]
+    }
+  ],
+  "note": "Minimal redacted OCR geometry from 0.5.55: header and footer only; no item titles, account or order information."
+}

@@ -465,6 +465,8 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
         if(args.optString("native_intent")=="CLOSE_CART_RECEIPT")
             return closeCartReceipt(input,expected,requireNotNull(taskId))
+        if(args.has("visual_cart_offer_entry"))
+            return openCartOffer(input,expected,requireNotNull(taskId))
         if (selectedSku && args.optBoolean("selected_sku_visual"))
             return visualSkuTap(input, expected, requireNotNull(taskId))
         if (selectedSku || args.optBoolean("bound_cart_only"))
@@ -703,6 +705,62 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
         BoundButton.same(a, b)
+
+    /** Reprove a cart details link independently of the opaque accessibility tree. */
+    private suspend fun openCartOffer(input: JSONObject, expected: JSONObject, task: String): JSONObject {
+        val args=input.getJSONObject("args");val ref=args.optString("visual_offer_ref");val id=input.optString("request_id")
+        if(input.optString("action")!="tap" || !args.optBoolean("guided") || input.optJSONObject("target")!=null ||
+            args.optString("native_intent")!="OPEN_DISCOUNT_PANEL" || lastGuidedFrame!=(task to ref))
+            return receipt(false,false,"cart_offer_image_mismatch")
+        val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+            ?: return receipt(false,false,"cart_offer_image_missing")
+        hideControls()
+        try {
+            awaitControlsHidden()
+            val bridge=(application as MobileApplication).controller.bridge
+            fun permitted(state:JSONObject)=bridge.owner=="AGENT" && bridge.ownerTask==task &&
+                state.optString("packageName") in guidedPackages(args.optString("platform")) &&
+                sameSurface(expected,state) && GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)==null
+            if(!permitted(snapshot(guidedPackages(args.optString("platform")))))return receipt(false,false,"page_state_changed")
+            val original=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(saved)},saved.width,saved.height)
+                ?: return receipt(false,false,"cart_offer_entry_unavailable")
+            val button=original.button
+            if(args.optString("target_text")!=button.label ||
+                args.optJSONArray("visual_cart_offer_entry")?.toString()!=JSONArray(listOf(button.left,button.top,button.right,button.bottom)).toString() ||
+                args.optJSONArray("cart_checkout_bounds")?.toString()!=JSONArray(original.checkout).toString() ||
+                args.optInt("x",-1)!=button.x || args.optInt("y",-1)!=button.y)
+                return receipt(false,false,"cart_offer_image_mismatch")
+            val fresh=screenshot()
+            val verified:CartOfferEntry.Proof?
+            val unchanged:Boolean
+            try {
+                verified=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(fresh)},fresh.width,fresh.height)
+                unchanged=saved.width==fresh.width && saved.height==fresh.height &&
+                    SkuImageGuard.compare(saved.width,saved.height,(saved.height*.85).toInt(),(saved.height*.985).toInt(),
+                        saved::getPixel,fresh::getPixel).stable
+            } finally { fresh.recycle() }
+            val current=snapshot(guidedPackages(args.optString("platform")))
+            if(!permitted(current) || !unchanged || lastGuidedFrame!=(task to ref) || id in dispatched ||
+                !SkuImageGuard.sameButton(button,verified?.button,saved.width,saved.height) ||
+                original.checkout!=verified?.checkout || pointCovered(current,button.x,button.y,true))
+                return receipt(false,false,"cart_offer_image_changed")
+            if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),button.x,button.y,saved.width.toLong()*saved.height*2/5)))
+                return receipt(false,false,"prohibited_commerce_action")
+            markDispatched(id)
+            lastGuidedFrame=null
+            var sent=false
+            val path=Path().apply { moveTo(button.x.toFloat(),button.y.toFloat()) }
+            val accepted=withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                sent=dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,100)).build(),
+                    object:GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(false)}
+                    },handler)
+                if(!sent && continuation.isActive)continuation.resume(false)
+            } } ?: false
+            return receipt(accepted,sent,if(accepted)null else "gesture_not_confirmed")
+        } finally { saved.recycle();restoreControls() }
+    }
 
     /** Dismiss a freshly verified success sheet without following its checkout-labelled CTA. */
     private suspend fun closeCartReceipt(input: JSONObject, expected: JSONObject, task: String): JSONObject {

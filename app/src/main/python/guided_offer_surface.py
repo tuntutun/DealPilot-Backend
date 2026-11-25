@@ -7,6 +7,47 @@ def inside(box, region):
     return isinstance(box,list) and len(box) == 4 and all(type(v) is int for v in box) and region[0] <= box[0] < box[2] <= region[2] and region[1] <= box[1] < box[3] <= region[3]
 
 
+def cart_entry(frame, records):
+    """Locate only the cart footer's read-only details, to the left of checkout.
+
+    Checkout text is a geometric exclusion anchor, never an executable target.
+    The native side repeats this proof on both the saved and current pixels.
+    """
+    if not frame or not frame.get('screenshot_path') or not frame.get('observation_id'):
+        return None
+    import guided_pages as pages
+    import guided_cart_footer as footer
+    from guided_offer_regions import valid_records
+    rows=valid_records(records)
+    w,h=frame['width'],frame['height']
+    if pages.cart_photo_kind(frame,rows) != 'cart_screenshot':
+        return None
+    checkout=footer.checkout_records(rows,h)
+    if len(checkout)!=1:
+        return None
+    check=checkout[0]['bounds']
+    if check[0]<w*.55 or check[3]>h*.985:
+        return None
+    found=[]
+    for row in rows:
+        text=footer.normalized(row['text'])
+        match=re.fullmatch(r'(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\d+(?:\.\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?',text)
+        if not match:
+            continue
+        l,t,r,b=row['bounds']
+        if (t<h*.85 or b>h*.985 or r-l>w*.6 or b-t>h*.04 or
+                abs((t+b-check[1]-check[3])/2)>h*.065):
+            continue
+        name=match[1];unit=(r-l)/len(text)
+        box=[int(l+unit*match.start(1)),t,int(l+unit*match.end(1)),b]
+        if box[0]<w*.15 or box[2]>check[0]-w*.04 or box[2]-box[0]<w*.06:
+            continue
+        found.append({'type':'tap','native_intent':'OPEN_DISCOUNT_PANEL','target_text':name,
+            'x':(box[0]+box[2])//2,'y':(t+b)//2,'visual_offer_ref':frame['observation_id'],
+            'visual_cart_offer_entry':box,'cart_checkout_bounds':check})
+    return found[0] if len(found)==1 else None
+
+
 def identify(observation, frame, records):
     import guided_pages as pages
     if not frame or not records:
@@ -20,10 +61,13 @@ def identify(observation, frame, records):
     close = [r for r in records if r.get('text', '').strip() in {'X', 'x', '×', '✕', '✖', '关闭'}
              and len(r.get('bounds', [])) == 4 and r['bounds'][0] > w * .7 and r['bounds'][1] < h * .7]
     heading = pages.panel_heading(observation)
+    image_heading = next((r for r in records if observation.get('cart_offer_probe') and
+        r['text'].strip() in {'优惠明细','优惠详情','价格明细','优惠说明','已享优惠'} and
+        w*.15 < (r['bounds'][0]+r['bounds'][2])/2 < w*.85 and h*.15 < r['bounds'][1] < h*.8), None)
     tab_rows=[r for r in records if r['text'].strip().replace('亨','享') in OFFER_TABS]
     tab_strip=any(len({r['text'].strip().replace('亨','享') for r in tab_rows
         if min(first['bounds'][3],r['bounds'][3])>max(first['bounds'][1],r['bounds'][1])})>=2 for first in tab_rows)
-    if not (pages.breakdown(labels) or (heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
+    if not (pages.breakdown(labels) or (heading or image_heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
         return None
     if len(close) != 1:
         # Accessible viewers retain their native scoped controls. Never invent
@@ -51,7 +95,7 @@ def identify(observation, frame, records):
     content = [int(w * .06), close_box[3] + 8, int(w * .94), bottom - 8]
     return {'ref': frame['observation_id'], 'bounds': bounds, 'content_bounds': content,
             'close_bounds': close_box, 'source': 'saved_image',
-            'name': pages.label(heading) if heading else '商品优惠明细'}
+            'name': pages.label(heading) if heading else image_heading['text'].strip() if image_heading else '商品优惠明细'}
 
 
 # Taobao closes its drawer with an estimate disclaimer under the last offer.

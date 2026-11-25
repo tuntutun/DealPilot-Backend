@@ -1,0 +1,113 @@
+{
+  "width": 1280,
+  "height": 2772,
+  "observation_id": "9335ebaf67304f2ea2dea186d25bd209",
+  "image_sha256": "1719cd2a6e41665027f8cae5a3e8f8416cf9c5cb16dee21146f01b35e756d080",
+  "records": [
+    {
+      "text": "O全选",
+      "bounds": [
+        68,
+        2598,
+        248,
+        2651
+      ]
+    },
+    {
+      "text": "合计:¥10900",
+      "bounds": [
+        522,
+        2579,
+        796,
+        2623
+      ]
+    },
+    {
+      "text": "共減201查看明细へ",
+      "bounds": [
+        435,
+        2641,
+        792,
+        2679
+      ]
+    },
+    {
+      "text": "领券结算(1)",
+      "bounds": [
+        912,
+        2574,
+        1168,
+        2623
+      ]
+    },
+    {
+      "text": "1件商品即将售罄",
+      "bounds": [
+        903,
+        2633,
+        1174,
+        2674
+      ]
+    }
+  ],
+  "model": {
+    "status": "SUCCESS",
+    "summary": "淘宝家族购物车已加载，唯一选中苹果17ProMax，共1件，底部合计¥10900。",
+    "data": {
+      "page": {
+        "platform": "TAOBAO_FAMILY",
+        "page_type": "CART",
+        "page_loaded": true,
+        "search_query": null,
+        "search_scope": "UNKNOWN",
+        "overlays": [],
+        "selected_product_visible": true,
+        "description": "淘宝购物车主体已完整加载，无登录墙、验证码或遮挡，目标商品行可见且已被选中。",
+        "landmarks": []
+      },
+      "cart": {
+        "target_found": true,
+        "product_title": null,
+        "shop": null,
+        "configuration": [],
+        "quantity": 1,
+        "total_minor": 1090000,
+        "total_text": "合计:¥10900",
+        "price_label": "¥10990",
+        "selected_target_only": true,
+        "selected_count": 1,
+        "condition_flags": [
+          "满100减20已生效",
+          "换新补贴高至600元未计入合计",
+          "仅目标商品行被选中"
+        ],
+        "target_x": 80,
+        "target_y": 247,
+        "row_bounds": [
+          41,
+          220,
+          960,
+          280
+        ],
+        "checkbox_bounds": [
+          41,
+          220,
+          85,
+          245
+        ],
+        "quantity_bounds": [],
+        "coordinate_space": "normalized_1000",
+        "visible_items": []
+      }
+    },
+    "evidence_refs": [
+      "9335ebaf67304f2ea2dea186d25bd209"
+    ],
+    "missing_fields": [
+      "目标商品行数量数字坐标",
+      "商品行数量控件位置"
+    ],
+    "conflicts": []
+  },
+  "note": "Actual 0.5.55 checkout footer OCR. Only footer records retained; product details removed. Receipt/checkout labels are read-only evidence, never executable actions."
+}
