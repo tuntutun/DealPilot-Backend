@@ -7,6 +7,29 @@ def inside(box, region):
     return isinstance(box,list) and len(box) == 4 and all(type(v) is int for v in box) and region[0] <= box[0] < box[2] <= region[2] and region[1] <= box[1] < box[3] <= region[3]
 
 
+def cart_amount_heading(observation, frame, records):
+    """A known heading glyph error needs this cart's independent summary rows.
+
+    This repairs only the viewer's name, never prices or discount amounts.
+    The caller must additionally prove the close control and modal image edge.
+    """
+    if not observation.get('cart_offer_probe') or observation.get('package') != 'com.taobao.taobao':
+        return None
+    w,h=frame['width'],frame['height']
+    candidates=[row for row in records if row['text'].strip() in {'金额明细','金颧明细'}
+                and w*.27 < (row['bounds'][0]+row['bounds'][2])/2 < w*.73
+                and h*.15 < row['bounds'][1] < h*.65]
+    if len(candidates)!=1:
+        return None
+    heading=candidates[0]
+    content=[row['text'].strip().replace('鋪','铺') for row in records
+             if heading['bounds'][3]<row['bounds'][1]<h*.85]
+    if (not any(text=='商品总价' for text in content) or not any(text=='店铺优惠' for text in content)
+            or not any(re.search(r'优惠共减[¥￥]?\d+(?:\.\d+)?\s*合计[¥￥]?\d',text) for text in content)):
+        return None
+    return heading
+
+
 def tab_records(records):
     """ML Kit can merge adjacent fixed tab labels into one header-row box.
 
@@ -76,16 +99,19 @@ def identify(observation, frame, records):
         return None
     w, h = frame['width'], frame['height']
     from guided_offer_regions import valid_records
-    records=valid_records(records)
+    records=[row for row in valid_records(records)
+             if row.get('source_frame_ref',frame['observation_id'])==frame['observation_id']]
     labels = [r.get('text', '') for r in records]
     if any(pages.SENSITIVE.search(s) for s in labels):
         return None
     close = [r for r in records if r.get('text', '').strip() in {'X', 'x', '×', '✕', '✖', '关闭'}
              and len(r.get('bounds', [])) == 4 and r['bounds'][0] > w * .7 and r['bounds'][1] < h * .7]
     heading = pages.panel_heading(observation)
+    amount_heading = cart_amount_heading(observation, frame, records)
     image_heading = next((r for r in records if observation.get('cart_offer_probe') and
         r['text'].strip() in {'优惠明细','优惠详情','价格明细','优惠说明','已享优惠'} and
         w*.15 < (r['bounds'][0]+r['bounds'][2])/2 < w*.85 and h*.15 < r['bounds'][1] < h*.8), None)
+    image_heading = amount_heading or image_heading
     tab_rows=tab_records(records)
     tab_strip=any(len({r['text'].strip().replace('亨','享') for r in tab_rows
         if min(first['bounds'][3],r['bounds'][3])>max(first['bounds'][1],r['bounds'][1])})>=2 for first in tab_rows)
@@ -103,7 +129,10 @@ def identify(observation, frame, records):
         from PIL import Image
         with Image.open(frame['screenshot_path']) as im:
             small = im.convert('L').resize((32, h))
-            for y in range(close_box[1], max(0, close_box[1] - int(h * .15)), -1):
+            # The amount title is large and shares the close icon's row. Start
+            # above its observed box so black heading glyphs are not the edge.
+            start=min(close_box[1],amount_heading['bounds'][1]-8) if amount_heading else close_box[1]
+            for y in range(start, max(0, close_box[1] - int(h * .15)), -1):
                 row = [small.getpixel((x, y)) for x in range(3, 29)]
                 if sum(v >= 225 for v in row) < len(row) * .85:
                     top = y + 1
@@ -114,11 +143,16 @@ def identify(observation, frame, records):
     if bottom - close_box[3] < h * .18:
         return None
     bounds = [0, top, w, bottom]
+    if amount_heading and (not inside(amount_heading['bounds'],bounds)
+                           or amount_heading['bounds'][3]>close_box[3]
+                           or abs((sum(amount_heading['bounds'][1::2])-sum(close_box[1::2]))/2)>h*.06):
+        return None
     content = [int(w * .06), close_box[3] + 8, int(w * .94), bottom - 8]
     return {'ref': frame['observation_id'], 'bounds': bounds, 'content_bounds': content,
             'close_bounds': close_box, 'source': 'saved_image',
-            'name': ('京东优惠明细' if observation.get('package')=='com.jingdong.app.mall' and tab_strip else
-                     pages.label(heading) if heading else image_heading['text'].strip() if image_heading else '商品优惠明细')}
+            'name': ('金额明细' if amount_heading else '京东优惠明细' if observation.get('package')=='com.jingdong.app.mall' and tab_strip else
+                     pages.label(heading) if heading else image_heading['text'].strip() if image_heading else '商品优惠明细'),
+            **({'kind':'cart_amount_breakdown','heading_bounds':amount_heading['bounds']} if amount_heading else {})}
 
 
 # Taobao closes its drawer with an estimate disclaimer under the last offer.
@@ -133,6 +167,8 @@ def content_ended(observation, records):
     """
     surface = observation.get('offer_surface')
     if not surface or not records:
+        return False
+    if cart_discount_state(observation,records) in {'collapsed','unknown'}:
         return False
     from guided_offer_regions import valid_records
     left, top, right, bottom = surface['content_bounds']
@@ -214,6 +250,9 @@ def close(observation):
 def expand(observation, records, visited):
     surface=observation.get('offer_surface')
     if not surface: return None
+    amount_section=cart_discount_section(observation, records, visited)
+    if amount_section:
+        return amount_section
     from guided_offer_regions import valid_records
     for row in valid_records(records):
         text=row['text'].replace('已亨优惠详情','已享优惠详情')
@@ -226,6 +265,63 @@ def expand(observation, records, visited):
                 'x':(box[0]+box[2])//2,'y':(t+b)//2,'visual_offer_ref':surface['ref'],
                 'offer_bounds':surface['bounds'],'visual_offer_control':box}
     return None
+
+
+def _cart_discount_control(observation, records):
+    surface=observation.get('offer_surface') or {}
+    if (observation.get('package')!='com.taobao.taobao' or surface.get('kind')!='cart_amount_breakdown'
+            or not surface.get('ref')):
+        return None
+    from guided_offer_regions import valid_records
+    rows=[r for r in valid_records(records) if inside(r['bounds'],surface['bounds'])
+          and r.get('source_frame_ref',surface['ref'])==surface['ref']]
+    w=observation['width'];h=observation['height']
+    labels=[r for r in rows if r['text'].strip().replace('鋪','铺')=='店铺优惠'
+            and r['bounds'][0]<w*.4 and r['bounds'][2]<w*.55
+            and surface['content_bounds'][1]<r['bounds'][1]<surface['content_bounds'][3]-h*.06]
+    matches=[]
+    for label in labels:
+        l,t,r,b=label['bounds']
+        for amount in rows:
+            box=amount['bounds'];text=re.sub(r'\s+','',amount['text'])
+            matched=re.fullmatch(r'[-−][¥￥](\d+(?:\.\d{1,2})?)([vV∨﹀⌄^⌃∧↑])',text)
+            if (not matched or not any(c in '123456789' for c in matched[1])
+                    or box[0]<w*.65 or box[1]<surface['content_bounds'][1]
+                    or box[3]>surface['content_bounds'][3] or max(b-t,box[3]-box[1])>h*.055
+                    or min(b,box[3])-max(t,box[1])<min(b-t,box[3]-box[1])*.5):
+                continue
+            matches.append({'label':label['bounds'],'amount':box,
+                            'state':'collapsed' if matched[2] in 'vV∨﹀⌄' else 'expanded'})
+    return matches[0] if len(matches)==1 else None
+
+
+def cart_discount_state(observation, records):
+    """None outside this drawer; collapsed/expanded only with a visible arrow."""
+    if (observation.get('offer_surface') or {}).get('kind')!='cart_amount_breakdown':
+        import guided_pages as pages
+        heading=pages.panel_heading(observation)
+        if observation.get('package')=='com.taobao.taobao' and (
+                (observation.get('offer_surface') or {}).get('name')=='金额明细'
+                or heading and pages.label(heading)=='金额明细'):
+            return 'unknown'
+        return None
+    control=_cart_discount_control(observation, records)
+    return control['state'] if control else 'unknown'
+
+
+def cart_discount_section(observation, records, visited):
+    """Expand a folded summary row, never a claim control or checkout button."""
+    if '店铺优惠' in visited:
+        return None
+    control=_cart_discount_control(observation, records)
+    if not control or control['state']!='collapsed':
+        return None
+    surface=observation['offer_surface'];l,t,r,b=control['label']
+    return {'type':'tap','native_intent':'OPEN_OFFER_SECTION','target_text':'店铺优惠',
+        'x':(l+r)//2,'y':(t+b)//2,'visual_offer_ref':surface['ref'],
+        'offer_bounds':surface['bounds'],'visual_offer_control':control['label'],
+        'visual_cart_discount_section':True,'cart_discount_heading_bounds':surface['heading_bounds'],
+        'cart_discount_amount_bounds':control['amount']}
 
 
 OFFER_TABS = ('已享受优惠', '可再享优惠', '开通立享')

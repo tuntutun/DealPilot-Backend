@@ -1,5 +1,6 @@
 package com.dealpilot.mobile
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal object GuidedSurface {
@@ -23,7 +24,7 @@ internal object GuidedSurface {
         val nodes = state.optJSONArray("targets") ?: return emptyList()
         return (0 until nodes.length()).map { nodes.getJSONObject(it).optString("text") }.filter { it.isNotBlank() }
     }
-    private val panelNames = setOf("优惠","商品优惠","优惠详情","优惠明细","价格明细","优惠管理","可用优惠","领券中心",
+    private val panelNames = setOf("优惠","商品优惠","优惠详情","优惠明细","价格明细","金额明细","优惠管理","可用优惠","领券中心",
         "红包详情","红包明细","红包规则","红包使用规则","红包使用说明","我的红包","红包","优惠规则","优惠说明","补贴详情","政府补贴详情","补贴规则","活动细则",
         "价格详情","优惠与服务","优惠活动","优惠权益","更多优惠","全部优惠","优惠券","优惠信息","优惠明细及规则",
         "凑单规则","满减详情","满减规则","活动详情")
@@ -48,33 +49,75 @@ internal object GuidedSurface {
         return "加入购物车" in labels &&
             labels.any { it in setOf("店铺","购物车","客服","收藏") }
     }
+    private val timer = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}\\s*[:：]\\s*\\d{2}")
+    private val titleId = Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
+    private fun nodes(state: JSONObject): List<JSONObject> = state.optJSONArray("targets")?.let { array ->
+        (0 until array.length()).map { array.getJSONObject(it) }
+    } ?: emptyList()
+    private fun geometry(node: JSONObject): String = node.optJSONObject("bounds")?.let { box ->
+        listOf("left","top","right","bottom").joinToString(",") { box.optInt(it,-1).toString() }
+    }.orEmpty()
+    private fun explainedText(text: String): String {
+        // Expiry times, prices and arbitrary numeric SKU descriptions are not timers.
+        val expiry=Regex("有效期|有效至|截至|截止|开始时间|结束时间|\\d{4}[年./-]").containsMatchIn(text)
+        val timed = if (!expiry && (timer.matches(text.trim()) || Regex("倒计时|距.{0,8}结束|还剩|剩余时间").containsMatchIn(text)))
+            text.replace(timer,"<countdown>") else text
+        // Keep the number of images; only the current page of an explicit image
+        // counter can change. A bare 1/16 may be a product configuration.
+        return timed.replace(Regex("^第\\d+张图片([,，、 ]*共\\d+张)$"),"第<page>张图片$1")
+            .replace(Regex("^(图片[：: ]*)\\d+([/／]\\d+)$"),"$1<page>$2")
+    }
+    private fun entry(node: JSONObject, normalize: Boolean = false): String = listOf(
+        if(normalize) explainedText(node.optString("text")) else node.optString("text"),
+        node.optString("resourceId"),node.optString("className"),geometry(node),
+        node.optBoolean("editable"),if(node.optBoolean("editable"))node.optString("value") else ""
+    ).joinToString("|")
+    private fun selections(state: JSONObject) = nodes(state).filter {
+        !it.isNull("checked") || it.optBoolean("selected")
+    }.map { entry(it,true)+"|"+it.opt("checked")+"|"+it.optBoolean("selected") }.sorted()
+    private fun critical(state: JSONObject) = nodes(state).filter {
+        val text=it.optString("text")
+        titleId.containsMatchIn(it.optString("resourceId")) ||
+            Regex("[\\d¥￥]|已选|规格|型号|颜色|尺码|容量|数量|配置|套餐|版本|选中").containsMatchIn(text)
+    }.map { entry(it,true) }.sorted()
+
     fun sameCaptureContent(a: JSONObject, b: JSONObject): Boolean {
+        if (a.optBoolean("protectedShop") || b.optBoolean("protectedShop") || protectedShop(a) || protectedShop(b) || selections(a)!=selections(b)) return false
         if (sameContent(a,b)) return true
         // Countdown changes occur behind SKU sheets and on cart promotions.
         // Preserve every price, quantity and selected value while ignoring time ticks.
-        val timer = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}\\s*[:：]\\s*\\d{2}")
         if (!protectedShop(a) && !protectedShop(b) &&
             (isCart(a) && isCart(b) || a.has("selectedSkuAdd") && b.has("selectedSkuAdd")) &&
             words(a).map { it.replace(timer, "<countdown>") } == words(b).map { it.replace(timer, "<countdown>") }) return true
-        if (protectedShop(a) || protectedShop(b) || !detailSurface(a) || !detailSurface(b) || offerSurface(a) != offerSurface(b)) return false
-        fun anchors(s: JSONObject): List<String> {
-            val array = s.getJSONArray("targets")
-            return (0 until array.length()).mapNotNull { i ->
-                val n = array.getJSONObject(i)
-                val name = n.optString("text")
-                if (name in panelNames || name in closeNames || namedOfferChevron(name) ||
-                    Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(n.optString("resourceId"))) name + n.optJSONObject("bounds") else null
-            }
-        }
-        val previous = anchors(a)
-        val title = Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
-        val nodes = a.getJSONArray("targets")
-        val identified = (0 until nodes.length()).any { i ->
-            val n = nodes.getJSONObject(i)
-            title.containsMatchIn(n.optString("resourceId")) && n.optString("text").length >= 4
-        }
-        return identified && previous.isNotEmpty() && previous == anchors(b)
+        val detail = detailSurface(a) && detailSurface(b)
+        val offers = offerSurface(a) && offerSurface(b)
+        if ((!detail && !offers) || offerSurface(a) != offerSurface(b)) return false
+        return nodes(a).filter { it.optString("text").isNotBlank() }.map { entry(it,true) }.sorted() ==
+            nodes(b).filter { it.optString("text").isNotBlank() }.map { entry(it,true) }.sorted()
+    }
+    fun exactTarget(expected: JSONObject, current: JSONObject): Boolean =
+        current.optBoolean("enabled",true) &&
+            listOf("text","resourceId","className").all { expected.optString(it)==current.optString(it) } &&
+            expected.optJSONObject("bounds")!=null && geometry(expected)==geometry(current)
+
+    fun captureChanges(before: JSONObject, after: JSONObject): JSONObject {
+        val a=nodes(before);val b=nodes(after)
+        val removed=a.filter { old -> b.none { entry(old)==entry(it) } }
+        val added=b.filter { next -> a.none { entry(next)==entry(it) } }
+        val result=JSONObject().put("before_controls",a.size).put("after_controls",b.size)
+            .put("removed_count",removed.size).put("added_count",added.size)
+            .put("changed_count",maxOf(removed.size,added.size))
+            .put("selection_changed",selections(before)!=selections(after))
+            .put("critical_changed",critical(before)!=critical(after))
+            .put("content_compatible",sameCaptureContent(before,after))
+        fun money(s:JSONObject)=nodes(s).filter { Regex("[¥￥]|价格|到手价|合计|总价|满\\d|减\\d").containsMatchIn(it.optString("text")) }
+            .map { entry(it,true) }.sorted()
+        result.put("price_changed",money(before)!=money(after))
+        if(before.optBoolean("protectedShop")||after.optBoolean("protectedShop")||protectedShop(before)||protectedShop(after))return result.put("text_redacted",true)
+        fun summaries(rows:List<JSONObject>)=JSONArray(rows.take(6).map { n -> JSONObject()
+            .put("text",n.optString("text").take(96)).put("resource",n.optString("resourceId").take(80))
+            .put("bounds",n.optJSONObject("bounds")) })
+        return result.put("removed",summaries(removed)).put("added",summaries(added))
     }
     fun sameContent(before: JSONObject, after: JSONObject) = words(before) == words(after)
     fun protectedShop(state: JSONObject) = words(state).any(sensitive::containsMatchIn)
@@ -145,6 +188,8 @@ internal object GuidedSurface {
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false
+        if (intent in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET") &&
+            selections(expected)!=selections(current))return false
         if (!sameContent(expected, current)) {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
                 (searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||

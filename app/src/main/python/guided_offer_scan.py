@@ -57,25 +57,56 @@ class OfferScan:
         self.tab_coverage = {}
         self.cart_capture = None
         self.cart_probe_count = 0
+        self.identity_conflict = False
+
+    def product_changed(self, observation, expected=None):
+        """Reject a known different detail product, including a title behind its drawer."""
+        if self.scope != 'detail':
+            return False  # A user-owned cart can legitimately contain multiple products.
+        if self.identity_conflict:
+            return True
+        # In a drawer, only explicit title anchors count. Coupon text matching a
+        # search word is not a product title, and a hidden title remains unknown.
+        query = self.guide.get('query', '') if pages.page(observation) == 'PRODUCT_DETAIL' and not surface_name(observation) else ''
+        title = pages.detail_title(observation, query)
+        if title and any(anchor and not pages.matches_title(anchor, title)
+                         for anchor in (self.guide.get('title'), expected)):
+            self.identity_conflict = True
+            self.issues.append('商品已变化，已停止本次优惠采集，请回到原商品后重试')
+        return self.identity_conflict
 
     def read(self):
         observation = self.runtime._guide_read(*self.args)
         if self.package and observation['package'] != self.package:
             self.runtime._guide_block(*self.args, '已离开购物平台，已保留本次交接读到的内容。')
+        self.product_changed(observation)
         return observation
 
     def capture(self, observation, scope, section='offers'):
         prefix = '' if self.scope == 'detail' else self.scope + ':'
         from dealpilot_algorithm.guided_contract import execution_contract
-        for attempt in range(execution_contract()['retry']['max_attempts']):
+        original_title = pages.detail_title(observation, self.guide.get('query', '') if not surface_name(observation) else '')
+        attempts = execution_contract()['retry']['max_attempts']
+        for attempt in range(attempts):
+            if self.product_changed(observation, original_title):
+                return observation, None
             observation, frame = self.runtime._handoff_frame(*self.args, observation, section,
                 scope=prefix + scope + (':retry:%d' % attempt if attempt else ''))
+            if self.product_changed(observation, original_title):
+                return observation, None
             if frame or observation['package'] != self.package or pages.page(observation) not in {'PRODUCT_DETAIL', 'OFFER_PANEL', 'CART'}:
                 return observation, frame
+            if attempt == attempts - 1:
+                return observation, None
             self.runtime._pause(self.args[0], .25)
+            # A rejected capture may still hold the old text snapshot. Re-read
+            # before retrying; never keep comparing fresh pixels to stale text.
+            observation = self.read()
         return observation, None
 
     def action(self, observation, action, key):
+        if self.product_changed(observation):
+            return False
         prefix = '' if self.scope == 'detail' else self.scope + ':'
         return self.runtime._guide_action(*self.args, observation, action, key=prefix + key)
 
@@ -83,6 +114,7 @@ class OfferScan:
         observation = self.runtime._guide_after(*self.args, lambda o: o['package'] != self.package or predicate(o), waits)
         if observation['package'] != self.package:
             self.runtime._guide_block(*self.args, '已离开购物平台，已保留本次交接读到的内容。')
+        self.product_changed(observation)
         return observation
 
     def probe(self, observation, scope):
@@ -108,12 +140,12 @@ class OfferScan:
         return observation, frame
 
     def find(self, observation, frame):
-        for i in range(1):
+        for i in range(3):
+            if self.product_changed(observation):
+                return observation, None
             if observation['package'] != self.package or pages.page(observation) != 'PRODUCT_DETAIL':
                 break
             title = pages.detail_title(observation, self.guide['query'])
-            if self.guide.get('title') and title and not pages.matches_title(self.guide['title'], title):
-                break
             action = pages.offer_action(observation, bool(frame))
             words = []
             if not action and frame:
@@ -123,20 +155,35 @@ class OfferScan:
                 action = pages.offer_text_action(observation, words)
             if action:
                 current = self.read()
+                if self.product_changed(current, title):
+                    return current, None
                 if current['package'] != self.package or pages.page(current) != 'PRODUCT_DETAIL':
                     return current, None
-                fresh_title = pages.detail_title(current, self.guide['query'])
-                if title and fresh_title and not pages.matches_title(title, fresh_title):
-                    break
                 rebound = pages.offer_action(current, bool(frame)) or pages.offer_text_action(current, words)
                 if not pages.same_control(observation, action, current, rebound):
                     break
                 self.root_entry = next((name for name, n in pages.browse_links(current).items()
                                         if n['id'] == rebound['target_id']), None)
-                if self.action(current, rebound, 'OPEN_DISCOUNT_PANEL'):
+                key='OPEN_DISCOUNT_PANEL'+(':retry:%d'%i if i else '')
+                if self.action(current, rebound, key):
                     # Opaque drawers never show up in the native tree, so a long
                     # native wait only delays the image probe below (~3.5 s observed).
                     current = self.after(lambda o: bool(surface_name(o)), OPEN_WAITS)
+                else:
+                    receipt=self.guide.get('last_offer_action') or {}
+                    full_key=('' if self.scope=='detail' else self.scope+':')+key
+                    if (i<2 and receipt.get('key')==full_key and receipt.get('source')==current.get('observation_id')
+                            and receipt.get('sent') is False and receipt.get('error') in
+                            {'guided_page_changed','page_state_changed','target_changed'}):
+                        self.runtime.store.event(self.args[0],'GUIDED_OFFER_RELOCATE',
+                            message='优惠点击尚未发送，重新读取页面并定位入口',
+                            data={'attempt':i+1,'source':current['observation_id'],'error':receipt['error']})
+                        self.runtime._pause(self.args[0],.25)
+                        observation=self.read();frame=None
+                        if self.product_changed(observation, title):return observation,None
+                        if surface_name(observation):return observation,None
+                        continue
+                if self.product_changed(current, title):return current,None
                 if current['package'] == self.package and not surface_name(current):
                     return self.probe(current, 'offer-open-check')
                 return current, None
@@ -144,6 +191,8 @@ class OfferScan:
         return observation, frame
 
     def save(self, observation, frame, route, signature, force=False):
+        if self.product_changed(observation):
+            return
         evidence = self.guide.setdefault('offer_evidence', [])
         if any(e['route'] == route and e.get('scope', 'detail') == self.scope
                and (e.get('ref') == (frame or {}).get('observation_id') or not force and e.get('signature') == signature)
@@ -289,11 +338,15 @@ class OfferScan:
         stationary = 0
         section = surface_name(observation)
         while observation['package'] == self.package and surface_name(observation) == section and section:
+            if self.product_changed(observation):
+                break
             if self.pages_seen >= 32:
                 self.issues.append('已到单次浏览上限，后续内容待核')
                 break
             if frame is None:
                 observation, frame = self.probe(observation, 'offer:%s:%d' % (route, len(seen)))
+            if self.product_changed(observation):
+                break
             if observation['package'] != self.package or surface_name(observation) != section:
                 self.issues.append('优惠页面已切换')
                 break
@@ -314,6 +367,9 @@ class OfferScan:
                 stationary += 1
                 from dealpilot_algorithm.guided_contract import execution_contract
                 if pages.at_bottom(observation) or observation.get('offer_surface') and stationary >= execution_contract()['offers']['unchanged_viewer_scrolls_to_finish']:
+                    if viewer.cart_discount_state(observation,self.runtime._frame_words(frame)) in {'collapsed','unknown'}:
+                        self.issues.append('金额明细中的店铺优惠尚未核实展开，已保留原图')
+                        break
                     self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉已无新增内容',
                         data={'frame_ref': frame['observation_id'], 'basis': 'viewer_unchanged_after_bounded_scrolls',
                               'surface': observation.get('offer_surface')})
@@ -350,7 +406,12 @@ class OfferScan:
                 self.save(observation, frame, route, viewport(observation, frame), force=True)
                 needs_first_scroll = False
                 continue
-            expanded = self.guide.setdefault('offer_expanded_controls', [])
+            if self.scope == 'detail':
+                expanded = self.guide.setdefault('offer_expanded_controls', [])
+            else:
+                # A fresh cart handoff may reopen the same collapsed section.
+                # Keep attempted controls within their screenshot/quote scope.
+                expanded = self.guide.setdefault('offer_expanded_controls_by_scope', {}).setdefault(self.scope, [])
             expand = viewer.expand(observation, self.runtime._frame_words(frame), expanded)
             if expand:
                 expanded.append(expand['target_text'])
@@ -403,6 +464,9 @@ class OfferScan:
                     self.issues.append('返回后未核实原优惠页面')
                     return observation
             if pages.at_bottom(observation):
+                if viewer.cart_discount_state(observation,self.runtime._frame_words(frame)) in {'collapsed','unknown'}:
+                    self.issues.append('金额明细中的店铺优惠尚未核实展开，已保留原图')
+                    break
                 self.completed_routes.add(route)
                 break
             if observation['package'] != 'com.jingdong.app.mall' and viewer.content_ended(observation, self.runtime._frame_words(frame)):
@@ -438,10 +502,10 @@ class OfferScan:
             observation, frame = self.find(observation, frame)
         current = observation
         name = surface_name(observation) if observation['package'] == self.package else None
-        if name:
+        if name and not self.product_changed(observation):
             current = self.browse(observation, name, frame)
 
-        else:
+        elif not name:
             self.issues.append('未核实到展开的优惠明细')
         self.observation = current
         count = len(self.guide.get('offer_evidence', []))
@@ -457,6 +521,8 @@ class OfferScan:
     def restore(self, kind):
         """Close only visible viewer controls and verify the destination before handing over."""
         current = self.observation or self.read()
+        if self.product_changed(current):
+            return False
         def ready(view):
             if view['package'] != self.package:
                 return False

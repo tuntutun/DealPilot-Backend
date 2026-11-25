@@ -45,14 +45,16 @@ internal object DoubaoRequests {
         }
         return JSONObject().put("model", model).put("stream", false).put("store", false)
             .put("thinking", JSONObject().put("type", "disabled"))
-            .put("max_output_tokens", if (research) 1200 else if (collect) 4096 else 8192)
+            .put("max_output_tokens", input.optInt("max_output_tokens", 0).takeIf { it in 256..8192 }
+                ?: if (research) 1200 else if (collect) 4096 else 8192)
             .put("instructions", system)
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", nativeContent))).apply {
                 if (research) {
                     // Omitted sources selects the already-enabled 联网内容插件.
                     // sources:["doubao"] selects a separately activated Custom product.
-                    put("tools", JSONArray().put(JSONObject().put("type", "web_search").put("max_keyword", 2).put("limit", 3)))
-                    put("max_tool_calls", 2)
+                    put("tools", JSONArray().put(JSONObject().put("type", "web_search").put("max_keyword", 2)
+                        .put("limit", input.optInt("search_limit", 3).coerceIn(1, 3))))
+                    put("max_tool_calls", input.optInt("max_tool_calls", 2).coerceIn(1, 2))
                 }
                 if (!collect) put("text", JSONObject().put("format", JSONObject().put("type", "json_schema")
                     .put("name", "dealpilot_role").put("strict", true).put("schema", input.getJSONObject("schema"))))
