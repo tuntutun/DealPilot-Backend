@@ -388,7 +388,7 @@ class AndroidTextReader:
         self.cache.clear()
 
 
-def _research_response(outer):
+def _research_response(outer, *, allow_uncited=False):
     """Read actual Ark Responses search receipts, never URLs invented in prose."""
     from urllib.parse import urlsplit
     if outer.get('status') != 'completed':
@@ -420,16 +420,18 @@ def _research_response(outer):
                     seen.add(url)
     if not content:
         raise RuntimeError('联网核验没有返回可读取的需求结果')
-    if not sources:
+    if not sources and not allow_uncited:
         raise RuntimeError('火山联网未返回可核验的引用来源，尚不能确认当前型号')
     return '\n'.join(content), sources
 
 
-SEARCH_TERM_RULES = ('把用户的购物需求改写成一个电商站内搜索词：保留品牌、型号、关键规格，去掉口语。'
-                     '用户点名了平台就填 source_platform（淘宝/天猫为 TAOBAO_FAMILY，京东为 JD），否则填 UNKNOWN。只输出 JSON。')
+SEARCH_TERM_RULES = ('按最新补充修订需求；历史购买仅参考，不得覆盖本次需求。product_goal简述用户购买意图，不把搜索推断的型号当已选；'
+                     'search_query为站内搜索词，保留明确品牌、型号、规格，去掉口语。平台仅按用户明确指定：'
+                     '淘宝/天猫为TAOBAO_FAMILY，京东为JD，否则UNKNOWN。只输出JSON。')
 SEARCH_TERM_WEB = '需求要“最新/新款/今年”时，先搜索一次确认当前在售的具体型号，再用该型号作搜索词。'
-SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['search_query', 'source_platform'],
-                      'properties': {'search_query': {'type': 'string', 'maxLength': 60},
+SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['product_goal', 'search_query', 'source_platform'],
+                      'properties': {'product_goal': {'type': 'string', 'minLength': 1, 'maxLength': 100},
+                                     'search_query': {'type': 'string', 'minLength': 1, 'maxLength': 60},
                                      'source_platform': {'type': 'string', 'enum': ['TAOBAO_FAMILY', 'JD', 'UNKNOWN']}}}
 
 
@@ -820,78 +822,136 @@ class MobileModelEngine:
         return result
 
     def _search_term(self, task_id, input_data, cancelled=None):
-        """Turn a text request into one search term with a short prompt.
-
-        The full role prompt and result contract were ~5k input tokens for a
-        two-word answer. Measured on 2026-11-25 with doubao-seed-2-1-lite:
-        this prompt answers in ~1.0 s without search and ~2.0-2.6 s with one
-        Ark web_search of two results (search latency dominates).
-        """
-        from agents import EngineError
+        """One short text call, with the same evidence and retry budget as other roles."""
+        from agents import EngineError, validate_shape
+        from retry_policy import ledger_for, model_scope
         research = bool(input_data.get('web_search'))
         request_id = uuid.uuid4().hex
-        started = time.monotonic()
-        request = {'需求': ((input_data.get('task_input') or {}).get('text') or '').strip(),
-                   '补充': [c.get('note') for c in input_data.get('human_clarifications') or [] if c.get('note')],
-                   '今天': input_data.get('current_date')}
-        history = input_data.get('purchase_history') or []
-        if history:
-            request['以往购买（仅在需求含糊时参考）'] = [h.get('chosen') for h in history[:3]]
-        if not request['需求'] and not request['补充']:
-            raise EngineError('需求为空，未生成搜索词')
-        instructions = SEARCH_TERM_RULES + (SEARCH_TERM_WEB if research else '')
-        payload = {'request_id': request_id, 'task_id': task_id, 'role': 'demand', 'subtask': 'search_term',
-                   'instructions': instructions, 'input': request, 'schema': SEARCH_TERM_SCHEMA, 'images': [],
-                   'web_search': research, 'response_mode': 'structure', 'request_budget_ms': 12000,
-                   'max_output_tokens': 80, 'search_limit': 2, 'max_tool_calls': 1}
-        self.store.event(task_id, 'ROLE_START', role='demand', step_id=request_id,
-                         message='豆包联网确认型号并给出搜索词' if research else '豆包生成站内搜索词',
-                         data={'request_id': request_id, 'subtask': 'search_term', 'web_search': research,
-                               'model': self.worker_model})
-        response, attempts = None, 0
-        while response is None:
+        self.store.event(task_id, 'ROLE_QUEUED', role='demand', step_id=request_id,
+                         message='搜索词请求等待执行槽位', data={'request_id': request_id})
+        while not self._slots.acquire(timeout=0.25):
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
-            try:
+        started = time.monotonic()
+        budget_ms = self.role_budgets_ms['demand']
+        deadline = started + budget_ms / 1000
+        info = {'request_id': request_id, 'task_id': task_id, 'role': 'demand', 'subtask': 'search_term',
+                'started_at': datetime.now(timezone.utc).isoformat()}
+        attempts, schema_error = 0, None
+        try:
+            with self._lock:
+                self._research_sources.pop(task_id, None)
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+            self.pin(task_id)
+            with self._lock:
+                self._active[request_id] = info
+            request = {'需求': ((input_data.get('task_input') or {}).get('text') or '').strip(),
+                       '补充': [c.get('note') for c in input_data.get('human_clarifications') or [] if c.get('note')],
+                       '今天': input_data.get('current_date')}
+            history = input_data.get('purchase_history') or []
+            if history:
+                request['以往购买（仅在需求含糊时参考）'] = [h.get('chosen') for h in history[:3]]
+            if not request['需求'] and not request['补充']:
+                raise EngineError('需求为空，未生成搜索词')
+            instructions = SEARCH_TERM_RULES + (SEARCH_TERM_WEB if research else '')
+            payload = {**info, 'instructions': instructions, 'input': request, 'schema': SEARCH_TERM_SCHEMA,
+                       'images': [], 'web_search': research, 'response_mode': 'structure',
+                       'max_output_tokens': 256, 'search_limit': 2, 'max_tool_calls': 1}
+            directory = self.store.data_dir / 'tasks' / task_id
+            directory.mkdir(parents=True, exist_ok=True)
+            saved = {**info, 'input': input_data, 'model_input': request, 'image_transforms': []}
+            (directory / ('input-' + request_id + '.json')).write_text(json.dumps(saved, ensure_ascii=False, indent=2))
+            (directory / ('schema-' + request_id + '.json')).write_text(json.dumps(SEARCH_TERM_SCHEMA, ensure_ascii=False))
+            (directory / ('prompt-' + request_id + '.txt')).write_text(instructions + '\n' + json.dumps(request, ensure_ascii=False))
+            self.store.event(task_id, 'ROLE_START', role='demand', step_id=request_id,
+                             message='豆包联网确认型号并给出搜索词' if research else '豆包生成站内搜索词',
+                             data={**info, 'web_search': research, 'model': self.worker_model, 'budget_ms': budget_ms})
+            ledger = ledger_for(self)
+            scope = model_scope('demand', self.store.get_task(task_id), input_data)
+            while True:
+                if cancelled and cancelled():
+                    raise EngineError('角色请求已取消')
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if remaining_ms <= 500 or attempts and remaining_ms < TRANSPORT_RETRY_MIN_MS:
+                    raise EngineError('本次角色时间预算已用完，进度已保留；不会叠加整轮重试')
+                payload['request_budget_ms'] = min(12000, remaining_ms)
+                ticket = ledger.reserve(task_id, scope)
                 attempts += 1
-                response = _rpc(self.bridge, 'model', payload)
-            except RuntimeError as error:
-                if attempts >= 2 or not TRANSIENT_TRANSPORT.search(str(error)):
-                    self.store.event(task_id, 'ROLE_END', role='demand', step_id=request_id, status='FAILED',
-                                     message='模型请求失败：' + str(error)[:240],
-                                     data={'request_id': request_id, 'subtask': 'search_term'})
-                    raise
-        sources, unknowns = [], []
-        if research:
+                try:
+                    response = _rpc(self.bridge, 'model', payload)
+                    break
+                except RuntimeError as error:
+                    if (attempts >= 2 or CANCELLED_REQUEST.search(str(error)) or cancelled and cancelled()
+                            or not TRANSIENT_TRANSPORT.search(str(error))):
+                        raise
+            # Keep the actual response even if it cannot be accepted (cancelled, incomplete or malformed).
+            collected_path = directory / ('collected-' + request_id + '.json')
+            collected = {key: response.get(key) for key in ('content', 'research_response', 'usage', 'timings')}
+            collected_path.write_text(json.dumps(collected, ensure_ascii=False))
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+            if time.monotonic() >= deadline:
+                raise EngineError('本次角色时间预算已用完，未采用超时返回的结果')
+            sources, unknowns = [], []
+            if research:
+                _, sources = _research_response(response.get('research_response') or {}, allow_uncited=True)
+                if not sources:
+                    unknowns.append('联网已完成但未取得可核验来源，请核对搜索词里的型号是否为当前在售款')
+                    self.store.event(task_id, 'ROLE_SEARCH_UNCITED', role='demand', step_id=request_id,
+                                     message=unknowns[0], data={'request_id': request_id})
+            found = _first_json_object(response.get('content'))
             try:
-                _, sources = _research_response(response.get('research_response') or {})
-            except RuntimeError as error:
-                # Ark sometimes answers a current-model question without a citation
-                # (1 in 3 runs on 2026-11-25). The term is still shown, marked for the
-                # user to check in the confirmation card, instead of failing the task.
-                unknowns.append('联网未取得可核验来源，请核对搜索词里的型号是否为当前在售款')
-                self.store.event(task_id, 'ROLE_SEARCH_UNCITED', role='demand', step_id=request_id,
-                                 message=str(error)[:160], data={'request_id': request_id})
+                validate_shape(found, SEARCH_TERM_SCHEMA)
+                query = ' '.join(found['search_query'].split())
+                goal = ' '.join(found['product_goal'].split())
+                if not query or not goal:
+                    raise EngineError('模型未给出可用的购买意图和站内搜索词')
+            except EngineError as error:
+                schema_error = error
+                (directory / ('invalid-' + request_id + '-1.json')).write_text(str(response.get('content') or ''))
+                raise
+            answer = {'status': 'PARTIAL' if unknowns else 'SUCCESS', 'summary': '站内搜索词：' + query,
+                      'evidence_refs': [s['url'] for s in sources], 'missing_fields': [], 'conflicts': [],
+                      'data': {'product_goal': goal, 'source_platform': found['source_platform'],
+                               'search_query': query, 'requirements': [], 'unknowns': unknowns}}
+            if cancelled and cancelled():
+                raise EngineError('角色请求已取消')
+            if time.monotonic() >= deadline:
+                raise EngineError('本次角色时间预算已用完，未采用超时返回的结果')
+            collected['search_sources'] = sources
+            collected_path.write_text(json.dumps(collected, ensure_ascii=False))
+            answer_path = directory / ('answer-' + request_id + '.json')
+            answer_path.write_text(json.dumps(answer, ensure_ascii=False))
+            ledger.confirm(task_id, ticket)
             with self._lock:
                 self._research_sources[task_id] = sources
-        found = _first_json_object(response.get('content'))
-        query = ' '.join(str((found or {}).get('search_query') or '').split())
-        if not query:
-            raise EngineError('模型未给出可用的站内搜索词')
-        platform = (found or {}).get('source_platform')
-        answer = {'status': 'SUCCESS', 'summary': '站内搜索词：' + query,
-                  'evidence_refs': [s['url'] for s in sources], 'missing_fields': [], 'conflicts': [],
-                  'data': {'product_goal': request['需求'] or query,
-                           'source_platform': platform if platform in {'TAOBAO_FAMILY', 'JD'} else 'UNKNOWN',
-                           'search_query': query, 'requirements': [], 'unknowns': unknowns}}
-        self._last_success, self._last_error = datetime.now(timezone.utc).isoformat(), None
-        self.store.event(task_id, 'ROLE_END', role='demand', step_id=request_id, status='SUCCESS',
-                         duration_ms=round((time.monotonic() - started) * 1000, 3), message=answer['summary'],
-                         data={'request_id': request_id, 'subtask': 'search_term', 'status': 'SUCCESS',
-                               'output': answer, 'usage': response.get('usage'), 'attempts': attempts,
-                               'transport_timings': [response.get('timings') or {}],
-                               'web_search': research, 'search_sources': sources})
-        return answer
+            self._last_success, self._last_error = datetime.now(timezone.utc).isoformat(), None
+            self.store.event(task_id, 'ROLE_END', role='demand', step_id=request_id, status=answer['status'],
+                             duration_ms=round((time.monotonic() - started) * 1000, 3), message=answer['summary'],
+                             data={**info, 'status': answer['status'], 'output': answer, 'output_ref': str(answer_path),
+                                   'usage': response.get('usage'), 'attempts': attempts,
+                                   'transport_timings': [response.get('timings') or {}],
+                                   'web_search': research, 'search_sources': sources})
+            return answer
+        except Exception as error:
+            interrupted = bool(CANCELLED_REQUEST.search(str(error)) or cancelled and cancelled())
+            message = '任务已暂停或取消，本次只读请求已中止' if interrupted else '模型请求失败：' + str(error)[:240]
+            error_kind = getattr(error, 'error_kind', None) or ('output_contract' if schema_error else
+                         'transport' if TRANSIENT_TRANSPORT.search(str(error)) else 'request')
+            if not interrupted:
+                self._last_error, self._last_error_kind = message, error_kind
+            self.store.event(task_id, 'ROLE_END', role='demand', step_id=request_id,
+                             status='CANCELLED' if interrupted else 'FAILED', message=message,
+                             data={**info, 'error_kind': error_kind, 'attempts': attempts},
+                             duration_ms=(time.monotonic() - started) * 1000)
+            wrapped = EngineError(message)
+            wrapped.error_kind = error_kind
+            raise wrapped from error
+        finally:
+            with self._lock:
+                self._active.pop(request_id, None)
+            self._slots.release()
 
     def _call_single(self, role, task_id, input_data, images=None, cancelled=None):
         from agents import AgentEngine, EngineError, ModelOutputError, validate_shape
