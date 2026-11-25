@@ -483,6 +483,29 @@ def _search_term_images(images, directory, request_id):
     return sent
 
 
+def _fill_search_goal(found, request):
+    """A usable search term must not fail the step over a missing intent sentence.
+
+    With the search tool attached Ark does not always honour the strict schema
+    (prose or ``` prefixes were seen on 2026-11-25). When only product_goal is
+    missing, blank or too long, the user's own words stand in for it; a bad
+    search term, platform or extra field still fails validation. Returns True
+    when the goal was filled in.
+    """
+    if not isinstance(found, dict):
+        return False
+    query = found.get('search_query')
+    if not isinstance(query, str) or not query.strip():
+        return False
+    goal = found.get('product_goal')
+    limit = SEARCH_TERM_SCHEMA['properties']['product_goal']['maxLength']
+    if isinstance(goal, str) and goal.strip() and len(goal) <= limit:
+        return False
+    words = '；'.join(w for w in [request.get('需求'), *(request.get('补充') or [])] if w)
+    found['product_goal'] = ' '.join((words or query).split())[:limit]
+    return True
+
+
 def _first_json_object(text):
     """With a search tool attached, Ark may prefix stray text to the JSON; read the object."""
     text = str(text or '')
@@ -965,6 +988,12 @@ class MobileModelEngine:
                     self.store.event(task_id, 'ROLE_SEARCH_UNCITED', role='demand', step_id=request_id,
                                      message=unknowns[0], data={'request_id': request_id})
             found = _first_json_object(response.get('content'))
+            goal_filled = _fill_search_goal(found, request)
+            if goal_filled:
+                (directory / ('invalid-' + request_id + '-goal.json')).write_text(str(response.get('content') or ''))
+                self.store.event(task_id, 'ROLE_SEARCH_GOAL_FILLED', role='demand', step_id=request_id,
+                                 message='模型未给出可用的购买意图，已用用户原话代替',
+                                 data={'request_id': request_id, 'product_goal': found['product_goal']})
             try:
                 validate_shape(found, SEARCH_TERM_SCHEMA)
                 query = ' '.join(found['search_query'].split())
