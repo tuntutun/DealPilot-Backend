@@ -74,6 +74,7 @@ class JdOfferProofTests(unittest.TestCase):
 class TabRuntime:
     def __init__(self,folder,selected='可再享优惠',allow_switch=True):
         self.active=selected; self.allow_switch=allow_switch; self.actions=[]
+        self.capture_sequence=0
         self.store=Mock(); self._queue_reading=Mock(); self._pause=Mock()
         self.records=[r for r in fixture()['ocr'] if 600<=r['bounds'][1]<700]
         self.records += [{'text':'X','bounds':[1174,510,1223,559]},
@@ -96,7 +97,9 @@ class TabRuntime:
         return {'width':1280,'height':2772,'package':'com.jingdong.app.mall','targets':[],'native_state':{}}
 
     def _handoff_frame(self,*args,**kwargs):
-        return self._guide_read(),self.frames[self.active]
+        self.capture_sequence+=1
+        return self._guide_read(),{**self.frames[self.active],
+                                  'observation_id':self.active+':capture:'+str(self.capture_sequence)}
 
     def _frame_words(self,frame): return self.records
 
@@ -133,8 +136,19 @@ class JdOfferTabTests(unittest.TestCase):
             self.assertEqual(guide['offer_coverage'],'complete')
             self.assertEqual({row['tab'] for row in guide['offer_evidence']},set(viewer.OFFER_TABS))
             self.assertTrue(all(row['tab_selection_verified'] for row in guide['offer_evidence']))
-            self.assertEqual(runtime._queue_reading.call_count,3)
-            self.assertTrue(all(action.get('visual_offer_tab') for action in runtime.actions))
+            self.assertEqual(runtime._queue_reading.call_count,6)
+            taps=[action for action in runtime.actions if action['type']=='tap']
+            self.assertEqual([action['target_text'] for action in taps],['已享受优惠','开通立享'])
+            self.assertTrue(all(action.get('visual_offer_tab') for action in taps))
+            swipes=[action for action in runtime.actions if action['type']=='swipe']
+            self.assertEqual(len(swipes),3)
+            for action in swipes:
+                self.assertEqual(action['native_intent'],'SCROLL_OFFER_CONTENT')
+                left,top,right,bottom=action['offer_bounds']
+                self.assertTrue(left<=action['x1']<right and left<=action['x2']<right)
+                self.assertTrue(top<action['y2']<action['y1']<bottom)
+                self.assertGreater(action['y2'],700)
+            self.assertTrue(all(len(refs)==2 for refs in coverage['evidence_refs'].values()))
 
     def test_sent_tap_without_changed_selection_remains_partial(self):
         with tempfile.TemporaryDirectory() as folder:

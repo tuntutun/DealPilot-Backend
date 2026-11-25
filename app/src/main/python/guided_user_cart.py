@@ -54,6 +54,82 @@ def footer_facts(records, height):
     return facts
 
 
+def calculation_pending(frame, words):
+    """Only the current checkout footer can declare that its quote is loading."""
+    from guided_offer_regions import valid_records
+    records=valid_records(words)
+    checkout=footer.checkout_records(records,frame['height'])
+    return [{**row,'source_frame_ref':frame['observation_id']} for row in records
+            if row.get('source_frame_ref',frame['observation_id'])==frame['observation_id']
+            and row['bounds'][1]>=frame['height']*.73
+            and re.fullmatch(r'(?:优惠|价格|金额)(?:正在)?计算中[.。…]*',re.sub(r'\s','',row['text']))
+            and any(abs((row['bounds'][1]+row['bounds'][3]-c['bounds'][1]-c['bounds'][3])/2)
+                    <=frame['height']*POLICY['footer_max_distance_ratio'] for c in checkout)]
+
+
+def recover_footer_count(facts, words, frame, read_crop):
+    """Reread a missing checkout count from this image, never from visible rows.
+
+    A selected item can be outside the viewport. Neither an empty full-select
+    checkbox nor a model's count of visible rows describes the whole basket.
+    """
+    if facts.get('selected_count') is not None or 'selected_count' in facts.get('footer_conflicts',[]):
+        return
+    from guided_offer_regions import valid_records, local_records
+    ref=frame['observation_id'];w,h=frame['width'],frame['height']
+    def result(reason, **extra):
+        facts['footer_count_diagnostic']={'frame_ref':ref,'reason':reason,**extra}
+    checkout=footer.checkout_records(words,h)
+    boxes={tuple(row['bounds']) for row in checkout}
+    if len(boxes)!=1 or not read_crop:
+        return result('checkout_geometry_unconfirmed' if len(boxes)!=1 else 'footer_crop_unavailable')
+    box=list(next(iter(boxes)))
+    footer_crop=[0,max(int(h*.73),box[1]-int(h*.04)),w,min(h,box[3]+int(h*.025))]
+    caption_crop=[max(0,box[0]-int(w*.04)),max(int(h*.73),box[1]-int(h*.015)),
+                  min(w,box[2]+int(w*.04)),min(h,box[3]+int(h*.015))]
+    def read_region(crop):
+        records=local_records(crop,valid_records(read_crop(frame,crop)))
+        return [row for row in records if row.get('source_frame_ref')==ref]
+    # ML Kit can split the caption and '(1)'. Only join immediately adjacent
+    # fragments on the independently located checkout caption's own row.
+    def count_evidence(records):
+        records=[row for row in records if min(row['bounds'][3],box[3])>max(row['bounds'][1],box[1])
+                 and min(row['bounds'][2],box[2])>max(row['bounds'][0],box[0])
+                 and box[0]-w*.02 <= (row['bounds'][0]+row['bounds'][2])/2 <= box[2]+w*.02]
+        candidates=[]
+        for first in records:
+            group=[first];text=first['text'];previous=first['bounds']
+            candidates.append((text,group.copy()))
+            following=sorted([row for row in records if row['bounds'][0]>=previous[2]],key=lambda row:row['bounds'][0])
+            for row in following[:4]:
+                b=row['bounds']
+                if (min(b[3],previous[3])<=max(b[1],previous[1]) or
+                        b[0]-previous[2]>max(b[3]-b[1],previous[3]-previous[1])*2):
+                    break
+                group.append(row);text+=row['text'];previous=b
+                candidates.append((text,group.copy()))
+        return [(footer.checkout_count(text),rows) for text,rows in candidates if footer.checkout_count(text) is not None]
+    try:
+        records=read_region(footer_crop)
+        facts['footer_ocr_records']=records
+        found=count_evidence(records)
+        if not found:
+            records=read_region(caption_crop)
+            facts['footer_ocr_records']+=records
+            found=count_evidence(records)
+    except Exception as error:
+        return result('footer_crop_unavailable',error=type(error).__name__)
+    counts={count for count,rows in found}
+    if len(counts)!=1:
+        if len(counts)>1:
+            facts.setdefault('footer_conflicts',[]).append('selected_count')
+        return result('footer_count_conflict' if counts else 'footer_count_ocr_unsupported',crop_bounds=footer_crop)
+    facts['selected_count']=counts.pop()
+    facts['selection_count_evidence']=list({(row['text'],tuple(row['bounds'])):dict(row)
+        for count,rows in found for row in rows}.values())
+    result('supported',crop_bounds=footer_crop,selected_count=facts['selected_count'])
+
+
 def recover_footer_total(facts, model, words, frame, read_crop):
     """Bind an unlabeled footer price to checkout and independent image OCR.
 
@@ -116,6 +192,7 @@ def recover_footer_total(facts, model, words, frame, read_crop):
 def read(runtime, task_id, guide, frame, current):
     from guided_offer_regions import valid_records
     words = valid_records(runtime._frame_words(frame))
+    pending = calculation_pending(frame,words)
     facts=footer_facts(frame.get('targets',[]),frame['height'])
     independent=footer_facts(words,frame['height'])
     conflicts=set(facts.get('footer_conflicts',[])) | set(independent.get('footer_conflicts',[]))
@@ -133,6 +210,13 @@ def read(runtime, task_id, guide, frame, current):
     facts.update({key:independent[key] for key in ('checkout_label','checkout_condition') if key in independent})
     if independent.get('total_evidence') and facts.get('cart_total_minor')==independent.get('cart_total_minor'):
         facts['total_evidence']=[{**row,'source_frame_ref':frame['observation_id']} for row in independent['total_evidence']]
+    recover_footer_count(facts,words,frame,runtime.text_reader.read_crop)
+    if pending:
+        # Even a stale native total cannot override the saved image's explicit
+        # loading state. Pre-discount and membership prices are not quotes.
+        facts.update(cart_total_minor=None,target_total_minor=None,
+                     calculation_pending=True,calculation_evidence=pending)
+        facts.pop('total_evidence',None)
     rows = pages.cart_rows(frame)
     fingerprint=reading_fingerprint(frame,words)
     previous=guide.get('cart') or {}
@@ -140,7 +224,7 @@ def read(runtime, task_id, guide, frame, current):
                    fingerprint==previous.get('reading_fingerprint') and
                    all(facts.get(key)==previous.get(key) for key in ('selected_count','cart_total_minor')))
     # Native rows and pixel-bound image rows are two sources, never two items.
-    if ((not rows and not unchanged or facts.get('cart_total_minor') is None)
+    if (not pending and (not rows and not unchanged or facts.get('cart_total_minor') is None)
             and facts.get('selected_count') != 0):
         try:
             answer = runtime.engine.call('page_info', task_id, {
@@ -185,7 +269,7 @@ def read(runtime, task_id, guide, frame, current):
     if len(items) == 1 and count == 1:
         facts.update({key: items[0].get(key) for key in ('title','spec','quantity','shop')})
     # Threshold reductions are recorded beside the footer total, never subtracted from it.
-    facts['threshold_promotions'] = promotions.read(frame, words, frame['observation_id'])
+    facts['threshold_promotions'] = promotions.read(frame, words, frame['observation_id'],facts.get('footer_ocr_records',[]))
     return facts
 
 

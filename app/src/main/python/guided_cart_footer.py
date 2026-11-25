@@ -7,7 +7,7 @@ import re
 import unicodedata
 
 
-CHECKOUT = re.compile(r'[^\d()¥￥]{0,16}结算(?:\((\d{1,4})(?:件)?\))?')
+CHECKOUT = re.compile(r'[^\d()¥￥]{0,16}结算(?:\((?:(\d{1,4})(?:件)?)?\))?')
 NOT_CONTROL = re.compile(r'无法|不能|不支持|取消|失败|请勿|无需|退款|说明|规则')
 
 
@@ -16,6 +16,8 @@ def normalized(text):
 
 
 def checkout_control(text):
+    # Empty OCR parentheses still locate the read-only footer. They establish
+    # no item count and never make this checkout control executable.
     label = normalized(text)
     return bool(CHECKOUT.fullmatch(label) and not NOT_CONTROL.search(label))
 

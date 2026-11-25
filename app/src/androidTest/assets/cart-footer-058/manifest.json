@@ -1,0 +1,162 @@
+{
+  "note": "Only real incident footer pixels; no account, shop, product title or credentials. Pillow resize exactly matches AndroidTextReader.read_crop. Test makes no phone inputs or model/network calls.",
+  "pillow_version": "11.0.0",
+  "scale": 2,
+  "resample": "LANCZOS",
+  "cases": [
+    {
+      "name": "selected_visible",
+      "frame_ref": "7bc36be30d184379b340d12ac4f7515f",
+      "source_sha256": "f0ceb24eef927b84c1f487bfee7073617bf1dfcdb1f09ff5fbb03b45efabe7c8",
+      "width": 1280,
+      "height": 2772,
+      "checkout_bounds": [
+        912,
+        2598,
+        1168,
+        2647
+      ],
+      "full_frame_records": [
+        {
+          "text": "O全选",
+          "bounds": [
+            68,
+            2598,
+            248,
+            2651
+          ]
+        },
+        {
+          "text": "台计: ¥15649.05",
+          "bounds": [
+            450,
+            2579,
+            797,
+            2623
+          ]
+        },
+        {
+          "text": "共减134995 1查看明细へ",
+          "bounds": [
+            343,
+            2641,
+            793,
+            2679
+          ]
+        },
+        {
+          "text": "领券结算()",
+          "bounds": [
+            912,
+            2598,
+            1168,
+            2647
+          ]
+        }
+      ],
+      "crops": {
+        "footer": {
+          "asset": "cart-footer-058/selected_visible-footer-2x.png",
+          "bounds": [
+            0,
+            2488,
+            1280,
+            2716
+          ],
+          "width": 2560,
+          "height": 456,
+          "sha256": "f6ef8b48e054b464d632a69042db4cdf26a785a351ab4a7ed7217a430623e305"
+        },
+        "caption": {
+          "asset": "cart-footer-058/selected_visible-caption-2x.png",
+          "bounds": [
+            861,
+            2557,
+            1219,
+            2688
+          ],
+          "width": 716,
+          "height": 262,
+          "sha256": "a41045516882b7322c2fe523cd6c9fd5e71fa20cf9451af2057dd2b4edd8079d"
+        }
+      }
+    },
+    {
+      "name": "selected_offscreen",
+      "frame_ref": "e94c4de61c8f41d288099c5b2c09f9c6",
+      "source_sha256": "6fd5fe16c33b70e75f13cc45e991638813e522258feb48c9f59ac33fa2b9c88f",
+      "width": 1280,
+      "height": 2772,
+      "checkout_bounds": [
+        911,
+        2593,
+        1164,
+        2645
+      ],
+      "full_frame_records": [
+        {
+          "text": "O全选",
+          "bounds": [
+            68,
+            2597,
+            248,
+            2650
+          ]
+        },
+        {
+          "text": "台计: ¥15649.05",
+          "bounds": [
+            450,
+            2579,
+            797,
+            2623
+          ]
+        },
+        {
+          "text": "共濾1349951查看明细へ",
+          "bounds": [
+            343,
+            2641,
+            793,
+            2679
+          ]
+        },
+        {
+          "text": "领券结算()",
+          "bounds": [
+            911,
+            2593,
+            1164,
+            2645
+          ]
+        }
+      ],
+      "crops": {
+        "footer": {
+          "asset": "cart-footer-058/selected_offscreen-footer-2x.png",
+          "bounds": [
+            0,
+            2483,
+            1280,
+            2714
+          ],
+          "width": 2560,
+          "height": 462,
+          "sha256": "b30b1ed5839946fbe129ec1fb2eea645bf04d2770d8d14bcc49054cfb66755c5"
+        },
+        "caption": {
+          "asset": "cart-footer-058/selected_offscreen-caption-2x.png",
+          "bounds": [
+            860,
+            2552,
+            1215,
+            2686
+          ],
+          "width": 710,
+          "height": 268,
+          "sha256": "5162a32803be93592ffee61711179e51e56243cd11deb46991b785106107bce9"
+        }
+      }
+    }
+  ]
+}

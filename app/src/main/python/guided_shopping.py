@@ -1293,6 +1293,12 @@ class GuidedShopping(HandoffReadings):
         guide = context['guided']
         if not frame:
             raise RuntimeError('未取得新的购物车画面，已保留加购记录和你的勾选；恢复后继续读取。')
+        from guided_cart_settle import settle
+        observation,frame,settling=settle(self,task_id,context,generation,observation,frame)
+        if settling and settling!='timed_out':
+            self._guide_wait(task_id,context,generation,'cart_select','购物车画面需要重新确认',
+                '等待优惠计算时页面发生变化或未取得新的购物车画面，已停止自动重读。请回到购物车后继续核价。',
+                ['confirm_cart','finish'])
         facts = user_cart.read(self, task_id, guide, frame, lambda: self._guide_current(task_id, generation))
         self._check(task_id, generation)
         selection = guide.get('add_evidence') or {}
@@ -1311,8 +1317,13 @@ class GuidedShopping(HandoffReadings):
         guide['cart_offer_scope'] = 'cart:' + frame['observation_id']
         guide['quote_pending'] = bool(pages.missing_cart(facts))
         self._save(task_id, context, generation)
-        OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation, frame)
+        if not facts.get('calculation_pending'):
+            OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation, frame)
         if pages.missing_cart(facts):
+            if facts.get('calculation_pending'):
+                self._guide_wait(task_id,context,generation,'cart_select','平台仍在计算优惠',
+                    '购物车仍显示“优惠计算中”，已自动重新截图核对，尚未出现待结算合计。优惠前价格不作为报价；平台计算完成后可继续核价。',
+                    ['confirm_cart','finish'])
             self._guide_wait(task_id, context, generation, 'cart_select', '待结算合计尚未读全',
                 '尚未读到：' + '、'.join(pages.missing_cart(facts)) + '。请让购物车底部合计可见后继续。',
                 ['confirm_cart', 'finish'])
