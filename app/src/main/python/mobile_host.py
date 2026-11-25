@@ -434,6 +434,39 @@ SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required
                                      'search_query': {'type': 'string', 'minLength': 1, 'maxLength': 60},
                                      'source_platform': {'type': 'string', 'enum': ['TAOBAO_FAMILY', 'JD', 'UNKNOWN']}}}
 
+# A screenshot shows price, shop and promotion text; none of that belongs in a search term.
+SEARCH_TERM_PHOTO = '附图是用户想买的商品：从图中认出品牌、型号和规格，文字需求优先；不写价格、店铺和促销词。'
+SEARCH_TERM_IMAGES = 8
+SEARCH_TERM_IMAGE_SIDE = 1024
+
+
+def _search_term_images(images, directory, request_id):
+    """Send small JPEG copies: a phone photo is several MB and only the product matters.
+
+    The user's originals stay untouched; copies live beside the task's other
+    evidence (the native bridge only sends files from the app's own storage).
+    """
+    if not images:
+        return []
+    from PIL import Image, ImageOps
+    from agents import EngineError
+    directory.mkdir(parents=True, exist_ok=True)
+    sent = []
+    for index, original in enumerate(images):
+        source = Path(original)
+        if not source.is_file():
+            raise EngineError('输入图像文件不存在')
+        target = directory / ('search-term-%s-%d.jpg' % (request_id, index))
+        try:
+            with Image.open(source) as image:
+                image = ImageOps.exif_transpose(image).convert('RGB')
+                image.thumbnail((SEARCH_TERM_IMAGE_SIDE, SEARCH_TERM_IMAGE_SIDE))
+                image.save(target, 'JPEG', quality=85)
+        except OSError as error:
+            raise EngineError('商品图无法读取：' + source.name) from error
+        sent.append(str(target))
+    return sent
+
 
 def _first_json_object(text):
     """With a search tool attached, Ark may prefix stray text to the JSON; read the object."""
@@ -791,8 +824,8 @@ class MobileModelEngine:
 
     def call(self, role, task_id, input_data, images=None, cancelled=None):
         if (role == 'demand' and input_data.get('subtask') == 'prepare_platform_search'
-                and input_data.get('fast_search_term') and not images):
-            return self._search_term(task_id, input_data, cancelled)
+                and input_data.get('fast_search_term')):
+            return self._search_term(task_id, input_data, images, cancelled)
         if role != 'page_info' or input_data.get('subtask') != 'DETAIL_OFFER_ENTRY' or input_data.get('_parallel_section'):
             return self._call_single(role, task_id, input_data, images, cancelled)
         # Readers share immutable evidence; only the workflow may move the phone.
@@ -821,8 +854,13 @@ class MobileModelEngine:
         result['summary'] = left['summary'] + '；' + right['summary']
         return result
 
-    def _search_term(self, task_id, input_data, cancelled=None):
-        """One short text call, with the same evidence and retry budget as other roles."""
+    def _search_term(self, task_id, input_data, images=None, cancelled=None):
+        """One short call (text and/or product photos), with the same evidence and retry budget as other roles.
+
+        Ark accepts images with the strict schema: one product photo answered in
+        0.9-2.1 s on 2026-11-25, where the old image path collected facts first
+        and formatted them in a second call.
+        """
         from agents import EngineError, validate_shape
         from retry_policy import ledger_for, model_scope
         research = bool(input_data.get('web_search'))
@@ -852,20 +890,29 @@ class MobileModelEngine:
             history = input_data.get('purchase_history') or []
             if history:
                 request['以往购买（仅在需求含糊时参考）'] = [h.get('chosen') for h in history[:3]]
-            if not request['需求'] and not request['补充']:
+            if len(images or []) > SEARCH_TERM_IMAGES:
+                raise EngineError('一次最多附 %d 张商品图' % SEARCH_TERM_IMAGES)
+            directory = self.store.data_dir / 'tasks' / task_id
+            transport = _search_term_images(images or [], directory, request_id)
+            if not request['需求'] and not request['补充'] and not transport:
                 raise EngineError('需求为空，未生成搜索词')
-            instructions = SEARCH_TERM_RULES + (SEARCH_TERM_WEB if research else '')
+            if transport:
+                request['附图'] = '%d 张，用户想买的商品' % len(transport)
+            instructions = (SEARCH_TERM_RULES + (SEARCH_TERM_PHOTO if transport else '')
+                            + (SEARCH_TERM_WEB if research else ''))
             payload = {**info, 'instructions': instructions, 'input': request, 'schema': SEARCH_TERM_SCHEMA,
-                       'images': [], 'web_search': research, 'response_mode': 'structure',
+                       'images': transport, 'web_search': research, 'response_mode': 'structure',
                        'max_output_tokens': 256, 'search_limit': 2, 'max_tool_calls': 1}
             directory = self.store.data_dir / 'tasks' / task_id
             directory.mkdir(parents=True, exist_ok=True)
-            saved = {**info, 'input': input_data, 'model_input': request, 'image_transforms': []}
+            saved = {**info, 'input': input_data, 'model_input': request,
+                     'original_images': list(images or []), 'sent_images': transport}
             (directory / ('input-' + request_id + '.json')).write_text(json.dumps(saved, ensure_ascii=False, indent=2))
             (directory / ('schema-' + request_id + '.json')).write_text(json.dumps(SEARCH_TERM_SCHEMA, ensure_ascii=False))
             (directory / ('prompt-' + request_id + '.txt')).write_text(instructions + '\n' + json.dumps(request, ensure_ascii=False))
             self.store.event(task_id, 'ROLE_START', role='demand', step_id=request_id,
-                             message='豆包联网确认型号并给出搜索词' if research else '豆包生成站内搜索词',
+                             message='豆包联网确认型号并给出搜索词' if research else
+                             '豆包看图生成站内搜索词' if transport else '豆包生成站内搜索词',
                              data={**info, 'web_search': research, 'model': self.worker_model, 'budget_ms': budget_ms})
             ledger = ledger_for(self)
             scope = model_scope('demand', self.store.get_task(task_id), input_data)
@@ -974,22 +1021,12 @@ class MobileModelEngine:
                 raise EngineError('角色请求已取消')
             self.pin(task_id)
             guided = bool((self.store.get_task(task_id).get('context') or {}).get('guided'))
-            compact_demand = (guided and role == 'demand'
-                              and input_data.get('subtask') == 'prepare_platform_search' and not images)
             if guided:
                 from dealpilot_algorithm.guided_contract import model_contract, schema_for_guided
                 # A trusted contract replaces old human-add/field-rule prompts.
                 input_data['runtime_contract'] = model_contract(role, input_data.get('subtask'), input_data.get('_parallel_section'))
-                if compact_demand:
-                    # Text demand does not need cart geometry or offer-reading policy.
-                    # Keep the complete demand policy, user corrections and result schema;
-                    # it still uses this role's evidence, validation and retry pipeline.
-                    contract = input_data['runtime_contract']
-                    input_data['runtime_contract'] = {key: contract[key]
-                        for key in ('version', 'authority', 'task', 'demand')}
-                else:
-                    from guided_cart_isolation import model_contract as cart_contract
-                    cart_contract(input_data['runtime_contract'])
+                from guided_cart_isolation import model_contract as cart_contract
+                cart_contract(input_data['runtime_contract'])
                 instructions, selected = '你是 DealPilot 的业务处理角色。完成本次结构化任务。', []
             else:
                 instructions, selected = self._instructions(role, task_id, input_data)
@@ -1037,10 +1074,6 @@ class MobileModelEngine:
                        'schema': schema, 'images': transport, 'web_search': research,
                        # A web search runs inside the one strict call; only images are collected first.
                        'response_mode': 'collect' if transport else 'structure'}
-            if compact_demand:
-                # Leave room for intent, explicit requirements and actual source URLs.
-                # Only tool fan-out/output size changes; the role deadline is unchanged.
-                payload.update(max_output_tokens=1600, search_limit=2, max_tool_calls=1)
             if visual_collection:
                 # The collector cannot see the result contract; tell it, in words,
                 # which observable facts and positions the result will need.

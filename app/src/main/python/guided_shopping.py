@@ -580,8 +580,8 @@ class GuidedShopping(HandoffReadings):
         try:
             answer = self._call('demand', task_id, generation, {
                 'subtask': 'prepare_platform_search', 'web_search': research,
-                # A text request only needs one search term back: short prompt, ~1 s
-                # without search. Image requests keep the full vision role.
+                # Text or product photos only need one search term back: short prompt,
+                # one strict call, ~1-2 s without search.
                 'fast_search_term': True,
                 # Earlier purchases are reference data; this request decides the goal.
                 'purchase_history': guided_preferences.recent(self.store.data_dir),
