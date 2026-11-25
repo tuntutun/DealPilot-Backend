@@ -121,6 +121,41 @@ class HybridEvidenceTests(unittest.TestCase):
         self.assertEqual(budgets, [20000, 20000])
         self.assertNotIn('ROLE_TRANSPORT_RETRY', [e['kind'] for e in self.store.events(self.task['id'])])
 
+    def test_one_slow_web_search_is_retried_once_with_a_fresh_window(self):
+        # 0.5.53 on 2026-11-25: the first Qwen search timed out at 20 s and failed the
+        # demand step; the user's manual retry then finished in 13 s.
+        clock = [100.0]
+        calls = []
+        answer = {'status': 'PARTIAL', 'summary': '配置待核实', 'evidence_refs': [],
+            'missing_fields': [], 'conflicts': [], 'data': {'product_goal': '手机',
+            'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [], 'clarification_question': None}}
+        def respond(bridge, method, payload):
+            calls.append((payload['response_mode'], payload['request_budget_ms']))
+            if payload['response_mode'] == 'collect':
+                clock[0] += 20
+                if len(calls) == 1:
+                    raise RuntimeError('千问 timeout')
+                return {'research_response': {'complete': True, 'content': '当前系列', 'search_sources': []}}
+            self.assertGreaterEqual(payload['request_budget_ms'], 19000)
+            return {'content': json.dumps(answer)}
+        with mock.patch('mobile_host.time.monotonic', side_effect=lambda: clock[0]), \
+                mock.patch('mobile_host.time.sleep'), mock.patch('mobile_host._rpc', side_effect=respond):
+            result = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
+        self.assertEqual(result, answer)
+        self.assertEqual([mode for mode, _ in calls], ['collect', 'collect', 'structure'])
+        self.assertEqual([e['kind'] for e in self.store.events(self.task['id'])].count('ROLE_TRANSPORT_RETRY'), 1)
+
+    def test_a_second_slow_web_search_still_fails_instead_of_looping(self):
+        clock = [100.0]
+        def respond(bridge, method, payload):
+            clock[0] += 20
+            raise RuntimeError('千问 timeout')
+        with mock.patch('mobile_host.time.monotonic', side_effect=lambda: clock[0]), \
+                mock.patch('mobile_host.time.sleep'), mock.patch('mobile_host._rpc', side_effect=respond) as rpc:
+            with self.assertRaises(RuntimeError):
+                self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
+        self.assertEqual(rpc.call_count, 2)
+
     def test_non_research_roles_cannot_enable_search_through_input_data(self):
         self.responses = [self.answer]
         self.engine.call('evidence_reviewer', self.task['id'],

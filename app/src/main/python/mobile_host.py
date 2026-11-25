@@ -25,6 +25,7 @@ TRANSIENT_TRANSPORT = re.compile(
 CANCELLED_REQUEST = re.compile(r'\bcancel(?:led|ed|lation)\b|请求已取消|任务已取消', re.I)
 TRANSPORT_RETRY_MIN_MS = 7000
 TRANSPORT_RETRY_FRESH_MS = 20000
+RESEARCH_TRANSPORT_RETRIES = 1
 EVIDENCE_RETENTION_DAYS = 14
 
 
@@ -820,6 +821,7 @@ class MobileModelEngine:
                     raise EngineError('本次角色时间预算已用完，进度已保留；不会叠加整轮重试')
                 payload['request_budget_ms'] = min(budget_ms, remaining_ms)
                 transport_retries = 0
+                research_retries = 0
                 while True:
                     bridge_started = time.monotonic()
                     try:
@@ -880,13 +882,25 @@ class MobileModelEngine:
                     except RuntimeError as error:
                         # Transport and format failures share the same persistent
                         # three-attempt limit. Completed collection is reused.
-                        if (CANCELLED_REQUEST.search(str(error)) or transport_retries >= ATTEMPT_LIMIT - 1 or payload['web_search'] or not TRANSIENT_TRANSPORT.search(str(error))
+                        # A web search is read-only; one slow search gets one fresh attempt
+                        # instead of ending the whole demand step (observed: 20 s timeout,
+                        # the user's manual retry then succeeded in 13 s).
+                        if (CANCELLED_REQUEST.search(str(error)) or transport_retries >= ATTEMPT_LIMIT - 1
+                                or payload['web_search'] and research_retries >= RESEARCH_TRANSPORT_RETRIES
+                                or not TRANSIENT_TRANSPORT.search(str(error))
                                 or (cancelled and cancelled())):
                             raise
+                        if payload['web_search']:
+                            research_retries += 1
                         transport_retries += 1
                         left_ms = int((deadline - time.monotonic()) * 1000)
                         retry_ms = left_ms if left_ms >= TRANSPORT_RETRY_MIN_MS else min(budget_ms, TRANSPORT_RETRY_FRESH_MS)
                         deadline = max(deadline, time.monotonic() + retry_ms / 1000)
+                        if payload['web_search']:
+                            # The repeated search gets its own window and the formatting
+                            # step after it keeps a full budget, as on a first success.
+                            retry_ms = min(budget_ms, TRANSPORT_RETRY_FRESH_MS)
+                            deadline = max(deadline, time.monotonic() + (retry_ms + budget_ms) / 1000)
                         payload['request_budget_ms'] = retry_ms
                         transport_timings.append({'attempt': attempt + 1, 'phase': payload['response_mode'], 'transport_retry': transport_retries,
                             'bridge_ms': round((time.monotonic() - bridge_started) * 1000, 3), 'error': str(error)[:160]})

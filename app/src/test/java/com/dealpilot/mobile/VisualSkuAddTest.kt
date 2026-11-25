@@ -32,6 +32,22 @@ class VisualSkuAddTest {
         assertNull(VisualSkuAdd.find(rows().put(line("确认订单",300)),1280,2772))
         assertNull(VisualSkuAdd.find(JSONArray(listOf(line("加入购物车",2560,470,810))),1280,2772))
     }
+    @Test fun ocrNoiseInTaobaoSheetHeadingsAndButtonStillBindsTheAddButton() {
+        // Real 0.5.53 capture: empty accessibility tree, OCR "「机身颜色【4" and "存储客量".
+        val sheet=JSONArray(listOf(line("¥7999",367,312,468),line("「机身颜色【4",634,48,304),line("存储客量",1607,48,215),
+            line("16GB+512GB ¥7999",1850,77,414),line("优选服务",2008,48,216),line("|加入购物车",2171,427,649)))
+        val button=VisualSkuAdd.find(sheet,1080,2340)!!
+        assertEquals("加入购物车",button.label)
+        assertEquals("add",button.operation)
+        assertNull(VisualSkuAdd.find(JSONArray(listOf(line("颜色很好看的手机壳推荐",634),line("加入购物车",2171,427,649))),1080,2340))
+    }
+    @Test fun detailEntryLabelMatchesTheCaptionSentByTheTask() {
+        val detail=JSONArray(listOf(line("店铺",2200,30,110),line("客服",2200,150,230),line("收藏",2200,270,350),
+            line("|加入购物车",2190,454,660),line("领券购买",2190,760,960)))
+        val button=VisualSkuAdd.find(detail,1080,2340)!!
+        assertEquals("加入购物车",button.label)
+        assertEquals("entry",button.operation)
+    }
     @Test fun realJdDetailAndTwoCharacterConfirmationBindDifferentOperations() {
         fun fixture(name: String) = JSONObject(javaClass.classLoader!!.getResource(name)!!.readText())
         val detail=fixture("jd-selected-detail-047.json")

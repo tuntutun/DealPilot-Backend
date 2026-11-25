@@ -168,10 +168,17 @@ def detail_subsidies(native_rows, records, ref, dimensions=None):
     facts, _ = read_offers({'offers': [r for r in native_rows if pages.subsidy_claim(r.get('text'))]},
                            rows, [], ref, dimensions)
     facts['offers'] = [o for o in facts['offers'] if pages.subsidy_claim(o.get('text'))]
-    facts['issues'] = [i for i in facts['issues'] if pages.subsidy_claim(i.get('text'))]
     for row in facts['offers']:
         row.update(kind='SUBSIDY', source_surface='product_detail')
     accepted = [canonical(o['text']) for o in facts['offers']]
+    # A whole OCR row also carries the claim button ("…15%立即领取"); it is the
+    # same subsidy as the accepted row, not a second one to confirm.
+    # "AMOUNT_FROM_TEXT" only says the amount was parsed from the row, which the
+    # pixel check above already bound; it is not a gap for a product-page subsidy.
+    facts['issues'] = [i for i in facts['issues'] if pages.subsidy_claim(i.get('text'))
+                       and not str(i.get('reason', '')).endswith('_FROM_TEXT')
+                       and not (i.get('source') == 'ocr' and any(a in canonical(i.get('text')) or canonical(i.get('text')) in a
+                                                                 for a in accepted))]
     for line in rows:
         key = canonical(line['text'])
         if pages.subsidy_claim(line['text']) and not any(key in a or a in key for a in accepted):

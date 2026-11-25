@@ -85,6 +85,35 @@ class StandaloneSubsidyTests(unittest.TestCase):
         self.assertEqual(len(offer_summary(readings, {'offer_evidence': [{'ref': 'p'}]})['offers']), 1)
 
 
+class LiveRun0553SubsidyTests(unittest.TestCase):
+    """Taobao 小米18 Pro detail page captured by 0.5.53 on 2026-11-25."""
+    detail = {'height': 2340, 'width': 1080, 'targets': [
+        node('price', '国补后约￥5499优惠前￥5999起', 1220, parent='head'),
+        node('enjoyed', '已享受:', 1270, parent='enjoy', x=40),
+        node('saved', '领国家补贴省500', 1270, parent='enjoy', x=180),
+        node('aid', '领取国家补贴15%', 1480, parent='aid'),
+        node('claim', '立即领取', 1480, parent='aid', x=800, clickable=True)]}
+    words = [word('国补后约¥5499|优惠前¥5999起', 40, 1220), word('已享受:领国家补贴省500>', 40, 1270),
+             word('领取国家补贴15%', 40, 1480), word('立即领取', 800, 1480)]
+
+    def test_enjoyed_subsidy_saving_row_is_recorded(self):
+        texts = [r['text'] for r in pages.standalone_subsidies(self.detail)]
+        self.assertIn('领国家补贴省500', texts)
+        facts = detail_subsidies(pages.standalone_subsidies(self.detail), self.words, 'f')
+        saved = next(o for o in facts['offers'] if o['text'] == '领国家补贴省500')
+        self.assertEqual((saved['amount_minor'], saved['application']), (50000, 'conditional'))
+
+    def test_claim_button_on_the_same_row_is_not_a_second_pending_subsidy(self):
+        facts = detail_subsidies(pages.standalone_subsidies(self.detail), self.words, 'f')
+        self.assertTrue(any(o['text'].startswith('领取国家补贴15%') for o in facts['offers']))
+        self.assertEqual(facts['issues'], [])
+        # The 0.5.53 tree exposed the caption without its button as a separate row.
+        alone = detail_subsidies([{'text': '领取国家补贴15%', 'state': '可领取'}], self.words, 'f')
+        self.assertEqual([o['text'] for o in alone['offers']], ['领取国家补贴15%'])
+        # Only the other, tree-less subsidy row stays pending; the 15% row is not repeated.
+        self.assertEqual([i['text'] for i in alone['issues']], ['已享受:领国家补贴省500>'])
+
+
 class CartThresholdTests(unittest.TestCase):
     frame = {'height': 2340, 'width': 1080, 'targets': [{'text': '店铺满减 每满300减30 已减30'}]}
     words = [word('小米旗舰店', 40, 400), word('店铺满减', 40, 460), word('每满300减30', 200, 460), word('已减30', 420, 460),

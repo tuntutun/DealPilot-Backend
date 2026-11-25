@@ -32,10 +32,10 @@ EMPTY_OFFERS = re.compile(r'^(?:暂无|没有|无)(?:可用|可享|可领取|更
 TERM = re.compile(r'[\d¥￥]|可领取|已领取|已抵扣|已抵减|已使用|限(?:本|购|领|新)|不可叠加|可叠加')
 SUBSIDY = re.compile(r'国家补贴|国补|政府补贴|政府消费补贴|消费券补贴|(?:以旧换新|家电|数码|地方)补贴')
 # Government subsidies are often a separate row with only a claim button and no amount yet.
-CLAIM = re.compile(r'(?<!已)(?:领取|去领|立即领|可领|待领|需领|申领|领资格|领补贴|领国补)')
+CLAIM = re.compile(r'(?<!已)(?:领取|去领|立即领|可领|待领|需领|申领|领资格|领补贴|领国补|领(?:国家|政府)补贴)')
 
 
-SUBSIDY_AMOUNT = re.compile(r'[¥￥]\s*\d|\d+(?:\.\d+)?\s*(?:元|%|折)|[减补贴]\s*[¥￥]?\d')
+SUBSIDY_AMOUNT = re.compile(r'[¥￥]\s*\d|\d+(?:\.\d+)?\s*(?:元|%|折)|[减补贴省]\s*[¥￥]?\d')
 SUBSIDY_PRICE = re.compile(r'(?:国补|补贴)后|国补价|到手价|券后')
 
 
