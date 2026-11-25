@@ -140,3 +140,13 @@ class CartFlowTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+def setUpModule():
+    # These regressions cover the agent-add handoff, kept for older invitations.
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = True
+
+
+def tearDownModule():
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = False

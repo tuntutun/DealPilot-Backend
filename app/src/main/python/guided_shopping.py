@@ -78,6 +78,11 @@ def picture_key(observation):
     return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 
+
+# The user selects the spec and taps Add in the shopping app; the agent only
+# reads the cart the user selected. The agent-add path stays for old handoffs.
+AGENT_ADDS_TO_CART = False
+
 class GuidedShopping(HandoffReadings):
     def _guide_current(self, task_id, generation):
         from runtime import _Interrupted
@@ -824,9 +829,17 @@ class GuidedShopping(HandoffReadings):
         allow_add = allow_add and not (guide.get('add_evidence') or {}).get('dispatch')
         if not allow_add:
             raise RuntimeError(message or '自动加购未完成，已保留证据和进度。')
-        hint = '请选择要购买的规格和数量，然后点「选好了，加购并打开购物车」。助手保存规格并加购、打开购物车后，请勾选准备结算的商品，再点「已选好，开始核价」。'
-        self._guide_wait(task_id, context, generation, 'add', '请选择购买规格',
-                         '\n'.join(filter(None, [message, hint])), ['add_selected', 'finish'])
+        if AGENT_ADDS_TO_CART:
+            hint = '请选择要购买的规格和数量，然后点「选好了，加购并打开购物车」。助手保存规格并加购、打开购物车后，请勾选准备结算的商品，再点「已选好，开始核价」。'
+            return self._guide_wait(task_id, context, generation, 'add', '请选择购买规格',
+                                    '\n'.join(filter(None, [message, hint])), ['add_selected', 'finish'])
+        # Choosing a spec and tapping Add takes the user a few seconds; an agent
+        # round trip (capture, locate, verify, tap) took minutes and model calls.
+        # The quote is read from the user's own cart selection either way.
+        hint = ('请在购物 App 里选好规格和数量，点「加入购物车」，然后打开购物车，勾选准备结算的商品，'
+                '再点「已选好，开始核价」。助手只读取你勾选的商品和合计，不替你加购或改勾选。')
+        self._guide_wait(task_id, context, generation, 'cart_select', '请自行加购并勾选商品',
+                         '\n'.join(filter(None, [message, hint])), ['confirm_cart', 'finish'])
 
     def _add_selected(self, task_id, context, generation, observation):
         from guided_selected_cart import POLICY, can_continue, removed_own_overlay

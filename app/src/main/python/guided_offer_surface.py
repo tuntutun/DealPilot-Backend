@@ -51,6 +51,29 @@ def identify(observation, frame, records):
             'name': pages.label(heading) if heading else '商品优惠明细'}
 
 
+# Taobao closes its drawer with an estimate disclaimer under the last offer.
+DISCLAIMER = re.compile(r'^以上(?:优惠|价格|金额).{0,40}(?:预估|仅供参考|查看详情)')
+
+
+def content_ended(observation, records):
+    """The whole drawer content is already on screen: no scroll can reveal more.
+
+    Either the platform's closing disclaimer is visible, or the offer rows stop
+    well above the drawer's bottom edge with blank space below them.
+    """
+    surface = observation.get('offer_surface')
+    if not surface or not records:
+        return False
+    from guided_offer_regions import valid_records
+    left, top, right, bottom = surface['content_bounds']
+    rows = [r for r in valid_records(records) if inside(r['bounds'], surface['bounds']) and r['bounds'][1] >= top]
+    if any(DISCLAIMER.search(r['text'].strip()) for r in rows):
+        return True
+    if len(rows) < 2:
+        return False
+    return bottom - max(r['bounds'][3] for r in rows) > (bottom - top) * .35
+
+
 def bind(observation, frame, records):
     surface = identify(observation, frame, records)
     if not surface:

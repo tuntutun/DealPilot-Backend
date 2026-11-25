@@ -1337,3 +1337,13 @@ class CartEvidenceTests(unittest.TestCase):
                   node('foreign-gap','本组还差20元可再减30元',590,'shop-b')]
         frame = {'width':500,'height':1000,'targets':targets_for_state({**state,'targets':nodes})}
         self.assertIsNone(pages.cart_facts(frame,TITLE,1)['threshold'])
+
+def setUpModule():
+    # These regressions cover the agent-add handoff, kept for older invitations.
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = True
+
+
+def tearDownModule():
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = False

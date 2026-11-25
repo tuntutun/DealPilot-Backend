@@ -32,6 +32,8 @@ import kotlin.coroutines.resumeWithException
 
 class PhoneAccessibilityService : AccessibilityService() {
     companion object {
+        /** Keep the progress card hidden this long after the last capture or gesture. */
+        const val OVERLAY_RESTORE_DELAY_MS = 1200L
         @Volatile private var reference = java.lang.ref.WeakReference<PhoneAccessibilityService>(null)
         val instance: PhoneAccessibilityService? get() = reference.get()
     }
@@ -147,14 +149,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     override fun onInterrupt() { pauseAfterPermissionLoss() }
     override fun onUnbind(intent: Intent?): Boolean {
-        reference.clear(); removeOverlay(); pauseAfterPermissionLoss()
+        handler.removeCallbacksAndMessages(overlayRestoreToken); reference.clear(); removeOverlay(); pauseAfterPermissionLoss()
         // Losing the service ends phone control; persist the pause in the task itself
         // so the workflow stops instead of meeting a refused input later.
         val controller = (application as MobileApplication).controller
         if (controller.url != null) Thread { runCatching { controller.control("pause") } }.start()
         return super.onUnbind(intent)
     }
-    override fun onDestroy() { if (instance === this) reference.clear(); removeOverlay(); super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacksAndMessages(overlayRestoreToken); if (instance === this) reference.clear(); removeOverlay(); super.onDestroy() }
     private fun pauseAfterPermissionLoss() { (application as MobileApplication).controller.bridge.owner = "PAUSED" }
     private fun applicationRoot(visible: List<AccessibilityWindowInfo> = windows): AccessibilityNodeInfo? {
         val selected = ForegroundWindowPolicy.select(visible.map {
@@ -164,7 +166,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     private fun overlayAllowed() = screenReady() && applicationRoot()?.packageName?.toString() in (guidedPlatform?.let(::guidedPackages) ?: shops)
     private fun hideControls() = taskOverlay.suppress()
-    private fun restoreControls() = taskOverlay.restore(overlayAllowed())
+    // Every capture and gesture hides the progress card. Restoring it at once made
+    // it flash several times a second during offer browsing; a short grace period
+    // keeps it hidden across back-to-back actions. Suppressions stay balanced.
+    private val overlayRestoreToken = Any()
+    private fun restoreControls() {
+        handler.postAtTime({ taskOverlay.restore(overlayAllowed()) }, overlayRestoreToken,
+            android.os.SystemClock.uptimeMillis() + OVERLAY_RESTORE_DELAY_MS)
+    }
     private fun screenReady() = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive &&
         !(getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
     private data class Node(val json: JSONObject, val live: AccessibilityNodeInfo)

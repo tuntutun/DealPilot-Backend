@@ -4,6 +4,8 @@ import hashlib
 import guided_pages as pages
 import guided_offer_surface as viewer
 
+OPEN_WAITS = (.25, .45, .8)
+
 
 def surface_name(observation):
     if observation.get('offer_surface'):
@@ -73,8 +75,8 @@ class OfferScan:
         prefix = '' if self.scope == 'detail' else self.scope + ':'
         return self.runtime._guide_action(*self.args, observation, action, key=prefix + key)
 
-    def after(self, predicate):
-        observation = self.runtime._guide_after(*self.args, lambda o: o['package'] != self.package or predicate(o))
+    def after(self, predicate, waits=None):
+        observation = self.runtime._guide_after(*self.args, lambda o: o['package'] != self.package or predicate(o), waits)
         if observation['package'] != self.package:
             self.runtime._guide_block(*self.args, '已离开购物平台，已保留本次交接读到的内容。')
         return observation
@@ -119,7 +121,9 @@ class OfferScan:
                 self.root_entry = next((name for name, n in pages.browse_links(current).items()
                                         if n['id'] == rebound['target_id']), None)
                 if self.action(current, rebound, 'OPEN_DISCOUNT_PANEL'):
-                    current = self.after(lambda o: bool(surface_name(o)))
+                    # Opaque drawers never show up in the native tree, so a long
+                    # native wait only delays the image probe below (~3.5 s observed).
+                    current = self.after(lambda o: bool(surface_name(o)), OPEN_WAITS)
                 if current['package'] == self.package and not surface_name(current):
                     return self.probe(current, 'offer-open-check')
                 return current, None
@@ -230,6 +234,12 @@ class OfferScan:
                     self.issues.append('返回后未核实原优惠页面')
                     return observation
             if pages.at_bottom(observation):
+                break
+            if viewer.content_ended(observation, self.runtime._frame_words(frame)):
+                # Two proof scrolls of a drawer that already fits on screen cost ~6 s.
+                self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉内容已全部可见',
+                    data={'frame_ref': frame['observation_id'], 'basis': 'viewer_content_fits',
+                          'surface': observation.get('offer_surface')})
                 break
             move = viewer.scroll(observation) or pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
             if move and observation.get('visual_breakdown'):

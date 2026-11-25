@@ -126,3 +126,13 @@ class JsonTransportTests(unittest.TestCase):
         self.assertEqual(request['instructions'],'你是 DealPilot 的业务处理角色。完成本次结构化任务。')
         self.assertEqual(request['input']['runtime_contract']['selection']['semantic_verification_stage'],'cart')
         self.assertFalse(request['input']['runtime_contract']['permissions']['model_executes_actions'])
+
+def setUpModule():
+    # These regressions cover the agent-add handoff, kept for older invitations.
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = True
+
+
+def tearDownModule():
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = False

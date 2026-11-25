@@ -153,3 +153,13 @@ class GenerationFlowTests(unittest.TestCase):
         self.assertEqual(done['result']['quote_status'],'verified')
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
         self.assertGreaterEqual(len(callbacks),2)
+
+def setUpModule():
+    # These regressions cover the agent-add handoff, kept for older invitations.
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = True
+
+
+def tearDownModule():
+    import guided_shopping
+    guided_shopping.AGENT_ADDS_TO_CART = False
