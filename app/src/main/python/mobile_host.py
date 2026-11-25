@@ -605,6 +605,17 @@ OBSERVABLE_FIELDS = ('page_loaded', 'landmarks', 'identity_bounds', 'footer_boun
                      'evidence_bounds', 'source_fragments', 'display_price')
 COLLECT_POSITION_RULE = ('凡是记录位置，一律写成“名称：中心(x, y)，矩形[左, 上, 右, 下]”，均为原图像素整数；'
                          '看不清或无法确定位置时写“位置未知”，不要估算。')
+# Page reads that answer straight from the screenshot in one strict call instead of
+# collect -> structure. Measured 2026-11-25 on real screens (3 runs per image, app
+# checks applied): cart 18.6 s -> 7.7 s (10/12 -> 12/12 correct), detail identity
+# 9.4 s -> 5.9 s (11/12 -> 10/12, misses were a shop badge in the title and a
+# missing shop), offer drawer 11.9 s -> 8.2 s (8/9 -> 9/9). The trust in these
+# reads comes from OCR / native-text / pixel checks after the call, which stay.
+# Without a collection record there is nothing to ground positions against; the
+# model saw the image itself, as the collector would have. Reads whose position
+# becomes a tap without a pixel check (LOCATE_SELECTED_ADD_ACTION) keep two calls.
+DIRECT_IMAGE_READS = {('page_info', 'CART_FACTS'), ('page_info', 'DETAIL_OFFER_ENTRY'), ('page_info', 'READ_OFFERS')}
+
 STRUCTURE_POSITION_RULE = ('\n位置规则：坐标和矩形只能照抄已采集记录或本次输入（文字识别、原生控件）中写出的数值，'
                            '或取其中同一个矩形的中心；记录里没有位置的控件不要列入，可为空的位置填 null，矩形填空数组。')
 POSITION_PAIRS = (('x', 'y'), ('x2', 'y2'), ('panel_x', 'panel_y'), ('target_x', 'target_y'))
@@ -1107,11 +1118,17 @@ class MobileModelEngine:
                              'budget_ms': 2 * budget_ms if research else budget_ms, 'request_budget_ms': budget_ms,
                              'original_images': images or [], 'image_transforms': transforms,
                              'queue_ms': round((started - queued_at) * 1000, 3)})
-            visual_collection = bool(transport) and not research
+            # Page reads answer straight from the image in one strict call; see DIRECT_IMAGE_READS.
+            direct_image = bool(guided and transport and not research
+                                and (role, input_data.get('subtask')) in DIRECT_IMAGE_READS)
+            visual_collection = bool(transport) and not research and not direct_image
             payload = {**info, 'instructions': instructions, 'input': input_data,
                        'schema': schema, 'images': transport, 'web_search': research,
-                       # A web search runs inside the one strict call; only images are collected first.
-                       'response_mode': 'collect' if transport else 'structure'}
+                       # A web search runs inside the one strict call; other images are collected first.
+                       'response_mode': 'collect' if transport and not direct_image else 'structure'}
+            if direct_image:
+                payload['direct_image_result'] = True
+                input_data['runtime_contract']['phase'] = 'structure_result'
             if visual_collection:
                 # The collector cannot see the result contract; tell it, in words,
                 # which observable facts and positions the result will need.

@@ -635,8 +635,13 @@ def _key(value):
     return re.sub(r'[\W_]+', '', str(value or '').casefold())
 
 
+# A shop badge drawn before the title ("天猫 小米18Pro…") is read as part of the
+# title from a screenshot but is not part of the product's name.
+TITLE_BADGES = re.compile(r'^(?:天猫国际|天猫超市|天猫|淘宝|京东超市|京东自营|京东|自营)+')
+
+
 def matches_title(left, right):
-    left, right = _key(left), _key(right)
+    left, right = TITLE_BADGES.sub('', _key(left)), TITLE_BADGES.sub('', _key(right))
     return (len(left) >= 4 and left == right) or (
         min(len(left), len(right)) >= 8 and (left.startswith(right) or right.startswith(left))
     )

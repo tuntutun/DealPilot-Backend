@@ -15,10 +15,14 @@ internal object DoubaoRequests {
         // Ark accepts images with a strict schema (0.9-1.8 s, 2026-11-25). Role results
         // still collect first so page facts and positions are recorded before judging;
         // a search term has nothing to record, so it reads the product photo directly.
-        require(collect || brief || (input.optJSONArray("images")?.length() ?: 0) == 0) {
+        // Cart, detail and offer-drawer reads also answer from the image in one call
+        // (measured faster and as accurate, 2026-11-25); the app checks the result
+        // against OCR and pixels afterwards. Other image roles still collect first.
+        val direct = brief || input.optBoolean("direct_image_result")
+        require(collect || direct || (input.optJSONArray("images")?.length() ?: 0) == 0) {
             "严格结构化输出不能携带图片，以保持采集与结果分离"
         }
-        require(collect || brief || (0 until content.length()).all { content.getJSONObject(it).optString("type") == "text" }) {
+        require(collect || direct || (0 until content.length()).all { content.getJSONObject(it).optString("type") == "text" }) {
             "严格结构化输出只接受文本输入"
         }
         val system = input.getString("instructions") + if (brief) {
