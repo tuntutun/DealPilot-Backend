@@ -11,8 +11,8 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 61
-        versionName = "0.5.60-jd-capture"
+        versionCode = 62
+        versionName = "0.5.61-quote-source"
         buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
