@@ -137,8 +137,9 @@ class SearchTermTests(unittest.TestCase):
 
     def test_short_schema_rejects_wrong_types_length_enum_and_extra_fields(self):
         base = json.loads(self.reply()['content'])
-        for changes in ({'search_query': 'a' * 61}, {'search_query': ['iPhone']}, {'source_platform': 'AMAZON'},
-                        {'product_goal': 'a' * 101}, {'product_goal': '   '}, {'unknown': True}):
+        for changes in ({'search_query': 'a' * 61}, {'search_query': ['iPhone']}, {'search_query': '  '},
+                        {'source_platform': 'AMAZON'}, {'unknown': True},
+                        {'product_goal': None, 'search_query': None}):
             with self.subTest(changes=changes):
                 task = self.store.create_task({'text': '手机'})
                 self.engine._research_sources[task['id']] = [{'url': 'https://stale.example'}]
@@ -148,6 +149,37 @@ class SearchTermTests(unittest.TestCase):
                 self.assertEqual(self.store.events(task['id'])[-1]['data']['error_kind'], 'output_contract')
                 self.assertEqual(self.engine.research_sources(task['id']), [])
                 self.assertEqual(list((self.store.data_dir / 'tasks' / task['id']).glob('answer-*.json')), [])
+
+    def test_missing_or_unusable_goal_falls_back_to_the_users_words(self):
+        base = json.loads(self.reply()['content'])
+        expected = '京东买华为手机；改成苹果 iPhone 17，预算六千以内'
+        for changes in ({'product_goal': None}, {'product_goal': '   '}, {'product_goal': 'a' * 101},
+                        {'product_goal': ['手机']}):
+            with self.subTest(changes=changes):
+                task = self.store.create_task({'text': '手机'})
+                body = {k: v for k, v in {**base, **changes}.items() if v is not None}
+                with mock.patch('mobile_host._rpc', return_value={'content': '根据搜索结果：' + json.dumps(body, ensure_ascii=False)}):
+                    answer = self.engine.call('demand', task['id'], self.request())
+                self.assertEqual(answer['status'], 'SUCCESS')
+                self.assertEqual(answer['data']['product_goal'], expected)
+                self.assertEqual(answer['data']['search_query'], '苹果 iPhone 17')
+                events = self.store.events(task['id'])
+                self.assertIn('ROLE_SEARCH_GOAL_FILLED', [e['kind'] for e in events])
+                self.assertEqual(events[-1]['status'], 'SUCCESS')
+                directory = self.store.data_dir / 'tasks' / task['id']
+                self.assertEqual(len(list(directory.glob('invalid-*-goal.json'))), 1)
+                self.assertEqual(len(list(directory.glob('answer-*.json'))), 1)
+
+    def test_goal_falls_back_to_the_search_term_for_a_photo_only_request(self):
+        path = self.store.data_dir / 'tasks' / self.task['id'] / 'upload.png'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        from PIL import Image
+        Image.new('RGB', (40, 80), 'white').save(path)
+        with mock.patch('mobile_host._rpc', return_value={'content': '{"search_query":"小米18 Pro 白色","source_platform":"UNKNOWN"}'}):
+            answer = self.engine.call('demand', self.task['id'], {
+                'subtask': 'prepare_platform_search', 'web_search': False, 'fast_search_term': True,
+                'task_input': {'text': ''}, 'current_date': '2026-11-25'}, images=[str(path)])
+        self.assertEqual(answer['data']['product_goal'], '小米18 Pro 白色')
 
     def test_cancellation_before_and_after_rpc_never_publishes_an_answer(self):
         for when in ('before', 'after'):
