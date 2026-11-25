@@ -340,7 +340,8 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
         self.assertIn('搜索完成', pick['manual_request']['instructions'])
         self.demand.assert_called_once()
-        self.assertTrue(self.demand.call_args.args[2]['web_search'])
+        # A named product needs no web search; only "current model" requests do.
+        self.assertFalse(self.demand.call_args.args[2]['web_search'])
         self.page_reader.assert_not_called()
         count = self.bridge.calls.count('guided_state')
         for visible in ('detail', 'results', 'detail'):

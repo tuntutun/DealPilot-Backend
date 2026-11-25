@@ -79,6 +79,14 @@ def picture_key(observation):
 
 
 
+RECENCY = re.compile(r'今年|本年度|这一代|最近发布|刚出|新出|上新|\d{4}\s*(?:年)?款|当前在售|在售')
+
+
+def needs_web_search(text, temporal, has_link):
+    """Web search only resolves what is current; it never names a fixed model."""
+    return not has_link and bool(temporal or RECENCY.search(str(text or '')))
+
+
 # The user selects the spec and taps Add in the shopping app; the agent only
 # reads the cart the user selected. The agent-add path stays for old handoffs.
 AGENT_ADDS_TO_CART = False
@@ -547,15 +555,20 @@ class GuidedShopping(HandoffReadings):
     def _guide_demand(self, task_id, context, generation):
         guide = context['guided']
         data = self.store.get_task(task_id)['input']
-        guide.update(step='demand', message='千问正在联网核实购买需求，豆包将整理站内搜索词。')
-        self._save(task_id, context, generation, phase='DEMAND')
         link = submitted_product_link(data)
         corrections = guide.get('corrections', [])
         temporal = _needs_current_product(' '.join([data.get('text', ''), *corrections]))
+        # Only "which model is current" needs the web. A named model ("小米18 Pro"),
+        # a category or a link is turned into a search term directly: the 0.5.53 run
+        # spent 16 s searching and returned the user's own words as the query.
+        research = needs_web_search(' '.join([data.get('text', ''), *corrections]), temporal, bool(link))
+        guide.update(step='demand', message='正在联网核实当前在售型号，随后整理站内搜索词。' if research
+                     else '正在整理站内搜索词。')
+        self._save(task_id, context, generation, phase='DEMAND')
         today = date.today().isoformat()
         try:
             answer = self._call('demand', task_id, generation, {
-                'subtask': 'prepare_platform_search', 'web_search': True,
+                'subtask': 'prepare_platform_search', 'web_search': research,
                 'current_date': today, 'temporal_requirement': temporal,
                 'human_clarifications': [{'type': 'clarify', 'note': c} for c in corrections],
                 'supplement': {'id': guide.get('correction_id')} if corrections else {},
@@ -587,7 +600,7 @@ class GuidedShopping(HandoffReadings):
         context.update(demand=demand, source_platform=platform,
                        target_platform='JD' if platform == 'TAOBAO_FAMILY' else 'TAOBAO_FAMILY',
                        source_search_query=query, current_product_resolution={
-                           'web_search': True, 'checked_as_of': today, 'sources': cited,
+                           'web_search': research, 'checked_as_of': today, 'sources': cited,
                            'temporal_requirement': temporal})
         guide.update(step='confirm_demand', platform=platform, query=query, url=url, message='联网识别完成，等待你核对需求')
         self._save(task_id, context, generation, phase='DEMAND', platform=platform)

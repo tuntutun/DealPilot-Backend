@@ -63,3 +63,14 @@ class DrawerEndTests(unittest.TestCase):
         full = self.rows(*[('满%d减%d' % (100 * i, 10 * i), 600 + 140 * i) for i in range(1, 11)])
         self.assertFalse(content_ended(self.surface, full))
         self.assertFalse(content_ended({}, full))
+
+
+class DemandSearchTests(unittest.TestCase):
+    def test_only_current_model_questions_use_the_web(self):
+        from guided_shopping import needs_web_search
+        from dealpilot_algorithm.workflow import _needs_current_product as temporal
+        for text in ['小米最新手机', '今年的新款苹果手机', '2026款MacBook Air', '小米刚出的平板']:
+            self.assertTrue(needs_web_search(text, temporal(text), False), text)
+        for text in ['小米18 Pro', '索尼WH-1000XM6耳机', '蓝牙耳机', '洗衣机 10公斤 滚筒']:
+            self.assertFalse(needs_web_search(text, temporal(text), False), text)
+        self.assertFalse(needs_web_search('最新款iPhone', True, True))
