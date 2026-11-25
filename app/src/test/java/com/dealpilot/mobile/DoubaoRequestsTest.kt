@@ -97,8 +97,23 @@ class DoubaoRequestsTest {
         catch (_: IllegalArgumentException) { }
     }
 
-    @Test fun strictOutputRejectsImagesAndSearchRatherThanSilentlyDowngrading() {
-        for (input in listOf(input().put("images", JSONArray().put("image.png")), input().put("web_search", true))) {
+    @Test fun oneStrictCallCarriesTheSearchToolAndReturnsItsReceipt() {
+        val input = input().put("web_search", true)
+        val body = DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
+        assertEquals("web_search", body.getJSONArray("tools").getJSONObject(0).getString("type"))
+        assertEquals("json_schema", body.getJSONObject("text").getJSONObject("format").getString("type"))
+        assertTrue(body.getString("instructions").contains("evidence_refs"))
+        val outer = JSONObject().put("status", "completed").put("output", JSONArray()
+            .put(JSONObject().put("type", "web_search_call").put("status", "completed"))
+            .put(JSONObject().put("type", "message").put("role", "assistant").put("content", JSONArray()
+                .put(JSONObject().put("type", "output_text").put("text", "{}")))))
+        val result = DoubaoRequests.result(outer, true)
+        assertEquals("{}", result.getString("content"))
+        assertSame(outer, result.getJSONObject("research_response"))
+    }
+
+    @Test fun strictOutputRejectsImagesRatherThanSilentlyDowngrading() {
+        for (input in listOf(input().put("images", JSONArray().put("image.png")))) {
             try {
                 DoubaoRequests.body("doubao-seed-2-1-lite-260915", input, JSONArray().put(DoubaoRequests.text(input)))
                 fail("Unsupported strict input accepted")

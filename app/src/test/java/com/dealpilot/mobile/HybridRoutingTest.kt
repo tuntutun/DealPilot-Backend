@@ -6,12 +6,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HybridRoutingTest {
-    @Test fun searchAndVisionShareDoubaoWithoutAllowingSearchInFinalOutput() {
-        assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(true, "collect"))
-        assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(false, "collect"))
-        assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(false, "structure"))
-        try { ModelProvider.forRequest(true, "structure"); fail("Search allowed during final output") }
-        catch (_: IllegalArgumentException) { }
+    @Test fun searchVisionAndResultsAllUseDoubao() {
+        for (search in listOf(true, false)) for (mode in listOf("collect", "structure"))
+            assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(search, mode))
     }
 
     @Test fun qwenSearchUsesNativeStreamingProtocolWithoutAnOutputContractInMessages() {

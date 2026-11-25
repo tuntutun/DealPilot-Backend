@@ -61,13 +61,12 @@ class SchemaOutputTests(unittest.TestCase):
         self.responses = [[], answer]
         self.assertEqual(self.engine.call('demand', self.task['id'],
             {'subtask': 'propose_purchase_goals', 'web_search': True}), answer)
-        self.assertEqual([request['web_search'] for request in self.requests], [True, False, False])
-        for request in self.requests[1:]:
-            schema = request['schema']
-            self.assertEqual(schema['properties']['evidence_refs']['items']['enum'], [source])
-            option = schema['properties']['data']['properties']['product_options']['items']
-            self.assertEqual(option['properties']['evidence_refs']['items']['enum'], [source])
-        self.assertEqual(self.requests[1]['input']['collected_observation'], self.requests[2]['input']['collected_observation'])
+        # One search; the format repair reuses its sources and may cite only them.
+        self.assertEqual([request['web_search'] for request in self.requests], [True, False])
+        schema = self.requests[1]['schema']
+        self.assertEqual(schema['properties']['evidence_refs']['items']['enum'], [source])
+        option = schema['properties']['data']['properties']['product_options']['items']
+        self.assertEqual(option['properties']['evidence_refs']['items']['enum'], [source])
 
     def test_logged_taobao_and_jd_shapes_are_rejected_by_branch_contract(self):
         contract = schema_for('page_info', 'DETAIL_OFFER_ENTRY', 'discount')

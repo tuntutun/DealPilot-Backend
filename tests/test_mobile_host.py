@@ -201,8 +201,12 @@ class ModelAdapterTests(unittest.TestCase):
                         if data.get('web_search'):
                             return json.dumps({'ok': True, 'research_response': parent.research_responses.pop(0)})
                         return json.dumps({'ok': True, 'content': '当前原图：目标商品已勾选，件数1，底部合计清晰。'})
-                    return json.dumps({'ok': True, 'content': json.dumps(parent.responses.pop(0)),
-                                       'timings': parent.transport_timings.pop(0) if parent.transport_timings else {}})
+                    reply = {'ok': True, 'content': json.dumps(parent.responses.pop(0)),
+                             'timings': parent.transport_timings.pop(0) if parent.transport_timings else {}}
+                    if data.get('web_search'):
+                        # One Ark call: the answer and its search receipt travel together.
+                        reply['research_response'] = parent.research_responses.pop(0)
+                    return json.dumps(reply)
                 return super().request(method, payload)
 
         manifest = json.loads((ROOT / 'kernel/manifest.json').read_text())
@@ -401,14 +405,15 @@ class ModelAdapterTests(unittest.TestCase):
                      'search_query': '华为Mate80 16GB 1TB',
                      'reason': '官方在售型号', 'evidence_refs': [url], 'unknowns': []}],
                 'unknowns': [], 'clarification_question': None}}
-        outer = search_response(json.dumps(answer), url, 'Huawei Mate80')
-        self.research_responses = [outer]
-        self.responses = [answer]
+        self.research_responses = [search_response(json.dumps(answer), url, 'Huawei Mate80')]
+        typed = json.loads(json.dumps(answer))
+        typed['evidence_refs'] = [url, 'https://invented.example/model']  # not cited: dropped
+        self.responses = [typed]
         actual = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True, 'input_refs': []})
         self.assertEqual(actual, answer)
+        self.assertEqual(len(self.requests), 1)
         self.assertTrue(self.requests[0]['web_search'])
-        self.assertFalse(self.requests[-1]['web_search'])
-        self.assertEqual(self.requests[-1]['response_mode'], 'structure')
+        self.assertEqual(self.requests[0]['response_mode'], 'structure')
         self.assertEqual(self.engine.research_sources(self.task['id']), [{'url': url, 'title': 'Huawei Mate80', 'index': 1}])
         self.responses = [self.answer]
         self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': ['original-frame']})
@@ -421,13 +426,13 @@ class ModelAdapterTests(unittest.TestCase):
                   'source_platform': 'UNKNOWN', 'product_options': [], 'unknowns': [],
                   'clarification_question': None}}
         self.research_responses = [search_response('{"proposed_goals":[]}', url, '官方')]
-        self.responses = [answer]
+        self.responses = [{'proposed_goals': []}, answer]
         result = self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
         self.assertEqual(result, answer)
         self.assertEqual([r['web_search'] for r in self.requests], [True, False])
         self.assertEqual(self.requests[1]['input']['verified_search_sources'][0]['url'], url)
-        self.assertIn('collected_observation', self.requests[1]['input'])
-        self.assertLessEqual(self.requests[1]['request_budget_ms'], self.requests[0]['request_budget_ms'])
+        self.assertIn('output_to_repair', self.requests[1]['input'])
+        self.assertEqual(self.requests[1]['schema']['properties']['evidence_refs']['items']['enum'], [url])
 
     def test_invalid_output_is_classified_separately_from_transport_failure(self):
         self.responses = [{}, {}, {}]
@@ -438,8 +443,8 @@ class ModelAdapterTests(unittest.TestCase):
 
     def test_repair_transport_failure_does_not_reclassify_research_as_network_unavailable(self):
         from unittest.mock import patch
-        response = {'research_response': search_response('{}')}
-        with patch('mobile_host._rpc', side_effect=[response, {'content': '{}'}, RuntimeError('HTTP 503'), RuntimeError('HTTP 503')]):
+        response = {'content': '{}', 'research_response': search_response('{}')}
+        with patch('mobile_host._rpc', side_effect=[response, RuntimeError('HTTP 503'), RuntimeError('HTTP 503')]):
             with self.assertRaises(RuntimeError) as caught:
                 self.engine.call('demand', self.task['id'], {'subtask': 'propose_purchase_goals', 'web_search': True})
         self.assertEqual(caught.exception.error_kind, 'output_contract')
