@@ -1,0 +1,510 @@
+{
+  "provenance": "Actual 2026-11-25 JD native heading + first offer screenshot/OCR; task references, window and epoch anonymized. Other tab captures in tests are explicitly simulated.",
+  "state": {
+    "packageName": "com.jingdong.app.mall",
+    "width": 1280,
+    "height": 2772,
+    "screenReady": true,
+    "observerEpoch": "fixture-native-panel",
+    "windowId": 7,
+    "targets": [
+      {
+        "ref": "n0",
+        "text": "优惠",
+        "resourceId": "com.jingdong.app.mall:id/dim",
+        "className": "android.widget.TextView",
+        "clickable": false,
+        "editable": false,
+        "focused": false,
+        "scrollable": false,
+        "verticalScroll": false,
+        "scrollForward": false,
+        "scrollBackward": false,
+        "selected": false,
+        "checked": null,
+        "value": "优惠",
+        "enabled": true,
+        "bounds": {
+          "left": 582,
+          "top": 495,
+          "right": 698,
+          "bottom": 574
+        }
+      },
+      {
+        "ref": "n2",
+        "text": "关闭",
+        "resourceId": "com.jingdong.app.mall:id/dhr",
+        "className": "android.widget.ImageView",
+        "clickable": true,
+        "editable": false,
+        "focused": false,
+        "scrollable": false,
+        "verticalScroll": false,
+        "scrollForward": false,
+        "scrollBackward": false,
+        "selected": false,
+        "checked": null,
+        "enabled": true,
+        "bounds": {
+          "left": 1169,
+          "top": 505,
+          "right": 1228,
+          "bottom": 564
+        }
+      },
+      {
+        "ref": "n5",
+        "text": "已享受优惠",
+        "resourceId": "com.jingdong.app.mall:id/d4c",
+        "className": "android.widget.TextView",
+        "parentRef": "n4",
+        "clickable": false,
+        "editable": false,
+        "focused": false,
+        "scrollable": false,
+        "verticalScroll": false,
+        "scrollForward": false,
+        "scrollBackward": false,
+        "selected": false,
+        "checked": null,
+        "value": "已享受优惠",
+        "enabled": true,
+        "bounds": {
+          "left": 52,
+          "top": 616,
+          "right": 262,
+          "bottom": 672
+        }
+      },
+      {
+        "ref": "n7",
+        "text": "可再享优惠",
+        "resourceId": "com.jingdong.app.mall:id/d4c",
+        "className": "android.widget.TextView",
+        "parentRef": "n6",
+        "clickable": false,
+        "editable": false,
+        "focused": false,
+        "scrollable": false,
+        "verticalScroll": false,
+        "scrollForward": false,
+        "scrollBackward": false,
+        "selected": false,
+        "checked": null,
+        "value": "可再享优惠",
+        "enabled": true,
+        "bounds": {
+          "left": 340,
+          "top": 616,
+          "right": 550,
+          "bottom": 672
+        }
+      },
+      {
+        "ref": "n9",
+        "text": "开通立享",
+        "resourceId": "com.jingdong.app.mall:id/d4c",
+        "className": "android.widget.TextView",
+        "parentRef": "n8",
+        "clickable": false,
+        "editable": false,
+        "focused": false,
+        "scrollable": false,
+        "verticalScroll": false,
+        "scrollForward": false,
+        "scrollBackward": false,
+        "selected": false,
+        "checked": null,
+        "value": "开通立享",
+        "enabled": true,
+        "bounds": {
+          "left": 628,
+          "top": 616,
+          "right": 796,
+          "bottom": 672
+        }
+      }
+    ]
+  },
+  "records": [
+    {
+      "text": "LA6:55 vE",
+      "bounds": [
+        74,
+        61,
+        421,
+        124
+      ]
+    },
+    {
+      "text": "PARIS",
+      "bounds": [
+        175,
+        128,
+        282,
+        152
+      ]
+    },
+    {
+      "text": "已享受优惠",
+      "bounds": [
+        57,
+        624,
+        258,
+        663
+      ]
+    },
+    {
+      "text": "|く |商品 #211纯粹裸不挑肤..P",
+      "bounds": [
+        18,
+        197,
+        1275,
+        265
+      ]
+    },
+    {
+      "text": "可再享优惠",
+      "bounds": [
+        52,
+        772,
+        288,
+        821
+      ]
+    },
+    {
+      "text": "国家贴息",
+      "bounds": [
+        68,
+        879,
+        189,
+        908
+      ]
+    },
+    {
+      "text": "5折",
+      "bounds": [
+        162,
+        931,
+        240,
+        990
+      ]
+    },
+    {
+      "text": "折优",
+      "bounds": [
+        201,
+        955,
+        235,
+        1043
+      ]
+    },
+    {
+      "text": "白条忧惠",
+      "bounds": [
+        140,
+        1019,
+        265,
+        1049
+      ]
+    },
+    {
+      "text": "*l.07",
+      "bounds": [
+        142,
+        1196,
+        257,
+        1260
+      ]
+    },
+    {
+      "text": "|白系券",
+      "bounds": [
+        140,
+        1280,
+        262,
+        1318
+      ]
+    },
+    {
+      "text": "可再亨优惠",
+      "bounds": [
+        343,
+        624,
+        547,
+        663
+      ]
+    },
+    {
+      "text": "新品「粉金」口红",
+      "bounds": [
+        478,
+        299,
+        837,
+        347
+      ]
+    },
+    {
+      "text": "言学生会员)",
+      "bounds": [
+        102,
+        2056,
+        366,
+        2105
+      ]
+    },
+    {
+      "text": "优惠O",
+      "bounds": [
+        584,
+        505,
+        749,
+        559
+      ]
+    },
+    {
+      "text": "享国家消费贴息优惠,白条24期",
+      "bounds": [
+        393,
+        930,
+        1028,
+        976
+      ]
+    },
+    {
+      "text": "无门槛使用",
+      "bounds": [
+        393,
+        1200,
+        610,
+        1241
+      ]
+    },
+    {
+      "text": "息费5折,最高省息费31.44元",
+      "bounds": [
+        393,
+        991,
+        985,
+        1037
+      ]
+    },
+    {
+      "text": "2026.11.26前有效",
+      "bounds": [
+        374,
+        1259,
+        702,
+        1302
+      ]
+    },
+    {
+      "text": "|換购购买1件可优惠换购热销商品",
+      "bounds": [
+        103,
+        1451,
+        680,
+        1487
+      ]
+    },
+    {
+      "text": "开通立享最高再省¥4",
+      "bounds": [
+        55,
+        1852,
+        531,
+        1898
+      ]
+    },
+    {
+      "text": "京东联各卡",
+      "bounds": [
+        166,
+        2425,
+        390,
+        2467
+      ]
+    },
+    {
+      "text": "八9|会100",
+      "bounds": [
+        792,
+        57,
+        1165,
+        103
+      ]
+    },
+    {
+      "text": "开通立享",
+      "bounds": [
+        630,
+        624,
+        794,
+        663
+      ]
+    },
+    {
+      "text": "道订单不参与购物返豆,以订单实际返豆为准。",
+      "bounds": [
+        229,
+        1642,
+        1020,
+        1682
+      ]
+    },
+    {
+      "text": "合计¥235 实际优惠金颜情以结算为准",
+      "bounds": [
+        40,
+        1925,
+        729,
+        1969
+      ]
+    },
+    {
+      "text": "兔费开通,再享海底捞69折",
+      "bounds": [
+        94,
+        2135,
+        559,
+        2174
+      ]
+    },
+    {
+      "text": "我已阅读并同意《用戶声明》",
+      "bounds": [
+        93,
+        2267,
+        577,
+        2303
+      ]
+    },
+    {
+      "text": "「返京豆京东购物返京豆,订单完咸后最高可返23京豆。特珠渠",
+      "bounds": [
+        83,
+        1578,
+        1185,
+        1625
+      ]
+    },
+    {
+      "text": "免费开通,送PLUS会员等特权",
+      "bounds": [
+        94,
+        2499,
+        611,
+        2538
+      ]
+    },
+    {
+      "text": "本单优裹",
+      "bounds": [
+        957,
+        2135,
+        1108,
+        2171
+      ]
+    },
+    {
+      "text": "超级",
+      "bounds": [
+        1130,
+        346,
+        1241,
+        400
+      ]
+    },
+    {
+      "text": "白条",
+      "bounds": [
+        1124,
+        940,
+        1194,
+        976
+      ]
+    },
+    {
+      "text": "X",
+      "bounds": [
+        1174,
+        510,
+        1223,
+        559
+      ]
+    },
+    {
+      "text": "购买",
+      "bounds": [
+        1121,
+        992,
+        1195,
+        1028
+      ]
+    },
+    {
+      "text": "以上仅为初步预估,不代表最约价格,点击查看规则O",
+      "bounds": [
+        170,
+        2664,
+        1109,
+        2704
+      ]
+    },
+    {
+      "text": "立即",
+      "bounds": [
+        1122,
+        1206,
+        1193,
+        1242
+      ]
+    },
+    {
+      "text": "领取",
+      "bounds": [
+        1122,
+        1258,
+        1195,
+        1294
+      ]
+    },
+    {
+      "text": "开通学生会员",
+      "bounds": [
+        934,
+        1875,
+        1196,
+        1921
+      ]
+    },
+    {
+      "text": "支付立减¥140",
+      "bounds": [
+        881,
+        2427,
+        1140,
+        2469
+      ]
+    },
+    {
+      "text": "額外可享",
+      "bounds": [
+        990,
+        2496,
+        1139,
+        2535
+      ]
+    },
+    {
+      "text": "5+",
+      "bounds": [
+        1229,
+        192,
+        1263,
+        224
+      ]
+    }
+  ]
+}

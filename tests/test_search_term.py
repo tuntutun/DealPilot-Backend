@@ -152,7 +152,7 @@ class SearchTermTests(unittest.TestCase):
 
     def test_missing_or_unusable_goal_falls_back_to_the_users_words(self):
         base = json.loads(self.reply()['content'])
-        expected = '京东买华为手机；改成苹果 iPhone 17，预算六千以内'
+        expected = '最新补充：改成苹果 iPhone 17，预算六千以内；原需求：京东买华为手机'
         for changes in ({'product_goal': None}, {'product_goal': '   '}, {'product_goal': 'a' * 101},
                         {'product_goal': ['手机']}):
             with self.subTest(changes=changes):
@@ -169,6 +169,30 @@ class SearchTermTests(unittest.TestCase):
                 directory = self.store.data_dir / 'tasks' / task['id']
                 self.assertEqual(len(list(directory.glob('invalid-*-goal.json'))), 1)
                 self.assertEqual(len(list(directory.glob('answer-*.json'))), 1)
+
+    def test_missing_goal_keeps_latest_correction_before_long_original_and_older_notes(self):
+        original = '京东买华为手机，' + '原需求补充信息。' * 20
+        correction = '改成苹果 iPhone 17，预算六千以内'
+        request = self.request(task_input={'text': original}, human_clarifications=[
+            {'note': '华为黑色，' + '此前配置说明。' * 20}, {'note': correction}, {'note': '   '}])
+        body = {'search_query': '苹果 iPhone 17', 'source_platform': 'JD'}
+        with mock.patch('mobile_host._rpc', return_value={'content': json.dumps(body, ensure_ascii=False)}) as rpc:
+            result = self.engine.call('demand', self.task['id'], request)
+        self.assertEqual(rpc.call_count, 1)
+        self.assertTrue(result['data']['product_goal'].startswith('最新补充：' + correction))
+        self.assertLessEqual(len(result['data']['product_goal']), 100)
+        self.assertEqual(result['data']['search_query'], '苹果 iPhone 17')
+        event = self.store.events(self.task['id'])[-1]
+        saved = json.loads((self.directory() / f"input-{event['data']['request_id']}.json").read_text())
+        self.assertEqual(saved['input'], request)
+        self.assertEqual(saved['model_input']['需求'], original)
+        self.assertIn(correction, saved['model_input']['补充'])
+
+    def test_missing_goal_without_corrections_keeps_user_intent_not_inferred_model(self):
+        answer, _ = self.ask('小米最新手机', False, {'content':
+            '{"search_query":"小米18 Pro","source_platform":"UNKNOWN"}'})
+        self.assertEqual(answer['data']['product_goal'], '小米最新手机')
+        self.assertEqual(answer['data']['search_query'], '小米18 Pro')
 
     def test_goal_falls_back_to_the_search_term_for_a_photo_only_request(self):
         path = self.store.data_dir / 'tasks' / self.task['id'] / 'upload.png'

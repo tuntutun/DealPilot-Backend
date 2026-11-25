@@ -124,6 +124,19 @@ def cart_entry(frame, records):
     return found[0] if len(found)==1 else None
 
 
+def _jd_drawer_bottom(image, height):
+    """Keep a verified JD tab drawer through its light background's lower edge.
+
+    The bottom offer cards contain payment words and a fixed disclaimer. Those
+    are content, not the underlying product's purchase toolbar. Sample the
+    outer margins, outside the text/cards, to exclude the dark system bar.
+    """
+    for y in range(height-1, int(height*.9), -1):
+        if all(image.getpixel((x,y))>=225 for x in (0,1,2,29,30,31)):
+            return min(y+1,int(height*.985))
+    return int(height*.94)
+
+
 def identify(observation, frame, records):
     import guided_pages as pages
     if not frame or not records:
@@ -168,9 +181,10 @@ def identify(observation, frame, records):
                 if sum(v >= 225 for v in row) < len(row) * .85:
                     top = y + 1
                     break
+            jd_bottom=_jd_drawer_bottom(small,h) if observation.get('package')=='com.jingdong.app.mall' and tab_strip else None
     footer = [r['bounds'][1] for r in records if len(r.get('bounds', [])) == 4
               and r['bounds'][1] > h * .8 and re.search(r'加入购物车|领券购买|立即购买|结算|支付', r.get('text', ''))]
-    bottom = min(footer) - 8 if footer else int(h * .94)
+    bottom = jd_bottom if jd_bottom is not None else min(footer) - 8 if footer else int(h * .94)
     if bottom - close_box[3] < h * .18:
         return None
     bounds = [0, top, w, bottom]

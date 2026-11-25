@@ -281,6 +281,7 @@ class OfferScan:
         return True
 
     def browse_tabs(self, observation, route, frame, group):
+        viewer_name=surface_name(observation)
         coverage={'expected':group['expected'], 'visited':[], 'completed':[], 'evidence_refs':{}}
         self.tab_coverage[route]=coverage
         field='offer_tab_coverage' if self.scope=='detail' else 'cart_offer_tab_coverage'
@@ -317,8 +318,16 @@ class OfferScan:
                 coverage['evidence_refs'][name]=list(dict.fromkeys(e['ref'] for e in saved))
             if branch in self.completed_routes:
                 coverage['completed'].append(name)
-            if observation['package']!=self.package or not surface_name(observation): break
-            observation,frame=self.probe(observation,'offer-tab-next:'+route+':'+name)
+            if observation['package']!=self.package or surface_name(observation)!=viewer_name:
+                self.issues.append('优惠页面已切换，余下页签待核')
+                break
+            # Image binding intentionally strips unverified native controls.
+            # Re-read the native state rather than classifying that filtered
+            # snapshot as if it were a new native screen (often UNKNOWN).
+            observation,frame=self.probe(self.read(),'offer-tab-next:'+route+':'+name)
+            if frame and surface_name(observation)!=viewer_name:
+                self.issues.append('优惠页面已切换，余下页签待核')
+                break
             group=viewer.tabs(observation,frame,self.runtime._frame_words(frame)) if frame else None
         missing=[name for name in coverage['expected'] if name not in coverage['visited'] or name not in coverage['completed']]
         if missing:
@@ -326,6 +335,38 @@ class OfferScan:
         else:
             self.completed_routes.add(route)
         return observation
+
+    def initial_viewer_binding(self, before, after, frame):
+        """The first saved JD tab image can refine its native '优惠' heading.
+
+        This is a one-time image binding, not permission to follow a different
+        viewer. Native capture already checks the snapshot; additionally retain
+        the same window, exact heading and saved-frame tab-strip evidence here.
+        """
+        surface=after.get('offer_surface') or {}
+        if (before.get('offer_surface') or before.get('package')!='com.jingdong.app.mall'
+                or after.get('package')!=before['package'] or not frame
+                or surface.get('name')!='京东优惠明细'
+                or surface.get('ref')!=frame.get('observation_id')
+                or after.get('observation_id')!=frame.get('observation_id')):
+            return False
+        old,new=before.get('native_state') or {},after.get('native_state') or {}
+        if any(key not in old or key not in new or old[key]!=new[key]
+               for key in ('observerEpoch','packageName','windowId','width','height')):
+            return False
+        a=pages.panel_heading(before)
+        # Image binding removes unsupported native controls, including a close
+        # icon with no text. Match the retained title directly; panel_heading
+        # itself requires that now-filtered native close control.
+        b=next((node for node in after.get('targets',[]) if a and node.get('id')==a.get('id')),None)
+        bounds=surface.get('bounds')
+        if (not a or not b or pages.label(a)!='优惠' or pages.label(a)!=pages.label(b)
+                or any(a.get(key)!=b.get(key) for key in ('resource_id','class','bounds'))
+                or not isinstance(bounds,list) or len(bounds)!=4
+                or not viewer.inside(b['bounds'],bounds)):
+            return False
+        group=viewer.tabs(after,frame,self.runtime._frame_words(frame))
+        return bool(group and len(group['controls'])>=2)
 
     def browse(self, observation, route, frame=None, parent=None, tab_pass=False):
         seen = set()
@@ -344,7 +385,11 @@ class OfferScan:
                 self.issues.append('已到单次浏览上限，后续内容待核')
                 break
             if frame is None:
+                unbound=observation
                 observation, frame = self.probe(observation, 'offer:%s:%d' % (route, len(seen)))
+                if (not seen and surface_name(observation)!=section
+                        and self.initial_viewer_binding(unbound,observation,frame)):
+                    section=surface_name(observation)
             if self.product_changed(observation):
                 break
             if observation['package'] != self.package or surface_name(observation) != section:

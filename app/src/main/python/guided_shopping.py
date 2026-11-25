@@ -65,6 +65,27 @@ def cart_open_attempted(guide):
     return any(k == key or k.startswith(key + ':retry:') for k in guide.get('dispatches', []))
 
 
+def comparison_finished(context):
+    """Reports are written only when a platform finishes, including explicit partial results."""
+    reports = context.get('platform_reports') or {}
+    return all(isinstance(reports.get(side), dict) and reports[side].get('platform')
+               for side in ('source', 'target'))
+
+
+def stop_comparison_observation(context):
+    guide = context['guided']
+    guide.update(cart_observing=False, cart_observation_requested=False, automatic_cart=False)
+    guide.pop('observer_invitation', None)
+    for report in (context.get('platform_reports') or {}).values():
+        report['cart_observing'] = False
+        baseline = (report.get('purchase') or {}).get('baseline')
+        if isinstance(baseline, dict):
+            baseline['observing'] = False
+    baseline = (guide.get('purchase') or {}).get('baseline')
+    if isinstance(baseline, dict):
+        baseline['observing'] = False
+
+
 def picture_key(observation):
     data = [
         observation.get('package'),
@@ -279,6 +300,8 @@ class GuidedShopping(HandoffReadings):
         invitation = guide.get('result_actions') if closed else task.get('manual_request')
         choice = payload.get('choice')
         actor = payload.get('actor', 'user')
+        if comparison_finished(task.get('context') or {}) and (closed or actor == 'cart_observer'):
+            raise ValueError('两个平台的结果已保存，本次任务已结束。重新比价请回首页发起新任务。')
         observed_cart = actor == 'cart_observer' and choice == 'read_cart' and (
             guide.get('cart_observing') and guide.get('user_cart_ack') and guide['step'] == 'result'
             or guide.get('cart_selection_owner') != 'user' and guide['step'] in {'add', 'cart_wait', 'cart_follow'})
@@ -408,7 +431,7 @@ class GuidedShopping(HandoffReadings):
             task_id,
             'GUIDED_CHOICE',
             message=LABELS[choice],
-            data={'choice': choice, 'handoff_id': payload['handoff_id']},
+            data={'choice': choice, 'handoff_id': payload['handoff_id'], 'actor': actor},
         )
         self._condition.notify_all()
         return updated
@@ -1417,6 +1440,10 @@ class GuidedShopping(HandoffReadings):
             'offer_missing_information': guide.get('offer_missing_information', []),
             'detail_facts': guide.get('detail_facts'),
         }
+        finished = comparison_finished(context)
+        if finished:
+            stop_comparison_observation(context)
+            guide['result_actions']['buttons'] = []
         from dealpilot_algorithm.guided_contract import execution_contract
         facts = guide.get('cart') or {}
         verified = bool(not guide.get('quote_pending') and guide.get('cart_frame_ref') and facts and not pages.missing_cart(facts)
@@ -1442,7 +1469,8 @@ class GuidedShopping(HandoffReadings):
         )
         self.store.event(
             task_id, 'GUIDED_RESULT', message=note, status='SUCCESS' if verified else 'PARTIAL',
-            data={'cart_ref': guide.get('cart_ref'), 'quote_status': result['quote_status']}
+            data={'cart_ref': guide.get('cart_ref'), 'quote_status': result['quote_status'],
+                  'comparison_finished': finished, 'cart_observing': guide.get('cart_observing', False)}
         )
         self._owner('NONE', task_id)
         if (guide.get('cart') or {}).get('quote_scope') == 'user_selected_cart':
@@ -1450,12 +1478,45 @@ class GuidedShopping(HandoffReadings):
             # result is shown, without a model call or another phone action.
             guided_preferences.record_later(self.store, task_id, side)
 
+    def _finish_saved_comparison(self, task, generation=None):
+        """Retire an old observer restart without opening the shop or recomputing evidence."""
+        with self._condition:
+            if generation is not None:
+                self._check(task['id'], generation)
+            task = self.store.get_task(task['id'])
+            if task.get('archived_at') or task['id'] in self._archiving or self._stopping.is_set():
+                raise RuntimeError('当前任务不可恢复')
+            context = copy.deepcopy(task['context'])
+            stop_comparison_observation(context)
+            guide = context['guided']
+            note = '两个平台的结果已保存，本次任务已结束。重新比价请回首页发起新任务。'
+            guide.update(step='result', message=note, result_actions={
+                'id': uuid.uuid4().hex, 'buttons': []})
+            side = context['runtime']['side'].lower()
+            report = context['platform_reports'][side]
+            result = copy.deepcopy(task.get('result') or {})
+            result.update(result_kind='GUIDED_SHOPPING', summary=note,
+                platform_reports=copy.deepcopy(context['platform_reports']))
+            result.setdefault('quote_status', 'verified' if
+                (report.get('purchase') or {}).get('baseline', {}).get('status') == 'verified' else 'incomplete')
+            self._invalidate(task['id'])
+            self._queue = [item for item in self._queue if item != task['id']]
+            updated = self.store.update_task(task['id'], {'context': context, 'status': 'COMPLETED',
+                'phase': 'DONE', 'manual_request': None, 'error': None, 'result': result})
+            if self._active_task_id in {None, task['id']}:
+                self._owner('NONE', task['id'], context['runtime'].get('serial'))
+            self.store.event(task['id'], 'GUIDED_COMPARISON_CLOSED', message=note,
+                data={'reason': 'retired_automatic_cart_restart', 'comparison_finished': True})
+            return updated
+
     def _run(self, task_id, generation):
         task = self.store.get_task(task_id)
         context = copy.deepcopy(task.get('context') or {})
         guide = context.get('guided')
         if not guide:
             return super()._run(task_id, generation)
+        if comparison_finished(context) and guide.get('cart_observation_requested'):
+            return self._finish_saved_comparison(task, generation)
         step = guide['step']
         runtime = context['runtime']
         self._resume_readings(task_id)

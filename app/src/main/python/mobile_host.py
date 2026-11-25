@@ -501,7 +501,19 @@ def _fill_search_goal(found, request):
     limit = SEARCH_TERM_SCHEMA['properties']['product_goal']['maxLength']
     if isinstance(goal, str) and goal.strip() and len(goal) <= limit:
         return False
-    words = '；'.join(w for w in [request.get('需求'), *(request.get('补充') or [])] if w)
+    original = ' '.join(str(request.get('需求') or '').split())
+    notes = [' '.join(note.split()) for note in request.get('补充') or []
+             if isinstance(note, str) and note.strip()]
+    # Keep the newest human correction before the length limit. Older words
+    # remain labelled context, not a competing statement of the current goal.
+    if notes:
+        words = '最新补充：' + notes[-1]
+        if len(notes) > 1:
+            words += '；此前补充：' + '；'.join(reversed(notes[:-1]))
+        if original:
+            words += '；原需求：' + original
+    else:
+        words = original
     found['product_goal'] = ' '.join((words or query).split())[:limit]
     return True
 
@@ -1751,6 +1763,10 @@ def mobile_runtime_type(base, bridge):
                     if payload.get('action') not in {'pause','resume','cancel'}:
                         raise ValueError('请使用当前购物步骤的明确操作')
                     if payload.get('action')=='resume' and previous['status'] in {'PAUSED','ERROR'}:
+                        from guided_shopping import comparison_finished
+                        if (comparison_finished(previous['context'])
+                                and previous['context']['guided'].get('cart_observation_requested')):
+                            return self._finish_saved_comparison(previous)
                         self._guide_restore(previous)
                     updated = super().control(task_id,payload)
                     if payload.get('action') == 'resume':
@@ -1881,7 +1897,10 @@ def _overlay_task(task):
     progress = context.get(side + '_detail_offer_progress') or {}
     guided = context.get('guided')
     if guided:
-        from guided_shopping import STEPS
+        from guided_shopping import STEPS, comparison_finished
+        if task.get('status') == 'COMPLETED' and comparison_finished(context):
+            # Also retires watches from results saved before the completion fix.
+            return None
         from guided_user_cart import POLICY as cart_policy
         return {**{k:task.get(k) for k in ('id','status','side','phase','platform','manual_request','error')},
                 'guided':True,'stage':guided['step'],'step':STEPS.get(guided.get('resume_step') if guided['step']=='blocked' else guided['step'],1),
