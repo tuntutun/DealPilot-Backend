@@ -1,0 +1,218 @@
+{
+  "suites": [
+    {
+      "name": "com.dealpilot.mobile.CartAmountSectionTest",
+      "tests": "3",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.CartIsolationGuardTest",
+      "tests": "2",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.CartOfferEntryTest",
+      "tests": "8",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.CartOfferFooter070Test",
+      "tests": "8",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.CartSurfaceTest",
+      "tests": "7",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.CommerceControlPolicyTest",
+      "tests": "9",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.DashscopeSearchStreamTest",
+      "tests": "5",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.DoubaoRequestsTest",
+      "tests": "15",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.ForegroundWindowPolicyTest",
+      "tests": "8",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.GuidedSurfaceTest",
+      "tests": "17",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.HybridRoutingTest",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.JdOfferEntry067Test",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.JdReadOnlyDetail070Test",
+      "tests": "10",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:45"
+    },
+    {
+      "name": "com.dealpilot.mobile.ModelSkuActionTest",
+      "tests": "5",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.NativeActionPolicyTest",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.OverlayProgressTest",
+      "tests": "8",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.ReadonlyOfferGuardTest",
+      "tests": "19",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.ReadonlyOfferSessionTest",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.SearchEntryGuardTest",
+      "tests": "2",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.SearchHome070Test",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.SelectedSkuCartTest",
+      "tests": "8",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.SkuImageGuardTest",
+      "tests": "4",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.StructuredCountdownTest",
+      "tests": "6",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.TaobaoReadOnlyDetailTest",
+      "tests": "3",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.TransientTextLogTest",
+      "tests": "3",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    },
+    {
+      "name": "com.dealpilot.mobile.VisualSkuAddTest",
+      "tests": "5",
+      "failures": "0",
+      "errors": "0",
+      "skipped": "0",
+      "timestamp": "2026-11-26T03:17:46"
+    }
+  ],
+  "totals": {
+    "tests": 175,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  }
+}

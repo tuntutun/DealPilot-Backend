@@ -1,0 +1,42 @@
+{
+  "sources": [
+    {
+      "source_file": "offer-readonly-071-backend-final.log",
+      "source_sha256": "7bb6b337b6faee4e4edb1c71a0140787787d0a7c5dfe8f9b482de938e1c3bf20",
+      "published_file": "logs/backend-final.log",
+      "published_sha256": "7bb6b337b6faee4e4edb1c71a0140787787d0a7c5dfe8f9b482de938e1c3bf20",
+      "treatment": "Replace local user/workspace/temp paths; retain test output."
+    },
+    {
+      "source_file": "offer-readonly-071-native-tests.log",
+      "source_sha256": "2d38a6a3ec550e00f1b9add05cc40f54bafccc5c117451de6951effda061bdeb",
+      "published_file": "logs/native-tests-lint.log",
+      "published_sha256": "907425423897477ab0059161baa328f5aba40fbbcebad0213d1efd0cdca56940",
+      "treatment": "Replace local user/workspace/temp paths; retain test output."
+    },
+    {
+      "source_file": "offer-readonly-071-published-build.log",
+      "source_sha256": "953ee5f8e7d401ad85e95a3199e55d95c9558adb4a4b1cb43fd807bff9609f80",
+      "published_file": "logs/published-build.log",
+      "published_sha256": "ba7fde44ae069b3df3d97bdccf44a4856fdab772a7ad7b878c5fba6170f09c85",
+      "treatment": "Replace local user/workspace/temp paths; retain test output."
+    },
+    {
+      "source_file": "offer-readonly-071-algorithm-final.log",
+      "source_sha256": "e347e0eb5621083bd65f09c03b3a9f0f073a8e414273415cd5eb2a713ab9b57c",
+      "published_file": "logs/algorithm-final.log",
+      "published_sha256": "e347e0eb5621083bd65f09c03b3a9f0f073a8e414273415cd5eb2a713ab9b57c",
+      "treatment": "Replace local user/workspace/temp paths; retain test output."
+    },
+    {
+      "source_file": "d50cde72-44be-4b1e-8438-4d3209dbb114.json",
+      "source_sha256": "f2373fd75f66929476da1d44a00bfed3645218d7498dd119ecdc11eafa4aed97",
+      "source_event_count": 726,
+      "published_file": "logs/latest-device-events.jsonl",
+      "published_sha256": "f6f0dea33477f657087f43076b30d256a482cbb4ccb7f49040c9baeea3955037",
+      "published_event_count": 726,
+      "treatment": "Whitelist event metadata and diagnostic fields; omit UI/OCR text in diagnostic trees, action target text, full model I/O, preferences, account/cart contents, runtime serial, and screenshots. ROLE_END and GUIDED_USER_CART_OBSERVED messages are replaced with neutral status text and flagged message_redacted. Every original event ID is retained."
+    }
+  ],
+  "note": "Source hashes identify local originals. Published hashes identify sanitized logs. Raw device exports and APKs remain outside the repository."
+}
