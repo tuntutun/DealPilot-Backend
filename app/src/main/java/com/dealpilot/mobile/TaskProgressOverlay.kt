@@ -121,18 +121,18 @@ internal class TaskProgressOverlay(
         val full = layout == OverlayLayout.GUIDANCE
         val busy = layout == OverlayLayout.BUSY
         val bounds = manager.currentWindowMetrics.bounds
-        val width = min(dp(if (layout == OverlayLayout.COLLAPSED) 246 else 350), bounds.width() - dp(32))
+        val width = min(dp(if (layout == OverlayLayout.COLLAPSED) 220 else 310), bounds.width() - dp(32))
         if (params.width != width) {
             params.width = width
             params.x = params.x.coerceIn(0, (bounds.width() - width).coerceAtLeast(0))
             if (attached) manager.updateViewLayout(root, params)
         }
-        root?.setPadding(dp(if (busy) 16 else 20), dp(if (busy) 14 else 4), dp(if (busy) 16 else 20), dp(if (full) 20 else if (busy) 14 else 4))
+        root?.setPadding(dp(if (busy) 14 else 16), dp(if (busy) 10 else 2), dp(if (busy) 14 else 16), dp(if (full) 14 else if (busy) 10 else 2))
         handleView?.apply {
-            text = if (busy) guidance.title else if (full) "DP · ${guidance.platform}" else "DP · ${guidance.title}"
-            textSize = if (busy) 13f else if (full) 11f else 12f
-            setTextColor(if (busy) INK else MUTED)
-            minHeight = if (busy) 0 else dp(44)
+            text = if (full && (showingMenu || stopConfirmation || manual)) "DP · ${guidance.platform}" else if (full || busy) guidance.title else "DP · ${guidance.title}"
+            textSize = if (full && !showingMenu && !stopConfirmation && !manual) 16f else if (busy) 13f else 12f
+            setTextColor(if (busy || full) INK else MUTED)
+            minHeight = if (busy) 0 else dp(36)
         }
         handleView?.contentDescription = "${guidance.title}，点按${if (expanded) "收起" else "展开"}指引，拖动可移动"
         busySubtitle?.apply {
@@ -146,10 +146,11 @@ internal class TaskProgressOverlay(
         identityDot?.layoutParams = LinearLayout.LayoutParams(dp(if (busy) 7 else 5), dp(if (busy) 7 else 5)).apply { marginEnd = dp(if (busy) 12 else 8) }
         collapseButton?.text = if (expanded) "−" else "+"
         collapseButton?.contentDescription = if (expanded) "收起指引" else "展开指引"
-        collapseButton?.visibility = if (busy) View.GONE else View.VISIBLE
+        collapseButton?.visibility = View.GONE
         content?.visibility = if (full) View.VISIBLE else View.GONE
         heading?.text = when { stopConfirmation -> "终止这次任务？"; showingMenu -> "任务选项"; manual -> "由你准备当前页面"; else -> guidance.title }
         heading?.setTextColor(INK)
+        heading?.visibility = if (showingMenu || stopConfirmation || manual) View.VISIBLE else View.GONE
         instruction?.text = when {
             stopConfirmation -> "停止后不再继续操作，已有结果与截图会保留。"
             manual -> guidance.manualInstruction
@@ -229,7 +230,7 @@ internal class TaskProgressOverlay(
         if (progress?.guided == true) params.y = manager.currentWindowMetrics.bounds.height() / 2
         val panel = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(20))
-            background = surface(WHITE, 16, LINE); elevation = dp(7).toFloat()
+            background = surface(WHITE, 20, LINE); elevation = dp(3).toFloat()
         }
         val header = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
         identityDot = View(service).apply { background = surface(BLUE, 8) }
@@ -246,10 +247,10 @@ internal class TaskProgressOverlay(
             .also { handleColumn.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) }) }
         header.addView(handleColumn, LinearLayout.LayoutParams(0, -2, 1f))
         collapseButton = iconButton("−", "收起指引") { toggleExpanded() }
-            .also { header.addView(it, LinearLayout.LayoutParams(dp(40), dp(44))) }
+            .also { header.addView(it, LinearLayout.LayoutParams(dp(40), dp(40))) }
         header.addView(iconButton("⋯", "任务菜单，可暂停或终止任务") {
             expanded = true; menuExpanded = !menuExpanded; stopConfirmation = false; render()
-        }, LinearLayout.LayoutParams(dp(40), dp(44)))
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
         panel.addView(header)
         val maxBodyHeight = (manager.currentWindowMetrics.bounds.height() * 0.4).toInt()
         val scroller = object : ScrollView(service) {
@@ -261,13 +262,13 @@ internal class TaskProgressOverlay(
         }.apply { isFillViewport = false }
         val column = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
         heading = TextView(service).apply {
-            textSize = 17f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 16f; setTextColor(INK); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setPadding(0, dp(4), 0, dp(8)); setLineSpacing(dp(2).toFloat(), 1f)
         }.also { column.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         val row = LinearLayout(service).apply { gravity = Gravity.TOP }
         instructionRow = row
         instruction = TextView(service).apply {
-            textSize = 13f; setTextColor(MUTED); setLineSpacing(dp(3).toFloat(), 1f)
+            textSize = 12f; setTextColor(MUTED); setLineSpacing(dp(2).toFloat(), 1f)
         }.also { row.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         column.addView(row, LinearLayout.LayoutParams(-1, -2))
         menu = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }.also { column.addView(it) }
@@ -280,7 +281,7 @@ internal class TaskProgressOverlay(
             textSize = 12f
         }
             .also { actions.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }) }
-        panel.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        panel.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         feedbackView = TextView(service).apply {
             textSize = 11f; setTextColor(MUTED); gravity = Gravity.CENTER; setPadding(0, dp(9), 0, 0)
         }.also { panel.addView(it) }
