@@ -332,7 +332,12 @@ internal object GuidedSurface {
                     kind == "tap" && intent == "OPEN_SEARCH" && SearchEntryGuard.stable(expected,current,searchControl))
             val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "CLOSE_POPUP", "RETURN_SEARCH_HOME", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)
-            if (!search && !navigation) return false
+            // A popup's own carousel keeps changing its text (0.5.72 Taobao "好物立减/单品直降"
+            // refused both closes). Its exact close node, still a mid-screen popup close and
+            // with no selection change, is enough: closing commits nothing.
+            val popup = boundNavigationTarget && kind == "tap" && intent == "CLOSE_POPUP" &&
+                popupClose(expected) && popupClose(current) && selections(expected) == selections(current)
+            if (!search && !navigation && !popup) return false
         }
         if (kind == "tap" && intent in setOf("SELECT_CART_ROW","DESELECT_CART_ROW")) return (boundNavigationTarget || visualCart) && isCart(current)
         if (kind == "swipe") return canCapture(current) && when (intent) {

@@ -124,6 +124,12 @@ class GuidedSurfaceTest {
         assertTrue(GuidedSurface.permits("tap", "CLOSE_POPUP", popup, popup, "workbench", true, boundNavigationTarget = true))
         assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", popup, popup, "workbench", true, boundNavigationTarget = false))
         assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", popup, popup, "workbench", false, boundNavigationTarget = true))
+        // 0.5.72: the popup's own text carousel moved between reading and tapping.
+        val scrolled = home(close("关闭按钮", 488, 1713, 104)).apply { getJSONArray("targets").put(JSONObject().put("text", "单品直降，天天享优惠")) }
+        assertTrue(GuidedSurface.permits("tap", "CLOSE_POPUP", scrolled, popup, "workbench", true, boundNavigationTarget = true))
+        assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", scrolled, popup, "workbench", true, boundNavigationTarget = false))
+        assertFalse(GuidedSurface.permits("tap", "OPEN_SEARCH", scrolled, popup, "workbench", true, boundNavigationTarget = true))
+        assertFalse(GuidedSurface.permits("tap", "CLOSE_POPUP", home(), popup, "workbench", true, boundNavigationTarget = true))
         // No close control, a toolbar close at the very top, a huge or inert one: not a popup close.
         for (state in listOf(home(), home(close("关闭", 20, 60, 100)), home(close("关闭", 0, 900, 600)),
                 home(close("关闭", 488, 1713, 104, clickable = false)), home(close("立即领取", 488, 1713, 104)))) {
