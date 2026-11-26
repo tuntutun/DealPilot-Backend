@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'app/src/main/python'),str(ROOT/'kernel/DealPilot-Backend'),str(ROOT/'kernel/DealPilot-Algorithm')]
-from guided_offer_proof import read_offers, merge_repair
+from guided_offer_proof import read_offers, merge_repair, needs_offer_reread
 from guided_readings import offer_summary
 from dealpilot_algorithm.purchase import purchase_report
 
@@ -44,6 +44,25 @@ class RewardOmissionTests(unittest.TestCase):
         self.assertEqual(item['reward']['evidence_refs'],[data['ref']])
         self.assertIsNone(item['reward']['expiry_text'])
         self.assertIsNone(item['reward']['cash_equivalent_minor'])
+
+    def test_a_reward_found_by_ocr_or_a_plain_price_label_does_not_cost_a_reread(self):
+        data=self.fixture()
+        facts,_=read_offers({'surface':{'bounds':[0,505,1280,2582]}},data['ocr'],data['model'],data['ref'],data['dimensions'])
+        # The OCR reward is kept as a candidate, but it is not a row the model got wrong.
+        self.assertTrue(facts['candidates'])
+        self.assertEqual(facts['repairable_candidates'],0)
+        self.assertFalse(needs_offer_reread(facts,{}))
+        plain={'amount_minor':599900,'label':'商品价格'}
+        self.assertFalse(needs_offer_reread({**facts,'display_price':None},{'display_price':plain}))
+        placed={'amount_minor':549900,'label':'券后价'}
+        self.assertTrue(needs_offer_reread({**facts,'display_price':None},{'display_price':placed}))
+        self.assertFalse(needs_offer_reread({**facts,'display_price':{'amount_minor':549900}},{'display_price':placed}))
+        unsupported=copy.deepcopy(data['model'][0])
+        unsupported.update(source_text='满999减100',source_fragments=['满999减100'])
+        missed,_=read_offers({'surface':{'bounds':[0,505,1280,2582]}},data['ocr'],data['model']+[unsupported],
+                             data['ref'],data['dimensions'])
+        self.assertEqual(missed['repairable_candidates'],1)
+        self.assertTrue(needs_offer_reread(missed,{}))
 
     def test_ocr_only_cash_balances_and_ambiguous_rewards_do_not_enter_offers(self):
         for text in ['立减1299元','账户积分余额1299积分','预计可得12.99积分','预计可得129,9积分',

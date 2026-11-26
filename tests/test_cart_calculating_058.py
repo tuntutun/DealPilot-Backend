@@ -28,6 +28,7 @@ class Captures(GuidedShopping):
         self.text_reader=Mock();self.text_reader.read_crop.return_value=[]
         self.frames=[];self.words={};self.index=1;self.pictures=[];self.delays=[]
         self.cancelled=False;self.cancel_on_wait=False;self.cancel_on_capture=False
+        self.queued=[]
         for i,rows in enumerate(records):
             ref='frame-'+str(i);path=Path(folder)/(ref+'.png')
             Image.new('RGB',(1280,2772),'white').save(path)
@@ -41,6 +42,9 @@ class Captures(GuidedShopping):
 
     def _check(self,*args):
         if self.cancelled:raise _Interrupted()
+
+    def _queue_reading(self,task_id,context,generation,section,frame,native):
+        self.queued.append((section,frame['observation_id'],native))
 
     def _pause(self,task_id,delay):
         self.delays.append(delay)
@@ -98,8 +102,11 @@ class CartCalculatingTests(unittest.TestCase):
             self.assertEqual(result['image_row_ref'],'frame-2')
             self.assertEqual(runtime.context['guided']['cart_frame_ref'],'frame-2')
             self.assertEqual(runtime.context['guided']['cart_calculation_wait']['state'],'stable')
-            self.assertEqual(runtime.engine.call.call_count,1)
-            self.assertEqual(runtime.engine.call.call_args.args[2]['input_refs'],['frame-2'])
+            # The quote is from the stable frame's footer; its item rows are read in the
+            # background from that same frame, not while the phone waits on the cart.
+            runtime.engine.call.assert_not_called()
+            self.assertEqual([(section,ref) for section,ref,_ in runtime.queued],[('cart','frame-2')])
+            self.assertTrue(runtime.queued[0][2]['user_cart'])
             self.assertEqual(offers.return_value.cart.call_args.args[1]['observation_id'],'frame-2')
 
     def test_never_stable_is_bounded_keeps_latest_evidence_and_specific_wait_reason(self):

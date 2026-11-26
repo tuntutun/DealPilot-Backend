@@ -36,6 +36,20 @@ def amount_unconfirmed(row, issues):
     return False
 
 
+def needs_offer_reread(facts, discount):
+    """Whether a second look at the same offer image can fix anything.
+
+    Only model-written rows the image did not support, or an after-discount price
+    the model placed wrongly. A price labelled "商品价格" stays rejected however
+    often it is re-read, and OCR-observed rewards are not the model's misses. In
+    the 0.5.71 run 8 of 10 offer frames were re-read and 4 re-reads found nothing.
+    """
+    price = (discount or {}).get('display_price') or {}
+    price_fixable = (price.get('amount_minor') is not None and not facts.get('display_price')
+                     and bool(DISPLAY_PRICE_LABEL.search(str(price.get('label') or ''))))
+    return bool(facts.get('repairable_candidates') or price_fixable)
+
+
 def merge_repair(facts, extra):
     """Resolve only repaired candidates; retain unrelated valid facts and gaps."""
     issues=[*facts.get('issues',[]),*extra.get('issues',[])]
@@ -62,6 +76,10 @@ def offer_page_supported(page, platform, visible_viewer):
     return (page.get('platform') == platform and page.get('page_loaded') is not False
             and (page.get('page_type') == 'OFFER_PANEL' or visible_viewer and page.get('page_type') == 'PRODUCT_DETAIL')
             and not any(o.get('blocking') and o.get('type') in {'LOGIN','VERIFICATION'} for o in page.get('overlays',[])))
+
+
+# Only a price labelled as after-discount can stand as the displayed price.
+DISPLAY_PRICE_LABEL = re.compile(r'优惠后|券后|到手价|预估价')
 
 
 def canonical(text):
@@ -95,7 +113,7 @@ def display_price(row, records, ref, dimensions=None):
     amount, label = (row or {}).get('amount_minor'), (row or {}).get('label')
     if not text or type(amount) is not int or amount < 0 or not label or canonical(label) not in canonical(text):
         return None
-    if not re.search(r'优惠后|券后|到手价|预估价', label):
+    if not DISPLAY_PRICE_LABEL.search(label):
         return None
     numbers = {int(Decimal(s.replace(',', '')) * 100) for s in re.findall(r'\d+(?:,\d{3})*(?:\.\d{1,2})?', text)}
     if numbers != {amount}:
@@ -317,9 +335,13 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
     empty = any(pages.EMPTY_OFFERS.fullmatch(s) for s in lines)
     candidates = [dict(o) for o in model if o.get('evidence_ref') == ref
                   and canonical(o.get('source_text')) not in supported_sources]
+    # Rows the model wrote that the saved image did not support: the only ones a
+    # second look at the image can fix. OCR-observed rewards are kept as
+    # candidates but are not the model's misses.
+    repairable = len(candidates)
     candidates.extend(reward_candidates)
     return {'offers': list(accepted.values()), 'issues': issues, 'candidates': candidates,
-            'offer_rules': offer_rules}, empty
+            'offer_rules': offer_rules, 'repairable_candidates': repairable}, empty
 
 
 def detail_subsidies(native_rows, records, ref, dimensions=None):

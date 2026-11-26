@@ -1,4 +1,4 @@
-"""Direct cart/offer reads keep saved-image proof; detail identity stays two-stage."""
+"""Direct cart/detail/offer reads keep saved-image proof; click-locating stays two-stage."""
 import copy
 import json
 import shutil
@@ -175,7 +175,7 @@ class DirectImageReadTests(unittest.TestCase):
         self.assertEqual(result['data']['frame_ref'],'current')
         self.assertEqual(result['data']['verification']['before_ref'],'previous')
 
-    def test_detail_identity_click_locating_and_unguided_reads_still_collect_first(self):
+    def test_detail_identity_and_click_locating_and_unguided_reads(self):
         page={'platform':'TAOBAO_FAMILY','page_type':'PRODUCT_DETAIL','page_loaded':True,
             'search_query':None,'search_scope':'UNKNOWN','overlays':[],
             'selected_product_visible':True,'description':'商品详情','landmarks':[]}
@@ -200,7 +200,7 @@ class DirectImageReadTests(unittest.TestCase):
                 self.store.update_task(self.task['id'],{'context':context})
                 # Force the normal CI ordering: both parallel detail readers
                 # collect before either structures. Array adjacency is not a chain.
-                barrier=threading.Barrier(2) if subtask=='DETAIL_OFFER_ENTRY' else None
+                barrier=None
                 collection='本张原图：小米18 Pro；未显示店铺、规格、优惠条款或加购按钮；位置未知。'
                 def respond(method,payload):
                     if method!='model':return original_request(method,payload)
@@ -222,11 +222,20 @@ class DirectImageReadTests(unittest.TestCase):
                 chains={}
                 for request in self.requests:
                     chains.setdefault(request['request_id'],[]).append(request)
-                    self.assertNotIn('direct_image_result',request)
-                self.assertEqual(len(chains),2 if barrier else 1)
-                if barrier:
-                    self.assertEqual([r['response_mode'] for r in self.requests[:2]],['collect','collect'])
+                if subtask=='DETAIL_OFFER_ENTRY':
+                    # Both parallel detail readers answer from the image in one strict call.
+                    self.assertEqual(len(chains),2)
                     self.assertEqual({chain[0]['section'] for chain in chains.values()},{'identity','discount'})
+                    for chain in chains.values():
+                        self.assertEqual(len(chain),1)
+                        self.assertEqual(chain[0]['response_mode'],'structure')
+                        self.assertTrue(chain[0]['direct_image_result'])
+                        self.assertEqual(len(chain[0]['images']),1)
+                        self.assertNotIn('collected_observation',chain[0]['input'])
+                    continue
+                for request in self.requests:
+                    self.assertNotIn('direct_image_result',request)
+                self.assertEqual(len(chains),1)
                 for chain in chains.values():
                     self.assertEqual([r['response_mode'] for r in chain],['collect','structure'])
                     self.assertEqual(len(chain[0]['images']),1)
@@ -239,6 +248,10 @@ class DirectImageReadTests(unittest.TestCase):
         self.assertFalse(pages.matches_title('小米18Pro手机','华为Mate80 Pro手机'))
         self.assertTrue(pages.matches_title('天猫精灵智能音箱旗舰版','天猫精灵 智能音箱旗舰版'))
         self.assertTrue(pages.matches_title('小米18Pro手机','小米18 Pro手机新品'))
+        # A badge read as a separate word before the title is not part of the name.
+        self.assertTrue(pages.matches_title('小米18Pro手机新品徕卡','天猫 小米18Pro手机新品徕卡'))
+        self.assertTrue(pages.matches_title('京东自营 小米18Pro手机','小米18Pro手机'))
+        self.assertFalse(pages.matches_title('天猫 华为Mate80 Pro手机','小米18Pro手机'))
 
 
 if __name__ == '__main__':

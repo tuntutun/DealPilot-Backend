@@ -46,6 +46,12 @@ def viewport(observation, frame):
     return hashlib.sha256(repr(lines).encode() + pixels).hexdigest()
 
 
+# The cart total is already read from OCR. Finding or auditing the cart's detail
+# viewer by model cost 14.4 s in the 0.5.71 run and changed no quote; an entry the
+# rules miss is recorded as 待核 instead.
+USE_MODEL_IN_CART = False
+
+
 class OfferScan:
     def __init__(self, runtime, task_id, context, generation, scope='detail'):
         self.runtime, self.args = runtime, (task_id, context, generation)
@@ -65,6 +71,9 @@ class OfferScan:
         self.semantic = SemanticOfferBrowse(runtime,task_id,context,generation)
         self.last_frame = None
         self.saved_image_signatures = set()
+        # A drawer drawn as a web layer leaves the product page in the accessibility
+        # tree; once one was seen, only a fresh picture can show it has closed.
+        self.seen_visual_drawer = False
 
     def product_changed(self, observation, expected=None):
         """Reject a known different detail product, including a title behind its drawer."""
@@ -147,6 +156,7 @@ class OfferScan:
             if cart_bound:
                 observation = {**observation, 'cart_offer_probe': True}
             observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
+            self.seen_visual_drawer = self.seen_visual_drawer or bool(observation.get('offer_surface'))
             if cart_bound and not surface_name(observation) and pages.cart_photo_kind(frame,self.runtime._frame_words(frame)) == 'cart_screenshot':
                 observation = {**observation, 'verified_cart_photo': True}
         return observation, frame
@@ -570,6 +580,7 @@ class OfferScan:
         needs_first_scroll = observation['package'] == 'com.jingdong.app.mall' and (self.scope=='detail' or tab_pass)
         if frame:
             observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
+            self.seen_visual_drawer = self.seen_visual_drawer or bool(observation.get('offer_surface'))
         stationary = 0
         section = surface_name(observation)
         while observation['package'] == self.package and surface_name(observation) == section and section:
@@ -751,8 +762,11 @@ class OfferScan:
             self.semantic.state['stopped']=True;self.semantic.persist()
         # Model use is a bounded fallback/end audit, not a replacement for each
         # screen of the known browser. Never infer completeness from stillness.
-        if (current['package']==self.package and not self.product_changed(current)
-                and (not name or self.last_frame is not None)):
+        # Model inspection is only for a drawer the rules could not find. A known
+        # drawer's end is decided by page change (bottom marker, content fits, no
+        # change after bounded scrolls); its gaps stay recorded as 待核. An audit
+        # costs a picture and a ~15 s model call (0.5.71 cart: 14.4 s).
+        if current['package']==self.package and not self.product_changed(current) and not name:
             current=self.semantic_flow(current,frame if current is observation else None,
                                        allow_legacy=not bool(name))
         self.observation = current
@@ -786,6 +800,16 @@ class OfferScan:
                 return False
             title = pages.detail_title(view, self.guide.get('query', ''))
             return not title or not self.guide.get('title') or pages.matches_title(title, self.guide['title'])
+        if self.seen_visual_drawer and not current.get('offer_surface') and current.get('surface')!='offer_readonly':
+            # 0.5.71 Taobao: the last picture failed, the tree showed the product page
+            # under the still-open drawer, and the phone was handed back with it open.
+            checked, checked_frame = self.probe(self.read(), 'restore-check:' + uuid.uuid4().hex)
+            if not checked_frame:
+                # Without a picture only a page that left the product/offer view (a SKU
+                # sheet, the cart) is known to be free of the drawer.
+                self.observation = checked
+                return ready(checked) and pages.page(checked) not in {'PRODUCT_DETAIL', 'OFFER_PANEL'}
+            current = checked
         if current.get('surface')=='offer_readonly' and not ready(current):
             fresh=self.read()
             if ready(fresh):
@@ -862,7 +886,7 @@ class OfferScan:
         from guided_user_cart import same_capture
         semantic_cart=bool(self.guide.get('cart_ref') and self.guide.get('cart_capture_binding')
             and same_capture(self.guide['cart_capture_binding'],observation.get('native_state')))
-        if not names and semantic_cart:
+        if not names and semantic_cart and USE_MODEL_IN_CART:
             fresh=self.optional_cart_current(require_cart=True)
             if fresh is None:
                 note='购物车优惠：'+'。'.join(dict.fromkeys(self.issues))
@@ -922,7 +946,7 @@ class OfferScan:
                 self.observation = opened
                 break
             self.observation = self.browse(opened, '购物车 / ' + name, opened_frame)
-            if semantic_cart and (self.issues or not self.completed_routes):
+            if semantic_cart and USE_MODEL_IN_CART and (self.issues or not self.completed_routes):
                 self.observation=self.semantic_flow(self.observation)
             if not self.restore('CART'):
                 self.issues.append('优惠截图已保留，请自行关闭优惠页面返回购物车')

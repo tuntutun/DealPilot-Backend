@@ -67,6 +67,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             "add_selected_sku" -> runBlocking { withContext(Dispatchers.Main) { phone().execute(input, owner, ownerTask, selectedSku = true) } }
             "bind_selected_sku" -> runBlocking { withContext(Dispatchers.Main) { phone().bindSelectedSku(input, owner, ownerTask) } }
             "restore_shop" -> runBlocking { withContext(Dispatchers.Main) { phone().restoreShop(input.optString("platform")) } }
+            "show_task" -> runBlocking { withContext(Dispatchers.Main) { phone().showTask(input.getString("task_id")) } }
             "ocr" -> ocr(input.getString("path"))
             "cart_offer_ocr" -> cartOfferOcr(input.getString("path"), input.getString("package"))
             "model" -> model(input)
