@@ -64,6 +64,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             "bind_selected_sku" -> runBlocking { withContext(Dispatchers.Main) { phone().bindSelectedSku(input, owner, ownerTask) } }
             "restore_shop" -> runBlocking { withContext(Dispatchers.Main) { phone().restoreShop(input.optString("platform")) } }
             "ocr" -> ocr(input.getString("path"))
+            "cart_offer_ocr" -> cartOfferOcr(input.getString("path"), input.getString("package"))
             "model" -> model(input)
             else -> error("Unknown mobile bridge operation")
         }.toString()
@@ -88,6 +89,36 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             val records = imageText(bitmap)
             return JSONObject().put("ok", true).put("records", records).put("width", bitmap.width).put("height", bitmap.height)
         } finally { bitmap.recycle() }
+    }
+    private fun cartOfferOcr(path: String, packageName: String): JSONObject {
+        val bitmap = BitmapFactory.decodeFile(path) ?: error("截图不可读")
+        try { return cartOfferText(bitmap, packageName) } finally { bitmap.recycle() }
+    }
+
+    /** The host and the final saved/fresh click guard share this exact OCR path. */
+    internal fun cartOfferText(bitmap: Bitmap, packageName: String): JSONObject {
+        val original = imageText(bitmap)
+        val diagnostic = JSONObject().put("used", false).put("bounds", JSONObject.NULL).put("scale", 1)
+        fun result(rows: JSONArray, reason: String) = JSONObject().put("ok", true).put("records", rows)
+            .put("width", bitmap.width).put("height", bitmap.height)
+            .put("footer_ocr", diagnostic.put("reason", reason))
+        if (CartOfferEntry.find(original, bitmap.width, bitmap.height, packageName) != null)
+            return result(original, "full_image_entry_found")
+        val decision = CartOfferEntry.footerCrop(original, bitmap.width, bitmap.height, packageName)
+        val plan = decision.crop ?: return result(original, decision.reason)
+        diagnostic.put("used", true).put("bounds", JSONArray(plan.bounds)).put("scale", plan.scale)
+        val bounds = plan.bounds
+        val crop = Bitmap.createBitmap(bitmap, bounds[0], bounds[1], bounds[2]-bounds[0], bounds[3]-bounds[1])
+        try {
+            val enlarged = Bitmap.createScaledBitmap(crop, crop.width*plan.scale, crop.height*plan.scale, true)
+            try {
+                val combined = CartOfferEntry.mergeFooter(original, imageText(enlarged), plan, bitmap.width, bitmap.height)
+                return result(combined, "refined_" + CartOfferEntry.inspect(combined, bitmap.width, bitmap.height, packageName).reason)
+            } finally { if (enlarged !== crop) enlarged.recycle() }
+        } catch (failure: Exception) {
+            diagnostic.put("error_kind", failure.javaClass.simpleName)
+            return result(original, "crop_ocr_failed")
+        } finally { if (crop !== bitmap) crop.recycle() }
     }
     fun checkModel(config: ModelConfig): String {
         require(config.provider == ModelProvider.DOUBAO) { "看图检查使用豆包配置" }

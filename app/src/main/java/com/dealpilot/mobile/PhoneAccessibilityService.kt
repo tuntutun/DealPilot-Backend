@@ -632,7 +632,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 return receipt(result,result,if (result) null else "semantic_click_unavailable")
             }
             markDispatched(id)
-            if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_offer_close") && !args.has("visual_offer_control") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET","CLOSE_POPUP")) {
+            if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_offer_close") && !args.has("visual_offer_control") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET","CLOSE_POPUP","RETURN_SEARCH_HOME")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
                 if (!args.optBoolean("visual_entry")) {
@@ -770,43 +770,106 @@ class PhoneAccessibilityService : AccessibilityService() {
     /** Reprove a cart details link independently of the opaque accessibility tree. */
     private suspend fun openCartOffer(input: JSONObject, expected: JSONObject, task: String): JSONObject {
         val args=input.getJSONObject("args");val ref=args.optString("visual_offer_ref");val id=input.optString("request_id")
+        val diagnostic=JSONObject()
+        fun recorded(ok:Boolean,sent:Boolean,error:String?=null,reason:String?=error):JSONObject {
+            diagnostic.put("reason",reason ?: "accepted")
+            return receipt(ok,sent,error).put("capture_diagnostics",JSONObject().put("cart_offer",diagnostic))
+        }
         if(input.optString("action")!="tap" || !args.optBoolean("guided") || input.optJSONObject("target")!=null ||
             args.optString("native_intent")!="OPEN_DISCOUNT_PANEL" || lastGuidedFrame!=(task to ref))
-            return receipt(false,false,"cart_offer_image_mismatch")
+            return recorded(false,false,"cart_offer_image_mismatch","request_contract")
         val saved=lastGuidedPicture?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
-            ?: return receipt(false,false,"cart_offer_image_missing")
+            ?: return recorded(false,false,"cart_offer_image_missing")
         hideControls()
         try {
             awaitControlsHidden()
             val bridge=(application as MobileApplication).controller.bridge
-            fun permitted(state:JSONObject)=bridge.owner=="AGENT" && bridge.ownerTask==task &&
-                state.optString("packageName") in guidedPackages(args.optString("platform")) &&
-                sameSurface(expected,state) && GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)==null
-            if(!permitted(snapshot(guidedPackages(args.optString("platform")))))return receipt(false,false,"page_state_changed")
-            val original=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(saved)},saved.width,saved.height,expected.optString("packageName"))
-                ?: return receipt(false,false,"cart_offer_entry_unavailable")
+            fun permission(state:JSONObject):JSONObject {
+                val failure=GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)
+                val checks=JSONObject().put("owner_match",bridge.owner=="AGENT").put("task_match",bridge.ownerTask==task)
+                    .put("package_allowed",state.optString("packageName") in guidedPackages(args.optString("platform")))
+                    .put("surface_match",sameSurface(expected,state)).put("capture_failure",failure ?: JSONObject.NULL)
+                checks.put("permitted",checks.getBoolean("owner_match") && checks.getBoolean("task_match") &&
+                    checks.getBoolean("package_allowed") && checks.getBoolean("surface_match") && failure==null)
+                if(!checks.getBoolean("surface_match")) checks.put("surface_changed",JSONArray(
+                    listOf("observerEpoch","packageName","windowId","width","height").filter { expected.opt(it)!=state.opt(it) }))
+                return checks
+            }
+            val initial=permission(snapshot(guidedPackages(args.optString("platform"))))
+            diagnostic.put("initial_permission",initial)
+            if(!initial.getBoolean("permitted"))return recorded(false,false,"page_state_changed","initial_permission")
+            val originalRead=withContext(Dispatchers.IO){bridge.cartOfferText(saved,expected.optString("packageName"))}
+            diagnostic.put("saved_footer_ocr",originalRead.optJSONObject("footer_ocr"))
+            val originalFinding=CartOfferEntry.inspect(originalRead.getJSONArray("records"),saved.width,saved.height,expected.optString("packageName"))
+            diagnostic.put("saved_proof_reason",originalFinding.reason)
+            val original=originalFinding.proof ?: return recorded(false,false,"cart_offer_entry_unavailable",originalFinding.reason)
             val button=original.button
+            fun proof(value:CartOfferEntry.Proof?):Any = value?.let { JSONObject()
+                .put("label",it.button.label).put("operation",it.button.operation)
+                .put("bounds",JSONArray(listOf(it.button.left,it.button.top,it.button.right,it.button.bottom)))
+                .put("checkout",JSONArray(it.checkout)) } ?: JSONObject.NULL
+            diagnostic.put("saved_proof",proof(original))
             if(args.optString("target_text")!=button.label ||
                 args.optJSONArray("visual_cart_offer_entry")?.toString()!=JSONArray(listOf(button.left,button.top,button.right,button.bottom)).toString() ||
                 args.optJSONArray("cart_checkout_bounds")?.toString()!=JSONArray(original.checkout).toString() ||
                 args.optInt("x",-1)!=button.x || args.optInt("y",-1)!=button.y)
-                return receipt(false,false,"cart_offer_image_mismatch")
+                return recorded(false,false,"cart_offer_image_mismatch","proposal_mismatch")
             val fresh=screenshot()
             val verified:CartOfferEntry.Proof?
-            val unchanged:Boolean
+            val comparison:SkuImageGuard.Result
+            val sameSize:Boolean
+            val top=(saved.height*.85).toInt();val bottom=(saved.height*.985).toInt()
             try {
-                verified=CartOfferEntry.find(withContext(Dispatchers.IO){bridge.imageText(fresh)},fresh.width,fresh.height,expected.optString("packageName"))
-                unchanged=saved.width==fresh.width && saved.height==fresh.height &&
-                    SkuImageGuard.compare(saved.width,saved.height,(saved.height*.85).toInt(),(saved.height*.985).toInt(),
-                        saved::getPixel,fresh::getPixel).stable
+                val freshRead=withContext(Dispatchers.IO){bridge.cartOfferText(fresh,expected.optString("packageName"))}
+                diagnostic.put("fresh_footer_ocr",freshRead.optJSONObject("footer_ocr"))
+                val finding=CartOfferEntry.inspect(freshRead.getJSONArray("records"),fresh.width,fresh.height,expected.optString("packageName"))
+                verified=finding.proof
+                diagnostic.put("fresh_proof_reason",finding.reason).put("fresh_proof",proof(verified))
+                sameSize=saved.width==fresh.width && saved.height==fresh.height
+                comparison=if(sameSize) SkuImageGuard.compare(saved.width,saved.height,top,bottom,saved::getPixel,fresh::getPixel)
+                    else SkuImageGuard.Result(false,0,0,0,0)
+                diagnostic.put("saved_size",JSONArray(listOf(saved.width,saved.height)))
+                    .put("fresh_size",JSONArray(listOf(fresh.width,fresh.height)))
             } finally { fresh.recycle() }
             val current=snapshot(guidedPackages(args.optString("platform")))
-            if(!permitted(current) || !unchanged || lastGuidedFrame!=(task to ref) || id in dispatched ||
-                !SkuImageGuard.sameButton(button,verified?.button,saved.width,saved.height) ||
-                original.checkout!=verified?.checkout || pointCovered(current,button.x,button.y,true))
-                return receipt(false,false,"cart_offer_image_changed")
+            val permission=permission(current)
+            val unchanged=sameSize && comparison.stable
+            val frameMatch=lastGuidedFrame==(task to ref)
+            val duplicate=id in dispatched
+            val buttonSupported=SkuImageGuard.sameButton(button,verified?.button,saved.width,saved.height)
+            val checkoutEqual=original.checkout==verified?.checkout
+            val covered=pointCovered(current,button.x,button.y,true)
+            diagnostic.put("permission",permission).put("permitted",permission.getBoolean("permitted"))
+                .put("size_match",sameSize).put("pixels_stable",comparison.stable).put("unchanged",unchanged)
+                .put("pixels",JSONObject().put("bounds",JSONArray(listOf(0,top,saved.width,bottom)))
+                    .put("samples",comparison.samples).put("changed",comparison.changed)
+                    .put("accent_changed",comparison.accentChanged).put("max_tile_changes",comparison.maxTileChanges))
+                .put("frame_match",frameMatch).put("duplicate_request",duplicate).put("button_supported",buttonSupported)
+                .put("checkout_equal",checkoutEqual).put("point_covered",covered).put("point",JSONArray(listOf(button.x,button.y)))
+            if(covered) {
+                val windows=current.optJSONArray("windows") ?: JSONArray()
+                diagnostic.put("window_id",current.optInt("windowId")).put("point_windows",JSONArray(
+                    (0 until windows.length()).map { windows.getJSONObject(it) }.filter { window ->
+                        val b=window.optJSONObject("bounds")
+                        b!=null && button.x>=b.optInt("left") && button.x<b.optInt("right") &&
+                            button.y>=b.optInt("top") && button.y<b.optInt("bottom")
+                    }.take(8).map { window -> JSONObject().put("id",window.optInt("id")).put("layer",window.optInt("layer"))
+                        .put("type",window.optInt("type")).put("package",window.opt("package"))
+                        .put("bounds",window.optJSONObject("bounds")) }))
+            }
+            val rejected=when {
+                !permission.getBoolean("permitted") -> "permission_changed"
+                !unchanged -> if(!sameSize) "image_size_changed" else "footer_pixels_changed"
+                !frameMatch -> "frame_changed"
+                duplicate -> "request_already_sent"
+                !buttonSupported -> "button_changed"
+                !checkoutEqual -> "checkout_changed"
+                covered -> "point_obscured"
+                else -> null
+            }
+            if(rejected!=null)return recorded(false,false,"cart_offer_image_changed",rejected)
             if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),button.x,button.y,saved.width.toLong()*saved.height*2/5)))
-                return receipt(false,false,"prohibited_commerce_action")
+                return recorded(false,false,"prohibited_commerce_action")
             markDispatched(id)
             lastGuidedFrame=null
             var sent=false
@@ -819,7 +882,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     },handler)
                 if(!sent && continuation.isActive)continuation.resume(false)
             } } ?: false
-            return receipt(accepted,sent,if(accepted)null else "gesture_not_confirmed")
+            return recorded(accepted,sent,if(accepted)null else "gesture_not_confirmed")
         } finally { saved.recycle();restoreControls() }
     }
 

@@ -201,7 +201,12 @@ def _device_type(adb, targets_for_state):
             intent = proposal.get('native_intent')
             if proposal.get('visual_cart_offer_entry'):
                 from guided_offer_surface import cart_entry
-                rows = _rpc(self.bridge, 'ocr', {'path': observation.get('screenshot_path')})
+                # Use the same bounded OCR pass as both native proofs. A second
+                # renderer or a text correction here could bind a different box.
+                rows = _rpc(self.bridge, 'cart_offer_ocr', {'path': observation.get('screenshot_path'),
+                            'package': observation.get('package')})
+                if rows.get('width')!=observation['width'] or rows.get('height')!=observation['height']:
+                    raise adb.ADBError('cart_offer_image_mismatch', '购物车优惠入口图片尺寸已变化')
                 expected = cart_entry(observation, rows.get('records', []))
                 if (not expected or proposal.get('target_id') or
                         any(proposal.get(k) != v for k,v in expected.items())):
@@ -338,6 +343,7 @@ def _device_type(adb, targets_for_state):
 class AndroidTextReader:
     def __init__(self, bridge):
         self.bridge, self.cache, self.image_cache = bridge, {}, {}
+        self.cart_offer_cache = {}
 
     def read(self, observation):
         path = observation.get('screenshot_path')
@@ -399,8 +405,35 @@ class AndroidTextReader:
                                 l+round(row['bounds'][2]/2),t+round(row['bounds'][3]/2)],
                  'crop_ref':ref,'source_frame_ref':frame['observation_id']} for row in valid_records(response.get('records',[]))]
 
+    def read_cart_offer(self, frame):
+        """Refine only navigation controls in this saved cart image, never quote values."""
+        path,ref=frame.get('screenshot_path'),frame.get('observation_id')
+        if not path or not ref:
+            return None
+        try:
+            image_sha=hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            key=(ref,image_sha,frame.get('package'),frame.get('width'),frame.get('height'))
+            if key in self.cart_offer_cache:
+                return copy.deepcopy(self.cart_offer_cache[key])
+            result=_rpc(self.bridge,'cart_offer_ocr',{'path':path,'package':frame.get('package')})
+            if (not result.get('ok') or result.get('width')!=frame['width']
+                    or result.get('height')!=frame['height'] or not isinstance(result.get('records'),list)):
+                return None
+            result={**result,'source_frame_ref':ref,'image_sha256':image_sha,'engine':'android_mlkit_chinese',
+                    'purpose':'cart_offer_navigation_only'}
+            self.cart_offer_cache[key]=copy.deepcopy(result)
+            while len(self.cart_offer_cache)>8:
+                self.cart_offer_cache.pop(next(iter(self.cart_offer_cache)))
+            if re.fullmatch(r'[a-f0-9]{32}',ref):
+                Path(path).with_name('ocr-cart-offer-'+ref+'.json').write_text(json.dumps(result,ensure_ascii=False))
+            return result
+        except Exception as error:
+            return {'source_frame_ref':ref,'records':[],
+                    'footer_ocr':{'used':False,'reason':'cart_offer_ocr_failed','error':type(error).__name__}}
+
     def close(self):
         self.cache.clear()
+        self.cart_offer_cache.clear()
 
 
 def _research_response(outer, *, allow_uncited=False):

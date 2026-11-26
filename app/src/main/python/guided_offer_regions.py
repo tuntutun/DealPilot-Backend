@@ -133,6 +133,7 @@ def fragment_matches(fragment, records):
 
 
 def resolve(row, records):
+    records=[r for r in records if r.get('source_frame_ref',row.get('evidence_ref'))==row.get('evidence_ref')]
     fragments=row.get('source_fragments')
     if not isinstance(fragments,list) or not 1<=len(fragments)<=20:
         return None
@@ -143,6 +144,9 @@ def resolve(row, records):
     local=local_records(row.get('evidence_bounds'),records)
     if local and all(fragment_matches(s,local) for s in fragments):
         return {'bounds':row['evidence_bounds'],'records':local,'binding':'model_region'}
+    edge = clipped_card_region(row, records)
+    if edge and all(fragment_matches(s,edge['records']) for s in fragments):
+        return edge
     matches=[]
     candidates=regions(records)
     # A complete reward line can be rebound without a guessed coordinate scale.
@@ -158,6 +162,32 @@ def resolve(row, records):
     # Coordinates are recovered from independent OCR geometry, not guessed from
     # an apparent 0..1000 model coordinate convention.
     return {**matches[0],'binding':'ocr_region_rebound'}
+
+
+def clipped_card_region(row, records):
+    """Complete an intersecting OCR line clipped by a model card's rounded edge.
+
+    No outside line is pulled in. A card already needs its own unique offer
+    label and monetary anchor; the extension is at most one quarter of a glyph.
+    """
+    if row.get('kind') not in {'SHOP_COUPON','PLATFORM_COUPON','DIRECT_DISCOUNT'}:
+        return None
+    bounds=row.get('evidence_bounds'); local=local_records(bounds,records)
+    labels=[r for r in local if re.search(r'优惠.?券|立减优惠',r['text'])]
+    amounts=[r for r in local if re.fullmatch(r'[¥￥]?\s*\d+(?:\.\d{1,2})?',r['text'].strip())]
+    if len(labels)!=1 or len(amounts)!=1:return None
+    l,t,r,b=bounds; group=list(local)
+    for record in valid_records(records):
+        if record in group:continue
+        x,y,z,v=record['bounds']; height=v-y; tolerance=min(16,height*.25)
+        if (l-tolerance<=x and y>=t-tolerance and z<=r+tolerance and v<=b+tolerance
+                and min(z,r)-max(x,l)>=(z-x)*.75 and min(v,b)-max(y,t)>=height*.75):
+            group.append(record)
+    if len(group)==len(local) or sum(bool(re.search(r'优惠.?券|立减优惠',v['text'])) for v in group)!=1:
+        return None
+    return {'bounds':[min(l,*(v['bounds'][0] for v in group)),min(t,*(v['bounds'][1] for v in group)),
+                      max(r,*(v['bounds'][2] for v in group)),max(b,*(v['bounds'][3] for v in group))],
+            'records':group,'binding':'model_region_complete_ocr_edge'}
 
 
 def price_region(row, records):

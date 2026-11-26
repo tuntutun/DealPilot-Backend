@@ -73,6 +73,36 @@ def operation(observation, assessment, query, context):
             'platform': nav.PLATFORMS.get(observation['package']), 'search_query': query}, context) or {}).get('action')
 
 
+def cart_home_entry(observation):
+    """A hot JD launch can restore its cart tab in the launcher Activity.
+
+    Bind only the cart's bottom home tab, never its local search icon. The
+    adjacent cart/mine tabs and an independent cart classification are required.
+    """
+    import guided_pages as pages
+    if (observation.get('package') != 'com.jingdong.app.mall' or not nav.usable(observation)
+            or pages.page(observation) != 'CART' or blocking_popup(observation)):
+        return None
+    w, h = observation['width'], observation['height']
+    tabs = [n for n in observation.get('targets', []) if n.get('clickable') and n.get('enabled', True)
+            and (n.get('native_target') or {}).get('enabled', True)
+            and not n.get('editable') and 0 <= n['bounds'][0] < n['bounds'][2] <= w
+            and h*.90 <= n['bounds'][1] < n['bounds'][3] <= h*.99
+            and w*.10 <= n['bounds'][2]-n['bounds'][0] <= w*.30
+            and n['bounds'][3]-n['bounds'][1] <= h*.09]
+    homes = [n for n in tabs if _label(n) == '首页' and n['bounds'][2] <= w*.30]
+    if len(homes) != 1:
+        return None
+    home = homes[0]
+    def beside(pattern):
+        return sum(bool(re.fullmatch(pattern, _label(n))) and n['bounds'][0] >= home['bounds'][2]
+                   and abs(n['bounds'][1]-home['bounds'][1]) <= h*.015
+                   and abs(n['bounds'][3]-home['bounds'][3]) <= h*.015 for n in tabs) == 1
+    if not (beside(r'购物车\d*\+?') and beside(r'我的(?:京东)?')):
+        return None
+    return home if unobscured_point(observation, home['bounds'], home['center']) else None
+
+
 # Close controls a shop draws under or on a promotion popup. Recorded 2026-11-25 on
 # Taobao home: a "限时福利砸中你" poplayer with a separate "关闭按钮" below it. The
 # shared kernel only knew "关闭/跳过/×" next to red-packet wording, so the search-bar

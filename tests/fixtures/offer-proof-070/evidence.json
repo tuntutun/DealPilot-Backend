@@ -1,0 +1,159 @@
+{
+  "description": "Actual 0.5.69 Taobao full-frame Android OCR and model answer; local enlarged OCR is an offline macOS Vision observation, not Android/device validation.",
+  "ref": "12bb8100dcaf445aa222274eff29788b",
+  "width": 1280,
+  "height": 2772,
+  "records": [
+    {
+      "text": "1400",
+      "bounds": [
+        120,
+        2000,
+        298,
+        2059
+      ]
+    },
+    {
+      "text": "无使用门槛",
+      "bounds": [
+        120,
+        2071,
+        300,
+        2106
+      ]
+    },
+    {
+      "text": "立减优惠",
+      "bounds": [
+        385,
+        1998,
+        556,
+        2038
+      ]
+    },
+    {
+      "text": "有效期至2026.12.31 23:59",
+      "bounds": [
+        384,
+        2068,
+        812,
+        2103
+      ]
+    },
+    {
+      "text": "淘金币海金币可抵25999元",
+      "bounds": [
+        47,
+        2214,
+        595,
+        2255
+      ]
+    },
+    {
+      "text": "已享优惠",
+      "bounds": [
+        1080,
+        1956,
+        1242,
+        1997
+      ]
+    }
+  ],
+  "model": [
+    {
+      "label": "立减优惠（已享）",
+      "type": "立减",
+      "kind": "DIRECT_DISCOUNT",
+      "amount_minor": 140000,
+      "threshold_minor": 0,
+      "percent_off": null,
+      "scope": "UNKNOWN",
+      "state": "UNKNOWN",
+      "stacking": "EXCLUSIVE",
+      "condition": "无使用门槛，有效期至2026.12.31 23:59，所属优惠组以下优惠不可叠加使用",
+      "applied": "APPLIED",
+      "source_text": "已享优惠 ¥1400 无使用门槛 立减优惠 有效期至2026.12.31 23:59",
+      "evidence_ref": "12bb8100dcaf445aa222274eff29788b",
+      "evidence_bounds": [
+        34,
+        708,
+        965,
+        772
+      ],
+      "source_fragments": [
+        "已享优惠",
+        "¥1400",
+        "立减优惠",
+        "无使用门槛",
+        "有效期至2026.12.31 23:59"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "淘金币抵扣",
+      "type": "淘金币抵扣",
+      "kind": "COINS",
+      "amount_minor": 25999,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "UNKNOWN",
+      "stacking": "UNKNOWN",
+      "condition": "淘金币可抵259.99元",
+      "applied": "UNKNOWN",
+      "source_text": "淘金币 淘金币可抵259.99元",
+      "evidence_ref": "12bb8100dcaf445aa222274eff29788b",
+      "evidence_bounds": [
+        18,
+        796,
+        470,
+        820
+      ],
+      "source_fragments": [
+        "淘金币",
+        "淘金币可抵259.99元"
+      ],
+      "coordinate_space": "normalized_1000"
+    }
+  ],
+  "strip_bounds": [
+    0,
+    1945,
+    1280,
+    2285
+  ],
+  "crop_bounds": [
+    23,
+    2207,
+    602,
+    2273
+  ],
+  "crop_engine": "macOS Vision",
+  "crop_records": [
+    {
+      "bounds": [
+        44,
+        2213,
+        172,
+        2253
+      ],
+      "text": "淘金币",
+      "source_frame_ref": "12bb8100dcaf445aa222274eff29788b",
+      "crop_ref": "offline-vision-coins-2x"
+    },
+    {
+      "bounds": [
+        181,
+        2209,
+        597,
+        2265
+      ],
+      "text": "淘金币可抵259.99元",
+      "source_frame_ref": "12bb8100dcaf445aa222274eff29788b",
+      "crop_ref": "offline-vision-coins-2x"
+    }
+  ],
+  "original_image_sha256": "f2d491aec6b7c38dd72dbac3edb6d2d4b82a889214f2905709143cdf90ca4a3e",
+  "strip_sha256": "15ca910c413bf84b5f3beca2b95e889ada31ce0d7b5c76c016e7c133bc98913d",
+  "crop_sha256": "215a31c59a52ed9fd02c70add9ce3ae275804f09847f00e869456901deabce8e"
+}

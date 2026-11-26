@@ -9,6 +9,7 @@ import guided_cart_image as cart_image
 import guided_cart_isolation as cart_isolation
 from guided_offer_proof import read_offers, display_price, offer_page_supported, merge_repair, detail_subsidies, observed_rewards, observed_redemptions
 from guided_offer_regions import regions
+from guided_offer_recovery import recover_reward_rows, pending_source_text
 
 
 def offer_summary(readings, target):
@@ -71,7 +72,8 @@ def offer_summary(readings, target):
             'offer_rules': [rule for r in parts for rule in (r.get('facts') or {}).get('offer_rules', [])],
             'display_price': price, 'unknowns': unknowns,
             'candidates':[o for r in parts for o in (r.get('facts') or {}).get('candidates',[])],
-            'missing_information':[o for r in parts for o in (r.get('facts') or {}).get('missing_information',[])] + [
+            'missing_information':[{**o,'source_text':pending_source_text({'text':o.get('source_text')})}
+                for r in parts for o in (r.get('facts') or {}).get('missing_information',[])] + [
                 {'field': 'subsidy_offer', 'reason': i['reason'], 'evidence_ref': i['ref'], 'source_text': i.get('text'),
                  'scope': 'product_detail', 'blocks_cart_quote': False, 'suggested_action': 'confirm_subsidy_row'}
                 for i in subsidy_issues]}
@@ -435,8 +437,13 @@ class HandoffReadings:
                                 self.store.event(task_id,'GUIDED_OFFER_REREAD',message='已按缺失字段补读原优惠截图',data={'frame_ref':ref,'accepted':len(extra['offers'])})
                             except Exception as error:
                                 facts['issues'].append({'source':'repair','reason':'reread_failed','detail':str(error)[:180],'ref':ref})
+                    if valid_page:
+                        recover_reward_rows(facts,words,frame,getattr(self.text_reader,'read_crop',None))
+                        if facts.get('region_rereads'):
+                            self.store.event(task_id,'GUIDED_OFFER_REGION_REREAD',message='已复核原图中的局部权益文字',
+                                             data={'frame_ref':ref,'attempts':facts['region_rereads']})
                     facts['missing_information'] = [{'field':'offer_evidence','reason':i['reason'],'evidence_ref':ref,
-                        'source_text':i.get('text'),'scope':'saved_offer_region','blocks_cart_quote':False,
+                        'source_text':pending_source_text(i),'scope':'saved_offer_region','blocks_cart_quote':False,
                         'suggested_action':'reread_saved_region'} for i in facts['issues']]
                     offers = facts['offers']
                     status = 'partial' if facts['issues'] else 'read' if offers else 'empty' if empty else 'unreadable'

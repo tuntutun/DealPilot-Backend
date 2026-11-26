@@ -105,7 +105,7 @@ class CartOfferAdapterTests(unittest.TestCase):
     def test_host_binds_all_coordinates_and_label_to_same_frame(self):
         observation=frame();proposal=viewer.cart_entry(observation,FIXTURE['records'])
         proposal.update(guided=True,platform='TAOBAO_FAMILY')
-        with patch('mobile_host._rpc',return_value={'records':FIXTURE['records']}):
+        with patch('mobile_host._rpc',return_value={'records':FIXTURE['records'],'width':1280,'height':2772}):
             action,args=self.device._guided_tap('task',proposal,observation,None)
             self.assertEqual(action,'tap')
             self.assertEqual(args['target_text'],'查看明细')

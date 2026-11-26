@@ -42,6 +42,31 @@ internal object GuidedSurface {
                 cy > h * 15 / 100 && cy < h * 92 / 100
         }
     }
+    /** JD launcher can retain its cart tab. Only its bound bottom home tab is allowed. */
+    internal fun searchHomeTarget(state: JSONObject, target: JSONObject?): Boolean {
+        val w=state.optInt("width");val h=state.optInt("height")
+        if (w<=0 || h<=0 || target==null || state.optString("packageName")!="com.jingdong.app.mall" ||
+            !isCart(state) || popupClose(state) || offerSurface(state)) return false
+        val tabs=nodes(state).filter { n ->
+            val b=n.optJSONObject("bounds") ?: return@filter false
+            n.optBoolean("clickable") && n.optBoolean("enabled",true) && !n.optBoolean("editable") &&
+                b.optInt("left")>=0 && b.optInt("right")<=w &&
+                b.optInt("top")>=h*.90 && b.optInt("bottom")<=h*.99 &&
+                b.optInt("right")-b.optInt("left")>=w*.10 && b.optInt("right")-b.optInt("left")<=w*.30 &&
+                b.optInt("bottom")>b.optInt("top") && b.optInt("bottom")-b.optInt("top")<=h*.09
+        }
+        val home=tabs.singleOrNull { it.optString("text").trim()=="首页" &&
+            it.getJSONObject("bounds").getInt("right")<=w*.30 } ?: return false
+        if (!exactTarget(target,home)) return false
+        val hb=home.getJSONObject("bounds")
+        fun beside(pattern:Regex)=tabs.count { n ->
+            val b=n.getJSONObject("bounds")
+            pattern.matches(n.optString("text").replace(Regex("\\s+"),"")) && b.getInt("left")>=hb.getInt("right") &&
+                kotlin.math.abs(b.getInt("top")-hb.getInt("top"))<=h*.015 &&
+                kotlin.math.abs(b.getInt("bottom")-hb.getInt("bottom"))<=h*.015
+        }==1
+        return beside(Regex("购物车\\d*\\+?")) && beside(Regex("我的(?:京东)?"))
+    }
     internal fun offerSurface(state: JSONObject): Boolean {
         val labels = words(state).map(::navigationLabel)
         val breakdown = labels.any { "更多优惠" in it } && labels.any { "已享" in it && "优惠" in it ||
@@ -230,13 +255,13 @@ internal object GuidedSurface {
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false
-        if (intent in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET") &&
+        if (intent in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET","RETURN_SEARCH_HOME") &&
             selections(expected)!=selections(current))return false
         if (!sameContent(expected, current)) {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
                 (searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||
                     kind == "tap" && intent == "OPEN_SEARCH" && SearchEntryGuard.stable(expected,current,searchControl))
-            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "CLOSE_POPUP", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
+            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "CLOSE_POPUP", "RETURN_SEARCH_HOME", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)
             if (!search && !navigation) return false
         }
@@ -252,6 +277,7 @@ internal object GuidedSurface {
         // A shop popup's own close control, bound to the exact live node (Python found it
         // under a poplayer/dialog body); the semantic click never reaches the popup's buttons.
         if (kind == "tap" && intent == "CLOSE_POPUP") return boundNavigationTarget && popupClose(current)
+        if (kind == "tap" && intent == "RETURN_SEARCH_HOME") return boundNavigationTarget && searchHomeTarget(current,searchControl)
         return (kind == "type_text" && intent == "TYPE_SEARCH") ||
             (kind == "tap" && intent in setOf("OPEN_SEARCH", "SUBMIT_SEARCH", "OPEN_DISCOUNT_PANEL", "OPEN_CART"))
     }

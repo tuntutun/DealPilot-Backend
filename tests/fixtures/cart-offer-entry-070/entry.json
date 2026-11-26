@@ -1,0 +1,304 @@
+{
+  "description": "Real JD 0.5.69 screenshot/OCR; header address suffix redacted. Original Android MLKit full-image records retain C全选 and 查看明组>. Crop records are actual offline macOS Vision results, not Android MLKit success or a live click.",
+  "source_frame_ref": "040a44b4f4574ee1a4a703f8d71ae633",
+  "width": 1280,
+  "height": 2772,
+  "package": "com.jingdong.app.mall",
+  "source_sha256": "4fa4c14ecdaa3aead8be684e84242a7dd1626e9aad52d75f236b021c3f149bc8",
+  "original_records": [
+    {
+      "text": "购物车(22)配送地址>",
+      "bounds": [
+        59,
+        206,
+        678,
+        258
+      ]
+    },
+    {
+      "text": "C全选",
+      "bounds": [
+        27,
+        2451,
+        196,
+        2498
+      ]
+    },
+    {
+      "text": "首页",
+      "bounds": [
+        98,
+        2662,
+        158,
+        2692
+      ]
+    },
+    {
+      "text": "华为",
+      "bounds": [
+        415,
+        2573,
+        476,
+        2604
+      ]
+    },
+    {
+      "text": "消息",
+      "bounds": [
+        610,
+        2662,
+        668,
+        2692
+      ]
+    },
+    {
+      "text": "22999.00",
+      "bounds": [
+        634,
+        2409,
+        904,
+        2472
+      ]
+    },
+    {
+      "text": "查看明组>",
+      "bounds": [
+        740,
+        2493,
+        898,
+        2522
+      ]
+    },
+    {
+      "text": "22",
+      "bounds": [
+        932,
+        2567,
+        953,
+        2604
+      ]
+    },
+    {
+      "text": "购物车",
+      "bounds": [
+        849,
+        2659,
+        940,
+        2692
+      ]
+    },
+    {
+      "text": "去结算(1)",
+      "bounds": [
+        992,
+        2451,
+        1180,
+        2497
+      ]
+    },
+    {
+      "text": "我的",
+      "bounds": [
+        1122,
+        2662,
+        1181,
+        2692
+      ]
+    }
+  ],
+  "crop_bounds": [
+    0,
+    2356,
+    940,
+    2608
+  ],
+  "crop_scale": 2,
+  "crop_engine": "macOS Vision",
+  "crop_records": [
+    {
+      "bounds": [
+        220,
+        199,
+        378,
+        277
+      ],
+      "text": "全选"
+    },
+    {
+      "bounds": [
+        823,
+        427,
+        978,
+        501
+      ],
+      "text": "华为"
+    },
+    {
+      "bounds": [
+        1255,
+        111,
+        1817,
+        245
+      ],
+      "text": "¥22999.00"
+    },
+    {
+      "bounds": [
+        1476,
+        272,
+        1817,
+        344
+      ],
+      "text": "查看明细^"
+    },
+    {
+      "bounds": [
+        1325,
+        434,
+        1415,
+        502
+      ],
+      "text": "5+"
+    },
+    {
+      "bounds": [
+        1829,
+        434,
+        1877,
+        495
+      ],
+      "text": "2"
+    }
+  ],
+  "crop_sha256": "06631bc39f2deb578814e584be0c39174601c07a3f408c8822858a998efc1540",
+  "refined_records": [
+    {
+      "text": "购物车(22)配送地址>",
+      "bounds": [
+        59,
+        206,
+        678,
+        258
+      ]
+    },
+    {
+      "text": "首页",
+      "bounds": [
+        98,
+        2662,
+        158,
+        2692
+      ]
+    },
+    {
+      "text": "消息",
+      "bounds": [
+        610,
+        2662,
+        668,
+        2692
+      ]
+    },
+    {
+      "text": "22999.00",
+      "bounds": [
+        634,
+        2409,
+        904,
+        2472
+      ]
+    },
+    {
+      "text": "22",
+      "bounds": [
+        932,
+        2567,
+        953,
+        2604
+      ]
+    },
+    {
+      "text": "购物车",
+      "bounds": [
+        849,
+        2659,
+        940,
+        2692
+      ]
+    },
+    {
+      "text": "去结算(1)",
+      "bounds": [
+        992,
+        2451,
+        1180,
+        2497
+      ]
+    },
+    {
+      "text": "我的",
+      "bounds": [
+        1122,
+        2662,
+        1181,
+        2692
+      ]
+    },
+    {
+      "bounds": [
+        110,
+        2455,
+        189,
+        2495
+      ],
+      "text": "全选"
+    },
+    {
+      "bounds": [
+        411,
+        2569,
+        489,
+        2607
+      ],
+      "text": "华为"
+    },
+    {
+      "bounds": [
+        738,
+        2492,
+        909,
+        2528
+      ],
+      "text": "查看明细^"
+    },
+    {
+      "bounds": [
+        662,
+        2573,
+        708,
+        2607
+      ],
+      "text": "5+"
+    }
+  ],
+  "expected_action": {
+    "type": "tap",
+    "native_intent": "OPEN_DISCOUNT_PANEL",
+    "target_text": "查看明细",
+    "x": 806,
+    "y": 2510,
+    "visual_offer_ref": "040a44b4f4574ee1a4a703f8d71ae633",
+    "visual_cart_offer_entry": [
+      738,
+      2492,
+      874,
+      2528
+    ],
+    "cart_checkout_bounds": [
+      992,
+      2451,
+      1180,
+      2497
+    ]
+  }
+}

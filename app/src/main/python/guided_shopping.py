@@ -137,6 +137,7 @@ class GuidedShopping(HandoffReadings):
         guide['resume_attempt_id'] = uuid.uuid4().hex
         # A new popup after an explicit resume gets its own bounded closes.
         guide.pop('popup_closes', None)
+        guide.pop('search_home_attempts', None)
         self.store.update_task(task['id'], {'context':task['context']})
         if guide.get('cart_isolation'):
             guide.setdefault('cart_isolation_history',[]).append(guide.pop('cart_isolation'))
@@ -725,6 +726,21 @@ class GuidedShopping(HandoffReadings):
             close = search.blocking_popup(observation)
             if close and 'SUBMIT_SEARCH' not in guide['dispatches']:
                 observation = self._close_search_popup(task_id, context, generation, observation, close)
+                continue
+            home = search.cart_home_entry(observation)
+            if home and not SEARCH_INPUTS.intersection(guide['dispatches']):
+                attempts = guide.get('search_home_attempts', 0)
+                if attempts >= 2:
+                    break
+                guide['search_home_attempts'] = attempts + 1
+                self.store.event(task_id, 'GUIDED_SEARCH_HOME', message='当前停在购物车，先返回平台首页搜索',
+                                 data={'source': observation['observation_id'], 'target_id': home['id'],
+                                       'bounds': home['bounds'], 'attempt': attempts + 1})
+                self._guide_action(task_id, context, generation, observation,
+                    pages.tap(home, 'RETURN_SEARCH_HOME', '首页'),
+                    key='RETURN_SEARCH_HOME:%s:%d' % (guide.get('resume_attempt_id') or 'initial', attempts + 1))
+                observation = self._guide_after(task_id, context, generation,
+                    lambda o: o['package'] in shop and pages.page(o) in ready_pages)
                 continue
             if ('SUBMIT_SEARCH' in guide['dispatches'] and pages.empty_results(observation)
                     and nav.key(pages.result_query(observation, assessment)) in {'', nav.key(query)}):

@@ -1,0 +1,960 @@
+{
+  "source_event": 291687,
+  "note": "Captured diagnostic header/footer controls; unrelated address/product text redacted. Native wrapper and enabled defaults reconstructed for guard replay; not a fresh phone state.",
+  "state": {
+    "protocol": 1,
+    "packageName": "com.jingdong.app.mall",
+    "width": 1280,
+    "height": 2772,
+    "screenReady": true,
+    "protectedShop": false,
+    "windowId": 2825,
+    "activityClass": "com.jingdong.app.mall.MainFrameActivity",
+    "targets": [
+      {
+        "ref": "n0",
+        "parentRef": null,
+        "text": "购物车(22)",
+        "resourceId": "com.jd.lib.cart.feature:id/pu",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 56,
+          "top": 190,
+          "right": 328,
+          "bottom": 273
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n1",
+        "parentRef": null,
+        "text": "隐藏地址 按钮",
+        "resourceId": "com.jd.lib.cart.feature:id/a3r",
+        "className": "android.view.View",
+        "bounds": {
+          "left": 341,
+          "top": 192,
+          "right": 419,
+          "bottom": 270
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n2",
+        "parentRef": null,
+        "text": "测试地址",
+        "resourceId": "com.jd.lib.cart.feature:id/pt",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 400,
+          "top": 202,
+          "right": 706,
+          "bottom": 261
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n3",
+        "parentRef": null,
+        "text": "对比",
+        "resourceId": "com.jd.lib.cart.feature:id/ct",
+        "className": "android.widget.Button",
+        "bounds": {
+          "left": 894,
+          "top": 192,
+          "right": 988,
+          "bottom": 271
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n4",
+        "parentRef": null,
+        "text": "管理",
+        "resourceId": "com.jingdong.app.mall:id/a9d",
+        "className": "android.widget.Button",
+        "bounds": {
+          "left": 1014,
+          "top": 189,
+          "right": 1124,
+          "bottom": 273
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n5",
+        "parentRef": null,
+        "text": "更多,5+",
+        "resourceId": "com.jingdong.app.mall:id/a97",
+        "className": "android.widget.Button",
+        "bounds": {
+          "left": 1124,
+          "top": 168,
+          "right": 1244,
+          "bottom": 280
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n6",
+        "parentRef": "n5",
+        "text": "更多",
+        "resourceId": "com.jingdong.app.mall:id/a98",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 1150,
+          "top": 199,
+          "right": 1215,
+          "bottom": 264
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n7",
+        "parentRef": "n5",
+        "text": "5+",
+        "resourceId": "com.jingdong.app.mall:id/a9_",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 1179,
+          "top": 184,
+          "right": 1228,
+          "bottom": 223
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n8",
+        "parentRef": null,
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/z_",
+        "className": "android.widget.HorizontalScrollView",
+        "bounds": {
+          "left": 0,
+          "top": 311,
+          "right": 1124,
+          "bottom": 428
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n9",
+        "parentRef": "n8",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 0,
+          "top": 311,
+          "right": 215,
+          "bottom": 428
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n10",
+        "parentRef": "n9",
+        "text": "全部",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 52,
+          "top": 335,
+          "right": 156,
+          "bottom": 404
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n11",
+        "parentRef": "n8",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 215,
+          "top": 311,
+          "right": 437,
+          "bottom": 428
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n12",
+        "parentRef": "n11",
+        "text": "购物",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 274,
+          "top": 335,
+          "right": 378,
+          "bottom": 404
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n13",
+        "parentRef": "n8",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 437,
+          "top": 311,
+          "right": 766,
+          "bottom": 428
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n14",
+        "parentRef": "n13",
+        "text": "秒送",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 496,
+          "top": 335,
+          "right": 600,
+          "bottom": 404
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n15",
+        "parentRef": "n8",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 766,
+          "top": 311,
+          "right": 1124,
+          "bottom": 428
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n16",
+        "parentRef": "n15",
+        "text": "服务 服务，缴费",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 825,
+          "top": 335,
+          "right": 929,
+          "bottom": 404
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n17",
+        "parentRef": null,
+        "text": "搜索",
+        "resourceId": "com.jd.lib.cart.feature:id/zb",
+        "className": "android.widget.ImageView",
+        "bounds": {
+          "left": 1124,
+          "top": 311,
+          "right": 1280,
+          "bottom": 428
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n18",
+        "parentRef": null,
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/a0z",
+        "className": "android.widget.HorizontalScrollView",
+        "bounds": {
+          "left": 0,
+          "top": 428,
+          "right": 1280,
+          "bottom": 545
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n19",
+        "parentRef": "n18",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 0,
+          "top": 428,
+          "right": 297,
+          "bottom": 545
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n20",
+        "parentRef": "n19",
+        "text": "国家补贴",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 65,
+          "top": 456,
+          "right": 245,
+          "bottom": 516
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n21",
+        "parentRef": "n18",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 297,
+          "top": 428,
+          "right": 491,
+          "bottom": 545
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n22",
+        "parentRef": "n21",
+        "text": "降价",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 349,
+          "top": 456,
+          "right": 439,
+          "bottom": 516
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n23",
+        "parentRef": "n18",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 491,
+          "top": 428,
+          "right": 685,
+          "bottom": 545
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n24",
+        "parentRef": "n23",
+        "text": "分组",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 543,
+          "top": 456,
+          "right": 633,
+          "bottom": 516
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n25",
+        "parentRef": "n18",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 685,
+          "top": 428,
+          "right": 879,
+          "bottom": 545
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n26",
+        "parentRef": "n25",
+        "text": "送礼",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 737,
+          "top": 456,
+          "right": 827,
+          "bottom": 516
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n27",
+        "parentRef": "n18",
+        "text": "",
+        "resourceId": null,
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 879,
+          "top": 428,
+          "right": 1128,
+          "bottom": 545
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n28",
+        "parentRef": "n27",
+        "text": "筛选 筛选，已折叠",
+        "resourceId": "com.jd.lib.cart.feature:id/a2q",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 931,
+          "top": 456,
+          "right": 1076,
+          "bottom": 516
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n29",
+        "parentRef": null,
+        "text": "",
+        "resourceId": null,
+        "className": "androidx.recyclerview.widget.RecyclerView",
+        "bounds": {
+          "left": 0,
+          "top": 545,
+          "right": 1280,
+          "bottom": 2394
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n30",
+        "parentRef": "n29",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/wu",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 0,
+          "top": 546,
+          "right": 1280,
+          "bottom": 566
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n31",
+        "parentRef": "n29",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/wu",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 0,
+          "top": 566,
+          "right": 1280,
+          "bottom": 618
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n32",
+        "parentRef": "n29",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/m3",
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 0,
+          "top": 618,
+          "right": 1280,
+          "bottom": 722
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n33",
+        "parentRef": "n32",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/ll",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 26,
+          "top": 618,
+          "right": 143,
+          "bottom": 722
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n34",
+        "parentRef": "n33",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/lk",
+        "className": "android.widget.CheckBox",
+        "bounds": {
+          "left": 65,
+          "top": 644,
+          "right": 117,
+          "bottom": 696
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n35",
+        "parentRef": "n32",
+        "text": "Apple产品教育旗舰店",
+        "resourceId": "com.jd.lib.cart.feature:id/lt",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 143,
+          "top": 622,
+          "right": 714,
+          "bottom": 717
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n36",
+        "parentRef": "n29",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/wu",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 0,
+          "top": 722,
+          "right": 1280,
+          "bottom": 735
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n37",
+        "parentRef": "n29",
+        "text": "Apple/苹果 MacBook Pro (PROLED XDR 显示屏) 14 英寸 M5 Pro 芯片 2026 年新款 触控屏笔记本电脑 银色 M5 Pro (15核+16核) 24GB 1TB 官方标配",
+        "resourceId": "com.jd.lib.cart.feature:id/na",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 0,
+          "top": 735,
+          "right": 1280,
+          "bottom": 1337
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n38",
+        "parentRef": "n37",
+        "text": "已选中,复选框",
+        "resourceId": "com.jd.lib.cart.feature:id/nt",
+        "className": "android.widget.LinearLayout",
+        "bounds": {
+          "left": 26,
+          "top": 761,
+          "right": 143,
+          "bottom": 1099
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n68",
+        "parentRef": "n66",
+        "text": "商品配置",
+        "resourceId": "com.jd.lib.cart.feature:id/j_",
+        "className": "android.widget.Button",
+        "bounds": {
+          "left": 520,
+          "top": 2216,
+          "right": 1065,
+          "bottom": 2294
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n69",
+        "parentRef": "n66",
+        "text": "超级补贴",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 520,
+          "top": 2320,
+          "right": 663,
+          "bottom": 2366
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n70",
+        "parentRef": "n66",
+        "text": "买贵双倍赔",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 683,
+          "top": 2320,
+          "right": 869,
+          "bottom": 2366
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n71",
+        "parentRef": "n66",
+        "text": "7天价保",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 889,
+          "top": 2320,
+          "right": 1025,
+          "bottom": 2366
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n72",
+        "parentRef": "n66",
+        "text": "¥239",
+        "resourceId": "com.jd.lib.cart.feature:id/j5",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 520,
+          "top": 2386,
+          "right": 651,
+          "bottom": 2394
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n73",
+        "parentRef": "n66",
+        "text": "减少数量",
+        "resourceId": "com.jd.lib.cart.feature:id/nl",
+        "className": "android.widget.ImageButton",
+        "bounds": {
+          "left": 942,
+          "top": 2386,
+          "right": 1020,
+          "bottom": 2394
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n74",
+        "parentRef": "n66",
+        "text": "商品数量1件",
+        "resourceId": "com.jd.lib.cart.feature:id/n2",
+        "className": "android.widget.EditText",
+        "bounds": {
+          "left": 1020,
+          "top": 2392,
+          "right": 1137,
+          "bottom": 2394
+        },
+        "clickable": true,
+        "editable": true,
+        "enabled": true
+      },
+      {
+        "ref": "n75",
+        "parentRef": "n66",
+        "text": "增加数量",
+        "resourceId": "com.jd.lib.cart.feature:id/ng",
+        "className": "android.widget.ImageButton",
+        "bounds": {
+          "left": 1137,
+          "top": 2386,
+          "right": 1215,
+          "bottom": 2394
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n76",
+        "parentRef": null,
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/bd",
+        "className": "android.widget.RelativeLayout",
+        "bounds": {
+          "left": 0,
+          "top": 2394,
+          "right": 1280,
+          "bottom": 2557
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n77",
+        "parentRef": "n76",
+        "text": "",
+        "resourceId": "com.jd.lib.cart.feature:id/ki",
+        "className": "android.widget.CheckBox",
+        "bounds": {
+          "left": 0,
+          "top": 2394,
+          "right": 189,
+          "bottom": 2557
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n78",
+        "parentRef": "n77",
+        "text": "全选",
+        "resourceId": "com.jd.lib.cart.feature:id/a0p",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 111,
+          "top": 2449,
+          "right": 189,
+          "bottom": 2501
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n79",
+        "parentRef": "n76",
+        "text": "¥22899.00 22899.00元",
+        "resourceId": "com.jd.lib.cart.feature:id/s9",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 616,
+          "top": 2394,
+          "right": 906,
+          "bottom": 2486
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n80",
+        "parentRef": "n76",
+        "text": "共减¥100.00 | 明细",
+        "resourceId": "com.jd.lib.cart.feature:id/s7",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 598,
+          "top": 2489,
+          "right": 906,
+          "bottom": 2531
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n81",
+        "parentRef": "n76",
+        "text": "去结算(1)件商品",
+        "resourceId": "com.jd.lib.cart.feature:id/li",
+        "className": "android.widget.Button",
+        "bounds": {
+          "left": 932,
+          "top": 2410,
+          "right": 1241,
+          "bottom": 2540
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n82",
+        "parentRef": "n81",
+        "text": "去结算(1)",
+        "resourceId": "com.jd.lib.cart.feature:id/lh",
+        "className": "android.widget.TextView",
+        "bounds": {
+          "left": 989,
+          "top": 2442,
+          "right": 1183,
+          "bottom": 2507
+        },
+        "clickable": false,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n83",
+        "parentRef": null,
+        "text": "首页",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 0,
+          "top": 2557,
+          "right": 256,
+          "bottom": 2720
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n84",
+        "parentRef": null,
+        "text": "逛养生",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 256,
+          "top": 2557,
+          "right": 512,
+          "bottom": 2720
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n85",
+        "parentRef": null,
+        "text": "消息5+",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 512,
+          "top": 2557,
+          "right": 768,
+          "bottom": 2720
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n86",
+        "parentRef": null,
+        "text": "购物车22",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 768,
+          "top": 2557,
+          "right": 1024,
+          "bottom": 2720
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      },
+      {
+        "ref": "n87",
+        "parentRef": null,
+        "text": "我的",
+        "resourceId": null,
+        "className": "android.view.View",
+        "bounds": {
+          "left": 1024,
+          "top": 2557,
+          "right": 1280,
+          "bottom": 2720
+        },
+        "clickable": true,
+        "editable": false,
+        "enabled": true
+      }
+    ]
+  }
+}

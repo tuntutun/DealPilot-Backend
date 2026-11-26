@@ -659,11 +659,30 @@ class OfferScan:
         visual = None
         if frame and frame['observation_id'] == observation['observation_id']:
             words = self.runtime._frame_words(frame)
+            if not links:
+                visual = viewer.cart_entry(frame, words)
+                # A small footer label may fail even when the independent
+                # checkout/amount anchors are readable. Ask the shared native
+                # OCR path to enlarge that saved region; strict parsing below
+                # must then establish the whole cart identity and safe control.
+                if not visual and pages.cart_photo_kind(frame,words)!='protected':
+                    reader=getattr(getattr(self.runtime,'text_reader',None),'read_cart_offer',None)
+                    refined=reader(frame) if callable(reader) else None
+                    if isinstance(refined,dict) and refined.get('source_frame_ref')==frame['observation_id']:
+                        candidate_words=refined.get('records') or []
+                        visual=viewer.cart_entry(frame,candidate_words)
+                        if visual:
+                            words=candidate_words
+                        self.runtime.store.event(self.args[0],'GUIDED_CART_OFFER_ENTRY_DIAGNOSTIC',
+                            message='已复核购物车明细入口' if visual else '购物车明细入口仍待核实',
+                            data={'frame_ref':frame['observation_id'],'located':bool(visual),
+                                  'footer_ocr':refined.get('footer_ocr'),
+                                  'entry_bounds':visual.get('visual_cart_offer_entry') if visual else None})
             if pages.cart_photo_kind(frame, words) == 'cart_screenshot':
                 from guided_user_cart import capture_binding
                 self.cart_capture = capture_binding(frame)
-                if not links:
-                    visual = viewer.cart_entry(frame, words)
+                if visual:
+                    observation={**observation,'verified_cart_photo':True}
         names = list(links)
         if visual:
             names.append(visual['target_text'])

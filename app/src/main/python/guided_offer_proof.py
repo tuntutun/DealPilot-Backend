@@ -170,10 +170,14 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
     lines = [r.get('text', '').strip() for r in records if r.get('text', '').strip()]
     # OCR can split one line into adjacent fragments. Do not support a claim by
     # looking for its numbers independently across the whole page.
-    visible = [canonical(''.join(lines[i:i+n])) for i in range(len(lines)) for n in (1, 2, 3)]
+    visible = [''.join(lines[i:i+n]) for i in range(len(lines)) for n in (1, 2, 3)]
     def supported(text):
-        text = canonical(text)
-        return bool(text) and any(text in line for line in visible)
+        def numeric_text(value):
+            return canonical(re.sub(r'(?<=\d)\.(?=\d)','decimalpoint',value))
+        key = numeric_text(text)
+        numbers = re.findall(r'\d+(?:\.\d+)?',text)
+        return bool(key) and any(key in numeric_text(line) and all(
+            number in re.findall(r'\d+(?:\.\d+)?',line) for number in numbers) for line in visible)
     # Prefer a complete, independently bound card over its short native badge.
     candidates = [({**o, 'text': o.get('source_text', '')}, 'model')
                   for o in model if o.get('evidence_ref') == ref]
