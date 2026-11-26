@@ -98,8 +98,12 @@ class TabRuntime:
 
     def _handoff_frame(self,*args,**kwargs):
         self.capture_sequence+=1
-        return self._guide_read(),{**self.frames[self.active],
-                                  'observation_id':self.active+':capture:'+str(self.capture_sequence)}
+        frame={**self.frames[self.active], 'observation_id':self.active+':capture:'+str(self.capture_sequence)}
+        if kwargs.get('readonly_offer'):
+            frame.update(self._guide_read(),observation_id=frame['observation_id'],surface='offer_readonly',
+                         readonly_offer_handoff=args[1]['guided'].get('command_id'))
+            return frame,frame
+        return self._guide_read(),frame
 
     def _frame_words(self,frame): return self.records
 
@@ -126,14 +130,19 @@ class JdOfferTabTests(unittest.TestCase):
 
     def test_bottom_of_one_tab_does_not_finish_others_and_each_saved_tab_has_proof(self):
         with tempfile.TemporaryDirectory() as folder:
-            runtime=TabRuntime(folder); context={'guided':{'query':'商品'}}
+            runtime=TabRuntime(folder); context={'guided':{'query':'商品','platform':'JD','command_id':'a'*32}}
+            runtime._check=Mock();runtime._save=Mock();runtime._guide_current=Mock(return_value=True)
+            runtime.engine=Mock()
+            from test_offer_semantic_071 import answer
+            runtime.engine.call.side_effect=lambda role,task,request,**kwargs:answer(request['frame_ref'])
             scan=OfferScan(runtime,'task',context,1)
             with patch('guided_pages.page',return_value='OFFER_PANEL'),patch('guided_pages.at_bottom',return_value=True):
                 scan.run(runtime._guide_read(),runtime.frames[runtime.active])
             guide=context['guided']; coverage=next(iter(guide['offer_tab_coverage'].values()))
             self.assertEqual(set(coverage['visited']),set(viewer.OFFER_TABS))
             self.assertEqual(set(coverage['completed']),set(viewer.OFFER_TABS))
-            self.assertEqual(guide['offer_coverage'],'complete')
+            self.assertEqual(guide['offer_coverage'],'partial')
+            self.assertIn('其他已存页面完整性未逐页核实',guide['offer_coverage_note'])
             self.assertEqual({row['tab'] for row in guide['offer_evidence']},set(viewer.OFFER_TABS))
             self.assertTrue(all(row['tab_selection_verified'] for row in guide['offer_evidence']))
             self.assertEqual(runtime._queue_reading.call_count,6)
@@ -149,6 +158,9 @@ class JdOfferTabTests(unittest.TestCase):
                 self.assertTrue(top<action['y2']<action['y1']<bottom)
                 self.assertGreater(action['y2'],700)
             self.assertTrue(all(len(refs)==2 for refs in coverage['evidence_refs'].values()))
+            self.assertEqual(runtime.engine.call.call_count,1)
+            audit=runtime.engine.call.call_args.args[2]
+            self.assertEqual(set(next(iter(audit['prior_coverage']['tabs'].values()))['completed']),set(viewer.OFFER_TABS))
 
     def test_sent_tap_without_changed_selection_remains_partial(self):
         with tempfile.TemporaryDirectory() as folder:

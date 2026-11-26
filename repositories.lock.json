@@ -9,7 +9,7 @@
     "algorithm": {
       "directory": "DealPilot-BaXianAPP-Algorithm",
       "repository": "https://github.com/tuntutun/DealPilot-BaXianAPP-Algorithm.git",
-      "commit": "300dc37389d5ae290da6ae2dbdea3462732cf154"
+      "commit": "25cdaad9642e5fd38501935ca71d0779a187a765"
     }
   }
 }

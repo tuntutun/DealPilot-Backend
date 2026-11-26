@@ -46,8 +46,12 @@ class AnchorRuntime:
 
     def _handoff_frame(self,*args,**kwargs):
         self.sequence+=1
-        return self._guide_read(),{**self.frames[self.phase],
-            'observation_id':self.data[self.phase]['ref']+':'+str(self.sequence)}
+        frame={**self.frames[self.phase],'observation_id':self.data[self.phase]['ref']+':'+str(self.sequence)}
+        if kwargs.get('readonly_offer'):
+            frame.update(self._guide_read(),observation_id=frame['observation_id'],surface='offer_readonly',
+                         readonly_offer_handoff=args[1]['guided'].get('command_id'))
+            return frame,frame
+        return self._guide_read(),frame
 
     def _guide_action(self,*args,**kwargs):
         action=args[4];self.actions.append(action)
@@ -75,7 +79,13 @@ class JdAnchorReplayTests(unittest.TestCase):
 
     def test_real_first_scroll_continues_to_applied_tab_and_queues_its_frame(self):
         with tempfile.TemporaryDirectory() as folder:
-            runtime=AnchorRuntime(folder);context={'guided':{'query':'商品'}}
+            runtime=AnchorRuntime(folder);context={'guided':{'query':'商品','platform':'JD','command_id':'a'*32}}
+            runtime._check=Mock();runtime._save=Mock();runtime._guide_current=Mock(return_value=True)
+            runtime.engine=Mock()
+            from test_offer_semantic_071 import answer
+            # Only the final synthetic image is audited here. The two historical
+            # images are not silently upgraded to fully read offer pages.
+            runtime.engine.call.side_effect=lambda role,task,request,**kwargs:answer(request['frame_ref'])
             scan=OfferScan(runtime,'task',context,1)
             with patch('guided_pages.page',return_value='OFFER_PANEL'),patch('guided_pages.at_bottom',return_value=True):
                 scan.run(runtime._guide_read(),runtime.frames['before'])
@@ -91,7 +101,9 @@ class JdAnchorReplayTests(unittest.TestCase):
             self.assertEqual((transition['from_tab'],transition['to_tab']),('可再享优惠','开通立享'))
             self.assertEqual(transition['before_ref'],FIXTURE['frames']['before']['ref'])
             self.assertTrue(transition['after_ref'].startswith(FIXTURE['frames']['after']['ref']))
-            self.assertEqual(guide['offer_coverage'],'complete')
+            self.assertEqual(guide['offer_coverage'],'partial')
+            self.assertIn('其他已存页面完整性未逐页核实',guide['offer_coverage_note'])
+            self.assertEqual(runtime.engine.call.call_count,1)
 
     def test_merged_membership_promotions_are_not_header_controls(self):
         rows=[{'text':'开通立享最高再省44元','bounds':[50,620,700,665]},

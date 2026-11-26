@@ -30,6 +30,7 @@ def amount_unconfirmed(row, issues):
         if row.get('evidence_ref') and issue.get('ref') and row['evidence_ref']!=issue['ref']:continue
         a,b=row.get('evidence_bounds'),issue.get('evidence_bounds')
         if (isinstance(a,list) and len(a)==4 and isinstance(b,list) and len(b)==4
+                and all(type(v) is int for v in a+b)
                 and (min(a[2],b[2])<=max(a[0],b[0]) or min(a[3],b[3])<=max(a[1],b[1]))):continue
         if text in canonical(issue.get('amount_evidence_text') or issue.get('text')):return True
     return False

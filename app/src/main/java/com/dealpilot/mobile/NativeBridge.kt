@@ -54,9 +54,13 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
             "guided_state" -> runBlocking { withContext(Dispatchers.Main) { phone().readGuidedState(input.getString("platform")) } }
             "guided_picture" -> runBlocking { withContext(Dispatchers.Main) {
                 if (owner != "AGENT" || ownerTask != input.getString("task_id")) JSONObject().put("ok", false).put("error", "manual_owner")
+                else if (input.optString("surface")=="offer_readonly" &&
+                    !Regex("[a-f0-9]{32}").matches(input.optString("readonly_offer_handoff")))
+                    JSONObject().put("ok",false).put("error","readonly_offer_handoff_required")
                 else phone().observe(input.getString("path"), input.getString("platform"), input.getString("task_id"),input.getJSONObject("expected"),
                     cartHandoff = input.optString("surface") in setOf("open_cart","read_cart","reread_cart","picture_cart","refresh"),
-                    confirmedCart = input.optString("surface") == "picture_cart", selectedSku = input.optString("surface") == "add_selected")
+                    confirmedCart = input.optString("surface") == "picture_cart", selectedSku = input.optString("surface") == "add_selected",
+                    readonlyOfferHandoff = input.optString("readonly_offer_handoff").takeIf { input.optString("surface")=="offer_readonly" })
             } }
             "observe" -> runBlocking { withContext(Dispatchers.Main) { phone().observe(input.getString("path")) } }
             "execute" -> runBlocking { withContext(Dispatchers.Main) { phone().execute(input, owner, ownerTask) } }

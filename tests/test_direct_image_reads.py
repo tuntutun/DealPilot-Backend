@@ -144,6 +144,37 @@ class DirectImageReadTests(unittest.TestCase):
                     self.assertNotIn('collected_observation', payload['input'])
                     self.assertEqual(payload['input']['runtime_contract']['phase'], 'structure_result')
 
+    def test_readonly_transition_uses_current_and_previous_images_with_its_own_schema(self):
+        from test_offer_semantic_071 import answer
+        self.store.update_task(self.task['id'],{'context':{'guided':{'step':'read_offers','platform':'JD'}}})
+        current=self.screen();previous=str(Path(current).with_name('previous.png'))
+        Image.new('RGB',(108,234),'black').save(previous)
+        response=answer('[ref_1]',verification={'before_ref':'[ref_2]','purpose':'EXPAND_DETAILS',
+            'result':'ACHIEVED','reason':'当前图的明细展开，前图处于折叠状态'})
+        response.update(summary='展开效果待执行层核对',missing_fields=[])
+        self.responses=[response]
+        result=self.engine.call('page_info',self.task['id'],{'subtask':'READONLY_OFFER_BROWSE',
+            'platform':'JD','mode':'VERIFY_TRANSITION','frame_ref':'current',
+            'input_refs':['current','previous'],'image_roles':[
+                {'ref':'current','role':'current_offer_page','coordinates_apply':True},
+                {'ref':'previous','role':'previous_offer_page','coordinates_apply':False}]},
+            images=[current,previous])
+        self.assertEqual(len(self.requests),1)
+        request=self.requests[0]
+        self.assertTrue(request['direct_image_result'])
+        self.assertEqual(request['response_mode'],'structure')
+        self.assertEqual(len(request['images']),2)
+        self.assertEqual(request['input']['image_roles'][1]['coordinates_apply'],False)
+        self.assertIn('readonly_offer_browse',request['input']['runtime_contract'])
+        data_schema=request['schema']['properties']['data']['properties']
+        self.assertIn('verification',data_schema)
+        self.assertNotIn('discount',data_schema)
+        self.assertNotIn('enum',data_schema['offer_regions']['items']['properties']['label'])
+        self.assertNotIn('enum',request['schema']['properties']['summary'])
+        self.assertIn(None,data_schema['verification']['properties']['before_ref']['enum'])
+        self.assertEqual(result['data']['frame_ref'],'current')
+        self.assertEqual(result['data']['verification']['before_ref'],'previous')
+
     def test_detail_identity_click_locating_and_unguided_reads_still_collect_first(self):
         page={'platform':'TAOBAO_FAMILY','page_type':'PRODUCT_DETAIL','page_loaded':True,
             'search_query':None,'search_scope':'UNKNOWN','overlays':[],

@@ -1,8 +1,10 @@
 """Collect visible offer screens while this handoff owns the phone."""
 import hashlib
+import uuid
 
 import guided_pages as pages
 import guided_offer_surface as viewer
+from guided_offer_semantic import SemanticOfferBrowse, page_kind, image_signature, complete as semantic_complete
 
 OPEN_WAITS = (.25, .45, .8)
 
@@ -17,6 +19,8 @@ def surface_name(observation):
         return '商品优惠明细'
     if pages.page(observation) == 'OFFER_PANEL':
         return '优惠面板'
+    if page_kind(observation) == 'OFFER_PANEL':
+        return '优惠内容'
     return None
 
 
@@ -58,6 +62,9 @@ class OfferScan:
         self.cart_capture = None
         self.cart_probe_count = 0
         self.identity_conflict = False
+        self.semantic = SemanticOfferBrowse(runtime,task_id,context,generation)
+        self.last_frame = None
+        self.saved_image_signatures = set()
 
     def product_changed(self, observation, expected=None):
         """Reject a known different detail product, including a title behind its drawer."""
@@ -69,6 +76,8 @@ class OfferScan:
         # search word is not a product title, and a hidden title remains unknown.
         query = self.guide.get('query', '') if pages.page(observation) == 'PRODUCT_DETAIL' and not surface_name(observation) else ''
         title = pages.detail_title(observation, query)
+        if page_kind(observation)=='PRODUCT_DETAIL':
+            title = (observation.get('semantic_offer') or {}).get('product_title') or title
         if title and any(anchor and not pages.matches_title(anchor, title)
                          for anchor in (self.guide.get('title'), expected)):
             self.identity_conflict = True
@@ -82,7 +91,7 @@ class OfferScan:
         self.product_changed(observation)
         return observation
 
-    def capture(self, observation, scope, section='offers'):
+    def capture(self, observation, scope, section='offers', readonly_offer=False):
         prefix = '' if self.scope == 'detail' else self.scope + ':'
         from dealpilot_algorithm.guided_contract import execution_contract
         original_title = pages.detail_title(observation, self.guide.get('query', '') if not surface_name(observation) else '')
@@ -91,10 +100,13 @@ class OfferScan:
             if self.product_changed(observation, original_title):
                 return observation, None
             observation, frame = self.runtime._handoff_frame(*self.args, observation, section,
-                scope=prefix + scope + (':retry:%d' % attempt if attempt else ''))
+                scope=prefix + scope + (':retry:%d' % attempt if attempt else ''),
+                **({'readonly_offer':True} if readonly_offer else {}))
+            if frame:
+                self.last_frame = frame
             if self.product_changed(observation, original_title):
                 return observation, None
-            if frame or observation['package'] != self.package or pages.page(observation) not in {'PRODUCT_DETAIL', 'OFFER_PANEL', 'CART'}:
+            if frame or readonly_offer or observation['package'] != self.package or pages.page(observation) not in {'PRODUCT_DETAIL', 'OFFER_PANEL', 'CART'}:
                 return observation, frame
             if attempt == attempts - 1:
                 return observation, None
@@ -254,13 +266,149 @@ class OfferScan:
             self.guide['offer_status'] = 'partial'
             return
         ref = frame['observation_id']
+        self.last_frame = frame
+        digest=image_signature(frame)
+        if digest:self.saved_image_signatures.add(digest)
         self.guide['offer_ref'] = ref
         tabs=viewer.tabs(observation,frame,self.runtime._frame_words(frame))
         selected=tabs.get('selected') if tabs else None
         evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature, 'scope': self.scope,
-                         'tab':selected, 'tab_selection_verified':bool(selected)})
+                         'tab':selected, 'tab_selection_verified':bool(selected),'image_signature':digest})
         self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。' % (route, len(evidence))
         self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty, 'surface': observation.get('offer_surface')})
+
+    def note_unreviewed_history(self):
+        """A last-screen audit cannot certify other saved screens by tab metadata."""
+        evidence=[e for e in self.guide.get('offer_evidence',[]) if e.get('scope','detail')==self.scope]
+        inspected=[data for data in self.semantic.state['inspections'].values() if data.get('valid')]
+        refs={data.get('frame_ref') for data in inspected}
+        digests={data.get('image_digest') for data in inspected if data.get('image_digest')}
+        pending=[e['ref'] for e in evidence if e['ref'] not in refs
+                 and (not e.get('image_signature') or e['image_signature'] not in digests)]
+        # One known native viewer retains its existing page proof. Multiple
+        # distinct frames need explicit image review, not stationary-scroll or
+        # old tab-completed metadata. This records a gap without another action.
+        distinct={e.get('image_signature') or e['ref'] for e in evidence}
+        if pending and len(distinct)>1:
+            note='其他已存页面完整性未逐页核实'
+            if note not in self.issues:self.issues.append(note)
+            self.guide.setdefault('offer_unreviewed_frames',{})[self.scope]=pending
+
+    def semantic_flow(self, observation, frame=None, allow_legacy=False):
+        """Fallback for an unknown page/entry or an unproven end of known browsing."""
+        if not (frame and (observation.get('semantic_offer') or {}).get('frame_ref')==frame.get('observation_id')):
+            observation,frame=self.capture(observation,'semantic-inspect',readonly_offer=True)
+        if not frame:
+            self.issues.append('当前优惠页面未能保存新图，展开状态待核')
+            return observation
+        coverage={'tabs':self.tab_coverage,'completed_routes':sorted(self.completed_routes),
+                  'issues':list(self.issues),'saved_frames':[
+                      {k:e.get(k) for k in ('ref','route','tab','tab_selection_verified')}
+                      for e in self.guide.get('offer_evidence',[]) if e.get('scope','detail')==self.scope]}
+        purposes=['OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION']
+        observation=self.semantic.inspect(observation,frame,coverage=coverage,purposes=purposes)
+        for _ in range(3):  # Inspection plus at most two dispatches in this handoff.
+            data=observation.get('semantic_offer') or {}
+            if self.product_changed(observation):return observation
+            if not data.get('valid'):
+                self.issues.append('当前优惠区域或前后变化尚未核实')
+                return observation
+            if data.get('page_kind')=='OFFER_PANEL':
+                if image_signature(frame) not in self.saved_image_signatures:
+                    self.save(observation,frame,'优惠只读核实',viewport(observation,frame),force=True)
+            if semantic_complete(data):return observation
+            entry=self.semantic.reserve(observation,frame)
+            if not entry:
+                self.issues.append('仍有未展开、裁切或边界不明的优惠内容，已保留截图待核')
+                return observation
+            before=frame
+            entry['receipt_key']=('' if self.scope=='detail' else self.scope+':')+entry['key']
+            accepted=self.action(observation,entry['action'],entry['key'])
+            if not self.semantic.receipt(entry,accepted):
+                self.issues.append('只读操作未确认发送结果，已停止且不会重放')
+                return observation
+            self.runtime._pause(self.args[0],.3)
+            current=self.read() if self.scope=='detail' else self.optional_cart_current()
+            if current is None:
+                self.semantic.state['stopped']=True;self.semantic.persist()
+                return observation
+            if current['package']!=self.package:return current
+            observation,frame=self.capture(current,'semantic-after:'+str(len(self.semantic.state['attempts'])),readonly_offer=True)
+            if not frame:
+                self.semantic.state['stopped']=True;self.semantic.persist()
+                self.issues.append('操作后的优惠页面未能截图，结果待核且不重放')
+                return observation
+            observation=self.semantic.inspect(observation,frame,previous={
+                'frame':before,'digest':entry['digest'],'action':entry['action']},coverage=coverage,purposes=purposes)
+            if not self.semantic.verify(entry,before,observation,frame):
+                if page_kind(observation)=='OFFER_PANEL':
+                    self.save(observation,frame,'优惠操作后待核',viewport(observation,frame),force=True)
+                self.issues.append('只读操作后的语义目的未证实，已保存画面待核')
+                return observation
+            # A newly opened familiar viewer retains its established multi-tab
+            # tour. This is allowed once, only after the generic open is proven.
+            if (allow_legacy and entry['action']['readonly_offer']['purpose']=='OPEN_OFFERS'
+                    and (observation.get('offer_surface') or pages.page(observation)=='OFFER_PANEL')):
+                allow_legacy=False
+                # A broad read-only capture cannot authorize legacy visual
+                # controls. Re-establish the ordinary viewer's capture guard.
+                ordinary_source=self.read()
+                ordinary,ordinary_frame=self.probe(ordinary_source,'semantic-known-viewer:'+
+                    str(ordinary_source.get('observation_id') or '')+':'+uuid.uuid4().hex)
+                if not ordinary_frame or not surface_name(ordinary):
+                    self.issues.append('新优惠面板尚未通过既有浏览证明，已保留图片')
+                    return observation
+                observation=self.browse(ordinary,surface_name(ordinary),ordinary_frame)
+                observation,frame=self.capture(observation,'semantic-end-audit',readonly_offer=True)
+                if not frame:
+                    self.issues.append('优惠末屏未能截图确认完整性');return observation
+                observation=self.semantic.inspect(observation,frame,coverage={
+                    **coverage,'tabs':self.tab_coverage,'completed_routes':sorted(self.completed_routes),'issues':list(self.issues)},purposes=purposes)
+        self.issues.append('已用完本次只读操作次数，未读内容待核')
+        return observation
+
+    def semantic_close(self,current,kind):
+        """Optional explicit close, with the same budget and fresh-image proof."""
+        if self.semantic.state['stopped'] or len(self.semantic.state['attempts'])>=2:return False
+        current,frame=self.capture(current,'semantic-close',readonly_offer=True)
+        if not frame:return False
+        current=self.semantic.inspect(current,frame,purposes=['CLOSE_VIEW'])
+        entry=self.semantic.reserve(current,frame)
+        if not entry or entry['action']['readonly_offer']['purpose']!='CLOSE_VIEW':return False
+        entry['receipt_key']=('' if self.scope=='detail' else self.scope+':')+entry['key']
+        accepted=self.action(current,entry['action'],entry['key'])
+        if not self.semantic.receipt(entry,accepted):return False
+        self.runtime._pause(self.args[0],.3)
+        current_after=self.read() if self.scope=='detail' else self.optional_cart_current()
+        if current_after is None:return False
+        after,after_frame=self.capture(current_after,'semantic-close-after',readonly_offer=True)
+        if not after_frame:return False
+        after=self.semantic.inspect(after,after_frame,previous={
+            'frame':frame,'digest':entry['digest'],'action':entry['action']},purposes=['CLOSE_VIEW'])
+        self.observation=after
+        return self.semantic.verify(entry,frame,after,after_frame) and page_kind(after)==kind
+
+    def optional_cart_current(self,require_cart=False):
+        """Optional offer work never changes an already saved quote's outcome."""
+        from runtime import _Interrupted
+        from guided_user_cart import same_capture
+        task,context,generation=self.args
+        try:
+            current=self.runtime.device.observe(task,context['runtime'].get('serial'),
+                guided=self.guide['platform'],picture=False,surface=self.guide['step'])
+        except _Interrupted:
+            raise
+        except Exception:
+            current=None
+        self.runtime._check(task,generation)
+        raw=(current or {}).get('native_state') or {}
+        if (not current or current.get('ok') is not True or raw.get('screenReady') is not True
+                or current.get('package')!=self.package or raw.get('protectedShop')
+                or pages.page(current)=='PROTECTED' or require_cart and not
+                same_capture(self.guide.get('cart_capture_binding'),raw)):
+            self.issues.append('购物车优惠补读已暂停，已保存的合计不受影响')
+            return None
+        return current
 
     def scroll_move(self, observation, frame):
         """JD probes stay below the fixed tab strip and inside the actual viewer."""
@@ -589,17 +737,29 @@ class OfferScan:
 
     def run(self, observation, frame):
         self.package = observation['package']
+        prior_receipt=self.guide.get('last_offer_action')
         if not surface_name(observation):
             observation, frame = self.find(observation, frame)
         current = observation
         name = surface_name(observation) if observation['package'] == self.package else None
-        if name and not self.product_changed(observation):
+        if name and (observation.get('offer_surface') or pages.page(observation)=='OFFER_PANEL') and not self.product_changed(observation):
             current = self.browse(observation, name, frame)
-
-        elif not name:
-            self.issues.append('未核实到展开的优惠明细')
+        receipt=self.guide.get('last_offer_action') or {}
+        if (not name and receipt and receipt is not prior_receipt and receipt.get('sent') is not False):
+            # A legacy open already sent but not observed is not permission to
+            # click its model-located equivalent a second time.
+            self.semantic.state['stopped']=True;self.semantic.persist()
+        # Model use is a bounded fallback/end audit, not a replacement for each
+        # screen of the known browser. Never infer completeness from stillness.
+        if (current['package']==self.package and not self.product_changed(current)
+                and (not name or self.last_frame is not None)):
+            current=self.semantic_flow(current,frame if current is observation else None,
+                                       allow_legacy=not bool(name))
         self.observation = current
+        self.note_unreviewed_history()
         count = len(self.guide.get('offer_evidence', []))
+        if not count and '未核实到展开的优惠明细' not in self.issues:
+            self.issues.append('未核实到展开的优惠明细')
         coverage = '已保存 %s 张优惠截图' % count
         coverage += '。' + '。'.join(dict.fromkeys(self.issues)) if self.issues else '，已浏览可见优惠页签与各页内容'
         self.guide.update(offer_coverage_note=coverage, offer_coverage='partial' if self.issues else 'complete')
@@ -622,10 +782,21 @@ class OfferScan:
             inline = (not pages.panel_heading(view) and not pages.close_control(view)
                       and '加入购物车' in pages.texts(view) and
                       len({'客服', '店铺', '购物车', '收藏'}.intersection(pages.texts(view))) >= 2)
-            if pages.page(view) not in {'PRODUCT_DETAIL', 'SKU_PANEL'} and not inline:
+            if page_kind(view) not in {'PRODUCT_DETAIL', 'SKU_PANEL'} and not inline:
                 return False
             title = pages.detail_title(view, self.guide.get('query', ''))
             return not title or not self.guide.get('title') or pages.matches_title(title, self.guide['title'])
+        if current.get('surface')=='offer_readonly' and not ready(current):
+            fresh=self.read()
+            if ready(fresh):
+                self.observation=fresh
+                return True
+            if surface_name(fresh) and pages.page(fresh)=='OFFER_PANEL':
+                ordinary,ordinary_frame=self.probe(fresh,'semantic-restore-known:'+
+                    str(fresh.get('observation_id') or '')+':'+uuid.uuid4().hex)
+                if ordinary_frame and surface_name(ordinary):current=ordinary
+                else:return self.semantic_close(current,kind)
+            else:return self.semantic_close(current,kind)
         for _ in range(3):
             if ready(current) and not current.get('offer_surface'):
                 self.observation = current
@@ -634,6 +805,8 @@ class OfferScan:
                 break
             close = pages.close_control(current)
             action = viewer.close(current) or pages.tap(close, 'CLOSE_OFFER_VIEW', '关闭优惠页面')
+            if not action:
+                return self.semantic_close(current,kind)
             if not action or not self.action(current, action,
                                             'restore:' + str(self.guide.get('command_id') or '') + ':' + kind + ':' + viewport(current, None)):
                 break
@@ -686,6 +859,30 @@ class OfferScan:
         names = list(links)
         if visual:
             names.append(visual['target_text'])
+        from guided_user_cart import same_capture
+        semantic_cart=bool(self.guide.get('cart_ref') and self.guide.get('cart_capture_binding')
+            and same_capture(self.guide['cart_capture_binding'],observation.get('native_state')))
+        if not names and semantic_cart:
+            fresh=self.optional_cart_current(require_cart=True)
+            if fresh is None:
+                note='购物车优惠：'+'。'.join(dict.fromkeys(self.issues))
+                self.guide.update(cart_offer_note=note,cart_offer_coverage='partial')
+                return note
+            before_count=len(self.guide.get('offer_evidence',[]))
+            self.observation=self.semantic_flow(fresh,allow_legacy=True)
+            if len(self.guide.get('offer_evidence',[]))>before_count:
+                names.append('优惠只读核实')
+                if not self.restore('CART'):
+                    self.issues.append('优惠图已保留，请自行回到购物车；已核实合计仍保留')
+            self.note_unreviewed_history()
+            # This fallback is a single tour. Never return to the entry loop and
+            # reinterpret the model's display name as another native action.
+            note='购物车优惠：'+('。'.join(dict.fromkeys(self.issues)) if self.issues else
+                '已保存可见优惠说明' if names else '优惠明细尚未核实')
+            self.guide.update(cart_offer_note=note,cart_offer_coverage='partial' if self.issues else 'complete' if names else 'pending')
+            self.runtime.store.event(self.args[0],'GUIDED_CART_OFFER_COVERAGE',message=note,
+                data={'coverage':self.guide['cart_offer_coverage'],'viewers':names,'tabs':self.tab_coverage})
+            return note
         if names:
             self.guide['offer_status'] = 'pending'
         for name in names:
@@ -725,9 +922,12 @@ class OfferScan:
                 self.observation = opened
                 break
             self.observation = self.browse(opened, '购物车 / ' + name, opened_frame)
+            if semantic_cart and (self.issues or not self.completed_routes):
+                self.observation=self.semantic_flow(self.observation)
             if not self.restore('CART'):
                 self.issues.append('优惠截图已保留，请自行关闭优惠页面返回购物车')
                 break
+        self.note_unreviewed_history()
         note = '购物车优惠：' + ('。'.join(dict.fromkeys(self.issues)) if self.issues else
                               '已保存可见优惠说明' if names else '当前画面尚未定位优惠说明入口，优惠明细待核')
         self.guide.update(cart_offer_note=note, cart_offer_coverage='partial' if self.issues else 'complete' if names else 'pending')

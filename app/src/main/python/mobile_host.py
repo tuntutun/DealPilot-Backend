@@ -84,7 +84,8 @@ def _device_type(adb, targets_for_state):
             """
             return json.loads(str(self.bridge.request('observe', json.dumps({'path': str(path)}))))
 
-        def observe(self, task_id, serial, tree=False, surface='unknown', *, guided=None, picture=False, expected=None):
+        def observe(self, task_id, serial, tree=False, surface='unknown', *, guided=None, picture=False, expected=None,
+                    readonly_offer_handoff=None):
             serial = self._select_serial(serial)
             with self._lock(serial):
                 directory = self._task_dir(task_id)
@@ -93,7 +94,8 @@ def _device_type(adb, targets_for_state):
                 if guided:
                     response = json.loads(str(self.bridge.request('guided_picture' if picture else 'guided_state',
                         json.dumps({'platform':guided, 'task_id':str(task_id), 'path':str(path), 'surface':surface, 'observation_id':observation_id,
-                                    'expected':expected if picture else None}))))
+                                    'expected':expected if picture else None,
+                                    'readonly_offer_handoff':readonly_offer_handoff if picture and surface=='offer_readonly' else None}))))
                 else:
                     response = self._observe_native(path)
                 if not response.get('ok'):
@@ -130,6 +132,8 @@ def _device_type(adb, targets_for_state):
                     from guided_user_cart import native_capture_receipt
                     observation['guided_capture_receipt'] = native_capture_receipt(
                         task_id, guided, expected, observation_id)
+                    if surface=='offer_readonly' and re.fullmatch(r'[a-f0-9]{32}',readonly_offer_handoff or ''):
+                        observation['readonly_offer_handoff']=readonly_offer_handoff
                 if guided and (surface == 'search' or surface == 'add_selected' and picture):
                     (directory / (('search-' if surface == 'search' else 'selection-') + observation_id + '.json')).write_text(
                         json.dumps(observation, ensure_ascii=False), encoding='utf-8')
@@ -199,6 +203,24 @@ def _device_type(adb, targets_for_state):
         def _guided_tap(self, task_id, proposal, observation, handoff):
             import guided_pages as pages
             intent = proposal.get('native_intent')
+            if intent=='BROWSE_OFFER_READONLY':
+                bound=proposal.get('readonly_offer') or {}
+                box=bound.get('bounds');context_box=bound.get('context_bounds')
+                valid_box=lambda b:isinstance(b,list) and len(b)==4 and all(type(v) is int for v in b)
+                if (proposal.get('type')!='tap' or observation.get('surface')!='offer_readonly'
+                        or not observation.get('guided_capture_receipt')
+                        or not observation.get('readonly_offer_handoff')
+                        or bound.get('handoff_id')!=observation['readonly_offer_handoff']
+                        or bound.get('frame_ref')!=observation.get('observation_id')
+                        or bound.get('purpose') not in {'OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION','CLOSE_VIEW'}
+                        or not Path(observation.get('screenshot_path') or '').is_file()
+                        or not valid_box(box) or not valid_box(context_box)):
+                    raise adb.ADBError('readonly_offer_binding_invalid','只读优惠操作不属于当前截图交接')
+                l,t,r,b=box;cl,ct,cr,cb=context_box
+                if (not (0<=cl<=l<r<=cr<=observation['width'] and 0<=ct<=t<b<=cb<=observation['height'])
+                        or (proposal.get('x'),proposal.get('y'))!=((l+r)//2,(t+b)//2)):
+                    raise adb.ADBError('readonly_offer_binding_invalid','只读优惠控件位置已变化')
+                return self._validate_action(proposal,observation)
             if proposal.get('visual_cart_offer_entry'):
                 from guided_offer_surface import cart_entry
                 # Use the same bounded OCR pass as both native proofs. A second
@@ -623,15 +645,24 @@ def _constrain_evidence(schema, refs):
     """Evidence allowlists belong in the API contract, including nested offers."""
     for key, child in schema.get('properties', {}).items():
         if key == 'evidence_refs':
+            # Role schemas share primitive dictionaries. Mutating one reference
+            # field in place must not constrain ordinary labels or summaries.
+            child=copy.deepcopy(child)
+            schema['properties'][key]=child
             if refs:
                 child['items'] = {'type': 'string', 'enum': list(refs)}
             else:
                 child['maxItems'] = 0
-        elif key in {'evidence_ref', 'frame_ref'}:
-            child['enum'] = list(refs) or ['']
+        elif key in {'evidence_ref', 'frame_ref', 'before_ref'}:
+            child=copy.deepcopy(child)
+            schema['properties'][key]=child
+            nullable=isinstance(child.get('type'),list) and 'null' in child['type']
+            child['enum'] = (list(refs) or ['']) + ([None] if nullable else [])
         _constrain_evidence(child, refs)
     if 'items' in schema:
         _constrain_evidence(schema['items'], refs)
+    for branch in schema.get('anyOf',[]):
+        _constrain_evidence(branch,refs)
 
 
 def _map_visual_evidence(answer, aliases):
@@ -640,7 +671,7 @@ def _map_visual_evidence(answer, aliases):
         for key, value in answer.items():
             if key == 'evidence_refs' and isinstance(value, list):
                 answer[key] = [aliases.get(ref, ref) if isinstance(ref, str) else ref for ref in value]
-            elif key in {'evidence_ref', 'frame_ref'} and isinstance(value, str):
+            elif key in {'evidence_ref', 'frame_ref', 'before_ref'} and isinstance(value, str):
                 answer[key] = aliases.get(value, value)
             else:
                 _map_visual_evidence(value, aliases)
@@ -662,7 +693,7 @@ COLLECT_POSITION_RULE = ('凡是记录位置，一律写成“名称：中心(x,
 # call. Their money, item rows and offer terms still require the downstream
 # OCR/native/pixel checks. Detail identity and actionable positions retain the
 # collection step; a schema-valid image answer alone does not verify a fact.
-DIRECT_IMAGE_READS = {('page_info', 'CART_FACTS'), ('page_info', 'READ_OFFERS')}
+DIRECT_IMAGE_READS = {('page_info', 'CART_FACTS'), ('page_info', 'READ_OFFERS'), ('page_info','READONLY_OFFER_BROWSE')}
 
 STRUCTURE_POSITION_RULE = ('\n位置规则：坐标和矩形只能照抄已采集记录或本次输入（文字识别、原生控件）中写出的数值，'
                            '或取其中同一个矩形的中心；记录里没有位置的控件不要列入，可为空的位置填 null，矩形填空数组。')

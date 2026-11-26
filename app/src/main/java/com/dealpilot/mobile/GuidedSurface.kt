@@ -273,10 +273,16 @@ internal object GuidedSurface {
     }
     private val webShellLabels = setOf("返回", "返回上一页", "关闭", "刷新", "加载中", "加载完成", "网页", "WebView", "淘宝", "天猫", "京东")
     @JvmOverloads
-    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false): Boolean =
-        captureFailure(state, cartHandoff, confirmedCart, selectedHandoff) == null
+    fun canCapture(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false,
+                   readonlyOfferHandoff: Boolean = false): Boolean =
+        captureFailure(state, cartHandoff, confirmedCart, selectedHandoff, readonlyOfferHandoff) == null
 
-    fun captureFailure(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false): String? {
+    internal fun protectedImageText(text: String): Boolean = sensitive.containsMatchIn(text)
+    internal fun protectedImageText(records: JSONArray): Boolean = (0 until records.length()).any {
+        protectedImageText(records.optJSONObject(it)?.optString("text").orEmpty())
+    }
+    fun captureFailure(state: JSONObject, cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedHandoff: Boolean = false,
+                       readonlyOfferHandoff: Boolean = false): String? {
         val labels = words(state)
         if (!state.optBoolean("screenReady")) return "screen_not_ready"
         if (state.optBoolean("protectedShop") || labels.any(sensitive::containsMatchIn)) return "protected_surface"
@@ -291,6 +297,9 @@ internal object GuidedSurface {
                 window.optInt("layer")>layer && area>size/6 && (window.optInt("type")!=1 || window.optString("package")!=state.optString("packageName"))
             }) return "capture_window_obscured"
         }
+        // A read-only handoff may inspect an unfamiliar layout. It grants no input.
+        if (readonlyOfferHandoff) return if (state.optString("packageName") in
+            setOf("com.taobao.taobao","com.tmall.wireless","com.jingdong.app.mall")) null else "unsupported_foreground"
         // A user selection handoff authorizes evidence capture even for an opaque WebView.
         // Button identification happens against the captured pixels, never inferred SKU values.
         if (selectedHandoff) return null

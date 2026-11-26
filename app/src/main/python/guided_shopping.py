@@ -102,6 +102,16 @@ def picture_key(observation):
     return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 
+def offer_readonly_handoff(guide):
+    """Observation permission follows the current offer-reading handoff, not a page template."""
+    token=guide.get('command_id')
+    if not isinstance(token,str) or not re.fullmatch(r'[a-f0-9]{32}',token):return None
+    if guide.get('step') in {'detail','read_offers','picture_offers'}:return token
+    if (guide.get('step') in {'open_cart','read_cart','reread_cart','picture_cart','refresh'}
+            and guide.get('cart_ref') and guide.get('cart_capture_binding')):return token
+    return None
+
+
 
 RECENCY = re.compile(r'今年|本年度|这一代|最近发布|刚出|新出|上新|\d{4}\s*(?:年)?款|当前在售|在售')
 
@@ -441,10 +451,19 @@ class GuidedShopping(HandoffReadings):
         self._condition.notify_all()
         return updated
 
-    def _guide_read(self, task_id, context, generation, picture=False, expected=None):
+    def _guide_read(self, task_id, context, generation, picture=False, expected=None, readonly_offer=False):
         self._check(task_id, generation)
         guide = context['guided']
         surface = guide['step']
+        extra={}
+        if picture and readonly_offer:
+            handoff=offer_readonly_handoff(guide)
+            if not handoff:
+                self.store.event(task_id,'GUIDED_CAPTURE_FAILED',message='本次优惠读取交接已失效',
+                    data={'step':guide['step'],'error':'readonly_offer_handoff_unavailable'})
+                return None
+            surface='offer_readonly'
+            extra['readonly_offer_handoff']=handoff
         if (picture and surface in {'open_cart','read_cart','reread_cart','refresh'}
                 and user_cart.same_capture(guide.get('cart_capture_binding'), expected)):
             # Permission to inspect fresh pixels of the same confirmed surface;
@@ -457,6 +476,7 @@ class GuidedShopping(HandoffReadings):
             guided=guide['platform'],
             picture=picture,
             expected=expected,
+            **extra,
         )
         self._check(task_id, generation)
         if not observation.get('ok') or not (observation.get('native_state') or {}).get('screenReady'):
@@ -534,7 +554,7 @@ class GuidedShopping(HandoffReadings):
             self._save(task_id, context, generation)
         else:
             result = self.device.execute(task_id, serial, request, observation)
-        if intent in {'OPEN_DISCOUNT_PANEL','OPEN_OFFER_SECTION','CLOSE_OFFER_VIEW'}:
+        if intent in {'OPEN_DISCOUNT_PANEL','OPEN_OFFER_SECTION','CLOSE_OFFER_VIEW','BROWSE_OFFER_READONLY'}:
             guide['last_offer_action'] = {'key':key,'intent':intent,'source':observation['observation_id'],
                 'sent':result.get('sent'),'accepted':result.get('ok') is True,'error':result.get('error')}
             self._save(task_id,context,generation)
@@ -562,6 +582,7 @@ class GuidedShopping(HandoffReadings):
                 'input_text': action.get('text') if intent == 'TYPE_SEARCH' else None,
                 'target_id':action.get('target_id'), 'offer_bounds':action.get('offer_bounds'),
                 'gesture':{k:action[k] for k in ('x1','y1','x2','y2') if k in action},
+                'readonly_offer':action.get('readonly_offer'),
             },
         )
         self._check(task_id, generation)
@@ -857,11 +878,15 @@ class GuidedShopping(HandoffReadings):
                 break
         return observation
 
-    def _handoff_frame(self, task_id, context, generation, observation, section, scope=None):
+    def _handoff_frame(self, task_id, context, generation, observation, section, scope=None, readonly_offer=False):
         """Take at most one picture of this screen. A reused picture cannot authorize input."""
         guide = context['guided']
         fingerprint = picture_key(observation)
         scope = scope or section
+        if readonly_offer:
+            # A semantic proposal must bind a newly captured image. Native-frame
+            # permission cannot be reconstructed from an old cached PNG.
+            scope='readonly-offer:'+str(guide.get('command_id') or '')+':'+scope+':'+uuid.uuid4().hex
         if section == 'cart' and guide['step'] in {'reread_cart', 'refresh', 'picture_cart'}:
             scope += ':' + str(guide.get('command_id') or '')
         if section == 'cart':
@@ -882,7 +907,8 @@ class GuidedShopping(HandoffReadings):
         seen[stamp] = None
         self._save(task_id, context, generation)
         started = time.monotonic()
-        frame = self._guide_read(task_id, context, generation, picture=True, expected=observation['native_state'])
+        read_options={'readonly_offer':True} if readonly_offer else {}
+        frame = self._guide_read(task_id, context, generation, picture=True, expected=observation['native_state'],**read_options)
         diagnostics = copy.deepcopy((frame or {}).get('capture_diagnostics'))
         accepted = bool(frame and (picture_key(frame) == fingerprint or
             (section in {'offers', 'detail', 'add', 'add_receipt', 'selection'}
@@ -910,6 +936,13 @@ class GuidedShopping(HandoffReadings):
                                'capture_diagnostics': diagnostics})
         if frame:
             return frame, frame
+        if (readonly_offer and section=='offers'
+                and guide.get('step') in {'open_cart','read_cart','reread_cart','picture_cart','refresh'}
+                and guide.get('cart_ref') and guide.get('cart_capture_binding')):
+            # Quote evidence was already saved. An optional offer capture can
+            # race with the user leaving/locking the phone; do not turn that
+            # into a new blocking handoff or restart the completed cart read.
+            return observation,None
         fresh = self._guide_read(task_id, context, generation)
         if fresh['package'] != observation['package']:
             self._guide_block(task_id, context, generation, '已离开本次购物 App，请回到购物页面。')
@@ -936,13 +969,24 @@ class GuidedShopping(HandoffReadings):
     def _guide_detail(self, task_id, context, generation, observation):
         guide = context['guided']
         kind = pages.page(observation)
+        frame = None
+        if kind=='UNKNOWN' and offer_readonly_handoff(guide):
+            from guided_offer_semantic import SemanticOfferBrowse, page_kind
+            observation,frame=self._handoff_frame(task_id,context,generation,observation,
+                'detail',scope='unknown-detail',readonly_offer=True)
+            if frame:
+                observation=SemanticOfferBrowse(self,task_id,context,generation).inspect(observation,frame)
+                kind=page_kind(observation)
         if kind not in {'PRODUCT_DETAIL', 'OFFER_PANEL'}:
             return self._offer_wait(task_id, context, generation, '当前画面未能核实商品详情或优惠面板。')
-        frame = None
         if kind == 'PRODUCT_DETAIL' and not surface_name(observation):
-            observation, frame = self._handoff_frame(task_id, context, generation, observation, 'detail')
-            if pages.page(observation) == 'PRODUCT_DETAIL' and not surface_name(observation):
-                title = pages.detail_title(observation, guide['query'])
+            if frame is None:
+                observation, frame = self._handoff_frame(task_id, context, generation, observation, 'detail')
+            from guided_offer_semantic import page_kind
+            if page_kind(observation) == 'PRODUCT_DETAIL' and not surface_name(observation):
+                title = pages.detail_title(observation, guide['query']) or (
+                    (observation.get('semantic_offer') or {}).get('product_title')
+                    if (observation.get('semantic_offer') or {}).get('valid') else None)
                 if guide.get('title') and title and not pages.matches_title(guide['title'], title):
                     return self._offer_wait(task_id, context, generation, '画面上的商品已改变，请回到刚才选的商品。')
                 guide['title'] = guide.get('title') or title

@@ -159,6 +159,10 @@ class ShoppingBridge:
         elif method in {'guided_state', 'guided_picture'}:
             answer = {'ok': True, 'consistent': True, 'state': self.state()}
             if method == 'guided_picture':
+                if data.get('surface')=='offer_readonly':
+                    # Simulate the dedicated native capture receipt, separately
+                    # from the normal viewer captures used by older fixtures.
+                    answer.update(window_consistent=True,layout_stable=True)
                 answer['state'].update(self.picture_metadata.get(self.page, {}))
                 self.pictures.append(self.page)
                 self.frame_text[data['path']] = [n for n in self.state()['targets'] if n.get('text')]
@@ -307,8 +311,10 @@ class GuidedFlowTests(unittest.TestCase):
         })
         self.cart_reviewer = Mock(return_value={'data': {'target_identity_supported': True,
             'configuration_supported': True, 'quantity_supported': True}})
+        self.semantic_end_pages=set()
         self.engine.call.side_effect = lambda role, *args, **kwargs: (
-            self.demand if role == 'demand' else self.cart_reviewer if role == 'evidence_reviewer' else self.page_reader)(role, *args, **kwargs)
+            self.semantic_reader if role=='page_info' and args[1].get('subtask')=='READONLY_OFFER_BROWSE'
+            else self.demand if role == 'demand' else self.cart_reviewer if role == 'evidence_reviewer' else self.page_reader)(role, *args, **kwargs)
         device = _device_type(adb, targets_for_state)(self.store.data_dir, self.bridge)
         self.runtime = mobile_runtime_type(Runtime, self.bridge)(
             self.store,
@@ -320,6 +326,19 @@ class GuidedFlowTests(unittest.TestCase):
         )
         self.runtime.text_reader.read.return_value = {'records': [{'text':'满300减20优惠券，可领取', 'bounds':[12,420,490,458]}]}
         self.runtime._pause = lambda *args: None
+
+    def semantic_reader(self,role,task_id,request,**kwargs):
+        # Only explicitly configured synthetic end pages have a complete model
+        # response. Every other screen remains unknown, including old mocks.
+        if self.bridge.page not in self.semantic_end_pages:return {}
+        from test_offer_semantic_071 import answer
+        return answer(request['frame_ref'])
+
+    def semantic_end(self,*names):
+        from PIL import Image
+        import hashlib
+        self.semantic_end_pages.update(names)
+        self.bridge.image=lambda page,path:Image.new('RGB',(500,1000),tuple(hashlib.sha256(page.encode()).digest()[:3])).save(path)
 
     def tearDown(self):
         self.runtime.close()
@@ -412,7 +431,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(facts['selected_items'][0]['spec'], '规格：512 GB')
         self.assertIn('待结算商品', done['result']['summary'])
         self.assertEqual(_overlay_task(done)['cart_signature'], 'cart-state')
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'detail', 'cart', 'cart'])
+        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel', 'detail', 'cart', 'cart', 'cart'])
         self.assertNotEqual(done['context']['guided']['add_evidence']['frame_ref'],
                             done['context']['guided_readings']['source']['detail']['ref'])
         self.assertNotIn('observe', self.bridge.calls)
@@ -584,7 +603,7 @@ class GuidedFlowTests(unittest.TestCase):
         first['purchase']['baseline']['observing']=False
         self.assertEqual(second['context']['platform_reports']['source'], first)
         self.demand.assert_called_once()
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'cart', 'cart'])
+        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel', 'cart', 'cart', 'cart'])
 
     def test_resume_after_interrupted_picture_requires_new_invitation(self):
         self.task()
@@ -667,13 +686,15 @@ class GuidedFlowTests(unittest.TestCase):
             self.choose(pick, 'detail')
             add = self.wait('add')
             self.assertTrue(all(e.wait(1) for e in started.values()))
-            self.assertEqual(self.bridge.pictures, ['detail', 'panel'])
+            # End-audit uses a fresh dedicated image; legacy close rebinds a
+            # separate ordinary image. Neither is another offer-reading job.
+            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel'])
             self.assertEqual(add['context']['guided_readings']['source']['offers']['state'], 'pending')
             self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
             self.bridge.page = 'receipt'
             self.choose(add, 'open_cart')
             done = self.wait('result', 'COMPLETED')
-            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'receipt', 'cart', 'cart'])
+            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel', 'receipt', 'cart', 'cart', 'cart'])
             proof = done['context']['guided']['add_evidence']
             self.assertEqual((proof['spec'], proof['quantity'], proof['receipt']), ('已选：512 GB', 1, '已加入购物车'))
         finally:
@@ -753,6 +774,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertNotIn('满900减90', str(task['context']['guided']))
 
     def test_tour_collects_nested_viewers_without_scrolling_product_detail(self):
+        self.semantic_end('last')
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'detail'
@@ -791,7 +813,8 @@ class GuidedFlowTests(unittest.TestCase):
             self.assertEqual(len(evidence), 4)
             self.assertEqual(len({e['ref'] for e in evidence}), 4)
             self.assertIn('红包详情', evidence[1]['route'])
-            self.assertEqual(guide['offer_coverage'], 'complete')
+            self.assertEqual(guide['offer_coverage'], 'partial')
+            self.assertIn('其他已存页面完整性未逐页核实',guide['offer_coverage_note'])
             self.assertEqual([b['id'] for b in add['manual_request']['buttons']], ['add_selected', 'finish'])
             self.assertTrue(all((self.store.data_dir/'tasks'/self.id/Path(e['url']).name).is_file() for e in evidence))
             self.assertEqual(self.bridge.operations.count('FIND_OFFER_ENTRY'), 0)
@@ -838,12 +861,14 @@ class GuidedFlowTests(unittest.TestCase):
         sparse = [n for n in self.bridge.state()['targets'] if n['ref'] != 'end']
         self.bridge.views.update(sparse=sparse, second=sparse, last=sparse+[node('end', '已到底部', 880)])
         self.bridge.routes.update({('sparse','SCROLL_OFFER_CONTENT'):'second', ('second','SCROLL_OFFER_CONTENT'):'last'})
-        self.bridge.image = lambda page, path: Image.new('L',(64,96), {'sparse':40,'second':160,'last':220}[page]).save(path)
+        self.semantic_end_pages.add('last')
+        self.bridge.image = lambda page, path: Image.new('L',(500,1000), {'sparse':40,'second':160,'last':220}[page]).save(path)
         self.bridge.page = 'sparse'
         self.choose(pick, 'detail')
         guide = self.wait('add')['context']['guided']
         self.assertEqual(len(guide['offer_evidence']), 3)
-        self.assertEqual(guide['offer_coverage'], 'complete')
+        self.assertEqual(guide['offer_coverage'], 'partial')
+        self.assertIn('其他已存页面完整性未逐页核实',guide['offer_coverage_note'])
 
     def test_protected_screen_interrupts_mid_tour_and_preserves_first_frame(self):
         self.task()
@@ -887,6 +912,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertTrue(fact['add_evidence']['receipt'])
 
     def test_scan_stays_in_opened_viewer_without_following_background_links(self):
+        self.semantic_end('red')
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'detail'
@@ -1126,7 +1152,7 @@ class GuidedFlowTests(unittest.TestCase):
         review = self.wait('cart_select')
         self.assertTrue(review['context']['guided']['cart_frame_ref'])
         self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
-        self.assertEqual(self.bridge.pictures.count('web'),2)
+        self.assertEqual(self.bridge.pictures.count('web'),3)  # Two quote captures plus one optional offer-entry inspection.
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
         checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
         self.assertEqual(checks[-1]['arrival_evidence'],'cart_screenshot')
@@ -1281,7 +1307,8 @@ class GuidedFlowTests(unittest.TestCase):
         guide = self.wait('result','COMPLETED')['context']['guided']
         self.assertEqual(self.bridge.page, 'cart')
         self.assertEqual(len([e for e in guide['offer_evidence'] if e['route'].startswith('购物车 /')]), 2)
-        self.assertEqual(guide['cart_offer_coverage'], 'complete')
+        self.assertEqual(guide['cart_offer_coverage'], 'partial')
+        self.assertIn('其他已存页面完整性未逐页核实',guide['cart_offer_note'])
         self.assertEqual(guide['cart']['basket_total_minor'], 28000)
         self.assertFalse(any(t and '领取' in t for _, _, t in self.bridge.actions))
 

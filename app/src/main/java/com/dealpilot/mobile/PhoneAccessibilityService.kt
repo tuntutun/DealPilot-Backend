@@ -179,6 +179,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     private data class Node(val json: JSONObject, val live: AccessibilityNodeInfo)
     private var lastGuidedFrame: Pair<String?, String>? = null
     private var lastGuidedPicture: File? = null
+    private var lastGuidedReadonly = false
+    private val readonlyOfferSession = ReadonlyOfferSession()
     private val maxNodes = 600
     private fun nodes(root: AccessibilityNodeInfo?): List<Node> {
         if (root == null) return emptyList()
@@ -358,8 +360,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null,
-                        cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedSku: Boolean = false): JSONObject {
+                        cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedSku: Boolean = false,
+                        readonlyOfferHandoff: String? = null): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
+        readonlyOfferSession.invalidate()
+        val readonly = readonlyOfferHandoff != null
+        if (readonly && (guidedPlatform==null || guidedTask.isNullOrBlank() || expected==null ||
+            !Regex("[a-f0-9]{32}").matches(readonlyOfferHandoff.orEmpty()) || cartHandoff || selectedSku))
+            return JSONObject().put("ok",false).put("error","readonly_offer_handoff_required")
         if (!screenReady()) return JSONObject().put("ok", false).put("error", "screen_not_ready").put("message", "请亮屏解锁后继续任务")
         val destination = File(path).canonicalFile
         require(destination.path.startsWith(filesDir.canonicalPath + "/mobile-data/"))
@@ -379,7 +387,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 fun permitted(state: JSONObject): Boolean {
                     val bridge = (application as MobileApplication).controller.bridge
                     return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
-                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku) && expected != null &&
+                        state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku,readonly) && expected != null &&
                         sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state) &&
                         (!selectedSku || expectedSku == SelectedSku.from(state)))
                 }
@@ -388,13 +396,13 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val diagnostics = JSONObject().put("owner", bridge.owner).put("task_matches", bridge.ownerTask == guidedTask)
                         .put("package", state.optString("packageName")).put("window", state.optInt("windowId"))
                         .put("screen_ready", state.optBoolean("screenReady")).put("target_count", state.optJSONArray("targets")?.length() ?: 0)
-                        .put("capture_allowed", GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku))
+                        .put("capture_allowed", GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku,readonly))
                         .put("same_surface", expected != null && sameSurface(expected,state))
                         .put("same_content", expected != null && GuidedSurface.sameCaptureContent(expected,state))
                         .put("content_changes", expected?.let { GuidedSurface.captureChanges(it,state) })
                         .put("capture_attempt",attempt+1)
                         .put("native_add_control", state.has("selectedSkuAdd"))
-                        .put("reason", GuidedSurface.captureFailure(state,cartHandoff,confirmedCart,selectedSku))
+                        .put("reason", GuidedSurface.captureFailure(state,cartHandoff,confirmedCart,selectedSku,readonly))
                         .put("windows",state.optJSONArray("windows")).put("cart_activity",state.optString("cartActivityClass"))
                         .put("cart_candidate",state.optBoolean("cartDestinationCandidate"))
                     return JSONObject().put("ok", false).put("error", code).put("capture_diagnostics", diagnostics)
@@ -421,6 +429,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                         return failure("guided_page_changed",after).put("layout_stable",false)
                     }
                     if ((sameWindow && sameLayout) || attempt == 2) {
+                        if (readonly) {
+                            val bridge=(application as MobileApplication).controller.bridge
+                            val rows=withContext(Dispatchers.IO) { bridge.imageText(bitmap) }
+                            if(GuidedSurface.protectedImageText(rows))
+                                return JSONObject().put("ok",false).put("error","protected_surface")
+                            val latest=snapshot(allowed)
+                            if(!permitted(latest))return failure("guided_page_changed",latest)
+                        }
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                         if (selectedSku && guidedTask != null && expectedSku == null) {
@@ -440,6 +456,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                         if (allowed != null) {
                             lastGuidedFrame = guidedTask to destination.nameWithoutExtension.removePrefix("screen-")
                             lastGuidedPicture = destination
+                            lastGuidedReadonly = readonly
+                            if(readonly && guidedTask!=null) {
+                                val ref=destination.nameWithoutExtension.removePrefix("screen-")
+                                if(!readonlyOfferSession.bind(guidedTask,ref,requireNotNull(readonlyOfferHandoff)))
+                                    return JSONObject().put("ok",false).put("error","readonly_offer_handoff_required")
+                                after.put("readonlyOfferCapture",JSONObject().put("frame_ref",ref)
+                                    .put("handoff_id",readonlyOfferHandoff))
+                            }
                         }
                         if (selectedSku && guidedTask != null && expectedSku != null) {
                             skuFrame = SkuFrame(guidedTask, destination.nameWithoutExtension.removePrefix("screen-"),
@@ -470,8 +494,15 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
         val kind = input.getString("action")
         val args = input.getJSONObject("args")
+        if(args.has("readonly_offer") && args.optString("native_intent")!="BROWSE_OFFER_READONLY")
+            return receipt(false,false,"readonly_offer_request_invalid")
         if (kind !in setOf("tap", "swipe", "type_text", "back", "open_app", "open_link")) return receipt(false, false, "unsupported_action")
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
+        if(args.optString("native_intent")=="BROWSE_OFFER_READONLY")
+            return browseOfferReadonly(input,expected,requireNotNull(taskId))
+        if(expected.has("readonlyOfferCapture") || lastGuidedReadonly &&
+            (args.has("visual_offer_ref") || args.has("visual_cart_ref") || args.has("selected_sku_frame")))
+            return receipt(false,false,"readonly_offer_capture_requires_guard")
         if(args.optString("native_intent")=="CLOSE_CART_RECEIPT")
             return closeCartReceipt(input,expected,requireNotNull(taskId))
         if(args.has("visual_cart_offer_entry"))
@@ -717,6 +748,85 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
         BoundButton.same(a, b)
+
+    /** A generic read-only intent still needs independent local action semantics. */
+    private suspend fun browseOfferReadonly(input:JSONObject,expected:JSONObject,task:String):JSONObject {
+        val args=input.getJSONObject("args");val id=input.optString("request_id")
+        if(input.optString("action")!="tap" || !args.optBoolean("guided") || input.optJSONObject("target")!=null ||
+            args.has("visual_offer_ref") || args.has("visual_cart_ref") || args.has("visual_cart_offer_entry") ||
+            expected.optString("packageName") !in guidedPackages(args.optString("platform")))
+            return receipt(false,false,"readonly_offer_request_invalid")
+        val proposal=ReadonlyOfferGuard.parse(args,expected.optInt("width"),expected.optInt("height"))
+            ?:return receipt(false,false,"readonly_offer_proposal_invalid")
+        val marker=expected.optJSONObject("readonlyOfferCapture")
+        if(marker?.optString("frame_ref")!=proposal.frameRef || marker?.optString("handoff_id")!=proposal.handoffId ||
+            lastGuidedFrame!=(task to proposal.frameRef) ||
+            !readonlyOfferSession.permits(task,proposal.frameRef,proposal.handoffId,id))
+            return receipt(false,false,"readonly_offer_capture_required")
+        val saved=lastGuidedPicture?.takeIf { it.nameWithoutExtension=="screen-${proposal.frameRef}" }
+            ?.let { android.graphics.BitmapFactory.decodeFile(it.path) }
+            ?:return receipt(false,false,"readonly_offer_image_missing")
+        hideControls()
+        try {
+            awaitControlsHidden()
+            val bridge=(application as MobileApplication).controller.bridge
+            fun permitted(state:JSONObject)=bridge.owner=="AGENT" && bridge.ownerTask==task &&
+                state.optString("packageName") in guidedPackages(args.optString("platform")) &&
+                sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state) &&
+                GuidedSurface.captureFailure(state,readonlyOfferHandoff=true)==null
+            if(!permitted(snapshot()) || saved.width!=expected.optInt("width") || saved.height!=expected.optInt("height"))
+                return receipt(false,false,"page_state_changed")
+            val originalRows=withContext(Dispatchers.IO) { bridge.imageText(saved) }
+            val original=ReadonlyOfferGuard.find(expected,originalRows,proposal)
+                ?:return receipt(false,false,"readonly_offer_target_unproven")
+            val fresh=screenshot()
+            val freshRows:JSONArray;val stable:Boolean
+            try {
+                freshRows=withContext(Dispatchers.IO) { bridge.imageText(fresh) }
+                fun matches(box:List<Int>):Boolean {
+                    val left=box[0];val top=box[1];val w=box[2]-left;val h=box[3]-top
+                    return SkuImageGuard.compare(w,h,0,h,
+                        { x,y -> saved.getPixel(left+x,top+y) },{ x,y -> fresh.getPixel(left+x,top+y) }).stable
+                }
+                stable=saved.width==fresh.width && saved.height==fresh.height &&
+                    matches(proposal.contextBounds) && matches(proposal.bounds)
+            } finally { fresh.recycle() }
+            val current=snapshot();val x=(proposal.bounds[0]+proposal.bounds[2])/2;val y=(proposal.bounds[1]+proposal.bounds[3])/2
+            val proof=ReadonlyOfferGuard.find(current,freshRows,proposal)
+            if(!permitted(current) || !stable || proof!=original || lastGuidedFrame!=(task to proposal.frameRef) ||
+                !readonlyOfferSession.permits(task,proposal.frameRef,proposal.handoffId,id) || id in dispatched || pointCovered(current,x,y,true))
+                return receipt(false,false,"readonly_offer_image_changed")
+            // Recheck the live tree without the snapshot node cap before input.
+            if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),x,y,saved.width.toLong()*saved.height)))
+                return receipt(false,false,"prohibited_commerce_action")
+            val target=original.targetRef?.let { ref -> nodes(applicationRoot()).singleOrNull { it.json.optString("ref")==ref } }
+            if(original.targetRef!=null) {
+                val bound=current.getJSONArray("targets").let { rows ->
+                    (0 until rows.length()).map(rows::getJSONObject).singleOrNull { it.optString("ref")==original.targetRef }
+                }
+                if(bound==null || target==null || !target.live.isEnabled || !GuidedSurface.exactTarget(bound,target.json))
+                    return receipt(false,false,"target_changed")
+            }
+            if(!readonlyOfferSession.consume(task,proposal.frameRef,proposal.handoffId,id))
+                return receipt(false,false,"readonly_offer_budget_exhausted")
+            markDispatched(id);lastGuidedFrame=null
+            if(target?.live?.isClickable==true) {
+                val accepted=target.live.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                return receipt(accepted,accepted,if(accepted)null else "readonly_offer_click_unconfirmed")
+            }
+            var sent=false
+            val path=Path().apply { moveTo(x.toFloat(),y.toFloat()) }
+            val accepted=withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                sent=dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,100)).build(),
+                    object:GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(false)}
+                    },handler)
+                if(!sent&&continuation.isActive)continuation.resume(false)
+            } }?:false
+            return receipt(accepted,sent,if(accepted)null else "readonly_offer_effect_unconfirmed")
+        } finally { saved.recycle();restoreControls() }
+    }
 
     /** A cart amount-sheet row is readable only while both saved and fresh pixels prove it. */
     private suspend fun expandCartDiscount(input:JSONObject,expected:JSONObject,task:String):JSONObject {
