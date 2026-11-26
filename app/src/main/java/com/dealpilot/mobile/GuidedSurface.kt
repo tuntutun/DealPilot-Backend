@@ -46,8 +46,34 @@ internal object GuidedSurface {
     }
     private fun detailSurface(state: JSONObject): Boolean {
         val labels = words(state).map(::navigationLabel)
-        return "加入购物车" in labels &&
-            labels.any { it in setOf("店铺","购物车","客服","收藏") }
+        return ("加入购物车" in labels &&
+            labels.any { it in setOf("店铺","购物车","客服","收藏") }) || taobaoReadOnlyDetail(state)
+    }
+    internal fun taobaoReadOnlyDetail(state: JSONObject): Boolean {
+        // Read-only counterpart of guided_pages.taobao_readonly_detail. A
+        // purchase CTA helps identify the product shell; it never grants input.
+        if (state.optString("packageName") !in setOf("com.taobao.taobao","com.tmall.wireless") ||
+            state.optBoolean("protectedShop") || protectedShop(state)) return false
+        val w=state.optInt("width");val h=state.optInt("height")
+        if(w<=0 || h<=0)return false
+        val rows=nodes(state).mapNotNull { node ->
+            val box=node.optJSONObject("bounds") ?: return@mapNotNull null
+            val b=listOf("left","top","right","bottom").map { box.optInt(it,-1) }
+            if(b[0]<0 || b[1]<0 || b[0]>=b[2] || b[1]>=b[3] || b[2]>w || b[3]>h)null else node to b
+        }
+        val shell=rows.any { (n,b) -> n.optString("resourceId").endsWith(":id/tt_scrollerLayout") &&
+            b[2]-b[0]>=w*.8 && b[3]-b[1]>=h*.5 }
+        val gallery=rows.any { (n,b) -> n.optString("className")=="com.taobao.android.detail.ttdetail.widget.TTViewPager" &&
+            b[1]<h*.25 && b[2]-b[0]>=w*.8 }
+        val footer=rows.filter { (_,b) -> b[1]>=h*.85 }
+        val navigation=footer.map { (n,_) -> navigationLabel(n.optString("text")) }.toSet()
+            .intersect(setOf("店铺","客服","收藏"))
+        val purchase=footer.any { (n,b) -> navigationLabel(n.optString("text")) in setOf("领券购买","立即购买") &&
+            b[2]-b[0]>=w*.35 && b[2]>=w*.75 }
+        val price=rows.any { (n,b) -> b[1]>h*.25 && b[1]<h*.85 && Regex("[¥￥]\\s*\\d").containsMatchIn(n.optString("text")) }
+        val offer=rows.any { (n,b) -> navigationLabel(n.optString("text"))=="查看优惠" && b[0]>=w*.7 &&
+            b[2]-b[0]<=w*.1 && b[1]>h*.25 && b[3]<h*.85 && b[3]-b[1]<=h*.06 }
+        return shell && gallery && navigation.size>=2 && purchase && price && offer
     }
     private val timer = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}\\s*[:：]\\s*\\d{2}")
     private val titleId = Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
@@ -180,7 +206,7 @@ internal object GuidedSurface {
         val confirmedShell = confirmedCart && state.optString("packageName") in setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall") &&
             labels.all { navigationLabel(it).trimEnd('.', '…', '。') in webShellLabels }
         val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate") || confirmedShell)
-        val supported = isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+        val supported = isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || taobaoReadOnlyDetail(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
         return if (supported) null else "capture_surface_unconfirmed"
     }

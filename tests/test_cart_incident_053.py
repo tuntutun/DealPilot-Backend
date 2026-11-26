@@ -61,7 +61,8 @@ class JDSelectedCartEvidenceTests(unittest.TestCase):
         self.assertEqual(facts['total_evidence'][0]['source_frame_ref'],REF)
         self.assertEqual(facts['total_evidence'][0]['crop_ref'],'checkout-crop')
         self.assertEqual(basket.gaps(facts),[])
-        self.assertEqual(self.runtime.text_reader.read_crop.call_args.args[1],[256,2354,992,2552])
+        # Retry just the primary amount; the old broad strip lost its decimal.
+        self.assertEqual(self.runtime.text_reader.read_crop.call_args.args[1],[638,2406,912,2475])
 
     def test_currency_only_full_frame_footer_does_not_need_an_ocr_reread(self):
         self.words[:]=[{**r,'text':'¥10788.00'} if r['text']=='1078800' else r for r in self.words]

@@ -185,12 +185,14 @@ def recover_footer_total(facts, model, words, frame, read_crop):
 
     Some carts render only a currency amount beside checkout. A vision answer
     supplies the candidate amount, but cannot repair missing decimal punctuation
-    by itself: full-frame or enlarged-crop OCR must read the same amount.
+    by itself: OCR or independently localized decimal pixels must support it.
     """
     from guided_offer_regions import valid_records, local_records
+    from guided_footer_decimal import decimal_evidence
     ref=frame['observation_id']
+    attempts=[]
     def result(reason, **extra):
-        facts['footer_diagnostic']={'frame_ref':ref,'reason':reason,**extra}
+        facts['footer_diagnostic']={'frame_ref':ref,'reason':reason,'attempts':attempts,**extra}
     expected=model.get('total_minor')
     count=facts.get('selected_count')
     if ('cart_total_minor' in facts.get('footer_conflicts',[]) or
@@ -207,35 +209,69 @@ def recover_footer_total(facts, model, words, frame, read_crop):
     crop=[int(w*.2),max(int(h*.73),box[1]-int(h*.035)),box[0],min(h,box[3]+int(h*.02))]
     if crop[2]<=crop[0]:
         return result('checkout_geometry_unconfirmed')
-    def amounts(rows):
+    def primary(row):
+        return ((row['bounds'][1]+row['bounds'][3])/2 <= (box[1]+box[3])/2+(box[3]-box[1])*.2
+                and abs(row['bounds'][3]-box[3])<=h*.035)
+    def amounts(rows,stage,bounds):
         found=[]
-        for row in local_records(crop,rows):
+        local=local_records(bounds,rows)
+        proofs=[]
+        for row in local:
             if row.get('source_frame_ref',ref)!=ref:
                 continue
             # Bare integers such as OCR "1078800" never establish decimal
             # placement. Discount summaries and membership teasers are excluded.
             text=row['text'].strip()
+            proof=decimal_evidence(frame,row,crop) if primary(row) else None
+            if proof:
+                proofs.append(proof)
+                found.append((proof['amount_minor'],proof))
+                continue
             match=re.fullmatch(r'(?:[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(\d+(?:,\d{3})*\.\d{1,2}))',text)
             # Discount-detail amounts may be split from "共减" by OCR. They
             # sit below the primary checkout line and cannot become its total.
-            primary_line=(row['bounds'][1]+row['bounds'][3])/2 <= (box[1]+box[3])/2+(box[3]-box[1])*.2
-            if match and primary_line and abs(row['bounds'][3]-box[3])<=h*.035:
+            if match and primary(row):
                 found.append((int(Decimal((match[1] or match[2]).replace(',',''))*100),row))
+        attempts.append({'kind':stage,'bounds':bounds,'records':[
+            {key:row[key] for key in ('text','bounds','source_frame_ref','crop_ref') if key in row}
+            for row in local[:20]],'amounts_minor':sorted({v for v,row in found}),
+            'decimal_evidence':proofs})
         return found
-    found=amounts(records)
+    found=amounts(records,'full_frame_ocr',crop)
     crop_used=False
-    if not found and read_crop:
+    if {value for value,row in found}!={expected} and read_crop:
+        # A recognized but conflicting integer can be a lost decimal too.
+        # Re-read the primary amount alone, not the same already-failed footer strip.
+        candidates=[row for row in local_records(crop,records) if primary(row)
+            and re.fullmatch(r'[¥￥]?\s*\d+(?:[.,]\d+)*',row['text'].strip())]
+        tight=crop
+        if len(candidates)==1:
+            l,t,r,b=candidates[0]['bounds']
+            tight=[max(crop[0],l-8),max(crop[1],t-8),min(crop[2],r+8),min(crop[3],b+8)]
         try:
-            found=amounts(valid_records(read_crop(frame,crop)))
+            reread=amounts(valid_records(read_crop(frame,tight)),'tight_amount_ocr' if tight!=crop else 'footer_crop_ocr',tight)
             crop_used=True
         except Exception as error:
+            attempts.append({'kind':'crop_ocr','bounds':tight,'error':type(error).__name__})
             return result('footer_crop_unavailable',error=type(error).__name__)
+        # Only an explicit decimal on the identical digit string may resolve a
+        # previous integer parse. Different numbers or explicit decimal conflicts
+        # remain conflicts even if a model agrees with the latest read.
+        def digits(text):return re.sub(r'[^0-9]','',str(text))
+        recovered={value for value,row in reread}=={expected}
+        same_digits=all(not row.get('pixel_proof') and '.' not in row['text'] and ',' not in row['text'] and
+            any(digits(row['text'])==digits(new.get('normalized_text') or new['text'])
+                and ('.' in new['text'] or new.get('pixel_proof')) for _,new in reread)
+            for _,row in found)
+        found=reread if recovered and (not found or same_digits) else found+reread
     values={value for value,row in found}
     if values!={expected}:
         return result('footer_amount_conflict' if values else 'footer_amount_ocr_unsupported',crop_used=crop_used)
     facts['cart_total_minor']=expected
     facts['total_evidence']=[{'text':row['text'],'bounds':row['bounds'],'source_frame_ref':ref,
-                              'crop_ref':row.get('crop_ref'),'source':'checkout_image_ocr'} for value,row in found]
+        'crop_ref':row.get('crop_ref'),'source':row.get('source','checkout_image_ocr'),
+        **({key:row[key] for key in ('normalized_text','pixel_proof')} if row.get('pixel_proof') else {})}
+        for value,row in found]
     result('supported',crop_used=crop_used,checkout_bounds=box)
 
 
