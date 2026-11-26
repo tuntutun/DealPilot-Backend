@@ -513,8 +513,30 @@ def at_bottom(observation):
     return bool(area and area['native_target'].get('scrollBackward') and area['native_target'].get('scrollForward') is False)
 
 
+def _jd_applied_row(observation):
+    """JD's "已享受：…红包共抵9.09元" row, when the whole row is one live control.
+
+    Recorded 2026-11-26 (小米18pro): no 查看优惠 label and no arrow icon; the row
+    itself opens the offer drawer on its 已享受 tab. Only a full-width single-line
+    row that shows an amount and no claim/buy wording qualifies.
+    """
+    if observation.get('package') != 'com.jingdong.app.mall' or page(observation) != 'PRODUCT_DETAIL':
+        return None
+    w, h = observation['width'], observation['height']
+    rows = []
+    for n in observation.get('targets', []):
+        text = re.sub(r'[\s,，:：]+', '', label(n))
+        l, t, r, b = n['bounds']
+        if (n.get('clickable') and n.get('enabled', True) and text.startswith('已享受') and len(text) > 3
+                and re.search(r'\d', text) and (OFFER.search(text) or re.search(r'\d元', text))
+                and not re.search(r'领取|领券|领红包|购买|开通|加入购物车|结算', text)
+                and r - l >= w * .7 and 0 < b - t <= h * .06 and h * .2 < t < b < h * .85):
+            rows.append(n)
+    return rows[0] if len(rows) == 1 else None
+
+
 def offer_action(observation, captured):
-    target = entry(observation)
+    target = entry(observation) or _jd_applied_row(observation)
     if not target:
         return None
     action = tap(target, 'OPEN_DISCOUNT_PANEL', '查看优惠明细')
