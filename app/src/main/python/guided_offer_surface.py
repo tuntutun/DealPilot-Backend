@@ -16,7 +16,7 @@ def cart_amount_heading(observation, frame, records):
     if not observation.get('cart_offer_probe') or observation.get('package') != 'com.taobao.taobao':
         return None
     w,h=frame['width'],frame['height']
-    candidates=[row for row in records if row['text'].strip() in {'金额明细','金颧明细'}
+    candidates=[row for row in records if row['text'].strip() in {'金额明细','金額明细','金颧明细'}
                 and w*.27 < (row['bounds'][0]+row['bounds'][2])/2 < w*.73
                 and h*.15 < row['bounds'][1] < h*.65]
     if len(candidates)!=1:
@@ -25,7 +25,7 @@ def cart_amount_heading(observation, frame, records):
     content=[row['text'].strip().replace('鋪','铺') for row in records
              if heading['bounds'][3]<row['bounds'][1]<h*.85]
     if (not any(text=='商品总价' for text in content) or not any(text=='店铺优惠' for text in content)
-            or not any(re.search(r'优惠共减[¥￥]?\d+(?:\.\d+)?\s*合计[¥￥]?\d',text) for text in content)):
+            or not any(re.search(r'优惠共减[¥￥]?\d+(?:\.\d+)?\s*[合台]计[¥￥]?\d',text) for text in content)):
         return None
     return heading
 
