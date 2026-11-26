@@ -72,7 +72,7 @@ def offer_summary(readings, target):
             'offer_rules': [rule for r in parts for rule in (r.get('facts') or {}).get('offer_rules', [])],
             'display_price': price, 'unknowns': unknowns,
             'candidates':[o for r in parts for o in (r.get('facts') or {}).get('candidates',[])],
-            'missing_information':[{**o,'source_text':pending_source_text({'text':o.get('source_text')})}
+            'missing_information':[{**o,'source_text':pending_source_text({**o,'text':o.get('source_text')})}
                 for r in parts for o in (r.get('facts') or {}).get('missing_information',[])] + [
                 {'field': 'subsidy_offer', 'reason': i['reason'], 'evidence_ref': i['ref'], 'source_text': i.get('text'),
                  'scope': 'product_detail', 'blocks_cart_quote': False, 'suggested_action': 'confirm_subsidy_row'}

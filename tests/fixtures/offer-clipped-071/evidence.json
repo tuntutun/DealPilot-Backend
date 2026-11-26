@@ -1,0 +1,61 @@
+{
+  "description": "Actual Android 0.5.70 saved JD offer image, original OCR and model answer. Right end of horizontal discount strip is clipped; the model explicitly left amount_minor null. No missing digits are reconstructed.",
+  "ref": "ef6e7c1678164cb2aaeafb0fe7fe1e65",
+  "width": 1280,
+  "height": 2772,
+  "model": {
+    "label": "限时立减",
+    "type": "限时补贴",
+    "kind": "DIRECT_DISCOUNT",
+    "amount_minor": null,
+    "threshold_minor": null,
+    "percent_off": null,
+    "scope": "ITEM",
+    "state": "AUTO_APPLIED",
+    "stacking": "UNKNOWN",
+    "condition": null,
+    "applied": "APPLIED",
+    "source_text": "限时补贴 限时立减1",
+    "evidence_ref": "ef6e7c1678164cb2aaeafb0fe7fe1e65",
+    "evidence_bounds": [
+      795,
+      358,
+      955,
+      405
+    ],
+    "source_fragments": [
+      "限时补贴",
+      "限时立减1"
+    ],
+    "coordinate_space": "normalized_1000"
+  },
+  "records": [
+    {
+      "text": "限时补贴",
+      "bounds": [
+        1049,
+        1002,
+        1225,
+        1038
+      ]
+    },
+    {
+      "text": "|限时立减1",
+      "bounds": [
+        1091,
+        1070,
+        1223,
+        1104
+      ]
+    }
+  ],
+  "crop_bounds": [
+    1000,
+    960,
+    1280,
+    1195
+  ],
+  "crop_sha256": "6c23e6f00cd3a15b8a5caf7fb2dfb6d8988a4dcccdf7dd67cd493b6ad00010e9",
+  "original_image_sha256": "9c7273cc9ac0895626f1b820581b963db16a7bcd8eee9193cdc9c2c4d6e0a131",
+  "answer_file": "answer-db18c0a4284a486fb8c86b0e3d576d4b.json"
+}

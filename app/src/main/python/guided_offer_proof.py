@@ -21,16 +21,36 @@ def pixel_evidence(row, dimensions=None):
     return row
 
 
+def amount_unconfirmed(row, issues):
+    """Repeated interpretations cannot fill digits missing from the same evidence."""
+    text=canonical(row.get('source_text') or row.get('text'))
+    if not text:return False
+    for issue in issues:
+        if issue.get('reason')!='amount_explicitly_unconfirmed':continue
+        if row.get('evidence_ref') and issue.get('ref') and row['evidence_ref']!=issue['ref']:continue
+        a,b=row.get('evidence_bounds'),issue.get('evidence_bounds')
+        if (isinstance(a,list) and len(a)==4 and isinstance(b,list) and len(b)==4
+                and (min(a[2],b[2])<=max(a[0],b[0]) or min(a[3],b[3])<=max(a[1],b[1]))):continue
+        if text in canonical(issue.get('amount_evidence_text') or issue.get('text')):return True
+    return False
+
+
 def merge_repair(facts, extra):
     """Resolve only repaired candidates; retain unrelated valid facts and gaps."""
-    repaired={canonical(o.get('source_text') or o.get('text')) for o in extra.get('offers',[]) if not o.get('checks')}
-    combined={canonical(o.get('text')):o for o in facts.get('offers',[])}
-    for row in extra.get('offers',[]):
+    issues=[*facts.get('issues',[]),*extra.get('issues',[])]
+    confirmed=[o for o in extra.get('offers',[]) if not amount_unconfirmed(o,issues)]
+    repaired={canonical(o.get('source_text') or o.get('text')) for o in confirmed if not o.get('checks')}
+    combined={canonical(o.get('text')):o for o in facts.get('offers',[]) if not amount_unconfirmed(o,issues)}
+    for row in confirmed:
         key=canonical(row.get('text'))
         if key not in combined or not row.get('checks'): combined[key]=row
     facts['offers']=list(combined.values())
-    facts['candidates']=[o for o in facts.get('candidates',[]) if canonical(o.get('source_text') or o.get('text')) not in repaired]
-    facts['issues']=[i for i in facts.get('issues',[]) if canonical(i.get('text')) not in repaired]
+    facts['candidates']=[o for o in facts.get('candidates',[]) if amount_unconfirmed(o,issues)
+                         or canonical(o.get('source_text') or o.get('text')) not in repaired]
+    for row in extra.get('candidates',[]):
+        if amount_unconfirmed(row,issues) and row not in facts['candidates']:facts['candidates'].append(row)
+    facts['issues']=[i for i in facts.get('issues',[]) if i.get('reason')=='amount_explicitly_unconfirmed'
+                     or canonical(i.get('text')) not in repaired]
     for issue in extra.get('issues',[]):
         if issue not in facts['issues']: facts['issues'].append(issue)
     for rule in extra.get('offer_rules', []):
@@ -182,6 +202,9 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
     candidates = [({**o, 'text': o.get('source_text', '')}, 'model')
                   for o in model if o.get('evidence_ref') == ref]
     candidates += [(o, 'native') for o in native.get('offers', [])]
+    # Process explicit unknowns before other interpretations of the same frame.
+    candidates.sort(key=lambda item:item[1]=='model' and 'amount_minor' in item[0]
+                    and item[0]['amount_minor'] is None,reverse=True)
     accepted, issues, supported_sources = {}, [], set()
     for row, source in candidates:
         raw = str(row.get('text') or '').strip()
@@ -198,6 +221,22 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
             continue
         proof = regional or raw
         bound = regions.resolve(row, records) if regional else None
+        # A model can read a clipped phrase such as "限时立减1" while explicitly
+        # leaving its monetary value unknown. Parsing that suffix must not turn
+        # the model's null into a verified saving (the missing digits are pixels
+        # outside this visible card, not an omitted structured field).
+        if (source=='model' and 'amount_minor' in row and row['amount_minor'] is None
+                and not (row.get('kind')=='PAYMENT' and re.search(r'息费|利息|贴息',proof))
+                and any(a['role']=='DISCOUNT' for a in parse_amounts(proof))):
+            issues.append({'source':source,'text':raw[:200],'reason':'amount_explicitly_unconfirmed',
+                           'amount_evidence_text':proof,
+                           'ref':ref,'evidence_bounds':bound['bounds'] if bound else row.get('evidence_bounds')})
+            continue
+        if amount_unconfirmed({**row,'source_text':proof,'evidence_ref':ref},issues):
+            issues.append({'source':source,'text':raw[:200],'reason':'amount_explicitly_unconfirmed',
+                           'amount_evidence_text':proof,'ref':ref,
+                           'evidence_bounds':bound['bounds'] if bound else row.get('evidence_bounds')})
+            continue
         structured, codes = normalize_offer({**row, 'source_text': proof, 'state': 'UNKNOWN', 'applied': 'UNKNOWN', 'stacking': 'UNKNOWN'})
         amounts = parse_amounts(proof)
         if bound and row.get('kind') in {'SHOP_COUPON','PLATFORM_COUPON','DIRECT_DISCOUNT'}:

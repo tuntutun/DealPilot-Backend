@@ -7,6 +7,7 @@ from guided_offer_regions import local_records, valid_records, resolve
 
 def pending_source_text(issue):
     """Raw rejected OCR remains in issues, not in the user-facing evidence gap."""
+    if issue.get('reason')=='amount_explicitly_unconfirmed':return '优惠金额待核'
     text=str(issue.get('text') or '')
     if re.search(r'淘金币|京豆|积分',text) and re.search(r'\d',text):
         unit='淘金币' if '淘金币' in text else '京豆' if '京豆' in text else '积分'
