@@ -1,0 +1,71 @@
+{
+  "ok": true,
+  "component_commits": {
+    "frontend": "93f079b30e88fc1f32193b32c0dc752cdea32b03",
+    "algorithm": "25cdaad9642e5fd38501935ca71d0779a187a765"
+  },
+  "kernel_id": "d60f11656cbfdd2c878a26b7578bcc1b474c297b233a1b597b84f205765c0e4a"
+}
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateDebugBuildConfig
+> Task :app:findDebugPythonCommand
+> Task :app:extractDebugPythonBuildPackages UP-TO-DATE
+> Task :app:installDebugPythonRequirements UP-TO-DATE
+> Task :app:mergeDebugPythonSources
+> Task :app:generateDebugPythonProxies
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:mergeDebugShaders UP-TO-DATE
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:generateDebugPythonMiscAssets UP-TO-DATE
+> Task :app:generateDebugPythonRequirementsAssets UP-TO-DATE
+> Task :app:generateDebugPythonSourceAssets
+> Task :app:generateDebugPythonBuildAssets
+> Task :app:mergeDebugAssets
+> Task :app:desugarDebugFileDependencies UP-TO-DATE
+> Task :app:compressDebugAssets
+> Task :app:checkDebugDuplicateClasses UP-TO-DATE
+> Task :app:mergeExtDexDebug UP-TO-DATE
+> Task :app:mergeLibDexDebug UP-TO-DATE
+> Task :app:generateDebugPythonJniLibs UP-TO-DATE
+> Task :app:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeDebugNativeLibs UP-TO-DATE
+> Task :app:stripDebugDebugSymbols UP-TO-DATE
+> Task :app:validateSigningDebug UP-TO-DATE
+> Task :app:writeDebugAppMetadata UP-TO-DATE
+> Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :app:processDebugManifestForPackage
+> Task :app:processDebugResources
+
+> Task :app:compileDebugKotlin
+w: file://<HOME>/Documents/ChatGPT/%E6%AF%94%E4%BB%B7agent/DealPilot-BaXianAPP-Backend-release-0.5.53/app/src/main/java/com/dealpilot/mobile/PhoneAccessibilityService.kt:247:128 'fun getRealMetrics(p0: DisplayMetrics!): Unit' is deprecated. Deprecated in Java.
+w: file://<HOME>/Documents/ChatGPT/%E6%AF%94%E4%BB%B7agent/DealPilot-BaXianAPP-Backend-release-0.5.53/dependencies/frontend/android/src/main/java/com/dealpilot/mobile/MainActivity.kt:66:16 'fun setDecorFitsSystemWindows(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+w: file://<HOME>/Documents/ChatGPT/%E6%AF%94%E4%BB%B7agent/DealPilot-BaXianAPP-Backend-release-0.5.53/dependencies/frontend/android/src/main/java/com/dealpilot/mobile/MainActivity.kt:67:16 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+w: file://<HOME>/Documents/ChatGPT/%E6%AF%94%E4%BB%B7agent/DealPilot-BaXianAPP-Backend-release-0.5.53/dependencies/frontend/android/src/main/java/com/dealpilot/mobile/MainActivity.kt:68:16 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+
+> Task :app:compileDebugJavaWithJavac
+> Task :app:dexBuilderDebug
+> Task :app:mergeDebugGlobalSynthetics UP-TO-DATE
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:mergeDebugJavaResource UP-TO-DATE
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 4s
+47 actionable tasks: 19 executed, 28 up-to-date

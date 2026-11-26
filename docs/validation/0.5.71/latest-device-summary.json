@@ -1,0 +1,481 @@
+{
+  "captured_at": "2026-11-26T04:10:15.650001+00:00",
+  "task": {
+    "id": "d50cde72-44be-4b1e-8438-4d3209dbb114",
+    "status": "COMPLETED",
+    "phase": "DONE",
+    "created_at": "2026-11-26T03:50:46.835Z",
+    "updated_at": "2026-11-26T03:57:02.324Z",
+    "error": null
+  },
+  "experiment": {
+    "run_id": "d50cde72-44be-4b1e-8438-4d3209dbb114",
+    "created_at": "2026-11-26T03:50:46.980316+00:00",
+    "model": "doubao-seed-2-1-lite-260915",
+    "algorithm": {
+      "sha256": "43592f94da3b55e31cc5952c2090ccbcf31aa3f3f3de27a012aa130904a973e4",
+      "git_commit": "25cdaad9642e5fd38501935ca71d0779a187a765"
+    },
+    "host_sha256": "3ff68572edb7bdc32d5c808474f52a41b6cc7b13bd38bee705cefe9e6a3658ec",
+    "snapshot_sha256": "af6c80ebd66c0cc8be1c4c1119037dd39211be6fc02695eddef31ad8571d5796"
+  },
+  "deployment": {
+    "backend_commit": "35e34d1d5845be5a13728b742918fd762b69fbc8",
+    "algorithm_commit": "25cdaad9642e5fd38501935ca71d0779a187a765",
+    "frontend_commit": "93f079b30e88fc1f32193b32c0dc752cdea32b03",
+    "app_version": "0.5.71-readonly-offers",
+    "kernel_id": "d60f11656cbfdd2c878a26b7578bcc1b474c297b233a1b597b84f205765c0e4a",
+    "api_version": 1,
+    "model": "doubao-seed-2-1-lite-260915",
+    "platform": "ANDROID",
+    "desktop_required": false
+  },
+  "preserved_tasks": 117,
+  "active_tasks": 0,
+  "event_count": 726,
+  "event_kinds": {
+    "TASK_CREATED": 1,
+    "EXPERIMENT_PINNED": 1,
+    "STATE_DURATION": 29,
+    "TASK_STATUS": 11,
+    "STAGE_SPAN": 454,
+    "ROLE_QUEUED": 26,
+    "ROLE_START": 26,
+    "ROLE_END": 26,
+    "TASK_DURATION": 3,
+    "ERROR": 1,
+    "EXPERIENCE_PROPOSED": 1,
+    "ROLE_HANDOFF": 1,
+    "GUIDED_DEMAND_READY": 1,
+    "GUIDED_HANDOFF": 7,
+    "GUIDED_CHOICE": 8,
+    "GUIDED_ACTION": 25,
+    "GUIDED_SEARCH_SURFACE": 9,
+    "GUIDED_RESULTS_VERIFIED": 2,
+    "GUIDED_HANDOFF_FRAME": 28,
+    "GUIDED_READING_QUEUED": 10,
+    "ROLE_COLLECTION_END": 2,
+    "GUIDED_READING_READY": 10,
+    "GUIDED_OFFER_END": 3,
+    "GUIDED_OFFER_COVERAGE": 2,
+    "GUIDED_OFFER_REREAD": 8,
+    "GUIDED_OFFER_EVIDENCE_PENDING": 8,
+    "GUIDED_CART_CHECK": 4,
+    "GUIDED_USER_CART_OBSERVED": 4,
+    "GUIDED_CART_OFFER_COVERAGE": 4,
+    "GUIDED_RESULT": 2,
+    "PREFERENCE_RECORDED": 1,
+    "GUIDED_OFFER_TAB_BOUNDARY": 1,
+    "ROLE_SCHEMA_RETRY": 1,
+    "GUIDED_CART_OFFER_ENTRY_DIAGNOSTIC": 2,
+    "GUIDED_OFFER_SEMANTIC": 1,
+    "GUIDED_CAPTURE_FAILED": 2,
+    "PREFERENCE_SKIPPED": 1
+  },
+  "platform_reports": {
+    "source": {
+      "platform": "TAOBAO_FAMILY",
+      "offer_status": "partial",
+      "offer_coverage": "partial",
+      "offer_coverage_note": "已保存 2 张优惠截图。当前优惠页面未能保存新图，展开状态待核。其他已存页面完整性未逐页核实",
+      "cart_offer_note": "购物车优惠：查看明细未能打开",
+      "cart_offer_coverage": "partial",
+      "cart_observing": false,
+      "quote_pending": false,
+      "cart": {
+        "selected_count": 1,
+        "cart_total_minor": 37900,
+        "target_total_minor": null,
+        "quote_scope": "user_selected_cart",
+        "item_details_complete": true
+      },
+      "baseline": {
+        "status": "verified",
+        "amount_minor": 37900,
+        "price_basis": "user_selected_cart_total",
+        "evidence_ref": "0e1e48cc3eac42239d2fe571aceb16b6",
+        "observed_at": "2026-11-26T03:52:20.238+00:00",
+        "selected_count": 1,
+        "item_details_complete": true,
+        "observing": false
+      },
+      "offer_capture": null,
+      "offer_evidence": [
+        {
+          "ref": "97a270ceeb1f4ce084041423ae3800dd",
+          "route": "商品优惠明细",
+          "scope": "detail",
+          "tab": null,
+          "tab_selection_verified": false
+        },
+        {
+          "ref": "f36caacb114a4f3f8757b3cd17008f7c",
+          "route": "商品优惠明细",
+          "scope": "detail",
+          "tab": null,
+          "tab_selection_verified": false
+        }
+      ],
+      "offers": [
+        {
+          "label": "包邮",
+          "type": "包邮",
+          "kind": "SHIPPING",
+          "amount_minor": null,
+          "threshold_minor": 6900,
+          "percent_off": null,
+          "state": "REGION_LIMITED",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "97a270ceeb1f4ce084041423ae3800dd",
+          "evidence_refs": [
+            "97a270ceeb1f4ce084041423ae3800dd",
+            "f36caacb114a4f3f8757b3cd17008f7c"
+          ]
+        },
+        {
+          "label": "立减优惠",
+          "type": "立减",
+          "kind": "DIRECT_DISCOUNT",
+          "amount_minor": 5000,
+          "threshold_minor": 0,
+          "percent_off": null,
+          "state": "AUTO_APPLIED",
+          "applied": "APPLIED",
+          "available": true,
+          "evidence_ref": "97a270ceeb1f4ce084041423ae3800dd",
+          "evidence_refs": [
+            "97a270ceeb1f4ce084041423ae3800dd"
+          ]
+        },
+        {
+          "label": "天猫积分",
+          "type": "积分奖励",
+          "kind": "COINS",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "UNKNOWN",
+          "available": null,
+          "evidence_ref": "97a270ceeb1f4ce084041423ae3800dd",
+          "evidence_refs": [
+            "97a270ceeb1f4ce084041423ae3800dd"
+          ]
+        },
+        {
+          "label": "立减优惠",
+          "type": "立减优惠",
+          "kind": "DIRECT_DISCOUNT",
+          "amount_minor": 5000,
+          "threshold_minor": 0,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "UNKNOWN",
+          "available": null,
+          "evidence_ref": "97a270ceeb1f4ce084041423ae3800dd",
+          "evidence_refs": [
+            "97a270ceeb1f4ce084041423ae3800dd"
+          ]
+        },
+        {
+          "label": "积分奖励",
+          "type": null,
+          "kind": "POINTS",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "f36caacb114a4f3f8757b3cd17008f7c",
+          "evidence_refs": [
+            "f36caacb114a4f3f8757b3cd17008f7c"
+          ]
+        },
+        {
+          "label": "领国家补贴省56.85",
+          "type": "SUBSIDY",
+          "kind": "SUBSIDY",
+          "amount_minor": 5685,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "83b65566af40495f98321b26d1b8fedb",
+          "evidence_refs": [
+            "83b65566af40495f98321b26d1b8fedb"
+          ]
+        },
+        {
+          "label": "领取国家补贴15%",
+          "type": "SUBSIDY",
+          "kind": "SUBSIDY",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": 15,
+          "state": "CLAIMABLE",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "83b65566af40495f98321b26d1b8fedb",
+          "evidence_refs": [
+            "83b65566af40495f98321b26d1b8fedb"
+          ]
+        }
+      ]
+    },
+    "target": {
+      "platform": "JD",
+      "offer_status": "partial",
+      "offer_coverage": "partial",
+      "offer_coverage_note": "已保存 5 张优惠截图。已享受优惠上滑后进入其他分区，原分区边界尚未完整核实。优惠页签尚未完整核实：已享受优惠。当前优惠页面未能保存新图，展开状态待核。其他已存页面完整性未逐页核实",
+      "cart_offer_note": "购物车优惠：已保存可见优惠说明",
+      "cart_offer_coverage": "complete",
+      "cart_observing": false,
+      "quote_pending": false,
+      "cart": {
+        "selected_count": 1,
+        "cart_total_minor": 32215,
+        "target_total_minor": null,
+        "quote_scope": "user_selected_cart",
+        "item_details_complete": false
+      },
+      "baseline": {
+        "status": "verified",
+        "amount_minor": 32215,
+        "price_basis": "user_selected_cart_total",
+        "evidence_ref": "d833e781aaf544bcacab50fa247ea300",
+        "observed_at": "2026-11-26T03:56:27.612+00:00",
+        "selected_count": 1,
+        "item_details_complete": false,
+        "observing": false
+      },
+      "offer_capture": {
+        "platform": "JD",
+        "status": "unverified",
+        "reason": "未保留逐页签核验记录",
+        "tabs": [
+          {
+            "name": "已享受优惠",
+            "status": "unverified",
+            "completed": false,
+            "evidence_refs": []
+          },
+          {
+            "name": "可再享优惠",
+            "status": "unverified",
+            "completed": false,
+            "evidence_refs": []
+          },
+          {
+            "name": "开通立享",
+            "status": "unverified",
+            "completed": false,
+            "evidence_refs": []
+          }
+        ]
+      },
+      "offer_evidence": [
+        {
+          "ref": "5fe2a3d0247c43b1b767723f2ff23697",
+          "route": "优惠 / 可再享优惠",
+          "scope": "detail",
+          "tab": "可再享优惠",
+          "tab_selection_verified": true
+        },
+        {
+          "ref": "c7f6683e96ab4f4092cc72d2dfdfe5b4",
+          "route": "优惠 / 开通立享",
+          "scope": "detail",
+          "tab": "开通立享",
+          "tab_selection_verified": true
+        },
+        {
+          "ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "route": "优惠 / 已享受优惠",
+          "scope": "detail",
+          "tab": "已享受优惠",
+          "tab_selection_verified": true
+        },
+        {
+          "ref": "834a7fc14db6417eae946f850d7cb256",
+          "route": "优惠 / 开通立享",
+          "scope": "detail",
+          "tab": "开通立享",
+          "tab_selection_verified": true
+        },
+        {
+          "ref": "9024d0c4cd404da8a1f997526026e23e",
+          "route": "优惠 / 开通立享",
+          "scope": "detail",
+          "tab": "开通立享",
+          "tab_selection_verified": true
+        },
+        {
+          "ref": "84c152a6b3e7474bb932df90d05d6b47",
+          "route": "购物车 / 明细",
+          "scope": "cart:d833e781aaf544bcacab50fa247ea300",
+          "tab": null,
+          "tab_selection_verified": false
+        }
+      ],
+      "offers": [
+        {
+          "label": "下单返9折券",
+          "type": "PLATFORM_COUPON",
+          "kind": "PERCENT_DISCOUNT",
+          "amount_minor": null,
+          "threshold_minor": 100,
+          "percent_off": 10,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "5fe2a3d0247c43b1b767723f2ff23697",
+          "evidence_refs": [
+            "5fe2a3d0247c43b1b767723f2ff23697"
+          ]
+        },
+        {
+          "label": "返京豆",
+          "type": "COINS",
+          "kind": "COINS",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "UNKNOWN",
+          "available": null,
+          "evidence_ref": "5fe2a3d0247c43b1b767723f2ff23697",
+          "evidence_refs": [
+            "5fe2a3d0247c43b1b767723f2ff23697"
+          ]
+        },
+        {
+          "label": "支付立减¥140",
+          "type": "PAYMENT",
+          "kind": "PAYMENT",
+          "amount_minor": 14000,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "UNKNOWN",
+          "available": null,
+          "evidence_ref": "5fe2a3d0247c43b1b767723f2ff23697",
+          "evidence_refs": [
+            "5fe2a3d0247c43b1b767723f2ff23697",
+            "c7f6683e96ab4f4092cc72d2dfdfe5b4",
+            "834a7fc14db6417eae946f850d7cb256",
+            "9024d0c4cd404da8a1f997526026e23e"
+          ]
+        },
+        {
+          "label": "下单返9折券",
+          "type": "返券",
+          "kind": "PERCENT_DISCOUNT",
+          "amount_minor": null,
+          "threshold_minor": 100,
+          "percent_off": 10,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "evidence_refs": [
+            "6fe840ade6fe4e8ab93b3637291fa31f"
+          ]
+        },
+        {
+          "label": "旧换新补贴",
+          "type": "回收补贴",
+          "kind": "TRADE_IN",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "UNKNOWN",
+          "available": null,
+          "evidence_ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "evidence_refs": [
+            "6fe840ade6fe4e8ab93b3637291fa31f"
+          ]
+        },
+        {
+          "label": "领取国补购买立减 ¥76.85",
+          "type": "SUBSIDY",
+          "kind": "SUBSIDY",
+          "amount_minor": 7685,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "CLAIMABLE",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "evidence_refs": [
+            "6fe840ade6fe4e8ab93b3637291fa31f"
+          ]
+        },
+        {
+          "label": "满1件减20",
+          "type": "OTHER",
+          "kind": "OTHER",
+          "amount_minor": 2000,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "evidence_refs": [
+            "6fe840ade6fe4e8ab93b3637291fa31f"
+          ]
+        },
+        {
+          "label": "京豆奖励",
+          "type": null,
+          "kind": "COINS",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "evidence_refs": [
+            "6fe840ade6fe4e8ab93b3637291fa31f"
+          ]
+        },
+        {
+          "label": "下单返9折券",
+          "type": "下单返券",
+          "kind": "PERCENT_DISCOUNT",
+          "amount_minor": null,
+          "threshold_minor": 100,
+          "percent_off": 10,
+          "state": "UNKNOWN",
+          "applied": "CONDITIONAL",
+          "available": null,
+          "evidence_ref": "6fe840ade6fe4e8ab93b3637291fa31f",
+          "evidence_refs": [
+            "6fe840ade6fe4e8ab93b3637291fa31f"
+          ]
+        },
+        {
+          "label": "促销",
+          "type": "促销",
+          "kind": "DIRECT_DISCOUNT",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "state": "UNKNOWN",
+          "applied": "UNKNOWN",
+          "available": null,
+          "evidence_ref": "84c152a6b3e7474bb932df90d05d6b47",
+          "evidence_refs": [
+            "84c152a6b3e7474bb932df90d05d6b47"
+          ]
+        }
+      ]
+    }
+  },
+  "scope": "One completed two-platform task on 0.5.71. Both cart totals verified; product offer completeness remains partial. No successful generic image-guided action is established by this run."
+}

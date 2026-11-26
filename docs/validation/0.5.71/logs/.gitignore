@@ -1,0 +1,2 @@
+# Only the reviewed, sanitized logs in this validation bundle are tracked.
+!*.log

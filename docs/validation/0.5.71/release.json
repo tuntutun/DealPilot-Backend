@@ -1,0 +1,31 @@
+{
+  "version": "0.5.71-readonly-offers",
+  "version_code": 72,
+  "installed_version": "0.5.71-readonly-offers",
+  "repositories": {
+    "backend_commit": "35e34d1d5845be5a13728b742918fd762b69fbc8",
+    "algorithm_commit": "25cdaad9642e5fd38501935ca71d0779a187a765",
+    "frontend_commit": "93f079b30e88fc1f32193b32c0dc752cdea32b03"
+  },
+  "remote_test_verified_at": "2026-11-26T04:10:15.650001+00:00",
+  "release_ci": {
+    "url": "https://github.com/tuntutun/DealPilot-BaXianAPP-Backend/actions/runs/45749451625",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "artifact": {
+    "name": "DealPilot-0.5.71-readonly-offers.apk",
+    "sha256": "64e1176051271399acba412c05d7d04b4ee7b792048a1d611a28f40db3e0cec3",
+    "signer_sha256": "2329c8bafdd037d82c0e6837fd4e0bd7bc5c68300dd9f34aaea94208e39bff7e"
+  },
+  "checks": {
+    "backend_tests": 618,
+    "android_unit_tests": 175,
+    "algorithm_tests": 88,
+    "android_lint": "passed",
+    "clean_published_test_build": "passed"
+  },
+  "code_publication": "Code was directly published to test before this MR. This MR adds validation records and the corrected MR-first policy; it does not recreate a code review diff.",
+  "metadata_correction": "The earlier local delivery record had stale installed_version=0.5.70-offer-proof. Package inspection and deployment API both confirm 0.5.71-readonly-offers.",
+  "latest_live_result": "Both platform cart totals verified; offer capture remains partial; cross-category general-action validation pending."
+}
