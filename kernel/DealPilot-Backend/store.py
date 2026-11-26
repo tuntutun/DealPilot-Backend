@@ -65,6 +65,7 @@ class Store:
                 data_json TEXT, duration_ms REAL, status TEXT
             );
             CREATE INDEX IF NOT EXISTS events_task_id ON events(task_id, id);
+            CREATE TABLE IF NOT EXISTS deleted_tasks (id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS telemetry_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         columns = {row['name'] for row in self._db.execute('PRAGMA table_info(events)')}
@@ -93,6 +94,7 @@ class Store:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=10000")
+        connection.execute("PRAGMA secure_delete=ON")
         return connection
 
     def create_task(self, payload):
@@ -125,6 +127,18 @@ class Store:
             rows = self._db.execute("SELECT data_json FROM tasks ORDER BY created_at DESC, rowid DESC").fetchall()
             tasks = [json.loads(row["data_json"]) for row in rows]
             return [task for task in tasks if archived is None or bool(task.get("archived_at")) == archived]
+
+    def screenshots(self, task_id):
+        from task_cleanup import screenshots
+        return screenshots(self, task_id)
+
+    def delete_screenshots(self, task_id, names=None, all_images=False):
+        from task_cleanup import delete_screenshots
+        return delete_screenshots(self, task_id, names, all_images)
+
+    def delete_task(self, task_id):
+        from task_cleanup import delete_task
+        return delete_task(self, task_id)
 
     def set_task_archived(self, task_id, archived):
         with self._lock, self._db:
@@ -183,6 +197,8 @@ class Store:
 
     def _insert_event(self, task_id, kind, role="", step_id="", message="", data=None,
                       duration_ms=None, status=None):
+        if task_id and self._db.execute('SELECT 1 FROM deleted_tasks WHERE id=?', (task_id,)).fetchone():
+            return None
         timestamp = _now()
         row = self._db.execute('SELECT data_json FROM tasks WHERE id=?', (task_id,)).fetchone() if task_id else None
         task = json.loads(row[0]) if row else {}

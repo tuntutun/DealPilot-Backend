@@ -3,6 +3,7 @@
 import argparse
 import base64
 import binascii
+from contextlib import nullcontext
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
@@ -429,28 +430,31 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _create_task(self):
         task_input, uploads = _task_input(self._body())
-        task = self.server.store.create_task(task_input)
-        task_id = task["id"]
-        try:
-            if uploads:
-                task_dir = self.server.store.data_dir / "tasks" / task_id
-                task_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-                images = []
-                for image in uploads:
-                    filename = "input-%s%s" % (uuid.uuid4().hex, _IMAGE_TYPES[image["type"]])
-                    path = task_dir / filename
-                    with path.open("xb") as output:
-                        output.write(image["data"])
-                    metadata = {key: value for key, value in image.items() if key != "data"}
-                    metadata.update(path=str(path), url="/artifacts/%s/%s" % (task_id, filename))
-                    images.append(metadata)
-                task_input["images"] = images
-                task = self.server.store.update_task(task_id, {"input": task_input})
-            self.server.runtime.submit(task_id)
-        except Exception as error:
-            self.server.store.update_task(task_id, {"status": "ERROR", "error": str(error)})
-            self.server.store.event(task_id, "ERROR", message="Task could not be submitted", data={"detail": str(error)})
-            raise RequestError(503, "task_submit_failed", "Task %s: %s" % (task_id, error))
+        store, runtime = self.server.store, self.server.runtime
+        runtime_lock = getattr(runtime, '_condition', None)
+        with (runtime_lock if hasattr(runtime_lock, '__enter__') else store._lock):
+            task = store.create_task(task_input)
+            task_id = task["id"]
+            try:
+                if uploads:
+                    task_dir = store.data_dir / "tasks" / task_id
+                    task_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    images = []
+                    for image in uploads:
+                        filename = "input-%s%s" % (uuid.uuid4().hex, _IMAGE_TYPES[image["type"]])
+                        path = task_dir / filename
+                        with path.open("xb") as output:
+                            output.write(image["data"])
+                        metadata = {key: value for key, value in image.items() if key != "data"}
+                        metadata.update(path=str(path), url="/artifacts/%s/%s" % (task_id, filename))
+                        images.append(metadata)
+                    task_input["images"] = images
+                    task = store.update_task(task_id, {"input": task_input})
+                runtime.submit(task_id)
+            except Exception as error:
+                store.update_task(task_id, {"status": "ERROR", "error": str(error)})
+                store.event(task_id, "ERROR", message="Task could not be submitted", data={"detail": str(error)})
+                raise RequestError(503, "task_submit_failed", "Task %s: %s" % (task_id, error))
         self._json(201, self.server.store.get_task(task_id))
 
     def _dispatch(self):
@@ -466,7 +470,7 @@ class _Handler(BaseHTTPRequestHandler):
         method = self.command
         segments = path.strip("/").split("/")
         if method == "OPTIONS":
-            self._send(204, b"", headers={"Allow": "GET, HEAD, POST, PATCH, OPTIONS"})
+            self._send(204, b"", headers={"Allow": "GET, HEAD, POST, PATCH, DELETE, OPTIONS"})
             return
         if method in {"GET", "HEAD"}:
             self._get(path, segments, query)
@@ -474,6 +478,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._post(path, segments)
         elif method == "PATCH":
             self._patch(path, segments)
+        elif method == "DELETE":
+            self._delete(path, segments)
         else:
             raise RequestError(405, "method_not_allowed")
 
@@ -540,6 +546,8 @@ class _Handler(BaseHTTPRequestHandler):
         elif segments[3] == "events":
             after, _ = self._event_query(query)
             self._json(200, store.events(task["id"], after))
+        elif segments[3] == "screenshots":
+            self._json(200, store.screenshots(task['id']))
         elif segments[3] == "report":
             from experiments import report
             self._json(200, report(task, self._all_task_events(task["id"])))
@@ -553,6 +561,29 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, body, headers={"Content-Disposition": 'attachment; filename="task-%s.json"' % task["id"]})
         else:
             raise RequestError(404, "not_found")
+
+    def _delete(self, path, segments):
+        if len(segments) not in {3, 4} or segments[:2] != ['api', 'tasks']:
+            raise RequestError(404, 'not_found')
+        screenshots = len(segments) == 4 and segments[3] == 'screenshots'
+        if len(segments) == 4 and not screenshots:
+            raise RequestError(404, 'not_found')
+        task = self._task(segments[2])
+        body = self._body(optional=True)
+        names, all_images = body.get('names'), body.get('all', False)
+        if screenshots and (not isinstance(all_images, bool) or all_images and names is not None
+                            or not all_images and not names or set(body) - {'all', 'names'}):
+            raise RequestError(400, 'invalid_screenshot_selection', '请选择截图，或明确删除全部截图')
+        if not screenshots and body:
+            raise RequestError(400, 'invalid_delete_request')
+        try:
+            result = self.server.runtime.delete_task_data(task['id'], screenshots=screenshots,
+                                                         names=names, all_images=all_images)
+        except RuntimeError as error:
+            raise RequestError(409, 'deletion_conflict', str(error))
+        except OSError:
+            raise RequestError(409, 'deletion_incomplete', '部分文件未能删除，记录仍保留，请重试')
+        self._json(200, result)
 
     def _post(self, path, segments):
         store, runtime = self.server.store, self.server.runtime
@@ -604,6 +635,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _post_control(self, task_id):
         store, runtime = self.server.store, self.server.runtime
         task = self._task(task_id)
+        evidence_deletion = task.get('evidence_deleted')
         body = self._body()
         if not isinstance(body.get("action"), str) or body["action"] not in {"pause", "resume", "cancel", "choose", "continue", "reselect", "direct_search", 'finish_platform', 'compare_next', 'guided_step'}:
             raise RequestError(400, "invalid_action", "Unknown task action")
@@ -622,26 +654,49 @@ class _Handler(BaseHTTPRequestHandler):
                     raise RequestError(400, 'goal_required', '请选择当前显示的购买目标')
             elif not body.get('candidate_id'):
                 raise RequestError(400, 'candidate_required', '请选择站内候选商品')
+        uploads = []
         if body.get('images'):
             if body['action'] != 'continue' or task.get('status') != 'HUMAN_WAIT' or not task.get('manual_request'):
                 raise RequestError(409, 'supplement_not_waiting', '请在任务等待你处理时提交补充图片')
             _, uploads = _task_input({'text': body.get('note') or '补充图片', 'images': body['images']})
             if len(uploads) > 7:
                 raise RequestError(400, 'too_many_supplement_images', '最多补充 7 张图片，另保留 1 张当前手机截图')
-            directory = store.data_dir / 'tasks' / task['id']
-            directory.mkdir(parents=True, exist_ok=True)
-            body['images'] = []
-            for upload in uploads:
-                name = 'supplement-' + uuid.uuid4().hex + _IMAGE_TYPES[upload['type']]
-                path = directory / name
-                with path.open('xb') as output:
-                    output.write(upload['data'])
-                body['images'].append({**{k: v for k, v in upload.items() if k != 'data'},
-                                       'path': str(path), 'url': '/artifacts/%s/%s' % (task['id'], name)})
-        try:
-            runtime.control(task["id"], {key: body[key] for key in ("action", "candidate_id", "product_option_id", "research_id", "search_query", "note", 'quote_id', 'images','handoff_id','choice') if key in body})
-        except (RuntimeError, ValueError) as error:
-            raise RequestError(409, "control_conflict", str(error))
+        # Match Runtime's condition -> store lock order. A delayed supplement
+        # must recheck the task before creating files after cancellation/deletion.
+        runtime_lock = getattr(runtime, '_condition', None)
+        write_lock = runtime_lock if hasattr(runtime_lock, '__enter__') else store._lock
+        with (write_lock if uploads else nullcontext()):
+            task = self._task(task_id)
+            created = []
+            try:
+                if uploads:
+                    if task.get('evidence_deleted') != evidence_deletion:
+                        raise RequestError(409, 'supplement_expired', '截图已清理，请重新提交补充图片')
+                    if task.get('status') != 'HUMAN_WAIT' or not task.get('manual_request') or task.get('archived_at'):
+                        raise RequestError(409, 'supplement_not_waiting', '任务状态已变化，未保存补充图片')
+                    from task_cleanup import task_directory
+                    directory = task_directory(store, task['id'])
+                    directory.mkdir(parents=True, exist_ok=True)
+                    body['images'] = []
+                    for upload in uploads:
+                        name = 'supplement-' + uuid.uuid4().hex + _IMAGE_TYPES[upload['type']]
+                        path = directory / name
+                        with path.open('xb') as output:
+                            created.append(path)
+                            output.write(upload['data'])
+                        body['images'].append({**{k: v for k, v in upload.items() if k != 'data'},
+                                               'path': str(path), 'url': '/artifacts/%s/%s' % (task['id'], name)})
+                runtime.control(task["id"], {key: body[key] for key in ("action", "candidate_id", "product_option_id", "research_id", "search_query", "note", 'quote_id', 'images','handoff_id','choice') if key in body})
+            except Exception as error:
+                persisted = json.dumps(store.get_task(task_id) or {}, ensure_ascii=False)
+                for path in created:
+                    # Control can save the supplement and then fail restoring
+                    # the shopping app. Keep images already accepted by the task.
+                    if str(path) not in persisted:
+                        path.unlink(missing_ok=True)
+                if isinstance(error, (RuntimeError, ValueError)):
+                    raise RequestError(409, "control_conflict", str(error))
+                raise
         self._json(200, store.get_task(task["id"]))
 
     def _patch(self, path, segments):

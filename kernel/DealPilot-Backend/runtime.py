@@ -86,11 +86,13 @@ class Runtime(FusedWorkflow):
         self._flags = {}
         self._archiving = set()
         self._active_task_id = None
+        self._running_task_id = None
         self._role_states = {}
         self._device_status = {"available": False, "connected": False, "state": "checking", "devices": [],
                                "serial": None, "owner": "NONE", "checked_at": None, "error": None}
         self._background = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix="lab-readonly")
         self._background_futures = set()
+        self._background_tasks = {}
         # A restart never silently resumes the phone, including an interrupted handoff.
         for task in self.store.list_tasks():
             if task["status"] not in TERMINAL:
@@ -222,7 +224,7 @@ class Runtime(FusedWorkflow):
             status = task["status"]
             patch = {"context": context}
             if action == "cancel":
-                if status in TERMINAL:
+                if status in {'COMPLETED', 'CANCELLED'}:
                     return task
                 self._invalidate(task_id)
                 patch.update(status="CANCELLED", manual_request=None)
@@ -410,7 +412,7 @@ class Runtime(FusedWorkflow):
                                       'replay_of': {'task_id': task_id, 'request_id': request_id}})
         self.store.update_task(task['id'], {'mode': 'OFFLINE_ROLE_REPLAY'})
         self._submit_background(replay, self.store, self.engine, task_id, request_id,
-                                task['id'], prepared, self._stopping.is_set)
+                                task['id'], prepared, self._stopping.is_set, task_ids=(task_id, task['id']))
         return self.store.get_task(task['id'])
 
     def archive(self, task_id, ended_only=False):
@@ -464,6 +466,41 @@ class Runtime(FusedWorkflow):
                 except RuntimeError:
                     skipped.append(task["id"])
         return {"archived_ids": archived, "skipped_ids": skipped}
+
+    def delete_task_data(self, task_id, screenshots=False, names=None, all_images=False):
+        """Only delete stopped, idle tasks; never race a writer or phone action."""
+        with self._device_lock, self._condition:
+            task = self.store.get_task(task_id)
+            if task is None:
+                raise KeyError(task_id)
+            if task['status'] not in TERMINAL | {'PAUSED'}:
+                raise RuntimeError('请先结束任务，再删除截图或记录')
+            if (task_id in self._archiving or getattr(self, '_running_task_id', None) == task_id
+                    or any(not ids or task_id in ids for ids in getattr(self, '_background_tasks', {}).values())
+                    or any(key[0] == task_id for key in getattr(self, '_reading_jobs', set()))):
+                raise RuntimeError('任务正在结束或整理结果，请稍后重试删除')
+            self._archiving.add(task_id)
+            self._invalidate(task_id)
+            self._queue = [item for item in self._queue if item != task_id]
+            try:
+                self.engine.cancel(task_id)
+                with self.store._lock:
+                    if not screenshots:
+                        try:
+                            import guided_preferences
+                        except ImportError:
+                            pass
+                        else:
+                            guided_preferences.forget(self.store.data_dir, task_id)
+                    result = (self.store.delete_screenshots(task_id, names, all_images) if screenshots
+                              else self.store.delete_task(task_id))
+                if self._active_task_id == task_id:
+                    self._active_task_id = None
+                    self._owner('NONE', task_id)
+                self._condition.notify_all()
+                return result
+            finally:
+                self._archiving.discard(task_id)
 
     def status(self):
         with self._condition:
@@ -553,6 +590,15 @@ class Runtime(FusedWorkflow):
         if original_serial and serial != original_serial:
             raise RuntimeError("The USB device differs from this task's original phone; create a new task")
         with self._device_lock:
+            # A pending manual screenshot may acquire the executor only after a
+            # concurrent delete. Recheck before the device recreates its folder.
+            current = self.store.get_task(task_id)
+            if current is None:
+                raise KeyError(task_id)
+            if current.get('archived_at') or task_id in self._archiving:
+                raise RuntimeError('当前任务不可取证')
+            if current.get('evidence_deleted') != task.get('evidence_deleted'):
+                raise RuntimeError('截图已清理，已取消此前的取证请求；需要时请重新发起')
             return self._capture(task_id, serial, surface="manual_observation", tree=False)
 
     @timed('observation', 'capture')
@@ -631,6 +677,7 @@ class Runtime(FusedWorkflow):
                 if task["status"] == "QUEUED":
                     self.store.update_task(task_id, {"status": "RUNNING"})
                     self.store.event(task_id, "TASK_STATUS", message="RUNNING", status="RUNNING")
+                self._running_task_id = task_id
             try:
                 self._run(task_id, generation)
             except _Interrupted:
@@ -645,6 +692,10 @@ class Runtime(FusedWorkflow):
                     self.store.update_task(task_id, {"status": "ERROR", "error": str(exc), "manual_request": None})
                     self.store.event(task_id, "ERROR", message=str(exc), status="ERROR")
                 self._diagnose_async(task_id, str(exc))
+            finally:
+                with self._condition:
+                    self._running_task_id = None
+                    self._condition.notify_all()
 
     def close(self):
         if self._stopping.is_set():
@@ -669,14 +720,16 @@ class Runtime(FusedWorkflow):
         self._background.shutdown(wait=False, cancel_futures=True)
         self.text_reader.close()
 
-    def _submit_background(self, function, *args):
-        future = self._background.submit(function, *args)
+    def _submit_background(self, function, *args, task_ids=()):
         with self._condition:
+            future = self._background.submit(function, *args)
             self._background_futures.add(future)
+            self._background_tasks[future] = set(task_ids)
 
         def finished(done):
             with self._condition:
                 self._background_futures.discard(done)
+                self._background_tasks.pop(done, None)
         future.add_done_callback(finished)
         return future
 
@@ -835,7 +888,7 @@ class Runtime(FusedWorkflow):
         return corrected
 
     def _parallel(self, task_id, generation, requests, observations=None):
-        futures = [self._submit_background(self._call, role, task_id, generation, payload, observations)
+        futures = [self._submit_background(self._call, role, task_id, generation, payload, observations, task_ids=(task_id,))
                    for role, payload in requests]
         return [future.result() for future in futures]
 

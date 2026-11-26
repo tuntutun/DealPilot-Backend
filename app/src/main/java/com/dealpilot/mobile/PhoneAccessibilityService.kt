@@ -43,7 +43,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var lastEvent = 0L
     private val taskOverlay by lazy {
         TaskProgressOverlay(this,
-            onPause = { MobileService.send(this, "pause") },
+            onControl = { task, action -> MobileService.controlTask(this, task, action) },
             onOpen = { taskId -> startActivity(MainActivity.taskIntent(this, taskId)) },
             onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) })
     }

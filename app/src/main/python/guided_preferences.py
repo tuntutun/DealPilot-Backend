@@ -68,6 +68,18 @@ def load(data_dir):
         return []
 
 
+def forget(data_dir, task_id):
+    """Remove the task-derived preference together with permanent task deletion."""
+    path = data_dir / FILE
+    with _lock:
+        if not path.exists():
+            return
+        rows = [row for row in load(data_dir) if row.get('task_id') != task_id]
+        temporary = path.with_suffix('.tmp')
+        temporary.write_text(json.dumps(rows, ensure_ascii=False))
+        os.replace(temporary, path)
+
+
 def recent(data_dir, limit=5):
     """Compact history for a prompt: what was bought, never prices as targets."""
     history = []
@@ -84,16 +96,21 @@ def record_later(store, task_id, side):
     """Start the background recorder; any failure is an event, never a task error."""
     def run():
         try:
-            task = store.get_task(task_id) or {}
-            context = task.get('context') or {}
-            report = (context.get('platform_reports') or {}).get(side.lower()) or {}
-            row = build(task, context, report)
-            if row is None:
-                store.event(task_id, 'PREFERENCE_SKIPPED', message='购物车未读到勾选商品，本次不记录偏好')
-                return
-            save(store.data_dir, row)
-            store.event(task_id, 'PREFERENCE_RECORDED', message='已在后台记录本次选择',
-                        data={'items': row['items'], 'platform': row['platform']})
+            # Share the store lock with deletion so a delayed recorder cannot
+            # recreate a preference after its source task has been removed.
+            with store._lock:
+                task = store.get_task(task_id)
+                if task is None:
+                    return
+                context = task.get('context') or {}
+                report = (context.get('platform_reports') or {}).get(side.lower()) or {}
+                row = build(task, context, report)
+                if row is None:
+                    store.event(task_id, 'PREFERENCE_SKIPPED', message='购物车未读到勾选商品，本次不记录偏好')
+                    return
+                save(store.data_dir, row)
+                store.event(task_id, 'PREFERENCE_RECORDED', message='已在后台记录本次选择',
+                            data={'items': row['items'], 'platform': row['platform']})
         except Exception as error:  # A preference never fails the shopping task.
             try:
                 store.event(task_id, 'PREFERENCE_SKIPPED', message='偏好记录未完成',

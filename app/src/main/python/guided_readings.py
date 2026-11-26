@@ -313,7 +313,7 @@ class HandoffReadings:
                         self._reading_jobs.add(key)
                         job=copy.deepcopy(reading)
                         job['reading_epoch']=task['context']['guided'].get('reading_epoch')
-                        self._submit_background(self._read_saved, key, job)
+                        self._submit_background(self._read_saved, key, job, task_ids=(task_id,))
             # Reading facts and updating the handoff are separate durable writes.
             # Recover if the app stopped between them, without another screenshot.
             if task['context']['guided'].get('step') == 'cart_reading':

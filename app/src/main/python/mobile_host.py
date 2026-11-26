@@ -426,6 +426,8 @@ class AndroidTextReader:
         if not path.is_file():
             with Image.open(frame['screenshot_path']) as source:
                 source.crop(bounds).resize(((r-l)*2,(b-t)*2),Image.Resampling.LANCZOS).save(path)
+        path.with_suffix('.json').write_text(json.dumps({'source_frame_ref': frame['observation_id'],
+                                                       'crop_ref': ref, 'bounds': bounds}))
         response=self.read({'screenshot_path':str(path),'observation_id':ref}) or {}
         return [{**row,'bounds':[l+round(row['bounds'][0]/2),t+round(row['bounds'][1]/2),
                                 l+round(row['bounds'][2]/2),t+round(row['bounds'][3]/2)],
@@ -2077,6 +2079,15 @@ def control_active(action):
     task = state.get('task')
     if task:
         _host['runtime'].control(task['id'], {'action': str(action)})
+    return status()
+
+
+def control_task(task_id, action):
+    """Bind a floating-window action to the task the user actually saw."""
+    action = str(action)
+    if action not in {'pause', 'resume', 'cancel'}:
+        raise ValueError('不支持的任务操作')
+    _host['runtime'].control(str(task_id), {'action': action})
     return status()
 
 
