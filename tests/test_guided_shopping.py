@@ -602,11 +602,19 @@ class GuidedFlowTests(unittest.TestCase):
         self.choose(add, 'read_cart')
         done = self.wait('result', 'COMPLETED')
         first = copy.deepcopy(done['result']['platform_reports']['source'])
+        context = self.store.get_task(self.id)['context']
+        context['guided']['reading_epoch'] = 'source-epoch'
+        self.store.update_task(self.id, {'context': context})
         self.bridge.page = 'app'
         self.bridge.platform = TB
         self.choose(done, 'compare')
         second = self.wait('pick')
         self.assertEqual(second['platform'], 'TAOBAO_FAMILY')
+        # Not a pause: the source side's background readings keep their epoch.
+        self.assertEqual(second['context']['guided']['reading_epoch'], 'source-epoch')
+        # The confirmed search term plus the bought spec, not the source listing title.
+        self.assertEqual(self.bridge.query, second['context']['guided']['query'])
+        self.assertTrue(self.bridge.query.endswith('512 GB'))
         first['cart_observing']=False
         first['purchase']['baseline']['observing']=False
         self.assertEqual(second['context']['platform_reports']['source'], first)

@@ -61,6 +61,39 @@ def buttons(choices):
     return [{'id': key, 'label': LABELS[key]} for key in choices]
 
 
+SPEC_NOISE = re.compile(r'标配|套餐|礼包|赠品|官方|保障|延保|服务|碎屏|分期|以旧换新|晒单|数量')
+
+
+def chosen_spec(guide):
+    """The one spec the user bought on the finished side, from its cart or add evidence."""
+    cart = guide.get('cart') or {}
+    items = [i for i in cart.get('selected_items') or [] if i.get('title')]
+    if len(items) > 1:
+        return None
+    spec = ((items[0].get('spec') if items else None) or cart.get('expected_spec') or cart.get('spec')
+            or (guide.get('add_evidence') or {}).get('spec'))
+    return re.sub(r'^(?:已选|规格|型号)[:：]\s*', '', spec).strip() if isinstance(spec, str) else None
+
+
+def compare_query(guide):
+    """Other platform's search: the confirmed search term plus the bought spec.
+
+    0.5.72 typed the Taobao listing title (store name, ad words) into JD's search.
+    Package/service options are not product identity and are left out.
+    """
+    query = re.sub(r'\s+', ' ', str(guide.get('query') or '')).strip()
+    seen = re.sub(r'\s+', '', query).lower()
+    parts = []
+    for part in re.split(r'[、,，;；/|]+', chosen_spec(guide) or ''):
+        part = re.sub(r'\s+', ' ', part).strip()
+        key = re.sub(r'\s+', '', part).lower()
+        if key and not SPEC_NOISE.search(part) and key not in seen and part not in parts:
+            parts.append(part)
+    while parts and len(query + ' ' + ' '.join(parts)) > 40:
+        parts.pop()
+    return ' '.join([query, *parts]) if query else None
+
+
 def cart_open_attempted(guide):
     previous = guide.get('cart_retry_token') or guide.get('cart_ref')
     key = 'OPEN_CART' + (':' + previous if previous else '')
@@ -398,11 +431,17 @@ class GuidedShopping(HandoffReadings):
             previous['cart_observing'] = False
             (previous.get('purchase') or {}).get('baseline', {})['observing'] = False
             side = 'TARGET'
+            spec_known = bool(chosen_spec(guide))
             guide = {
                 'step': 'search',
-                'query': guide.get('title') or guide['query'],
+                'query': compare_query(guide) or guide.get('title'),
+                # The finished side's cart rows may still be read in the background.
+                'compare_spec_pending': not spec_known,
                 'platform': context['target_platform'],
                 'dispatches': [],
+                # Not a pause: the finished side's background readings keep running
+                # (0.5.72 cancelled its cart rows here and read them again).
+                'reading_epoch': guide.get('reading_epoch'),
             }
         elif choice == 'recover':
             guide['step'] = guide.pop('resume_step', 'pick')
@@ -695,6 +734,15 @@ class GuidedShopping(HandoffReadings):
 
     def _guide_search(self, task_id, context, generation):
         guide = context['guided']
+        if guide.get('compare_spec_pending') and not guide['dispatches']:
+            guide.pop('compare_spec_pending')
+            saved = ((self.store.get_task(task_id) or {}).get('context') or {}).get('platform_reports', {}).get('source') or {}
+            refined = compare_query({'query': guide['query'], 'cart': saved.get('cart'),
+                                     'add_evidence': saved.get('add_evidence')})
+            if refined and refined != guide['query']:
+                guide['query'] = refined
+                self.store.event(task_id, 'GUIDED_COMPARE_QUERY', message='已加入上一平台所选规格',
+                                 data={'query': refined})
         platform, query = guide['platform'], guide['query']
         shop = PLATFORM_PACKAGES[platform]
         observation = self._guide_read(task_id, context, generation)
@@ -1595,7 +1643,26 @@ class GuidedShopping(HandoffReadings):
         if (guide.get('cart') or {}).get('quote_scope') == 'user_selected_cart':
             # The user's selected cart is the final choice; record it after the
             # result is shown, without a model call or another phone action.
-            guided_preferences.record_later(self.store, task_id, side)
+            if not self._defer_preference(task_id, side):
+                guided_preferences.record_later(self.store, task_id, side)
+
+    def _defer_preference(self, task_id, side):
+        """Item rows still being read in the background: that reading records the choice.
+
+        0.5.72 recorded nothing ("购物车未读到勾选商品") because the footer quote was
+        shown before its rows were read.
+        """
+        with self._condition:
+            task = self.store.get_task(task_id) or {}
+            context = task.get('context') or {}
+            report = (context.get('platform_reports') or {}).get(side) or {}
+            reading = ((context.get('guided_readings') or {}).get(side) or {}).get('cart') or {}
+            if not ((report.get('cart') or {}).get('item_details_pending') and reading.get('state') == 'pending'
+                    and reading.get('ref') == report.get('cart_frame_ref')):
+                return False
+            report['preference_pending'] = True
+            self.store.update_task(task_id, {'context': context})
+            return True
 
     def _finish_saved_comparison(self, task, generation=None):
         """Retire an old observer restart without opening the shop or recomputing evidence."""

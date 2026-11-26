@@ -50,6 +50,10 @@ def viewport(observation, frame):
 # viewer by model cost 14.4 s in the 0.5.71 run and changed no quote; an entry the
 # rules miss is recorded as 待核 instead.
 USE_MODEL_IN_CART = False
+# A product page whose current tree and picture show no offer entry is recorded as
+# such. 0.5.72: the model fallback cost 26.9 s (Taobao, page had no entry) and
+# 19.4 s (JD, entry now matched by rule) and changed no quote.
+USE_MODEL_FOR_MISSING_ENTRY = False
 
 
 class OfferScan:
@@ -74,6 +78,7 @@ class OfferScan:
         # A drawer drawn as a web layer leaves the product page in the accessibility
         # tree; once one was seen, only a fresh picture can show it has closed.
         self.seen_visual_drawer = False
+        self.entry_result = None
 
     def product_changed(self, observation, expected=None):
         """Reject a known different detail product, including a title behind its drawer."""
@@ -171,6 +176,9 @@ class OfferScan:
                     'bounds':node.get('bounds') if node else None}
         candidates=[{'id':n['id'],'text':pages.label(n),'bounds':n['bounds']}
                     for n in observation.get('targets',[]) if pages.label(n) in pages.ENTRY][:8]
+        # Absence counts only when the rules also read a current picture (OCR entries).
+        self.entry_result = reason if reason != 'entry_not_found' or (
+            frame and frame.get('observation_id') == observation.get('observation_id')) else 'entry_not_found_unpictured'
         data={'scope':self.scope, 'source':observation.get('observation_id'),
               'frame_ref':(frame or {}).get('observation_id'), 'page':pages.page(observation),
               'frame_current':bool(frame and frame.get('observation_id')==observation.get('observation_id')),
@@ -766,7 +774,14 @@ class OfferScan:
         # drawer's end is decided by page change (bottom marker, content fits, no
         # change after bounded scrolls); its gaps stay recorded as 待核. An audit
         # costs a picture and a ~15 s model call (0.5.71 cart: 14.4 s).
-        if current['package']==self.package and not self.product_changed(current) and not name:
+        no_entry = (self.entry_result == 'entry_not_found' and current is observation
+                    and not USE_MODEL_FOR_MISSING_ENTRY)
+        if no_entry:
+            # Rules saw the product page (tree + picture) and no entry; nothing was tapped.
+            if '页面未显示优惠入口' not in self.issues:
+                self.issues.append('页面未显示优惠入口')
+            self.guide['offer_entry_absent'] = True
+        elif current['package']==self.package and not self.product_changed(current) and not name:
             current=self.semantic_flow(current,frame if current is observation else None,
                                        allow_legacy=not bool(name))
         self.observation = current

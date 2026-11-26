@@ -259,6 +259,17 @@ class HandoffReadings:
                 project(context, patch, task)
             return super()._save(task_id, context, generation, **patch)
 
+    def _preference_after_cart(self, task_id, side):
+        """A finished side whose cart rows were still being read records its choice now."""
+        import guided_preferences
+        task = self.store.get_task(task_id) or {}
+        context = task.get('context') or {}
+        report = (context.get('platform_reports') or {}).get(side) or {}
+        if not report.pop('preference_pending', False):
+            return
+        self.store.update_task(task_id, {'context': context})
+        guided_preferences.record_later(self.store, task_id, side)
+
     def _queue_reading(self, task_id, context, generation, section, frame, native):
         if not frame:
             return
@@ -483,6 +494,7 @@ class HandoffReadings:
                                  data={'section': section, 'side': side, 'frame_ref': ref, 'status': status})
                 if section == 'cart':
                     self._settle_cart_reading(task_id, side, ref)
+                    self._preference_after_cart(task_id, side)
         except Exception as error:
             with self._condition:
                 if current():
@@ -500,6 +512,7 @@ class HandoffReadings:
                                          data={'section': section, 'frame_ref': ref, 'status': 'unreadable', 'reason': type(error).__name__, 'detail': str(error)[:240]})
                         if section == 'cart':
                             self._settle_cart_reading(task_id, side, ref)
+                            self._preference_after_cart(task_id, side)
         finally:
             with self._condition:
                 self._reading_jobs.discard(key)
