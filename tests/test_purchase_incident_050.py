@@ -133,7 +133,9 @@ class GenerationFlowTests(unittest.TestCase):
         self.assertGreaterEqual(len(callbacks),2)
         self.assertTrue(callbacks[0]())
 
-    def test_fast_pause_resume_permanently_invalidates_old_cart_read(self):
+    def test_cart_quote_is_handed_back_while_item_rows_are_still_being_read(self):
+        # The user-owned cart quote comes from its footer; the item-row model read
+        # runs in the background instead of holding the phone on the cart.
         invite=self.selected_panel(after='cart')
         self.choose(invite,'add_selected');waiting=self.wait('cart_select');self.reading('offers')
         self.bridge.views['cart']=[flow.node('all','全选',900),flow.node('total','合计：¥280.00',875),flow.node('pay','结算(1)',940)]
@@ -145,14 +147,13 @@ class GenerationFlowTests(unittest.TestCase):
         self.page_reader.side_effect=read
         self.choose(waiting,'confirm_cart')
         try:
+            done=self.wait('result','COMPLETED')
+            self.assertEqual(done['result']['quote_status'],'verified')
             self.assertTrue(started.wait(2))
-            self.runtime.control(self.id,{'action':'pause'});self.runtime.control(self.id,{'action':'resume'})
-            self.assertTrue(callbacks[0]())
+            self.assertFalse(release.is_set())  # The read was still running when the quote was shown.
         finally: release.set()
-        done=self.wait('result','COMPLETED')
-        self.assertEqual(done['result']['quote_status'],'verified')
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
-        self.assertGreaterEqual(len(callbacks),2)
+        self.assertEqual(len(callbacks),1)
 
 def setUpModule():
     # These regressions cover the agent-add handoff, kept for older invitations.

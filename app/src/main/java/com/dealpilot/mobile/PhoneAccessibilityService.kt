@@ -48,6 +48,19 @@ class PhoneAccessibilityService : AccessibilityService() {
             onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) })
     }
     private val screenAwake by lazy { ScreenAwake(this) }
+
+    /**
+     * Bring DealPilot's task page forward once a cart's shop-side work is done, as the
+     * card's 查看比价 button does. A bound accessibility service may start an activity
+     * from the background.
+     */
+    fun showTask(taskId: String): JSONObject = try {
+        require(taskId.isNotBlank())
+        startActivity(MainActivity.taskIntent(this, taskId))
+        JSONObject().put("ok", true)
+    } catch (failure: Exception) {
+        JSONObject().put("ok", false).put("error", "show_task_failed")
+    }
     private var lastScreenshotAt = 0L
     private val dispatched = LinkedHashSet<String>()
     private val shops = setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall")
@@ -947,7 +960,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val frameMatch=lastGuidedFrame==(task to ref)
             val duplicate=id in dispatched
             val buttonSupported=SkuImageGuard.sameButton(button,verified?.button,saved.width,saved.height)
-            val checkoutEqual=original.checkout==verified?.checkout
+            val checkoutEqual=SkuImageGuard.sameBox(original.checkout,verified?.checkout,saved.width,saved.height)
             val covered=pointCovered(current,button.x,button.y,true)
             diagnostic.put("permission",permission).put("permitted",permission.getBoolean("permitted"))
                 .put("size_match",sameSize).put("pixels_stable",comparison.stable).put("unchanged",unchanged)

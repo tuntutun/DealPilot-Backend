@@ -8,6 +8,15 @@ internal object SkuImageGuard {
         listOf(a.left-b.left,a.right-b.right).all { kotlin.math.abs(it)<=maxOf(3,width/100) } &&
         listOf(a.top-b.top,a.bottom-b.bottom).all { kotlin.math.abs(it)<=maxOf(3,height/200) }
 
+    /**
+     * The same OCR box read again from a fresh picture of unchanged pixels. OCR edges
+     * jitter by a pixel or two (0.5.71: checkout [962,2598,1114,2647] -> [963,…,1115,…]),
+     * so this uses sameButton's tolerance rather than exact equality.
+     */
+    fun sameBox(a: List<Int>, b: List<Int>?, width: Int, height: Int): Boolean = b != null && a.size == 4 && b.size == 4 &&
+        listOf(a[0]-b[0],a[2]-b[2]).all { kotlin.math.abs(it)<=maxOf(3,width/100) } &&
+        listOf(a[1]-b[1],a[3]-b[3]).all { kotlin.math.abs(it)<=maxOf(3,height/200) }
+
     fun compare(width: Int, height: Int, top: Int, bottom: Int, before: (Int,Int)->Int, after: (Int,Int)->Int): Result {
         if(width<=0 || height<=0 || top<0 || bottom>height || bottom<=top) return Result(false,0,0,0,0)
         var total=0;var changed=0;var accents=0

@@ -266,7 +266,21 @@ class SemanticOfferTests(unittest.TestCase):
         self.assertTrue(complete(result['semantic_offer']));self.assertFalse(scan.issues)
         self.assertEqual([e['ref'] for e in self.context['guided']['offer_evidence']],['f1','after'])
 
+    def test_cart_without_a_found_entry_records_a_gap_and_calls_no_model(self):
+        first=self.frame();guide=self.context['guided'];guide.update(cart_ref='cart',cart_capture_binding={'saved':'proof'},
+            cart={'basket_total_minor':2139900,'verification':'image_verified'})
+        original=copy.deepcopy(guide['cart'])
+        scan=OfferScan(self.runtime,'task',self.context,1,scope='cart:cart');scan.action=Mock()
+        with patch('guided_offer_scan.pages.browse_links',return_value={}),patch('guided_offer_scan.pages.entry',return_value=None),\
+             patch('guided_offer_scan.pages.page',return_value='CART'),patch('guided_user_cart.same_capture',return_value=True):
+            scan.cart(first)
+        self.runtime.engine.call.assert_not_called();scan.action.assert_not_called()
+        self.assertEqual(guide['cart'],original)
+        self.assertNotEqual(guide['cart_offer_coverage'],'complete')
+
+    @patch('guided_offer_scan.USE_MODEL_IN_CART',True)
     def test_confirmed_cart_missing_entry_uses_only_offer_browse_and_keeps_verified_quote(self):
+        # The model entry search is off by default (USE_MODEL_IN_CART); its path stays tested.
         first=self.frame();after=self.frame('offers','red')
         self.runtime.device.observe.return_value=first
         guide=self.context['guided'];guide.update(cart_ref='cart',cart_capture_binding={'saved':'proof'},

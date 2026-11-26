@@ -103,7 +103,8 @@ class JdAnchorReplayTests(unittest.TestCase):
             self.assertTrue(transition['after_ref'].startswith(FIXTURE['frames']['after']['ref']))
             self.assertEqual(guide['offer_coverage'],'partial')
             self.assertIn('其他已存页面完整性未逐页核实',guide['offer_coverage_note'])
-            self.assertEqual(runtime.engine.call.call_count,1)
+            # Every tab ended at a visible bottom: no end-audit picture or model call.
+            self.assertEqual(runtime.engine.call.call_count,0)
 
     def test_merged_membership_promotions_are_not_header_controls(self):
         rows=[{'text':'开通立享最高再省44元','bounds':[50,620,700,665]},

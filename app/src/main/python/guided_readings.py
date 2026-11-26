@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 import guided_pages as pages
 import guided_cart_image as cart_image
 import guided_cart_isolation as cart_isolation
-from guided_offer_proof import read_offers, display_price, offer_page_supported, merge_repair, detail_subsidies, observed_rewards, observed_redemptions
+import guided_user_cart as user_cart
+from guided_offer_proof import needs_offer_reread, read_offers, display_price, offer_page_supported, merge_repair, detail_subsidies, observed_rewards, observed_redemptions
 from guided_offer_regions import regions
 from guided_offer_recovery import recover_reward_rows, pending_source_text
 
@@ -328,7 +329,14 @@ class HandoffReadings:
             native = reading['native']
             facts = dict(native)
             status = 'unreadable'
-            if section == 'cart':
+            if section == 'cart' and native.get('user_cart'):
+                # A user-owned cart quote is already shown from its footer; only item rows remain.
+                facts = user_cart.read_items_later(self, task_id, reading['platform'], frame, native['facts'], current)
+                if facts is None:
+                    return
+                status = 'read'
+                note = '购物车商品：' + pages.cart_headline(facts)
+            elif section == 'cart':
                 facts = native['facts']
                 words = self._frame_words(frame)
                 if facts['cart_total_minor'] is None or facts['selected_count'] is None:
@@ -376,11 +384,19 @@ class HandoffReadings:
                         visible_offer_regions=regions(words), observed_viewer=native.get('surface'))
                 if section == 'detail':
                     request['_parallel_section'] = 'identity'
-                try:
-                    answer = self.engine.call('page_info', task_id, request, images=[str(path)], cancelled=lambda: not current())
-                    data = answer.get('data') or {}
-                except Exception:
-                    data = {}
+                if section == 'detail' and native.get('title'):
+                    # The accessibility tree already names this product (and usually its shop)
+                    # on a page the flow classified as a product detail: no model call.
+                    data = {'page': {'platform': reading['platform'], 'page_type': 'PRODUCT_DETAIL', 'page_loaded': True,
+                                     'overlays': []},
+                            'details': {'product_title': native['title'], 'shop': native.get('shop'), 'configuration': [],
+                                        'identity_supported': True, 'source': 'android_accessibility'}}
+                else:
+                    try:
+                        answer = self.engine.call('page_info', task_id, request, images=[str(path)], cancelled=lambda: not current())
+                        data = answer.get('data') or {}
+                    except Exception:
+                        data = {}
                 if not current():
                     return
                 page = data.get('page') or {}
@@ -420,7 +436,7 @@ class HandoffReadings:
                     discount = data.get('discount') or {}
                     facts['display_price'] = display_price(discount.get('display_price'), words, ref,frame) if valid_page else None
                     facts['unknowns'] = discount.get('unknowns') or []
-                    if independently_visible and valid_page and (facts.get('candidates') or (discount.get('display_price') or {}).get('amount_minor') is not None and not facts['display_price']):
+                    if independently_visible and valid_page and needs_offer_reread(facts, discount):
                         from dealpilot_algorithm.guided_contract import execution_contract
                         for attempt in range(execution_contract()['offers']['evidence_repair_attempts']):
                             if not current(): return

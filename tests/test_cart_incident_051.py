@@ -1,6 +1,7 @@
 """Replay the real short-title rejection through selection and fresh-total completion."""
 import copy
 import json
+import time
 import shutil
 import unittest
 from pathlib import Path
@@ -135,8 +136,17 @@ class IncidentFlowTests(unittest.TestCase):
         invite=self.prepare();self.runtime.text_reader.read_crop.return_value=[]
         self.choose(invite,'add_selected');waiting=self.wait('cart_select');self.bridge.page='selected'
         self.choose(waiting,'confirm_cart');done=self.wait('result','COMPLETED')
-        facts=done['context']['guided']['cart']
+        # The quote is handed back from the footer; the item rows follow in the background.
+        self.assertEqual(done['context']['guided']['cart']['basket_total_minor'],949900)
+        self.assertTrue(done['context']['guided']['cart'].get('item_details_pending'))
+        until=time.monotonic()+3
+        while time.monotonic()<until:
+            task=self.store.get_task(self.id)
+            if task['context']['guided_readings']['source']['cart']['state']!='pending':break
+            time.sleep(.02)
+        facts=task['context']['guided']['cart']
         self.assertEqual(facts['basket_total_minor'],949900)
+        self.assertNotIn('item_details_pending',facts)
         self.assertFalse(facts['item_details_complete'])
         self.assertEqual(len(facts['selected_items']),1)
         self.assertIsNone(facts['selected_items'][0]['quantity'])

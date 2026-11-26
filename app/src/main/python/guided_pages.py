@@ -823,8 +823,14 @@ def _key(value):
     return re.sub(r'[\W_]+', '', str(value or '').casefold())
 
 
+# A shop badge drawn before a title is read from a screenshot as "天猫 小米18Pro…".
+# Only a badge set apart by a space is dropped: "天猫精灵…" is a brand and
+# "京东自营小米…" carries no separate badge evidence.
+SEPARATE_TITLE_BADGE = re.compile(r'^\s*(?:天猫国际|天猫超市|天猫|淘宝|京东超市|京东自营|京东|自营)\s+')
+
+
 def matches_title(left, right):
-    left, right = _key(left), _key(right)
+    left, right = (_key(SEPARATE_TITLE_BADGE.sub('', str(v or ''))) for v in (left, right))
     return (len(left) >= 4 and left == right) or (
         min(len(left), len(right)) >= 8 and (left.startswith(right) or right.startswith(left))
     )
@@ -1184,6 +1190,15 @@ def cart_headline(facts):
     count, total = facts.get('selected_count'), facts.get('cart_total_minor')
     scope = '仅本件' if facts.get('target_total_minor') is not None else '已选%s件合计' % count if count is not None else '勾选范围待核'
     return '%s%s · %s%s' % (identity, quantity, scope, ' ¥' + yuan(total) if total is not None else ' · 合计待核')
+
+
+SHOP_NAME = re.compile(r'^[\u4e00-\u9fffA-Za-z0-9（）()·&\- ]{1,24}(?:官方旗舰店|旗舰店|专卖店|专营店|官方店|自营店)$|^京东自营$')
+
+
+def detail_shop(observation):
+    """The shop name shown as its own node on a product page, if exactly one."""
+    names = {label(n).strip() for n in observation.get('targets', []) if SHOP_NAME.match(label(n).strip())}
+    return next(iter(names)) if len(names) == 1 else None
 
 
 def standalone_subsidies(observation):

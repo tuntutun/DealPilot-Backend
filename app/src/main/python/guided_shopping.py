@@ -992,7 +992,8 @@ class GuidedShopping(HandoffReadings):
                 guide['title'] = guide.get('title') or title
                 guide['identity_ref'] = observation['observation_id']
                 self._queue_reading(task_id, context, generation, 'detail', frame,
-                                    {'title': title, 'subsidies': pages.standalone_subsidies(observation)})
+                                    {'title': title, 'shop': pages.detail_shop(observation),
+                                     'subsidies': pages.standalone_subsidies(observation)})
         scan = OfferScan(self, task_id, context, generation)
         message = scan.run(observation, frame)
         if not scan.restore('PRODUCT_DETAIL'):
@@ -1465,7 +1466,9 @@ class GuidedShopping(HandoffReadings):
             self._guide_wait(task_id,context,generation,'cart_select','购物车画面需要重新确认',
                 '等待优惠计算时页面发生变化或未取得新的购物车画面，已停止自动重读。请回到购物车后继续核价。',
                 ['confirm_cart','finish'])
-        facts = user_cart.read(self, task_id, guide, frame, lambda: self._guide_current(task_id, generation))
+        # The quote comes from the footer (OCR + native). Item rows needing the model
+        # are read in the background after the phone is handed back.
+        facts = user_cart.read(self, task_id, guide, frame, lambda: self._guide_current(task_id, generation), model=False)
         self._check(task_id, generation)
         selection = guide.get('add_evidence') or {}
         pages.reconcile_add(selection, pages.cart_facts(frame, guide.get('title'), selection.get('quantity') or 1, selection.get('spec')))
@@ -1493,7 +1496,26 @@ class GuidedShopping(HandoffReadings):
             self._guide_wait(task_id, context, generation, 'cart_select', '待结算合计尚未读全',
                 '尚未读到：' + '、'.join(pages.missing_cart(facts)) + '。请让购物车底部合计可见后继续。',
                 ['confirm_cart', 'finish'])
+        if facts.get('item_details_pending'):
+            self._queue_reading(task_id, context, generation, 'cart', frame,
+                                {'user_cart': True, 'facts': facts, 'quantity': facts.get('quantity') or 1})
+        self._show_task(task_id, context)
         return self._guide_finish(task_id, context, generation, pages.cart_note(facts))
+
+    def _show_task(self, task_id, context):
+        """The shop-side work of this cart is done: bring DealPilot's task page forward."""
+        show = getattr(getattr(self, 'device', None), 'show_task', None)
+        if not callable(show):
+            return
+        try:
+            shown = bool(show(task_id))
+        except Exception as error:  # Returning is a convenience; the result is already saved.
+            shown = False
+            self.store.event(task_id, 'GUIDED_RETURN_APP', message='未能自动回到 DealPilot',
+                             data={'reason': type(error).__name__})
+            return
+        self.store.event(task_id, 'GUIDED_RETURN_APP', message='已回到 DealPilot 显示核价' if shown else '未能自动回到 DealPilot',
+                         data={'side': context['runtime']['side']})
 
     def _guide_finish(self, task_id, context, generation, note):
         guide = context['guided']

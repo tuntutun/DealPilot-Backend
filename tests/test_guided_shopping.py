@@ -70,6 +70,7 @@ class ShoppingBridge:
         self.picture_metadata = {}
         self.fail_dispatch = {}
         self.receipt_text = None
+        self.shown_tasks = []
 
     def state(self):
         if self.page == 'loading':
@@ -155,6 +156,9 @@ class ShoppingBridge:
         if method == 'info':
             answer = {'accessibility': True, 'configured': True, 'model': 'offline'}
         elif method == 'owner':
+            answer = {'ok': True}
+        elif method == 'show_task':
+            self.shown_tasks.append((data['task_id'], self.page))
             answer = {'ok': True}
         elif method in {'guided_state', 'guided_picture'}:
             answer = {'ok': True, 'consistent': True, 'state': self.state()}
@@ -431,7 +435,11 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(facts['selected_items'][0]['spec'], '规格：512 GB')
         self.assertIn('待结算商品', done['result']['summary'])
         self.assertEqual(_overlay_task(done)['cart_signature'], 'cart-state')
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel', 'detail', 'cart', 'cart', 'cart'])
+        # The cart's shop-side work is done: DealPilot's task page is brought forward once.
+        self.assertEqual(self.bridge.shown_tasks, [(self.id, 'cart')])
+        self.assertIn('GUIDED_RETURN_APP', [e['kind'] for e in self.store.events(self.id)])
+        # The drawer fits on screen: its end is proven, so no end-audit pictures.
+        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'detail', 'cart', 'cart'])
         self.assertNotEqual(done['context']['guided']['add_evidence']['frame_ref'],
                             done['context']['guided_readings']['source']['detail']['ref'])
         self.assertNotIn('observe', self.bridge.calls)
@@ -603,7 +611,7 @@ class GuidedFlowTests(unittest.TestCase):
         first['purchase']['baseline']['observing']=False
         self.assertEqual(second['context']['platform_reports']['source'], first)
         self.demand.assert_called_once()
-        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel', 'cart', 'cart', 'cart'])
+        self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'cart', 'cart'])
 
     def test_resume_after_interrupted_picture_requires_new_invitation(self):
         self.task()
@@ -663,6 +671,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.page_reader.assert_not_called()
 
     def test_model_reads_overlap_navigation_and_cart_handoff(self):
+        # The product page's title is in the accessibility tree: only the offer image needs the model.
         started = {stage: threading.Event() for stage in ('DETAIL_OFFER_ENTRY', 'READ_OFFERS')}
         release = threading.Event()
 
@@ -679,22 +688,26 @@ class GuidedFlowTests(unittest.TestCase):
 
         self.runtime.text_reader.read.return_value = {'records': [{'text':'满400减40'}]}
         self.page_reader.side_effect = slow
+        self.bridge.page = 'detail'
+        self.bridge.views['detail'] = self.bridge.state()['targets'] + [node('shopname', '示例旗舰店', 260)]
+        self.bridge.page = 'app'
         self.task()
         pick = self.wait('pick')
         self.bridge.page = 'detail'
         try:
             self.choose(pick, 'detail')
             add = self.wait('add')
-            self.assertTrue(all(e.wait(1) for e in started.values()))
+            self.assertTrue(started['READ_OFFERS'].wait(1))
+            self.assertFalse(started['DETAIL_OFFER_ENTRY'].is_set())
             # End-audit uses a fresh dedicated image; legacy close rebinds a
             # separate ordinary image. Neither is another offer-reading job.
-            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel'])
+            self.assertEqual(self.bridge.pictures, ['detail', 'panel'])
             self.assertEqual(add['context']['guided_readings']['source']['offers']['state'], 'pending')
             self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
             self.bridge.page = 'receipt'
             self.choose(add, 'open_cart')
             done = self.wait('result', 'COMPLETED')
-            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'panel', 'panel', 'receipt', 'cart', 'cart', 'cart'])
+            self.assertEqual(self.bridge.pictures, ['detail', 'panel', 'receipt', 'cart', 'cart'])
             proof = done['context']['guided']['add_evidence']
             self.assertEqual((proof['spec'], proof['quantity'], proof['receipt']), ('已选：512 GB', 1, '已加入购物车'))
         finally:
@@ -703,7 +716,7 @@ class GuidedFlowTests(unittest.TestCase):
         self.reading('detail')
         task = self.store.get_task(self.id)
         self.assertIn('满400减40', task['result']['summary'])
-        self.assertEqual(task['result']['platform_reports']['source']['detail_facts']['shop'], '示例店')
+        self.assertEqual(task['result']['platform_reports']['source']['detail_facts']['shop'], '示例旗舰店')
         self.assertEqual(task['context']['guided']['cart']['basket_total_minor'], 28000)
 
     def test_revision_replaces_invitation_and_requires_fresh_confirmation(self):
@@ -1152,7 +1165,7 @@ class GuidedFlowTests(unittest.TestCase):
         review = self.wait('cart_select')
         self.assertTrue(review['context']['guided']['cart_frame_ref'])
         self.assertIsNone(review['context']['guided']['cart']['target_total_minor'])
-        self.assertEqual(self.bridge.pictures.count('web'),3)  # Two quote captures plus one optional offer-entry inspection.
+        self.assertEqual(self.bridge.pictures.count('web'),2)  # Two quote captures; no model offer-entry inspection.
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
         checks = [e['data'] for e in self.store.events(self.id) if e['kind']=='GUIDED_CART_CHECK']
         self.assertEqual(checks[-1]['arrival_evidence'],'cart_screenshot')

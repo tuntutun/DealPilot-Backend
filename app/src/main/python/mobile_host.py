@@ -76,6 +76,10 @@ def _device_type(adb, targets_for_state):
             _rpc(self.bridge, 'owner', {'owner': owner, 'task_id': task_id})
             return result
 
+        def show_task(self, task_id):
+            """Open DealPilot's page for this task (same as the card's 查看比价 button)."""
+            return bool(_rpc(self.bridge, 'show_task', {'task_id': str(task_id)}).get('ok'))
+
         def _observe_native(self, path):
             """Android shares three attempts across screenshot and layout failures.
 
@@ -691,9 +695,15 @@ COLLECT_POSITION_RULE = ('凡是记录位置，一律写成“名称：中心(x,
                          '看不清或无法确定位置时写“位置未知”，不要估算。')
 # These read-only results come directly from the saved screenshot in one strict
 # call. Their money, item rows and offer terms still require the downstream
-# OCR/native/pixel checks. Detail identity and actionable positions retain the
-# collection step; a schema-valid image answer alone does not verify a fact.
-DIRECT_IMAGE_READS = {('page_info', 'CART_FACTS'), ('page_info', 'READ_OFFERS'), ('page_info','READONLY_OFFER_BROWSE')}
+# OCR/native/pixel checks; a schema-valid image answer alone does not verify a fact.
+# Detail identity is read-only too: the guided flow takes its page type, title
+# (matched against the native title when there is one), shop and specs, and no
+# position from it becomes a tap. Replayed 2026-11-25 on real detail pages:
+# 9.4 s -> 5.9 s, 11/12 -> 10/12 (a space-separated "天猫" badge, now handled by
+# matches_title, and one missing shop). Actionable positions
+# (LOCATE_SELECTED_ADD_ACTION) keep the collection step.
+DIRECT_IMAGE_READS = {('page_info', 'CART_FACTS'), ('page_info', 'DETAIL_OFFER_ENTRY'), ('page_info', 'READ_OFFERS'),
+                      ('page_info', 'READONLY_OFFER_BROWSE')}
 
 STRUCTURE_POSITION_RULE = ('\n位置规则：坐标和矩形只能照抄已采集记录或本次输入（文字识别、原生控件）中写出的数值，'
                            '或取其中同一个矩形的中心；记录里没有位置的控件不要列入，可为空的位置填 null，矩形填空数组。')

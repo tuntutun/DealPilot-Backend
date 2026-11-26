@@ -158,9 +158,8 @@ class JdOfferTabTests(unittest.TestCase):
                 self.assertTrue(top<action['y2']<action['y1']<bottom)
                 self.assertGreater(action['y2'],700)
             self.assertTrue(all(len(refs)==2 for refs in coverage['evidence_refs'].values()))
-            self.assertEqual(runtime.engine.call.call_count,1)
-            audit=runtime.engine.call.call_args.args[2]
-            self.assertEqual(set(next(iter(audit['prior_coverage']['tabs'].values()))['completed']),set(viewer.OFFER_TABS))
+            # Every tab ended at a visible bottom: no end-audit picture or model call.
+            self.assertEqual(runtime.engine.call.call_count,0)
 
     def test_sent_tap_without_changed_selection_remains_partial(self):
         with tempfile.TemporaryDirectory() as folder:

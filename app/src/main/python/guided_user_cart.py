@@ -275,7 +275,14 @@ def recover_footer_total(facts, model, words, frame, read_crop):
     result('supported',crop_used=crop_used,checkout_bounds=box)
 
 
-def read(runtime, task_id, guide, frame, current):
+def read(runtime, task_id, guide, frame, current, model=True):
+    """Footer, count and rows from OCR and the native tree; the model only for item rows.
+
+    With model=False the item-row model read is left for the background (the
+    reading marks ``item_details_pending``) unless the footer total itself is
+    missing, which still needs it before a quote can be shown. In the 0.5.71 run
+    this read held the phone on the cart for 10-12 s per attempt.
+    """
     from guided_offer_regions import valid_records
     words = valid_records(runtime._frame_words(frame))
     pending = calculation_pending(frame,words)
@@ -310,34 +317,51 @@ def read(runtime, task_id, guide, frame, current):
                    fingerprint==previous.get('reading_fingerprint') and
                    all(facts.get(key)==previous.get(key) for key in ('selected_count','cart_total_minor')))
     # Native rows and pixel-bound image rows are two sources, never two items.
-    if (not pending and (not rows and not unchanged or facts.get('cart_total_minor') is None)
-            and facts.get('selected_count') != 0):
-        try:
-            answer = runtime.engine.call('page_info', task_id, {
-                'subtask': 'CART_FACTS', 'platform': guide['platform'],
-                'input_refs': [frame['observation_id']], 'cart_selection': POLICY,
-                'expected_product': {}, 'selected_configuration': None, 'selected_quantity': None,
-                'image_dimensions': {'width': frame['width'], 'height': frame['height']},
-                'image_roles': [{'ref': frame['observation_id'], 'role': 'current_cart', 'coordinates_apply': True}]},
-                images=[frame['screenshot_path']], cancelled=lambda: not current())
-        except Exception as error:
-            answer = {}
-            facts['item_detail_error'] = type(error).__name__
-        if not current():
+    needs_rows = (not pending and (not rows and not unchanged or facts.get('cart_total_minor') is None)
+                  and facts.get('selected_count') != 0)
+    later = needs_rows and not model and facts.get('cart_total_minor') is not None
+    if needs_rows and not later:
+        rows = _model_rows(runtime, task_id, guide['platform'], frame, words, facts, rows, current)
+        if rows is None:
             return None
-        data = answer.get('data') or {}
-        page = data.get('page') or {}
-        if (page.get('page_type') == 'CART' and page.get('platform') == guide['platform'] and
-                ('evidence_refs' not in answer or frame['observation_id'] in answer['evidence_refs'])):
-            model = data.get('cart') or {}
-            if not model.get('visible_items') and model.get('product_title'):
-                model['visible_items'] = [model.copy()]
-            if not rows:
-                rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop, partial_details=True)
-            if facts.get('cart_total_minor') is None and frame['observation_id'] in answer.get('evidence_refs',[]):
-                recover_footer_total(facts,model,words,frame,runtime.text_reader.read_crop)
     if not current():
         return None
+    _complete(facts, rows, words, frame, unchanged, previous, guide.get('user_cart_ack'), fingerprint)
+    if later:
+        facts['item_details_pending'] = True
+    return facts
+
+
+def _model_rows(runtime, task_id, platform, frame, words, facts, rows, current):
+    """One strict image read of the cart rows; the footer total only from its own evidence."""
+    try:
+        answer = runtime.engine.call('page_info', task_id, {
+            'subtask': 'CART_FACTS', 'platform': platform,
+            'input_refs': [frame['observation_id']], 'cart_selection': POLICY,
+            'expected_product': {}, 'selected_configuration': None, 'selected_quantity': None,
+            'image_dimensions': {'width': frame['width'], 'height': frame['height']},
+            'image_roles': [{'ref': frame['observation_id'], 'role': 'current_cart', 'coordinates_apply': True}]},
+            images=[frame['screenshot_path']], cancelled=lambda: not current())
+    except Exception as error:
+        answer = {}
+        facts['item_detail_error'] = type(error).__name__
+    if not current():
+        return None
+    data = answer.get('data') or {}
+    page = data.get('page') or {}
+    if (page.get('page_type') == 'CART' and page.get('platform') == platform and
+            ('evidence_refs' not in answer or frame['observation_id'] in answer['evidence_refs'])):
+        model = data.get('cart') or {}
+        if not model.get('visible_items') and model.get('product_title'):
+            model['visible_items'] = [model.copy()]
+        if not rows:
+            rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop, partial_details=True)
+        if facts.get('cart_total_minor') is None and frame['observation_id'] in answer.get('evidence_refs',[]):
+            recover_footer_total(facts,model,words,frame,runtime.text_reader.read_crop)
+    return rows
+
+
+def _complete(facts, rows, words, frame, unchanged, previous, user_handoff, fingerprint):
     items = [{k: row.get(k) for k in ('title', 'shop', 'spec', 'quantity', 'row_bounds', 'details_missing', 'row_evidence')}
              for row in rows if row.get('selected') is True]
     if unchanged and not rows:
@@ -348,7 +372,7 @@ def read(runtime, task_id, guide, frame, current):
     # independently grounded in the footer, not in a sum of item list prices.
     complete = bool(type(count) is int and count > 0 and len(items) == count
                     and all(item.get('quantity') == 1 and not item.get('details_missing') for item in items))
-    facts.update(quote_scope=POLICY['quote_scope'], user_handoff=guide.get('user_cart_ack'),
+    facts.update(quote_scope=POLICY['quote_scope'], user_handoff=user_handoff,
                  basket_total_minor=facts.get('cart_total_minor'), target_total_minor=None,
                  selected_items=items, item_details_complete=complete, isolation_required=False,
                  selection_review_required=False, image_row_ref=frame['observation_id'], reading_fingerprint=fingerprint)
@@ -356,6 +380,18 @@ def read(runtime, task_id, guide, frame, current):
         facts.update({key: items[0].get(key) for key in ('title','spec','quantity','shop')})
     # Threshold reductions are recorded beside the footer total, never subtracted from it.
     facts['threshold_promotions'] = promotions.read(frame, words, frame['observation_id'],facts.get('footer_ocr_records',[]))
+
+
+def read_items_later(runtime, task_id, platform, frame, facts, current):
+    """Background item rows for a quote already shown from the footer (no phone needed)."""
+    from guided_offer_regions import valid_records
+    words = valid_records(runtime._frame_words(frame))
+    facts = dict(facts)
+    rows = _model_rows(runtime, task_id, platform, frame, words, facts, [], current)
+    if rows is None:
+        return None
+    facts.pop('item_details_pending', None)
+    _complete(facts, rows, words, frame, False, {}, facts.get('user_handoff'), facts.get('reading_fingerprint'))
     return facts
 
 

@@ -41,6 +41,16 @@ class SkuImageGuardTest {
         assertFalse(SkuImageGuard.sameButton(a,a.copy(operation="add"),1280,2772))
         assertFalse(SkuImageGuard.sameButton(a,null,1280,2772))
     }
+    @Test fun recordedCheckoutOcrJitterIsTheSameBoxButAMovedCheckoutIsNot() {
+        // 0.5.71 Taobao cart: unchanged pixels, checkout re-read one pixel to the right.
+        val saved=listOf(962,2598,1114,2647)
+        assertTrue(SkuImageGuard.sameBox(saved,listOf(963,2598,1115,2647),1280,2772))
+        assertTrue(SkuImageGuard.sameBox(saved,saved,1280,2772))
+        assertFalse(SkuImageGuard.sameBox(saved,listOf(900,2598,1052,2647),1280,2772))
+        assertFalse(SkuImageGuard.sameBox(saved,listOf(962,2500,1114,2549),1280,2772))
+        assertFalse(SkuImageGuard.sameBox(saved,null,1280,2772))
+        assertFalse(SkuImageGuard.sameBox(saved,listOf(962,2598,1114),1280,2772))
+    }
     @Test fun explicitUnsentResumeHasANewBoundedRequestScope() {
         val h="a".repeat(32);val retry="b".repeat(32)
         assertTrue(SelectedSkuCart.requestMatches("task:SOURCE:ADD_SELECTED_SKU:$h:step1:1:retry:$retry","task",h))
