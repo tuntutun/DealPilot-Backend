@@ -67,6 +67,9 @@ def texts_match(fragment, text):
         text=str(text).replace('預计','预计').replace('枳分','积分')
     if '距到期仅剩' in str(fragment) and '距到期仅利' in str(text):
         text=str(text).replace('距到期仅利','距到期仅剩')
+    def glyphs(value):
+        return str(value).replace('超級级立减', '超级立减').replace('超級立减', '超级立减').replace('新品札金', '新品礼金')
+    fragment, text = glyphs(fragment), glyphs(text)
     a,b = canonical(fragment), canonical(text)
     numbers = re.findall(r'\d+(?:\.\d+)?', str(fragment))
     observed = re.findall(r'\d+(?:\.\d+)?', str(text))

@@ -42,3 +42,11 @@ class OfferProofTests(unittest.TestCase):
     def test_wrong_frame_reference_is_not_accepted(self):
         facts=self.read([], ['满300减20优惠券'], [{'source_text':'满300减20优惠券','evidence_ref':'other'}])
         self.assertEqual(facts['offers'], [])
+
+    def test_offer_name_ocr_glyphs_do_not_drop_correct_cash_or_change_decimals(self):
+        from guided_offer_regions import texts_match
+        self.assertTrue(texts_match('超级立减75元','超級级立减75元'))
+        self.assertTrue(texts_match('新品礼金','新品札金'))
+        self.assertFalse(texts_match('超级立减75元','超級级立减7.5元'))
+        self.assertFalse(texts_match('已享优惠','未享优惠'))
+        self.assertFalse(texts_match('积分抵259.99元','积分抵25999元'))
