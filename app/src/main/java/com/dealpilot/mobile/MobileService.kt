@@ -25,6 +25,10 @@ class MobileService : Service() {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction("guided")
                 .putExtra("task",task).putExtra("invitation",invitation).putExtra("choice",choice).putExtra("automatic",automatic))
         }
+        fun controlTask(context: Context, task: String, action: String) {
+            context.startForegroundService(Intent(context, MobileService::class.java).setAction("task_control")
+                .putExtra("task", task).putExtra("control", action))
+        }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller get() = (application as MobileApplication).controller
@@ -63,6 +67,15 @@ class MobileService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "task_control") scope.launch {
+            val result = runCatching { controller.controlTask(intent.getStringExtra("task").orEmpty(), intent.getStringExtra("control").orEmpty()) }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { PhoneAccessibilityService.instance?.showStatus(it) }.onFailure {
+                    PhoneAccessibilityService.instance?.choiceFailed()
+                    android.widget.Toast.makeText(this@MobileService, "操作未完成，请重试或回 DP 查看", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         if (intent?.action == "guided") scope.launch {
             val result = runCatching { controller.guided(intent.getStringExtra("task").orEmpty(),intent.getStringExtra("invitation").orEmpty(),
                 intent.getStringExtra("choice").orEmpty(),intent.getBooleanExtra("automatic", false)) }

@@ -14,7 +14,8 @@ internal data class OverlayProgress(
     val headline: String = "",
     val invitation: String = "",
     val choices: List<Pair<String,String>> = emptyList(),
-    val summary: String = ""
+    val summary: String = "",
+    val guidance: OverlayGuidance? = null
 ) {
     companion object {
         private val phases = listOf(
@@ -78,7 +79,7 @@ internal data class OverlayProgress(
                     else if (task.text("stage")=="add" && task.text("offer_preview").isNotEmpty()) route[step-1] + " · " + task.text("offer_preview").take(35)
                     else if (task.text("stage")=="confirm_demand") "回任务页确认需求" else route[step-1])
                 return OverlayProgress(id,state,headline,"$state\n$message\n\n完整流程：\n$trail",statusName in setOf("HUMAN_WAIT","RUNNING","QUEUED"),
-                    true,headline,request?.text("id").orEmpty(),actions,message)
+                    true,headline,request?.text("id").orEmpty(),actions,message,OverlayGuidance.from(task))
             }
             if (id.isEmpty() || task.text("status") in setOf("COMPLETED", "CANCELLED", "FAILED", "DONE")) return null
             val request = task.optJSONObject("manual_request")
@@ -130,7 +131,7 @@ internal data class OverlayProgress(
             val route = phases.mapIndexed { index, (_, label) -> if (index == phase) "【$label】" else label }.joinToString(" → ")
             sections += "完整流程：\n$route"
             return OverlayProgress(id, state, task.text("title").ifEmpty { "当前购物任务" }, sections.joinToString("\n\n"),
-                rawState in setOf("RUNNING", "QUEUED") && request == null)
+                rawState in setOf("RUNNING", "QUEUED") && request == null, guidance = OverlayGuidance.from(task))
         }
 
         /** Only a task that is actually driving the phone needs the screen kept on. */
