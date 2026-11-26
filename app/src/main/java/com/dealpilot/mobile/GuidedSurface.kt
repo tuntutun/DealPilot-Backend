@@ -19,7 +19,7 @@ internal object GuidedSurface {
     fun readOnlyOfferTab(label: String, viewerTop: Int, viewerBottom: Int, controlTop: Int, controlBottom: Int): Boolean =
         label in setOf("已享受优惠", "可再享优惠", "开通立享") && viewerBottom>viewerTop &&
             controlTop>=viewerTop && controlBottom>controlTop && controlBottom<=viewerTop+(viewerBottom-viewerTop)*.15
-    private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码")
+    private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码|京东验证|快速验证|请(?:先)?登录|登录后继续")
     private fun words(state: JSONObject): List<String> {
         val nodes = state.optJSONArray("targets") ?: return emptyList()
         return (0 until nodes.length()).map { nodes.getJSONObject(it).optString("text") }.filter { it.isNotBlank() }
@@ -85,7 +85,7 @@ internal object GuidedSurface {
     private fun detailSurface(state: JSONObject): Boolean {
         val labels = words(state).map(::navigationLabel)
         return ("加入购物车" in labels &&
-            labels.any { it in setOf("店铺","购物车","客服","收藏") }) || taobaoReadOnlyDetail(state)
+            labels.any { it in setOf("店铺","购物车","客服","收藏") }) || taobaoReadOnlyDetail(state) || jdReadOnlyDetail(state)
     }
     internal fun taobaoReadOnlyDetail(state: JSONObject): Boolean {
         // Read-only counterpart of guided_pages.taobao_readonly_detail. A
@@ -112,6 +112,63 @@ internal object GuidedSurface {
         val offer=rows.any { (n,b) -> navigationLabel(n.optString("text"))=="查看优惠" && b[0]>=w*.7 &&
             b[2]-b[0]<=w*.1 && b[1]>h*.25 && b[3]<h*.85 && b[3]-b[1]<=h*.06 }
         return shell && gallery && navigation.size>=2 && purchase && price && offer
+    }
+    /** JD education detail can replace purchase controls with an authentication CTA.
+     * This proves only a readable product shell; it does not authorize that CTA.
+     * Keep these independent anchors in sync with guided_pages.jd_readonly_detail.
+     */
+    internal fun jdReadOnlyDetail(state: JSONObject): Boolean {
+        if (state.optString("packageName")!="com.jingdong.app.mall" ||
+            state.optBoolean("protectedShop") || protectedShop(state)) return false
+        val w=state.optInt("width");val h=state.optInt("height")
+        if(w<=0 || h<=0)return false
+        val rows=nodes(state).mapNotNull { node ->
+            val box=node.optJSONObject("bounds") ?: return@mapNotNull null
+            val names=listOf("left","top","right","bottom")
+            if(names.any { box.opt(it) !is Int })return@mapNotNull null
+            val b=names.map { box.getInt(it) }
+            if(b[0]<0 || b[1]<0 || b[0]>=b[2] || b[1]>=b[3] || b[2]>w || b[3]>h)null else node to b
+        }
+        fun product(node:JSONObject)=node.optString("resourceId").startsWith("com.jd.lib.productdetail.feature:id/")
+        val shell=rows.any { (n,b) -> product(n) &&
+            n.optString("className") in setOf("androidx.drawerlayout.widget.DrawerLayout","androidx.viewpager.widget.ViewPager") &&
+            b[2]-b[0]>=w*.8 && b[3]-b[1]>=h*.5 }
+        val gallery=rows.filter { (n,b) -> Regex("商品图片\\d*").matches(navigationLabel(n.optString("text"))) &&
+            n.optString("className")=="android.widget.ImageView" && b[1]<h*.1 && b[2]-b[0]>=w*.8 && b[3]<h*.6 }
+            .singleOrNull()?.second ?: return false
+        val counter=rows.any { (n,b) -> b[1]>=gallery[3]-h*.15 && b[3]<=gallery[3]+h*.02 &&
+            Regex("^图集\\d+/\\d+(?:\\s|$)").containsMatchIn(navigationLabel(n.optString("text"))) }
+        val prices=rows.filter { (n,b) -> product(n) && b[1]>=gallery[3]-h*.02 && b[3]<h*.85 &&
+            Regex("^[¥￥]\\s*\\d").containsMatchIn(navigationLabel(n.optString("text"))) }
+        val priceTop=prices.minOfOrNull { (_,b) -> b[1] } ?: return false
+        val priceBottom=prices.filter { (_,b) -> b[1]==priceTop }.maxOf { (_,b) -> b[3] }
+        val titles=rows.filter { (n,b) -> product(n) && n.optString("className")=="android.widget.TextView" &&
+            navigationLabel(n.optString("text")).length>=15 && !Regex("[¥￥]").containsMatchIn(n.optString("text")) &&
+            b[2]-b[0]>=w*.6 && b[1]>priceBottom && b[3]<h*.9 }
+        val titleTop=titles.minOfOrNull { (_,b) -> b[1] } ?: return false
+        if(titles.count { (_,b) -> b[1]==titleTop }!=1)return false
+        val headings=rows.filter { (_,b) -> b[0]<w*.35 && b[1]>=priceBottom && b[3]<=titleTop }
+            .map { (n,_) -> navigationLabel(n.optString("text")).trimEnd(':','：') }.toSet()
+            .intersect(setOf("已享受","可再享","开通享"))
+        val footer=rows.filter { (_,b) -> b[1]>=h*.9 }
+        val navigation=footer.map { (n,_) -> navigationLabel(n.optString("text")) }.toSet()
+        val authentication=footer.any { (n,b) -> product(n) && n.optString("className")=="android.widget.Button" &&
+            navigationLabel(n.optString("text"))=="立即认证" && b[0]>w*.5 }
+        return shell && counter && headings.size>=2 &&
+            navigation.containsAll(setOf("店铺","客服","购物车")) && authentication
+    }
+
+    /** Authentication may be exposed as a label inside an otherwise blank button. */
+    private fun authenticationTarget(state:JSONObject,target:JSONObject?):Boolean {
+        if(target==null)return false
+        if(navigationLabel(target.optString("text"))=="立即认证")return true
+        val live=nodes(state)
+        val bound=live.singleOrNull { exactTarget(target,it) } ?: return false
+        val byRef=live.associateBy { it.optString("ref") }
+        return live.filter { navigationLabel(it.optString("text"))=="立即认证" }.any { label ->
+            generateSequence(label) { byRef[it.optString("parentRef")] }.drop(1).take(12)
+                .any { it.optString("ref")==bound.optString("ref") }
+        }
     }
     private val timer = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}\\s*[:：]\\s*\\d{2}")
     private val titleId = Regex("(?:ware_?name|product_?name|item_?title|detail_?title|sku_?name)$", RegexOption.IGNORE_CASE)
@@ -244,7 +301,7 @@ internal object GuidedSurface {
         val confirmedShell = confirmedCart && state.optString("packageName") in setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall") &&
             labels.all { navigationLabel(it).trimEnd('.', '…', '。') in webShellLabels }
         val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate") || confirmedShell)
-        val supported = isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || taobaoReadOnlyDetail(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
+        val supported = isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || taobaoReadOnlyDetail(state) || jdReadOnlyDetail(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
         return if (supported) null else "capture_surface_unconfirmed"
     }
@@ -253,6 +310,9 @@ internal object GuidedSurface {
                 searchControl: JSONObject? = null): Boolean {
         if (userOwnedCartAction(intent)) return false
         if (!current.optBoolean("screenReady") || current.optBoolean("protectedShop") || protectedShop(current)) return false
+        // The live target is supplied here for all native controls, not only search.
+        // A readable education product shell does not grant an authentication tap.
+        if (kind=="tap" && authenticationTarget(current,searchControl)) return false
         if (kind in setOf("open_app", "open_link")) return shop || otherSupportedShop || current.optString("packageName") == app
         if (!shop) return false
         if (intent in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET","RETURN_SEARCH_HOME") &&

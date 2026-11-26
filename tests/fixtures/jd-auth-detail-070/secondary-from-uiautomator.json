@@ -1,0 +1,6283 @@
+{
+  "packageName": "com.jingdong.app.mall",
+  "width": 1280,
+  "height": 2772,
+  "screenReady": true,
+  "targets": [
+    {
+      "ref": "u0",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": null,
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2772
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u1",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u0",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u2",
+      "text": "",
+      "resourceId": "android:id/content",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u1",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u3",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a1r",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u2",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u4",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u3",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u5",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/m9",
+      "className": "androidx.drawerlayout.widget.DrawerLayout",
+      "parentRef": "u3",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u6",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u5",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u7",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ale",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u6",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u8",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/b_h",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u6",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2533
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u9",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u6",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u10",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ald",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u9",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u11",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bl6",
+      "className": "androidx.viewpager.widget.ViewPager",
+      "parentRef": "u10",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u12",
+      "text": "",
+      "resourceId": "",
+      "className": "androidx.recyclerview.widget.RecyclerView",
+      "parentRef": "u11",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u13",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u12",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u14",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u13",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u15",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a1v",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u14",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u16",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/aoh",
+      "className": "androidx.recyclerview.widget.RecyclerView",
+      "parentRef": "u15",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": true
+    },
+    {
+      "ref": "u17",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a5u",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 1083
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u18",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/cs",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u17",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u19",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u18",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u20",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/d32",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u19",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u21",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/d0y",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u20",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u22",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u21",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u23",
+      "text": "",
+      "resourceId": "",
+      "className": "androidx.viewpager.widget.ViewPager",
+      "parentRef": "u22",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": true
+    },
+    {
+      "ref": "u24",
+      "text": "",
+      "resourceId": "",
+      "className": "androidx.recyclerview.widget.RecyclerView",
+      "parentRef": "u23",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": true
+    },
+    {
+      "ref": "u25",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u24",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u26",
+      "text": "商品图片1",
+      "resourceId": "com.jingdong.app.mall:id/d9w",
+      "className": "android.widget.ImageView",
+      "parentRef": "u25",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 563
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u27",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/d9x",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u25",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 563
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u28",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/dl0",
+      "className": "android.view.View",
+      "parentRef": "u25",
+      "bounds": {
+        "left": 0,
+        "top": 303,
+        "right": 1280,
+        "bottom": 563
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u29",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/d9y",
+      "className": "android.widget.ImageView",
+      "parentRef": "u25",
+      "bounds": {
+        "left": 0,
+        "top": 563,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u30",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/dl2",
+      "className": "android.view.View",
+      "parentRef": "u25",
+      "bounds": {
+        "left": 0,
+        "top": 563,
+        "right": 1280,
+        "bottom": 823
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u31",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u20",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 888
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u32",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/d0w",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u31",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 563
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u33",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u32",
+      "bounds": {
+        "left": 0,
+        "top": 537,
+        "right": 1280,
+        "bottom": 563
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u34",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/c16",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u20",
+      "bounds": {
+        "left": 912,
+        "top": 455,
+        "right": 1254,
+        "bottom": 537
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u35",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/c19",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u34",
+      "bounds": {
+        "left": 912,
+        "top": 455,
+        "right": 1254,
+        "bottom": 537
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u36",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/c17",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u35",
+      "bounds": {
+        "left": 912,
+        "top": 455,
+        "right": 1254,
+        "bottom": 537
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u37",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/c18",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u36",
+      "bounds": {
+        "left": 912,
+        "top": 455,
+        "right": 1254,
+        "bottom": 537
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u38",
+      "text": "",
+      "resourceId": "",
+      "className": "androidx.recyclerview.widget.RecyclerView",
+      "parentRef": "u37",
+      "bounds": {
+        "left": 919,
+        "top": 455,
+        "right": 1247,
+        "bottom": 537
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u39",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u38",
+      "bounds": {
+        "left": 919,
+        "top": 455,
+        "right": 1125,
+        "bottom": 537
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u40",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/ciw",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u39",
+      "bounds": {
+        "left": 919,
+        "top": 462,
+        "right": 1125,
+        "bottom": 530
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u41",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/c12",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u40",
+      "bounds": {
+        "left": 945,
+        "top": 462,
+        "right": 1099,
+        "bottom": 530
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u42",
+      "text": "图集1/10",
+      "resourceId": "com.jingdong.app.mall:id/d28",
+      "className": "android.widget.TextView",
+      "parentRef": "u41",
+      "bounds": {
+        "left": 945,
+        "top": 462,
+        "right": 1099,
+        "bottom": 530
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u43",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u38",
+      "bounds": {
+        "left": 1125,
+        "top": 455,
+        "right": 1247,
+        "bottom": 537
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u44",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/ciw",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u43",
+      "bounds": {
+        "left": 1125,
+        "top": 462,
+        "right": 1247,
+        "bottom": 530
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u45",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/c12",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u44",
+      "bounds": {
+        "left": 1151,
+        "top": 462,
+        "right": 1221,
+        "bottom": 530
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u46",
+      "text": "卖点",
+      "resourceId": "com.jingdong.app.mall:id/d28",
+      "className": "android.widget.TextView",
+      "parentRef": "u45",
+      "bounds": {
+        "left": 1151,
+        "top": 462,
+        "right": 1221,
+        "bottom": 530
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u47",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 563,
+        "right": 1280,
+        "bottom": 839
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u48",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/rh",
+      "className": "android.widget.ImageView",
+      "parentRef": "u47",
+      "bounds": {
+        "left": 0,
+        "top": 563,
+        "right": 1280,
+        "bottom": 839
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u49",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/s1",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u47",
+      "bounds": {
+        "left": 52,
+        "top": 573,
+        "right": 721,
+        "bottom": 758
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u50",
+      "text": "¥20299，国补领后价",
+      "resourceId": "com.jd.lib.productdetail.feature:id/s4",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u49",
+      "bounds": {
+        "left": 52,
+        "top": 597,
+        "right": 721,
+        "bottom": 662
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u51",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u50",
+      "bounds": {
+        "left": 52,
+        "top": 597,
+        "right": 538,
+        "bottom": 662
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u52",
+      "text": "¥20299",
+      "resourceId": "com.jd.lib.productdetail.feature:id/sa",
+      "className": "android.widget.TextView",
+      "parentRef": "u51",
+      "bounds": {
+        "left": 52,
+        "top": 597,
+        "right": 297,
+        "bottom": 662
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u53",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/se",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u51",
+      "bounds": {
+        "left": 317,
+        "top": 597,
+        "right": 538,
+        "bottom": 657
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u54",
+      "text": "国补领后价",
+      "resourceId": "com.jd.lib.productdetail.feature:id/sf",
+      "className": "android.widget.TextView",
+      "parentRef": "u53",
+      "bounds": {
+        "left": 330,
+        "top": 608,
+        "right": 525,
+        "bottom": 646
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u55",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/rs",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u49",
+      "bounds": {
+        "left": 52,
+        "top": 682,
+        "right": 721,
+        "bottom": 734
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u56",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ru",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u55",
+      "bounds": {
+        "left": 52,
+        "top": 682,
+        "right": 667,
+        "bottom": 734
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u57",
+      "text": "¥22999",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u56",
+      "bounds": {
+        "left": 52,
+        "top": 682,
+        "right": 219,
+        "bottom": 734
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u58",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.View",
+      "parentRef": "u56",
+      "bounds": {
+        "left": 219,
+        "top": 691,
+        "right": 221,
+        "bottom": 724
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u59",
+      "text": "已售9件",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u56",
+      "bounds": {
+        "left": 221,
+        "top": 682,
+        "right": 418,
+        "bottom": 733
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u60",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.View",
+      "parentRef": "u56",
+      "bounds": {
+        "left": 418,
+        "top": 691,
+        "right": 420,
+        "bottom": 724
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u61",
+      "text": "库存紧张",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u56",
+      "bounds": {
+        "left": 420,
+        "top": 682,
+        "right": 667,
+        "bottom": 733
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u62",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/sy",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u47",
+      "bounds": {
+        "left": 837,
+        "top": 563,
+        "right": 1267,
+        "bottom": 748
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u63",
+      "text": "图片",
+      "resourceId": "com.jd.lib.productdetail.feature:id/t1",
+      "className": "android.widget.ImageView",
+      "parentRef": "u62",
+      "bounds": {
+        "left": 950,
+        "top": 602,
+        "right": 1153,
+        "bottom": 648
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u64",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/sn",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u62",
+      "bounds": {
+        "left": 850,
+        "top": 658,
+        "right": 1254,
+        "bottom": 709
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u65",
+      "text": "领后减¥1500 立即领",
+      "resourceId": "com.jd.lib.productdetail.feature:id/so",
+      "className": "android.widget.TextView",
+      "parentRef": "u64",
+      "bounds": {
+        "left": 850,
+        "top": 658,
+        "right": 1254,
+        "bottom": 709
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u66",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/rp",
+      "className": "android.widget.ImageView",
+      "parentRef": "u47",
+      "bounds": {
+        "left": 842,
+        "top": 563,
+        "right": 987,
+        "bottom": 742
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u67",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/rt",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u47",
+      "bounds": {
+        "left": 52,
+        "top": 748,
+        "right": 1228,
+        "bottom": 816
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u68",
+      "text": "已享受：",
+      "resourceId": "com.jd.lib.productdetail.feature:id/n0",
+      "className": "android.widget.TextView",
+      "parentRef": "u67",
+      "bounds": {
+        "left": 52,
+        "top": 761,
+        "right": 220,
+        "bottom": 802
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u69",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a9i",
+      "className": "android.widget.HorizontalScrollView",
+      "parentRef": "u67",
+      "bounds": {
+        "left": 220,
+        "top": 761,
+        "right": 1192,
+        "bottom": 802
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u70",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a9e",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u69",
+      "bounds": {
+        "left": 220,
+        "top": 761,
+        "right": 531,
+        "bottom": 802
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u71",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a9l",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u70",
+      "bounds": {
+        "left": 220,
+        "top": 761,
+        "right": 531,
+        "bottom": 802
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u72",
+      "text": "单品立减1200元",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a9k",
+      "className": "android.widget.TextView",
+      "parentRef": "u71",
+      "bounds": {
+        "left": 220,
+        "top": 761,
+        "right": 531,
+        "bottom": 802
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u73",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a3",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u67",
+      "bounds": {
+        "left": 1192,
+        "top": 761,
+        "right": 1228,
+        "bottom": 802
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u74",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a9c",
+      "className": "android.widget.ImageView",
+      "parentRef": "u73",
+      "bounds": {
+        "left": 1202,
+        "top": 768,
+        "right": 1228,
+        "bottom": 794
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u75",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 839,
+        "right": 1280,
+        "bottom": 946
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u76",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u75",
+      "bounds": {
+        "left": 0,
+        "top": 839,
+        "right": 1280,
+        "bottom": 946
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u77",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u76",
+      "bounds": {
+        "left": 0,
+        "top": 839,
+        "right": 1280,
+        "bottom": 946
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u78",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u77",
+      "bounds": {
+        "left": 0,
+        "top": 839,
+        "right": 1280,
+        "bottom": 946
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u79",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u78",
+      "bounds": {
+        "left": 0,
+        "top": 839,
+        "right": 1280,
+        "bottom": 946
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u80",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u79",
+      "bounds": {
+        "left": 52,
+        "top": 852,
+        "right": 1203,
+        "bottom": 933
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u81",
+      "text": "可再享：",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u80",
+      "bounds": {
+        "left": 52,
+        "top": 865,
+        "right": 220,
+        "bottom": 921
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u82",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.HorizontalScrollView",
+      "parentRef": "u80",
+      "bounds": {
+        "left": 220,
+        "top": 852,
+        "right": 1039,
+        "bottom": 933
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u83",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u82",
+      "bounds": {
+        "left": 220,
+        "top": 852,
+        "right": 1039,
+        "bottom": 933
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u84",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u83",
+      "bounds": {
+        "left": 220,
+        "top": 852,
+        "right": 533,
+        "bottom": 933
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u85",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u84",
+      "bounds": {
+        "left": 220,
+        "top": 852,
+        "right": 513,
+        "bottom": 933
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u86",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u85",
+      "bounds": {
+        "left": 246,
+        "top": 865,
+        "right": 487,
+        "bottom": 921
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u87",
+      "text": "下单返9折券",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u86",
+      "bounds": {
+        "left": 246,
+        "top": 865,
+        "right": 487,
+        "bottom": 921
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u88",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u83",
+      "bounds": {
+        "left": 533,
+        "top": 852,
+        "right": 929,
+        "bottom": 933
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u89",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u88",
+      "bounds": {
+        "left": 533,
+        "top": 852,
+        "right": 909,
+        "bottom": 933
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u90",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u89",
+      "bounds": {
+        "left": 559,
+        "top": 865,
+        "right": 883,
+        "bottom": 921
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u91",
+      "text": "最高返1,000京豆",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u90",
+      "bounds": {
+        "left": 559,
+        "top": 865,
+        "right": 883,
+        "bottom": 921
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u92",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u80",
+      "bounds": {
+        "left": 1095,
+        "top": 852,
+        "right": 1203,
+        "bottom": 933
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u93",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u92",
+      "bounds": {
+        "left": 1095,
+        "top": 852,
+        "right": 1203,
+        "bottom": 933
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u94",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u79",
+      "bounds": {
+        "left": 1203,
+        "top": 860,
+        "right": 1228,
+        "bottom": 925
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u95",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u94",
+      "bounds": {
+        "left": 1203,
+        "top": 880,
+        "right": 1228,
+        "bottom": 906
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u96",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 946,
+        "right": 1280,
+        "bottom": 1053
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u97",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u96",
+      "bounds": {
+        "left": 0,
+        "top": 946,
+        "right": 1280,
+        "bottom": 1053
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u98",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u97",
+      "bounds": {
+        "left": 0,
+        "top": 946,
+        "right": 1280,
+        "bottom": 1053
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u99",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u98",
+      "bounds": {
+        "left": 0,
+        "top": 946,
+        "right": 1280,
+        "bottom": 1053
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u100",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u99",
+      "bounds": {
+        "left": 52,
+        "top": 959,
+        "right": 1228,
+        "bottom": 1040
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u101",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u100",
+      "bounds": {
+        "left": 52,
+        "top": 959,
+        "right": 1202,
+        "bottom": 1040
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u102",
+      "text": "开通享：",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u101",
+      "bounds": {
+        "left": 52,
+        "top": 972,
+        "right": 220,
+        "bottom": 1028
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u103",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.HorizontalScrollView",
+      "parentRef": "u101",
+      "bounds": {
+        "left": 220,
+        "top": 959,
+        "right": 1004,
+        "bottom": 1040
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u104",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u103",
+      "bounds": {
+        "left": 220,
+        "top": 959,
+        "right": 878,
+        "bottom": 1040
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u105",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u104",
+      "bounds": {
+        "left": 220,
+        "top": 961,
+        "right": 748,
+        "bottom": 1040
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u106",
+      "text": "PLUS会员等，本单省¥52",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u105",
+      "bounds": {
+        "left": 246,
+        "top": 974,
+        "right": 722,
+        "bottom": 1030
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u107",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u101",
+      "bounds": {
+        "left": 923,
+        "top": 959,
+        "right": 1034,
+        "bottom": 1040
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u108",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u107",
+      "bounds": {
+        "left": 923,
+        "top": 959,
+        "right": 1033,
+        "bottom": 1040
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u109",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u101",
+      "bounds": {
+        "left": 1036,
+        "top": 967,
+        "right": 1189,
+        "bottom": 1032
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u110",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u109",
+      "bounds": {
+        "left": 1036,
+        "top": 967,
+        "right": 1098,
+        "bottom": 1029
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u111",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u110",
+      "bounds": {
+        "left": 1036,
+        "top": 967,
+        "right": 1098,
+        "bottom": 1029
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u112",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u109",
+      "bounds": {
+        "left": 1082,
+        "top": 967,
+        "right": 1144,
+        "bottom": 1029
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u113",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u112",
+      "bounds": {
+        "left": 1082,
+        "top": 967,
+        "right": 1144,
+        "bottom": 1029
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u114",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u109",
+      "bounds": {
+        "left": 1127,
+        "top": 967,
+        "right": 1189,
+        "bottom": 1029
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u115",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u114",
+      "bounds": {
+        "left": 1127,
+        "top": 967,
+        "right": 1189,
+        "bottom": 1029
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u116",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u100",
+      "bounds": {
+        "left": 1202,
+        "top": 987,
+        "right": 1228,
+        "bottom": 1013
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u117",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1053,
+        "right": 1280,
+        "bottom": 1086
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u118",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u117",
+      "bounds": {
+        "left": 0,
+        "top": 1053,
+        "right": 1280,
+        "bottom": 1086
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u119",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u118",
+      "bounds": {
+        "left": 0,
+        "top": 1053,
+        "right": 1280,
+        "bottom": 1086
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u120",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u119",
+      "bounds": {
+        "left": 0,
+        "top": 1053,
+        "right": 1280,
+        "bottom": 1086
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u121",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u120",
+      "bounds": {
+        "left": 0,
+        "top": 1053,
+        "right": 1280,
+        "bottom": 1086
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u122",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u121",
+      "bounds": {
+        "left": 52,
+        "top": 1073,
+        "right": 1228,
+        "bottom": 1074
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u123",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1086,
+        "right": 1280,
+        "bottom": 1392
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u124",
+      "text": "Apple/苹果 MacBook Pro (PROLED & XDR 显示屏) 14 英寸 M5 & Pro 芯片 2026 年新款 触控屏笔记本电脑 银色 M5 Pro (15核+16核) 24GB 1TB 教育优惠版｜京东快递 更快更好",
+      "resourceId": "com.jd.lib.productdetail.feature:id/c7",
+      "className": "android.widget.TextView",
+      "parentRef": "u123",
+      "bounds": {
+        "left": 52,
+        "top": 1102,
+        "right": 1228,
+        "bottom": 1382
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u125",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1392,
+        "right": 1280,
+        "bottom": 1640
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u126",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u125",
+      "bounds": {
+        "left": 0,
+        "top": 1392,
+        "right": 1280,
+        "bottom": 1620
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u127",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u126",
+      "bounds": {
+        "left": 0,
+        "top": 1392,
+        "right": 1280,
+        "bottom": 1620
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u128",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u127",
+      "bounds": {
+        "left": 0,
+        "top": 1392,
+        "right": 1280,
+        "bottom": 1620
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u129",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u128",
+      "bounds": {
+        "left": 0,
+        "top": 1392,
+        "right": 1280,
+        "bottom": 1620
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u130",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u129",
+      "bounds": {
+        "left": 0,
+        "top": 1392,
+        "right": 1280,
+        "bottom": 1620
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u131",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u130",
+      "bounds": {
+        "left": 52,
+        "top": 1412,
+        "right": 1280,
+        "bottom": 1493
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u132",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.HorizontalScrollView",
+      "parentRef": "u131",
+      "bounds": {
+        "left": 52,
+        "top": 1412,
+        "right": 1078,
+        "bottom": 1493
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u133",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u132",
+      "bounds": {
+        "left": 52,
+        "top": 1412,
+        "right": 1078,
+        "bottom": 1493
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u134",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u133",
+      "bounds": {
+        "left": 52,
+        "top": 1412,
+        "right": 381,
+        "bottom": 1493
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u135",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u134",
+      "bounds": {
+        "left": 52,
+        "top": 1412,
+        "right": 361,
+        "bottom": 1493
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u136",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u135",
+      "bounds": {
+        "left": 78,
+        "top": 1430,
+        "right": 127,
+        "bottom": 1479
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u137",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u135",
+      "bounds": {
+        "left": 133,
+        "top": 1426,
+        "right": 335,
+        "bottom": 1482
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u138",
+      "text": "青绿·减碳",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u137",
+      "bounds": {
+        "left": 140,
+        "top": 1426,
+        "right": 329,
+        "bottom": 1482
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u139",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u133",
+      "bounds": {
+        "left": 381,
+        "top": 1412,
+        "right": 592,
+        "bottom": 1493
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u140",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u139",
+      "bounds": {
+        "left": 381,
+        "top": 1412,
+        "right": 572,
+        "bottom": 1493
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u141",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u140",
+      "bounds": {
+        "left": 407,
+        "top": 1426,
+        "right": 546,
+        "bottom": 1482
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u142",
+      "text": "触控屏",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u141",
+      "bounds": {
+        "left": 414,
+        "top": 1426,
+        "right": 540,
+        "bottom": 1482
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u143",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u133",
+      "bounds": {
+        "left": 591,
+        "top": 1412,
+        "right": 1078,
+        "bottom": 1493
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u144",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u143",
+      "bounds": {
+        "left": 591,
+        "top": 1412,
+        "right": 1058,
+        "bottom": 1493
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u145",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u144",
+      "bounds": {
+        "left": 617,
+        "top": 1426,
+        "right": 1032,
+        "bottom": 1482
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u146",
+      "text": "店铺近30天10万来逛",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u145",
+      "bounds": {
+        "left": 624,
+        "top": 1426,
+        "right": 1026,
+        "bottom": 1482
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u147",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u130",
+      "bounds": {
+        "left": 52,
+        "top": 1519,
+        "right": 1228,
+        "bottom": 1600
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u148",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u147",
+      "bounds": {
+        "left": 78,
+        "top": 1532,
+        "right": 1124,
+        "bottom": 1588
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u149",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u148",
+      "bounds": {
+        "left": 78,
+        "top": 1537,
+        "right": 127,
+        "bottom": 1586
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u150",
+      "text": "Mac系统笔记本电脑热卖榜·第19名",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u148",
+      "bounds": {
+        "left": 133,
+        "top": 1532,
+        "right": 1124,
+        "bottom": 1588
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u151",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u147",
+      "bounds": {
+        "left": 1176,
+        "top": 1547,
+        "right": 1202,
+        "bottom": 1573
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u152",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1640,
+        "right": 1280,
+        "bottom": 1666
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u153",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/b12",
+      "className": "android.view.View",
+      "parentRef": "u152",
+      "bounds": {
+        "left": 0,
+        "top": 1640,
+        "right": 1280,
+        "bottom": 1666
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u154",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u155",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u154",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u156",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u155",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u157",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u156",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u158",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u157",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u159",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u158",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u160",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u159",
+      "bounds": {
+        "left": 0,
+        "top": 1666,
+        "right": 156,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u161",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u160",
+      "bounds": {
+        "left": 52,
+        "top": 1689,
+        "right": 104,
+        "bottom": 1741
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u162",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u159",
+      "bounds": {
+        "left": 156,
+        "top": 1666,
+        "right": 1030,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u163",
+      "text": "",
+      "resourceId": "",
+      "className": "androidx.recyclerview.widget.RecyclerView",
+      "parentRef": "u162",
+      "bounds": {
+        "left": 156,
+        "top": 1666,
+        "right": 1030,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": true
+    },
+    {
+      "ref": "u164",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u163",
+      "bounds": {
+        "left": 156,
+        "top": 1666,
+        "right": 506,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u165",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u164",
+      "bounds": {
+        "left": 156,
+        "top": 1666,
+        "right": 506,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u166",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u165",
+      "bounds": {
+        "left": 156,
+        "top": 1666,
+        "right": 480,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u167",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u166",
+      "bounds": {
+        "left": 156,
+        "top": 1695,
+        "right": 420,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u168",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u167",
+      "bounds": {
+        "left": 156,
+        "top": 1695,
+        "right": 420,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u169",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u168",
+      "bounds": {
+        "left": 156,
+        "top": 1695,
+        "right": 420,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u170",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u169",
+      "bounds": {
+        "left": 156,
+        "top": 1695,
+        "right": 420,
+        "bottom": 1751
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u171",
+      "text": "************",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u170",
+      "bounds": {
+        "left": 156,
+        "top": 1695,
+        "right": 420,
+        "bottom": 1751
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u172",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u169",
+      "bounds": {
+        "left": 156,
+        "top": 1764,
+        "right": 241,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u173",
+      "text": "***",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u172",
+      "bounds": {
+        "left": 156,
+        "top": 1764,
+        "right": 241,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u174",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u166",
+      "bounds": {
+        "left": 420,
+        "top": 1699,
+        "right": 448,
+        "bottom": 1816
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u175",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u174",
+      "bounds": {
+        "left": 446,
+        "top": 1699,
+        "right": 448,
+        "bottom": 1816
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u176",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u163",
+      "bounds": {
+        "left": 506,
+        "top": 1666,
+        "right": 718,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u177",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u176",
+      "bounds": {
+        "left": 506,
+        "top": 1666,
+        "right": 718,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u178",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u177",
+      "bounds": {
+        "left": 506,
+        "top": 1666,
+        "right": 692,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u179",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u178",
+      "bounds": {
+        "left": 506,
+        "top": 1695,
+        "right": 632,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u180",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u179",
+      "bounds": {
+        "left": 506,
+        "top": 1695,
+        "right": 632,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u181",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u180",
+      "bounds": {
+        "left": 506,
+        "top": 1695,
+        "right": 632,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u182",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u181",
+      "bounds": {
+        "left": 506,
+        "top": 1695,
+        "right": 630,
+        "bottom": 1751
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u183",
+      "text": "******",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u182",
+      "bounds": {
+        "left": 506,
+        "top": 1695,
+        "right": 630,
+        "bottom": 1751
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u184",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u181",
+      "bounds": {
+        "left": 506,
+        "top": 1764,
+        "right": 632,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u185",
+      "text": "***",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u184",
+      "bounds": {
+        "left": 506,
+        "top": 1764,
+        "right": 632,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u186",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u178",
+      "bounds": {
+        "left": 632,
+        "top": 1699,
+        "right": 660,
+        "bottom": 1816
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u187",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u186",
+      "bounds": {
+        "left": 658,
+        "top": 1699,
+        "right": 660,
+        "bottom": 1816
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u188",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u163",
+      "bounds": {
+        "left": 718,
+        "top": 1666,
+        "right": 983,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u189",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u188",
+      "bounds": {
+        "left": 718,
+        "top": 1666,
+        "right": 983,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u190",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u189",
+      "bounds": {
+        "left": 718,
+        "top": 1666,
+        "right": 957,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u191",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u190",
+      "bounds": {
+        "left": 718,
+        "top": 1695,
+        "right": 897,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u192",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u191",
+      "bounds": {
+        "left": 718,
+        "top": 1695,
+        "right": 897,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u193",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u192",
+      "bounds": {
+        "left": 718,
+        "top": 1695,
+        "right": 897,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u194",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u193",
+      "bounds": {
+        "left": 718,
+        "top": 1695,
+        "right": 897,
+        "bottom": 1751
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u195",
+      "text": "*****",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u194",
+      "bounds": {
+        "left": 718,
+        "top": 1695,
+        "right": 897,
+        "bottom": 1751
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u196",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u193",
+      "bounds": {
+        "left": 718,
+        "top": 1764,
+        "right": 886,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u197",
+      "text": "****",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u196",
+      "bounds": {
+        "left": 718,
+        "top": 1764,
+        "right": 886,
+        "bottom": 1820
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u198",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u190",
+      "bounds": {
+        "left": 897,
+        "top": 1699,
+        "right": 925,
+        "bottom": 1816
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u199",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u198",
+      "bounds": {
+        "left": 923,
+        "top": 1699,
+        "right": 925,
+        "bottom": 1816
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u200",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u163",
+      "bounds": {
+        "left": 983,
+        "top": 1666,
+        "right": 1030,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u201",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u200",
+      "bounds": {
+        "left": 983,
+        "top": 1666,
+        "right": 1030,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u202",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u201",
+      "bounds": {
+        "left": 983,
+        "top": 1666,
+        "right": 1030,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u203",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u202",
+      "bounds": {
+        "left": 983,
+        "top": 1693,
+        "right": 1030,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u204",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u203",
+      "bounds": {
+        "left": 983,
+        "top": 1693,
+        "right": 1030,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u205",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u204",
+      "bounds": {
+        "left": 983,
+        "top": 1693,
+        "right": 1030,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u206",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u205",
+      "bounds": {
+        "left": 983,
+        "top": 1693,
+        "right": 1030,
+        "bottom": 1753
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u207",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u206",
+      "bounds": {
+        "left": 983,
+        "top": 1693,
+        "right": 1030,
+        "bottom": 1753
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u208",
+      "text": "*****",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u207",
+      "bounds": {
+        "left": 983,
+        "top": 1693,
+        "right": 1030,
+        "bottom": 1753
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u209",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u205",
+      "bounds": {
+        "left": 983,
+        "top": 1766,
+        "right": 1030,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u210",
+      "text": "******",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u209",
+      "bounds": {
+        "left": 983,
+        "top": 1766,
+        "right": 1030,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u211",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u159",
+      "bounds": {
+        "left": 997,
+        "top": 1666,
+        "right": 1280,
+        "bottom": 1848
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u212",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u211",
+      "bounds": {
+        "left": 997,
+        "top": 1666,
+        "right": 1065,
+        "bottom": 1848
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u213",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u211",
+      "bounds": {
+        "left": 1065,
+        "top": 1692,
+        "right": 1182,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u214",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u213",
+      "bounds": {
+        "left": 1094,
+        "top": 1692,
+        "right": 1153,
+        "bottom": 1751
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u215",
+      "text": "***",
+      "resourceId": "",
+      "className": "android.widget.TextView",
+      "parentRef": "u213",
+      "bounds": {
+        "left": 1065,
+        "top": 1770,
+        "right": 1182,
+        "bottom": 1822
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u216",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.ImageView",
+      "parentRef": "u211",
+      "bounds": {
+        "left": 1202,
+        "top": 1744,
+        "right": 1228,
+        "bottom": 1770
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u217",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1848,
+        "right": 1280,
+        "bottom": 1849
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u218",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/m4",
+      "className": "android.view.View",
+      "parentRef": "u217",
+      "bounds": {
+        "left": 52,
+        "top": 1848,
+        "right": 1228,
+        "bottom": 1849
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u219",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 1849,
+        "right": 1280,
+        "bottom": 2120
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u220",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bh7",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u219",
+      "bounds": {
+        "left": 0,
+        "top": 1888,
+        "right": 1280,
+        "bottom": 2081
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u221",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ic",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u220",
+      "bounds": {
+        "left": 0,
+        "top": 1888,
+        "right": 1280,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u222",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/id",
+      "className": "android.widget.ImageView",
+      "parentRef": "u221",
+      "bounds": {
+        "left": 52,
+        "top": 1920,
+        "right": 104,
+        "bottom": 1972
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u223",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/le",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u221",
+      "bounds": {
+        "left": 143,
+        "top": 1888,
+        "right": 1050,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u224",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u223",
+      "bounds": {
+        "left": 143,
+        "top": 1888,
+        "right": 260,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u225",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgq",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u224",
+      "bounds": {
+        "left": 143,
+        "top": 1888,
+        "right": 260,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u226",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgm",
+      "className": "android.view.View",
+      "parentRef": "u225",
+      "bounds": {
+        "left": 143,
+        "top": 1888,
+        "right": 260,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u227",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgl",
+      "className": "android.view.View",
+      "parentRef": "u225",
+      "bounds": {
+        "left": 149,
+        "top": 1894,
+        "right": 253,
+        "bottom": 1998
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u228",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgo",
+      "className": "android.widget.ImageView",
+      "parentRef": "u225",
+      "bounds": {
+        "left": 149,
+        "top": 1894,
+        "right": 253,
+        "bottom": 1998
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u229",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u223",
+      "bounds": {
+        "left": 280,
+        "top": 1888,
+        "right": 397,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u230",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgq",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u229",
+      "bounds": {
+        "left": 280,
+        "top": 1888,
+        "right": 397,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u231",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgm",
+      "className": "android.view.View",
+      "parentRef": "u230",
+      "bounds": {
+        "left": 280,
+        "top": 1888,
+        "right": 397,
+        "bottom": 2005
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u232",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgl",
+      "className": "android.view.View",
+      "parentRef": "u230",
+      "bounds": {
+        "left": 286,
+        "top": 1894,
+        "right": 390,
+        "bottom": 1998
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u233",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgo",
+      "className": "android.widget.ImageView",
+      "parentRef": "u230",
+      "bounds": {
+        "left": 286,
+        "top": 1894,
+        "right": 390,
+        "bottom": 1998
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u234",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bfr",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u221",
+      "bounds": {
+        "left": 1050,
+        "top": 1927,
+        "right": 1254,
+        "bottom": 1965
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u235",
+      "text": "***",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bfs",
+      "className": "android.widget.TextView",
+      "parentRef": "u234",
+      "bounds": {
+        "left": 1076,
+        "top": 1927,
+        "right": 1189,
+        "bottom": 1965
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u236",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bfq",
+      "className": "android.widget.ImageView",
+      "parentRef": "u234",
+      "bounds": {
+        "left": 1202,
+        "top": 1933,
+        "right": 1228,
+        "bottom": 1959
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u237",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u220",
+      "bounds": {
+        "left": 0,
+        "top": 2025,
+        "right": 1280,
+        "bottom": 2081
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u238",
+      "text": "****************************************",
+      "resourceId": "com.jd.lib.productdetail.feature:id/h5",
+      "className": "android.widget.TextView",
+      "parentRef": "u237",
+      "bounds": {
+        "left": 143,
+        "top": 2025,
+        "right": 1228,
+        "bottom": 2081
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u239",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 2120,
+        "right": 1280,
+        "bottom": 2121
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u240",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/m4",
+      "className": "android.view.View",
+      "parentRef": "u239",
+      "bounds": {
+        "left": 52,
+        "top": 2120,
+        "right": 1228,
+        "bottom": 2121
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u241",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 2121,
+        "right": 1280,
+        "bottom": 2381
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u242",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bdi",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u241",
+      "bounds": {
+        "left": 52,
+        "top": 2154,
+        "right": 1228,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u243",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/q7",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u242",
+      "bounds": {
+        "left": 52,
+        "top": 2154,
+        "right": 104,
+        "bottom": 2206
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u244",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/zh",
+      "className": "android.widget.ImageView",
+      "parentRef": "u243",
+      "bounds": {
+        "left": 52,
+        "top": 2154,
+        "right": 104,
+        "bottom": 2206
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u245",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ame",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u242",
+      "bounds": {
+        "left": 143,
+        "top": 2154,
+        "right": 1163,
+        "bottom": 2210
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u246",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/amh",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u245",
+      "bounds": {
+        "left": 143,
+        "top": 2154,
+        "right": 311,
+        "bottom": 2210
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u247",
+      "text": "***",
+      "resourceId": "com.jd.lib.productdetail.feature:id/amg",
+      "className": "android.widget.TextView",
+      "parentRef": "u246",
+      "bounds": {
+        "left": 143,
+        "top": 2154,
+        "right": 269,
+        "bottom": 2210
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u248",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ami",
+      "className": "android.view.View",
+      "parentRef": "u246",
+      "bounds": {
+        "left": 289,
+        "top": 2165,
+        "right": 291,
+        "bottom": 2198
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u249",
+      "text": "***********",
+      "resourceId": "com.jd.lib.productdetail.feature:id/amd",
+      "className": "android.widget.TextView",
+      "parentRef": "u245",
+      "bounds": {
+        "left": 311,
+        "top": 2154,
+        "right": 1163,
+        "bottom": 2210
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u250",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/qg",
+      "className": "android.widget.ImageView",
+      "parentRef": "u242",
+      "bounds": {
+        "left": 1202,
+        "top": 2170,
+        "right": 1228,
+        "bottom": 2196
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u251",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/zi",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u242",
+      "bounds": {
+        "left": 143,
+        "top": 2223,
+        "right": 1228,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u252",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u251",
+      "bounds": {
+        "left": 143,
+        "top": 2223,
+        "right": 1228,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u253",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/q6",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u252",
+      "bounds": {
+        "left": 143,
+        "top": 2223,
+        "right": 521,
+        "bottom": 2279
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u254",
+      "text": "******",
+      "resourceId": "com.jd.lib.productdetail.feature:id/qf",
+      "className": "android.widget.TextView",
+      "parentRef": "u253",
+      "bounds": {
+        "left": 143,
+        "top": 2223,
+        "right": 395,
+        "bottom": 2279
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u255",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/apq",
+      "className": "android.view.View",
+      "parentRef": "u253",
+      "bounds": {
+        "left": 415,
+        "top": 2234,
+        "right": 417,
+        "bottom": 2267
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u256",
+      "text": "**",
+      "resourceId": "com.jd.lib.productdetail.feature:id/a4w",
+      "className": "android.widget.TextView",
+      "parentRef": "u253",
+      "bounds": {
+        "left": 437,
+        "top": 2223,
+        "right": 521,
+        "bottom": 2279
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u257",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/avu",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u252",
+      "bounds": {
+        "left": 143,
+        "top": 2292,
+        "right": 1228,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u258",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/avv",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u257",
+      "bounds": {
+        "left": 143,
+        "top": 2292,
+        "right": 505,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u259",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/avw",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u258",
+      "bounds": {
+        "left": 143,
+        "top": 2292,
+        "right": 505,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u260",
+      "text": "****",
+      "resourceId": "com.jd.lib.productdetail.feature:id/aqc",
+      "className": "android.widget.TextView",
+      "parentRef": "u259",
+      "bounds": {
+        "left": 143,
+        "top": 2292,
+        "right": 311,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u261",
+      "text": "****",
+      "resourceId": "com.jd.lib.productdetail.feature:id/aqd",
+      "className": "android.widget.TextView",
+      "parentRef": "u259",
+      "bounds": {
+        "left": 337,
+        "top": 2292,
+        "right": 505,
+        "bottom": 2348
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u262",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 2381,
+        "right": 1280,
+        "bottom": 2382
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u263",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/m4",
+      "className": "android.view.View",
+      "parentRef": "u262",
+      "bounds": {
+        "left": 52,
+        "top": 2381,
+        "right": 1228,
+        "bottom": 2382
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u264",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u16",
+      "bounds": {
+        "left": 0,
+        "top": 2382,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u265",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u264",
+      "bounds": {
+        "left": 0,
+        "top": 2382,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u266",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u265",
+      "bounds": {
+        "left": 0,
+        "top": 2382,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u267",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u266",
+      "bounds": {
+        "left": 0,
+        "top": 2382,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u268",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u267",
+      "bounds": {
+        "left": 0,
+        "top": 2382,
+        "right": 1280,
+        "bottom": 2406
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u269",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bk9",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u6",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 439
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u270",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/aei",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u269",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 315
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u271",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/avr",
+      "className": "android.widget.ImageView",
+      "parentRef": "u270",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 315
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u272",
+      "text": "返回",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bnh",
+      "className": "android.widget.ImageView",
+      "parentRef": "u270",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 130,
+        "bottom": 315
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u273",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ahq",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u270",
+      "bounds": {
+        "left": 143,
+        "top": 0,
+        "right": 1280,
+        "bottom": 315
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u274",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u273",
+      "bounds": {
+        "left": 143,
+        "top": 185,
+        "right": 873,
+        "bottom": 289
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u275",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/apn",
+      "className": "android.widget.ImageView",
+      "parentRef": "u274",
+      "bounds": {
+        "left": 169,
+        "top": 211,
+        "right": 221,
+        "bottom": 263
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u276",
+      "text": "********",
+      "resourceId": "com.jd.lib.productdetail.feature:id/apm",
+      "className": "android.widget.TextView",
+      "parentRef": "u274",
+      "bounds": {
+        "left": 221,
+        "top": 206,
+        "right": 607,
+        "bottom": 267
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u277",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bck",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u273",
+      "bounds": {
+        "left": 925,
+        "top": 0,
+        "right": 1280,
+        "bottom": 315
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u278",
+      "text": "收藏",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bce",
+      "className": "android.widget.ImageView",
+      "parentRef": "u277",
+      "bounds": {
+        "left": 925,
+        "top": 0,
+        "right": 990,
+        "bottom": 315
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u279",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bcg",
+      "className": "android.view.View",
+      "parentRef": "u277",
+      "bounds": {
+        "left": 1230,
+        "top": 0,
+        "right": 1233,
+        "bottom": 3
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u280",
+      "text": "分享",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bcn",
+      "className": "android.widget.ImageView",
+      "parentRef": "u277",
+      "bounds": {
+        "left": 1045,
+        "top": 0,
+        "right": 1110,
+        "bottom": 315
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u281",
+      "text": "更多",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bcf",
+      "className": "android.widget.ImageView",
+      "parentRef": "u277",
+      "bounds": {
+        "left": 1165,
+        "top": 0,
+        "right": 1230,
+        "bottom": 315
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u282",
+      "text": "5+",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bch",
+      "className": "android.widget.TextView",
+      "parentRef": "u277",
+      "bounds": {
+        "left": 1214,
+        "top": 188,
+        "right": 1267,
+        "bottom": 231
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u283",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u269",
+      "bounds": {
+        "left": 0,
+        "top": 315,
+        "right": 1280,
+        "bottom": 439
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u284",
+      "text": "**",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bdr",
+      "className": "android.widget.TextView",
+      "parentRef": "u283",
+      "bounds": {
+        "left": 0,
+        "top": 315,
+        "right": 320,
+        "bottom": 439
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": true,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u285",
+      "text": "***",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bds",
+      "className": "android.widget.TextView",
+      "parentRef": "u283",
+      "bounds": {
+        "left": 320,
+        "top": 315,
+        "right": 640,
+        "bottom": 439
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u286",
+      "text": "**",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bdt",
+      "className": "android.widget.TextView",
+      "parentRef": "u283",
+      "bounds": {
+        "left": 640,
+        "top": 315,
+        "right": 960,
+        "bottom": 439
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u287",
+      "text": "**",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bdu",
+      "className": "android.widget.TextView",
+      "parentRef": "u283",
+      "bounds": {
+        "left": 960,
+        "top": 315,
+        "right": 1280,
+        "bottom": 439
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u288",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bk8",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u6",
+      "bounds": {
+        "left": 0,
+        "top": 2406,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u289",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bi0",
+      "className": "android.view.View",
+      "parentRef": "u288",
+      "bounds": {
+        "left": 0,
+        "top": 2406,
+        "right": 1280,
+        "bottom": 2407
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u290",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u288",
+      "bounds": {
+        "left": 0,
+        "top": 2407,
+        "right": 1280,
+        "bottom": 2524
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u291",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ub",
+      "className": "android.widget.ImageView",
+      "parentRef": "u290",
+      "bounds": {
+        "left": 0,
+        "top": 2407,
+        "right": 1280,
+        "bottom": 2524
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u292",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/uf",
+      "className": "android.widget.ImageView",
+      "parentRef": "u290",
+      "bounds": {
+        "left": 52,
+        "top": 2440,
+        "right": 211,
+        "bottom": 2492
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u293",
+      "text": "26年补贴倒计时，本单可减1500元",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ug",
+      "className": "android.widget.TextView",
+      "parentRef": "u290",
+      "bounds": {
+        "left": 231,
+        "top": 2440,
+        "right": 997,
+        "bottom": 2492
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u294",
+      "text": "立即领取",
+      "resourceId": "com.jd.lib.productdetail.feature:id/uc",
+      "className": "android.widget.TextView",
+      "parentRef": "u290",
+      "bounds": {
+        "left": 1036,
+        "top": 2427,
+        "right": 1228,
+        "bottom": 2505
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u295",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/b44",
+      "className": "android.view.View",
+      "parentRef": "u288",
+      "bounds": {
+        "left": 0,
+        "top": 2524,
+        "right": 1280,
+        "bottom": 2525
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u296",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/uk",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u288",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 1280,
+        "bottom": 2720
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u297",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/b12",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u296",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 1280,
+        "bottom": 2687
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u298",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/b11",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u297",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 1280,
+        "bottom": 2687
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u299",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u298",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 445,
+        "bottom": 2687
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u300",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u299",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 445,
+        "bottom": 2687
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u301",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/p2",
+      "className": "android.view.View",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 0,
+        "top": 2557,
+        "right": 26,
+        "bottom": 2655
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u302",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bml",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 26,
+        "top": 2525,
+        "right": 124,
+        "bottom": 2687
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u303",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u302",
+      "bounds": {
+        "left": 42,
+        "top": 2525,
+        "right": 107,
+        "bottom": 2687
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u304",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/nv",
+      "className": "android.widget.ImageView",
+      "parentRef": "u303",
+      "bounds": {
+        "left": 42,
+        "top": 2545,
+        "right": 107,
+        "bottom": 2610
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u305",
+      "text": "店铺",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bna",
+      "className": "android.widget.TextView",
+      "parentRef": "u303",
+      "bounds": {
+        "left": 42,
+        "top": 2623,
+        "right": 106,
+        "bottom": 2667
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u306",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bmm",
+      "className": "android.view.View",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 124,
+        "top": 2557,
+        "right": 163,
+        "bottom": 2655
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u307",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/m5",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 163,
+        "top": 2525,
+        "right": 261,
+        "bottom": 2687
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u308",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ba7",
+      "className": "android.widget.ImageView",
+      "parentRef": "u307",
+      "bounds": {
+        "left": 179,
+        "top": 2545,
+        "right": 244,
+        "bottom": 2610
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u309",
+      "text": "客服",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bi6",
+      "className": "android.widget.TextView",
+      "parentRef": "u307",
+      "bounds": {
+        "left": 180,
+        "top": 2623,
+        "right": 244,
+        "bottom": 2667
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u310",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/m6",
+      "className": "android.view.View",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 261,
+        "top": 2557,
+        "right": 300,
+        "bottom": 2655
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u311",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/mv",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 300,
+        "top": 2525,
+        "right": 406,
+        "bottom": 2687
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u312",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bgj",
+      "className": "android.view.ViewGroup",
+      "parentRef": "u311",
+      "bounds": {
+        "left": 300,
+        "top": 2545,
+        "right": 406,
+        "bottom": 2610
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u313",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bhz",
+      "className": "android.widget.ImageView",
+      "parentRef": "u312",
+      "bounds": {
+        "left": 316,
+        "top": 2545,
+        "right": 381,
+        "bottom": 2610
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u314",
+      "text": "22",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bmn",
+      "className": "android.widget.TextView",
+      "parentRef": "u312",
+      "bounds": {
+        "left": 356,
+        "top": 2545,
+        "right": 406,
+        "bottom": 2584
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u315",
+      "text": "购物车",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bi7",
+      "className": "android.widget.TextView",
+      "parentRef": "u311",
+      "bounds": {
+        "left": 305,
+        "top": 2623,
+        "right": 401,
+        "bottom": 2667
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u316",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ai",
+      "className": "android.view.View",
+      "parentRef": "u300",
+      "bounds": {
+        "left": 406,
+        "top": 2557,
+        "right": 445,
+        "bottom": 2655
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u317",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/b14",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u298",
+      "bounds": {
+        "left": 445,
+        "top": 2525,
+        "right": 1254,
+        "bottom": 2687
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u318",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/v",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u317",
+      "bounds": {
+        "left": 445,
+        "top": 2541,
+        "right": 1254,
+        "bottom": 2671
+      },
+      "clickable": true,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u319",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u318",
+      "bounds": {
+        "left": 445,
+        "top": 2541,
+        "right": 1254,
+        "bottom": 2671
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u320",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/ba9",
+      "className": "android.widget.RelativeLayout",
+      "parentRef": "u319",
+      "bounds": {
+        "left": 445,
+        "top": 2541,
+        "right": 1254,
+        "bottom": 2671
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u321",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u320",
+      "bounds": {
+        "left": 445,
+        "top": 2541,
+        "right": 1254,
+        "bottom": 2671
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u322",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bac",
+      "className": "android.widget.LinearLayout",
+      "parentRef": "u321",
+      "bounds": {
+        "left": 729,
+        "top": 2541,
+        "right": 969,
+        "bottom": 2671
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u323",
+      "text": "立即认证",
+      "resourceId": "com.jd.lib.productdetail.feature:id/bab",
+      "className": "android.widget.Button",
+      "parentRef": "u322",
+      "bounds": {
+        "left": 742,
+        "top": 2541,
+        "right": 956,
+        "bottom": 2671
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u324",
+      "text": "",
+      "resourceId": "",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u320",
+      "bounds": {
+        "left": 445,
+        "top": 2554,
+        "right": 1254,
+        "bottom": 2609
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u325",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/b15",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u296",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 1280,
+        "bottom": 2527
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u326",
+      "text": "",
+      "resourceId": "",
+      "className": "android.view.View",
+      "parentRef": "u325",
+      "bounds": {
+        "left": 0,
+        "top": 2525,
+        "right": 1280,
+        "bottom": 2527
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u327",
+      "text": "",
+      "resourceId": "com.jd.lib.productdetail.feature:id/awd",
+      "className": "android.widget.FrameLayout",
+      "parentRef": "u3",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1,
+        "bottom": 1
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u328",
+      "text": "",
+      "resourceId": "com.jingdong.app.mall:id/fx",
+      "className": "android.view.View",
+      "parentRef": "u0",
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 152
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    },
+    {
+      "ref": "u329",
+      "text": "",
+      "resourceId": "android:id/navigationBarBackground",
+      "className": "android.view.View",
+      "parentRef": "u0",
+      "bounds": {
+        "left": 0,
+        "top": 2720,
+        "right": 1280,
+        "bottom": 2772
+      },
+      "clickable": false,
+      "enabled": true,
+      "editable": false,
+      "selected": false,
+      "focused": false,
+      "scrollable": false
+    }
+  ],
+  "_fixture": {
+    "source": "Actual 2026-11-26 02:09 UTC uiautomator XML, converted fields; not an accessibility service snapshot.",
+    "privacy": "Shipping/unrelated text redacted; original geometry/classes preserved. No screenshot committed.",
+    "windows": "No window inventory was provided by XML; capture behavior is tested against native state.json separately."
+  }
+}

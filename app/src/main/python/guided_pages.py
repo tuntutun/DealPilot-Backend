@@ -15,7 +15,7 @@ CART_IDENTITY = json.loads(Path(__file__).with_name('cart_identity_policy.json')
 
 
 SENSITIVE = re.compile(
-    r'请.{0,5}(?:完成验证|验证身份|输入验证码)|拖动滑块|滑动验证|安全验证|操作.{0,4}频繁|访问.{0,3}受限|账号.{0,3}异常|确认订单|提交订单|收银台|支付密码|密码登录|短信登录|手机号登录'
+    r'请.{0,5}(?:完成验证|验证身份|输入验证码)|验证码|京东验证|快速验证|请(?:先)?登录|登录后继续|拖动滑块|滑动验证|安全验证|操作.{0,4}频繁|访问.{0,3}受限|账号.{0,3}异常|确认订单|提交订单|收银台|支付密码|密码登录|短信登录|手机号登录'
 )
 OFFER = re.compile(r'红包|优惠券|满\s*\d|立减|补贴|已抵扣|已抵减|减\s*[¥￥]?\d|券后|\d+(?:\.\d+)?折')
 MONEY = r'([0-9]+(?:\.[0-9]{1,2})?)'
@@ -157,9 +157,57 @@ def page(observation):
         return assessed['page_type']
     if '加入购物车' in labels and len({'购物车', '店铺', '客服', '收藏'}.intersection(labels)) >= 2:
         return 'PRODUCT_DETAIL'
-    if taobao_readonly_detail(observation):
+    if taobao_readonly_detail(observation) or jd_readonly_detail(observation):
         return 'PRODUCT_DETAIL'
     return assessed.get('page_type') or 'UNKNOWN'
+
+
+def jd_readonly_detail(observation):
+    """A JD education product shell can replace purchasing with authentication.
+
+    This only proves the saved-detail surface. The authentication button is
+    never returned as an action; the offer arrow retains its separate binding.
+    Keep equivalent to GuidedSurface.jdReadOnlyDetail.
+    """
+    if (observation.get('package')!='com.jingdong.app.mall'
+            or (observation.get('native_state') or {}).get('protectedShop')):return False
+    w,h=observation.get('width',0),observation.get('height',0)
+    if w<=0 or h<=0:return False
+    nodes=[n for n in observation.get('targets',[]) if isinstance(n.get('bounds'),list)
+           and len(n['bounds'])==4 and all(type(v) is int for v in n['bounds'])
+           and 0<=n['bounds'][0]<n['bounds'][2]<=w and 0<=n['bounds'][1]<n['bounds'][3]<=h]
+    if any(SENSITIVE.search(label(n)) for n in nodes):return False
+    def product(n):return str(n.get('resource_id') or '').startswith('com.jd.lib.productdetail.feature:id/')
+    shell=any(product(n) and str(n.get('class') or '') in {
+        'androidx.drawerlayout.widget.DrawerLayout','androidx.viewpager.widget.ViewPager'}
+        and n['bounds'][2]-n['bounds'][0]>=w*.8 and n['bounds'][3]-n['bounds'][1]>=h*.5 for n in nodes)
+    galleries=[n for n in nodes if re.fullmatch(r'商品图片\d*',label(n))
+        and str(n.get('class') or '')=='android.widget.ImageView'
+        and n['bounds'][1]<h*.1 and n['bounds'][3]<h*.6 and n['bounds'][2]-n['bounds'][0]>=w*.8]
+    if len(galleries)!=1:return False
+    image_bottom=galleries[0]['bounds'][3]
+    counter=any(re.match(r'^图集\d+/\d+(?:\s|$)',label(n))
+        and image_bottom-h*.15<=n['bounds'][1] and n['bounds'][3]<=image_bottom+h*.02 for n in nodes)
+    prices=[n for n in nodes if product(n) and re.match(r'^[¥￥]\s*\d',label(n))
+        and n['bounds'][1]>=image_bottom-h*.02 and n['bounds'][3]<h*.85]
+    if not prices:return False
+    price_top=min(n['bounds'][1] for n in prices)
+    price_bottom=max(n['bounds'][3] for n in prices if n['bounds'][1]==price_top)
+    titles=[n for n in nodes if product(n) and n.get('class')=='android.widget.TextView'
+        and len(label(n))>=15 and not re.search(r'[¥￥]',label(n))
+        and n['bounds'][1]>price_bottom and n['bounds'][3]<h*.9 and n['bounds'][2]-n['bounds'][0]>=w*.6]
+    if not titles:return False
+    title_top=min(n['bounds'][1] for n in titles)
+    if sum(n['bounds'][1]==title_top for n in titles)!=1:return False
+    headings={label(n).rstrip(':：') for n in nodes if price_bottom<=n['bounds'][1]
+              and n['bounds'][3]<=title_top and n['bounds'][0]<w*.35
+              and label(n).rstrip(':：') in {'已享受','可再享','开通享'}}
+    footer=[n for n in nodes if n['bounds'][1]>=h*.9]
+    navigation={label(n) for n in footer}
+    authentication=any(label(n)=='立即认证' and product(n) and n.get('class')=='android.widget.Button'
+        and n['bounds'][0]>w*.5 for n in footer)
+    return bool(shell and counter and len(headings)>=2
+                and {'店铺','客服','购物车'}.issubset(navigation) and authentication)
 
 
 def taobao_readonly_detail(observation):
