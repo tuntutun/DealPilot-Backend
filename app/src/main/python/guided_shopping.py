@@ -904,7 +904,12 @@ class GuidedShopping(HandoffReadings):
                                'texts': search.popup_texts(observation, close), 'attempt': guide['popup_closes']})
         self._guide_action(task_id, context, generation, observation, pages.tap(close, 'CLOSE_POPUP', '关闭首页弹窗'),
                            key='CLOSE_POPUP:%s:%d' % (guide.get('resume_attempt_id') or 'initial', guide['popup_closes']))
-        observation = self._guide_after(task_id, context, generation, lambda o: not search.blocking_popup(o))
+        if (guide.get('last_search_action') or {}).get('sent') is False:
+            # Nothing was tapped: waiting for the popup to vanish only cost ~7 s per try (0.5.72).
+            self._pause(task_id, .3)
+            observation = self._guide_read(task_id, context, generation)
+        else:
+            observation = self._guide_after(task_id, context, generation, lambda o: not search.blocking_popup(o))
         # A search-bar tap sent while the popup was up went into the popup: the page
         # never left the home page. Only that idempotent tap is released, with a new
         # request identity; typed or submitted input is never replayed.

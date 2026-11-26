@@ -287,6 +287,24 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations, ['open_app', 'CLOSE_POPUP', 'CLOSE_POPUP'])
         self.assertIn('弹窗挡住了搜索栏', task.get('error') or '')
 
+    def test_a_refused_close_reads_the_page_again_without_waiting_for_the_popup_to_vanish(self):
+        self.bridge.views['popup_home'] = self.popup_home()
+        self.bridge.routes[('app', 'open_app')] = 'popup_home'
+        self.bridge.fail_dispatch['CLOSE_POPUP'] = {'ok': False, 'sent': False, 'error': 'guided_page_changed'}
+        waits = []
+        original = self.runtime._guide_after
+        def after(*args, **kwargs):
+            waits.append(args)
+            return original(*args, **kwargs)
+        self.runtime._guide_after = after
+        self.task()
+        until = time.monotonic() + 3
+        while time.monotonic() < until and self.store.get_task(self.id)['status'] not in {'ERROR', 'PAUSED'}:
+            time.sleep(.02)
+        self.assertEqual(self.bridge.operations, ['open_app', 'CLOSE_POPUP', 'CLOSE_POPUP'])
+        # Only the app launch waited for a page; neither unsent close did.
+        self.assertEqual(len(waits), 1)
+
     def test_jd_dynamic_search_bar_reaches_results(self):
         from test_guided_search import jd_home
         self.bridge.views['home'] = jd_home()
