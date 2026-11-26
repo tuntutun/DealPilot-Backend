@@ -12,7 +12,7 @@ internal object CartOfferEntry {
     private val notControl = Regex("无法|不能|不支持|取消|失败|请勿|无需|退款|说明|规则")
     private val protected = Regex("验证码|安全验证|提交订单|确认订单|核对订单|收银台|支付密码|请先登录|密码登录|手机号登录|滑动验证|拖动滑块|访问受限|账号异常")
     private val details = Regex("(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\\d+(?:\\.\\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?")
-    private val jdDetails = Regex("共[减減][¥￥]?\\d{1,8}(?:\\.\\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›]?")
+    private val jdDetails = Regex("共[减減][¥￥]?\\d{1,8}(?:\\.\\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?")
 
     fun find(rows: JSONArray, width: Int, height: Int, packageName: String = ""): Proof? {
         if (width <= 0 || height <= 0) return null
@@ -41,7 +41,9 @@ internal object CartOfferEntry {
                 Regex("^[^\\u4e00-\\u9fffA-Za-z0-9]*(?:我的)?购物车\\(\\d{1,4}\\)").containsMatchIn(name) } == 1 &&
             entries.any { (name,b) -> Regex("[O0〇○]?全选").matches(name) && b[1]>=height*.85 && b[2]<width*.4 &&
                 kotlin.math.abs((b[1]+b[3]-check[1]-check[3])/2.0)<=height*.065 }) {
-            entries.filter { (name,b) -> Regex("[¥￥*]?\\d{1,8}\\.\\d{2}").matches(name) &&
+            // Numeric shape anchors read-only navigation; it never verifies the
+            // amount. The host separately checks a decimal lost by image OCR.
+            entries.filter { (name,b) -> Regex("[¥￥*]?(?:\\d{1,8}\\.\\d{2}|\\d{3,10})").matches(name) &&
                 b[1]>=height*.85 && b[3]<=height*.985 && b[0]>=width*.3 && b[2]<=check[0]-width*.04 &&
                 b[3]-b[1]<=height*.045 && kotlin.math.abs((b[1]+b[3]-check[1]-check[3])/2.0)<=height*.065 }
                 .singleOrNull()?.second

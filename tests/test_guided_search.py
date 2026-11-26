@@ -58,3 +58,31 @@ class SearchChromeTests(unittest.TestCase):
         self.assertIsNone(search.jd_home_entry(observation(rows)))
         rows=jd_home(); other=copy.deepcopy(rows[2]);other['ref']='other';other['bounds']['top']=180;other['bounds']['bottom']=220
         self.assertIsNone(search.jd_home_entry(observation(rows+[other])))
+
+
+class HomePopupTests(unittest.TestCase):
+    """Recorded 2026-11-25: a Taobao 限时福利 poplayer swallowed the search-bar tap."""
+    def frames(self):
+        return json.loads((Path(__file__).parent / 'fixtures/taobao-home-popup-20261125.json').read_text())
+
+    def test_recorded_taobao_poplayer_is_found_with_its_close_control(self):
+        frames = self.frames()
+        close = search.blocking_popup(frames['popup'])
+        self.assertEqual((close['text'], close['bounds']), ('关闭按钮', [488, 1713, 592, 1817]))
+        self.assertIn('限时福利砸中你', search.popup_texts(frames['popup'], close))
+        self.assertIsNone(search.blocking_popup(frames['before']))
+
+    def test_only_a_small_close_on_a_dialog_body_counts(self):
+        popup = self.frames()['popup']
+        close = next(t for t in popup['targets'] if t['text'] == '关闭按钮')
+        body = next(t for t in popup['targets'] if t['text'] == '限时福利砸中你')
+        without_body = {**popup, 'targets': [t for t in popup['targets']
+                                             if t is not body and 'poplayer' not in str(t.get('resource_id'))]}
+        self.assertIsNone(search.blocking_popup(without_body))
+        toolbar = {**popup, 'targets': [t for t in popup['targets'] if t is not close]
+                   + [{**close, 'bounds': [980, 60, 1060, 140]}]}
+        self.assertIsNone(search.blocking_popup(toolbar))
+        claim = {**popup, 'targets': [t for t in popup['targets'] if t is not close] + [{**close, 'text': '立即领取'}]}
+        self.assertIsNone(search.blocking_popup(claim))
+        inert = {**popup, 'targets': [t for t in popup['targets'] if t is not close] + [{**close, 'clickable': False}]}
+        self.assertIsNone(search.blocking_popup(inert))

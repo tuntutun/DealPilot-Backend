@@ -83,7 +83,7 @@ class CartOfferEntryTest {
             val rows=jdRows();rows.getJSONObject(4).put("text",label)
             assertNull(label,CartOfferEntry.find(rows,1280,2772,jd))
         }
-        for(label in listOf("10995","10995.0","10995.000","优惠前10995.00","10995.00元")) {
+        for(label in listOf("10995.0","10995.000","优惠前10995.00","10995.00元")) {
             val rows=jdRows();rows.getJSONObject(2).put("text",label)
             assertNull(label,CartOfferEntry.find(rows,1280,2772,jd))
         }
@@ -107,5 +107,22 @@ class CartOfferEntryTest {
         assertNull(CartOfferEntry.find(bodyPrice,1280,2772,jd))
         val protected=jdRows();protected.put(JSONObject().put("text","安全验证").put("bounds",JSONArray(listOf(400,1000,800,1080))))
         assertNull(CartOfferEntry.find(protected,1280,2772,jd))
+    }
+
+    @Test fun lostDecimalStillAnchorsReadOnlyDetailsWithoutQuotingTheDigits() {
+        for (label in listOf("2139900", "¥2139900", "10995")) {
+            val rows=jdRows();rows.getJSONObject(2).put("text",label)
+            val proof=CartOfferEntry.find(rows,1280,2772,jd)!!
+            assertEquals("明细",proof.button.label)
+            assertTrue(proof.button.right<proof.checkout[0]-1280*.04)
+            rows.put(JSONObject(rows.getJSONObject(2).toString()))
+            assertNull(CartOfferEntry.find(rows,1280,2772,jd))
+        }
+        val arrowOcr=jdRows()
+        arrowOcr.getJSONObject(2).put("text","¥2139900")
+        arrowOcr.getJSONObject(3).put("text","共减1600.00|明细 人")
+        assertEquals("明细",CartOfferEntry.find(arrowOcr,1280,2772,jd)!!.button.label)
+        arrowOcr.getJSONObject(3).put("text","明细 人")
+        assertNull(CartOfferEntry.find(arrowOcr,1280,2772,jd))
     }
 }

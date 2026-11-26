@@ -56,6 +56,16 @@ class FooterDecimalTests(unittest.TestCase):
                 self.assertEqual(facts['footer_diagnostic']['attempts'][0]['kind'],'full_frame_ocr')
                 crop.assert_not_called()  # The original image already has independent proof.
 
+    def test_unpunctuated_price_does_not_hide_the_independent_readonly_details_link(self):
+        from guided_offer_surface import cart_entry
+        for case in EVIDENCE['cases']:
+            rows=copy.deepcopy(case['records'])
+            rows.append({'text':'购物车(22)','bounds':[71,205,370,259]})
+            action=cart_entry(frame(case),rows)
+            self.assertIsNotNone(action)
+            self.assertEqual(action['target_text'],'明细')
+            self.assertLess(action['visual_cart_offer_entry'][2],action['cart_checkout_bounds'][0]-1280*.04)
+
     def test_pixel_amount_does_not_follow_the_model(self):
         case=self.case;facts={'selected_count':1};crop=Mock(return_value=[])
         recover_footer_total(facts,{'selected_count':1,'total_minor':213990000},case['records'],frame(case),crop)

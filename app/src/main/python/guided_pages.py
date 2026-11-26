@@ -157,7 +157,88 @@ def page(observation):
         return assessed['page_type']
     if '加入购物车' in labels and len({'购物车', '店铺', '客服', '收藏'}.intersection(labels)) >= 2:
         return 'PRODUCT_DETAIL'
+    if taobao_readonly_detail(observation):
+        return 'PRODUCT_DETAIL'
     return assessed.get('page_type') or 'UNKNOWN'
+
+
+def taobao_readonly_detail(observation):
+    """A native product shell can have only a purchase CTA, never an Add button.
+
+    This proves a read-only detail surface. The CTA is not an input target;
+    offer navigation still needs its own exact small control and current frame.
+    Keep the same evidence requirements as GuidedSurface.taobaoReadOnlyDetail.
+    """
+    if (observation.get('package') not in {'com.taobao.taobao', 'com.tmall.wireless'}
+            or (observation.get('native_state') or {}).get('protectedShop')):
+        return False
+    w,h=observation.get('width',0),observation.get('height',0)
+    if w<=0 or h<=0:
+        return False
+    nodes=[n for n in observation.get('targets',[]) if isinstance(n.get('bounds'),list)
+           and len(n['bounds'])==4 and all(type(v) is int for v in n['bounds'])
+           and 0<=n['bounds'][0]<n['bounds'][2]<=w and 0<=n['bounds'][1]<n['bounds'][3]<=h]
+    if any(SENSITIVE.search(label(n)) for n in nodes):
+        return False
+    shell=any(str(n.get('resource_id') or '').endswith(':id/tt_scrollerLayout')
+              and n['bounds'][2]-n['bounds'][0]>=w*.8 and n['bounds'][3]-n['bounds'][1]>=h*.5 for n in nodes)
+    gallery=any(str(n.get('class') or '')=='com.taobao.android.detail.ttdetail.widget.TTViewPager'
+                and n['bounds'][1]<h*.25 and n['bounds'][2]-n['bounds'][0]>=w*.8 for n in nodes)
+    footer=[n for n in nodes if n['bounds'][1]>=h*.85]
+    navigation={label(n) for n in footer}.intersection({'店铺','客服','收藏'})
+    purchase=any(label(n) in {'领券购买','立即购买'} and n['bounds'][2]-n['bounds'][0]>=w*.35
+                 and n['bounds'][2]>=w*.75 for n in footer)
+    price=any(h*.25<n['bounds'][1]<h*.85 and re.search(r'[¥￥]\s*\d',label(n)) for n in nodes)
+    offer=any(label(n)=='查看优惠' and _narrow_offer(n,observation) for n in nodes)
+    return bool(shell and gallery and len(navigation)>=2 and purchase and price and offer)
+
+
+def _narrow_offer(node, observation):
+    left,top,right,bottom=node['bounds'];w,h=observation['width'],observation['height']
+    return (left>=w*.7 and 0<right-left<=w*.1 and h*.25<top<bottom<h*.85
+            and bottom-top<=h*.06)
+
+
+def _taobao_offer_rows(observation, matches):
+    """Resolve two named chevrons by their own visible offer row, not DOM order."""
+    if observation.get('package') not in {'com.taobao.taobao','com.tmall.wireless'} or len(matches)!=2:
+        return None
+    if len({node.get('parent_id') for node in matches})!=1:
+        return None
+    rows={}
+    for node in matches:
+        if label(node)!='查看优惠' or not _narrow_offer(node,observation) or not node.get('parent_id'):
+            return None
+        left,top,_,bottom=node['bounds']
+        siblings=[n for n in observation['targets'] if n.get('parent_id')==node['parent_id']]
+        headings=[label(n).rstrip(':：') for n in siblings
+                  if label(n).rstrip(':：') in {'已享受','可再享'} and n['bounds'][2]<observation['width']*.35
+                  and min(bottom,n['bounds'][3])-max(top,n['bounds'][1])>=min(bottom-top,n['bounds'][3]-n['bounds'][1])*.5]
+        if len(headings)>1:
+            return None
+        siblings_ids={n['id'] for n in siblings}
+        benefits=[n for n in observation['targets'] if n['id'] in siblings_ids or n.get('parent_id') in siblings_ids]
+        terms=[n for n in benefits if n['bounds'][2]<=left and top<=(n['bounds'][1]+n['bounds'][3])/2<=bottom
+               and re.search(r'\d',label(n)) and OFFER.search(label(n))]
+        if not terms:
+            return None
+        kind=headings[0] if headings else 'price_row'
+        if kind in rows:
+            return None
+        if not headings:
+            # Another recorded layout has no applied heading: its compact
+            # discount strip sits immediately below the product price. Bind
+            # the read-only arrow there without inferring application status.
+            if (len([n for n in terms if not CLAIM.search(label(n))])<2
+                    or not any(0<=top-n['bounds'][3]<=observation['height']*.05 and n['bounds'][2]<=left
+                        and re.search(r'(?:优惠前|补后|到手|售价|价格|券后).*?[¥￥]\s*\d',label(n)) for n in siblings)):
+                return None
+        rows[kind]=node
+    if set(rows)=={'已享受','可再享'}:
+        return rows['已享受']
+    if set(rows)=={'price_row','可再享'} and rows['price_row']['bounds'][3]<rows['可再享']['bounds'][1]:
+        return rows['price_row']
+    return None
 
 
 def same_capture_surface(before, after):
@@ -224,6 +305,9 @@ def entry(observation):
     primary = [t for t in matches if label(t) not in SECTION]
     matches = primary or matches
     if len(matches) != 1:
+        paired=_taobao_offer_rows(observation,matches)
+        if paired:
+            return paired
         for name in dict.fromkeys(label(t) for t in matches):
             group = [n for n in matches if label(n) == name]
             if len(group) == 1 and name in SECTION and _click_target(group[0], observation).get('clickable'):
@@ -407,6 +491,60 @@ def offer_action(observation, captured):
     return None
 
 
+def _jd_offer_text_action(observation, records):
+    """Bind a visible JD offer-row caption to its own live, semantic arrow.
+
+    Some JD trees omit 可再享 while retaining the row and its arrow. The local
+    OCR spelling 可再亨 is accepted only with two matching native offer texts
+    inside that same row; it is never a global label correction.
+    """
+    if observation.get('package') != 'com.jingdong.app.mall' or page(observation) != 'PRODUCT_DETAIL':
+        return None
+    from guided_offer_regions import valid_records
+    w,h=observation['width'],observation['height']
+    captions=[r for r in valid_records(records) if re.match(r'^可再[享亨]\s*[:：]',r['text'].strip())
+              and r['bounds'][0]<=w*.1 and h*.25<r['bounds'][1]<r['bounds'][3]<h*.85]
+    if len(captions)!=1:
+        return None
+    caption=captions[0]; box=caption['bounds']
+    nodes=observation['targets']; by_id={n['id']:n for n in nodes}
+    compact=re.sub(r'\s+','',caption['text'])
+    found={}
+    for arrow in nodes:
+        left,top,right,bottom=arrow['bounds']
+        if (not arrow.get('clickable') or not arrow.get('enabled',True)
+                or not (arrow.get('native_target') or {}).get('enabled',True) or label(arrow)
+                or not str(arrow.get('class','')).endswith('ImageView')
+                or not (left>w*.85 and 0<right-left<w*.1 and 0<bottom-top<h*.06
+                        and top<=((box[1]+box[3])/2)<=bottom and box[2]<left)):
+            continue
+        row=by_id.get(arrow.get('parent_id'))
+        if (not row or not row.get('clickable') or not row.get('enabled',True)
+                or not (row.get('native_target') or {}).get('enabled',True)):
+            continue
+        l,t,r,b=row['bounds']
+        if not (r-l>=w*.7 and 0<b-t<=h*.12 and l<=box[0]<box[2]<=left<right<=r
+                and t<=min(top,box[1])<max(bottom,box[3])<=b):
+            continue
+        def descendant(node):
+            for _ in range(8):
+                if node.get('parent_id')==row['id']:
+                    return True
+                node=by_id.get(node.get('parent_id'))
+                if not node:
+                    break
+            return False
+        proof=[label(n) for n in nodes if descendant(n) and len(label(n))>=4
+               and (OFFER.search(label(n)) or re.search(r'贴息|息费',label(n)))
+               and re.sub(r'\s+','',label(n)) in compact
+               and l<=n['bounds'][0]<n['bounds'][2]<left and t<=n['bounds'][1]<n['bounds'][3]<=b
+               and min(box[3],n['bounds'][3])>max(box[1],n['bounds'][1])
+               and not re.search(r'领取|领券|购买|开通|加入购物车',label(n))]
+        if len(set(proof))>=2 and any(re.search(r'\d',s) and (OFFER.search(s) or '折' in s) for s in proof):
+            found[arrow['id']]=tap(arrow,'OPEN_DISCOUNT_PANEL','查看优惠明细')
+    return next(iter(found.values())) if len(found)==1 else None
+
+
 def offer_text_action(observation, records):
     # Match an exact navigational caption to one small live clickable node.
     # A word inside a large picture or an adjacent claim button is insufficient.
@@ -427,7 +565,9 @@ def offer_text_action(observation, records):
                         (row['bounds'][2]-row['bounds'][0])*(row['bounds'][3]-row['bounds'][1]) < observation['width']*observation['height']*.4
                         for row in observation['targets'])):
                 candidates[n['id']] = tap(n, 'OPEN_DISCOUNT_PANEL', name)
-    return next(iter(candidates.values())) if len(candidates) == 1 else None
+    if candidates:
+        return next(iter(candidates.values())) if len(candidates) == 1 else None
+    return _jd_offer_text_action(observation, records)
 
 
 def same_control(before, action, after, rebound):

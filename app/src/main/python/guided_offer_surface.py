@@ -55,7 +55,8 @@ def tab_records(records):
 def jd_cart_footer_proof(frame, records):
     """Read-only JD cart identity when OCR joins its heading with delivery text.
 
-    The bare decimal is an identity landmark, never authority for a quote.
+    The numeric price region is an identity landmark, never authority for a quote.
+    OCR can omit its decimal; amount verification is separate from opening details.
     """
     if not frame or frame.get('package') != 'com.jingdong.app.mall':
         return False
@@ -74,7 +75,7 @@ def jd_cart_footer_proof(frame, records):
     if not any(b[1]>=h*.85 and b[2]<w*.4 and re.fullmatch(r'[O0〇○]?全选',name)
         and abs((b[1]+b[3]-box[1]-box[3])/2)<=h*.065 for name,b in pairs):
         return False
-    totals=[b for name,b in pairs if re.fullmatch(r'[¥￥*]?\d{1,8}\.\d{2}',name)
+    totals=[b for name,b in pairs if re.fullmatch(r'[¥￥*]?(?:\d{1,8}\.\d{2}|\d{3,10})',name)
         and b[1]>=h*.85 and b[3]<=h*.985 and b[0]>=w*.3 and b[2]<=box[0]-w*.04
         and b[3]-b[1]<=h*.045 and abs((b[1]+b[3]-box[1]-box[3])/2)<=h*.065]
     return len(totals)==1
@@ -107,7 +108,7 @@ def cart_entry(frame, records):
         text=footer.normalized(row['text'])
         match=re.fullmatch(r'(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\d+(?:\.\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?',text)
         if not match and jd_proof:
-            match=re.fullmatch(r'共[减減][¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›]?',text)
+            match=re.fullmatch(r'共[减減][¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?',text)
         if not match:
             continue
         l,t,r,b=row['bounds']

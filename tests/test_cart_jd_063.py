@@ -154,7 +154,7 @@ class JD063CartTests(unittest.TestCase):
         original=EVIDENCE['one']['records'];current=frame('one')
         self.assertIsNone(surface.cart_entry({**current,'package':'com.taobao.taobao'},original))
         def replace(old,next):return [{**row,'text':next} if old in row['text'] else row for row in original]
-        for rows in [replace('购物车','订单详情(20)'),replace('去结算','去结算(0)'),replace('10995.00','1099500'),
+        for rows in [replace('购物车','订单详情(20)'),replace('去结算','去结算(0)'),replace('10995.00','优惠前10995.00'),
             replace('全选','选择'),replace('共減','明细'),replace('共減','共減¥1504.00 明细并结算'),
             replace('共減','领券共減¥1504.00 明细'),replace('共減','共減¥1504.00 支付明细'),
             original+[next(row for row in original if '购物车' in row['text'])],

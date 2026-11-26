@@ -29,6 +29,19 @@ internal object GuidedSurface {
         "价格详情","优惠与服务","优惠活动","优惠权益","更多优惠","全部优惠","优惠券","优惠信息","优惠明细及规则",
         "凑单规则","满减详情","满减规则","活动详情")
     private val closeNames = setOf("关闭","收起","关闭优惠","关闭弹窗","关闭面板","关闭浮层","关闭窗口","×","✕","✖")
+    private val popupCloseNames = setOf("关闭","关闭弹窗","关闭广告","关闭浮层","关闭窗口","×","✕","✖","跳过","跳过广告")
+    /** The live screen still shows a small popup close control mid-screen ("关闭按钮" reads as "关闭"). */
+    internal fun popupClose(state: JSONObject): Boolean {
+        val w = state.optInt("width"); val h = state.optInt("height")
+        if (w <= 0 || h <= 0) return false
+        return nodes(state).any { n ->
+            val b = n.optJSONObject("bounds") ?: return@any false
+            val cy = (b.optInt("top") + b.optInt("bottom")) / 2
+            n.optBoolean("clickable") && navigationLabel(n.optString("text")) in popupCloseNames &&
+                b.optInt("right") - b.optInt("left") in 1..(w * 16 / 100) && b.optInt("bottom") - b.optInt("top") in 1..(h * 9 / 100) &&
+                cy > h * 15 / 100 && cy < h * 92 / 100
+        }
+    }
     internal fun offerSurface(state: JSONObject): Boolean {
         val labels = words(state).map(::navigationLabel)
         val breakdown = labels.any { "更多优惠" in it } && labels.any { "已享" in it && "优惠" in it ||
@@ -223,7 +236,7 @@ internal object GuidedSurface {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
                 (searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||
                     kind == "tap" && intent == "OPEN_SEARCH" && SearchEntryGuard.stable(expected,current,searchControl))
-            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
+            val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "CLOSE_POPUP", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)
             if (!search && !navigation) return false
         }
@@ -236,6 +249,9 @@ internal object GuidedSurface {
         }
         if (kind == "tap" && intent in setOf("OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW")) return boundNavigationTarget && offerSurface(current) || visualOffer
         if (kind == "tap" && intent == "CLOSE_CART_SHEET") return boundNavigationTarget && canCapture(current)
+        // A shop popup's own close control, bound to the exact live node (Python found it
+        // under a poplayer/dialog body); the semantic click never reaches the popup's buttons.
+        if (kind == "tap" && intent == "CLOSE_POPUP") return boundNavigationTarget && popupClose(current)
         return (kind == "type_text" && intent == "TYPE_SEARCH") ||
             (kind == "tap" && intent in setOf("OPEN_SEARCH", "SUBMIT_SEARCH", "OPEN_DISCOUNT_PANEL", "OPEN_CART"))
     }

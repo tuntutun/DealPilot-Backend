@@ -139,28 +139,65 @@ class OfferScan:
                 observation = {**observation, 'verified_cart_photo': True}
         return observation, frame
 
+    def entry_diagnostic(self, observation, frame, reason, action=None, previous=None, rebound=None):
+        """Record only entry controls, not the product title or the whole screen."""
+        def control(view, proposal):
+            if not proposal:
+                return None
+            node=next((n for n in view.get('targets',[]) if n['id']==proposal.get('target_id')),None)
+            return {'id':proposal.get('target_id'), 'text':pages.label(node) if node else proposal.get('target_text'),
+                    'bounds':node.get('bounds') if node else None}
+        candidates=[{'id':n['id'],'text':pages.label(n),'bounds':n['bounds']}
+                    for n in observation.get('targets',[]) if pages.label(n) in pages.ENTRY][:8]
+        data={'scope':self.scope, 'source':observation.get('observation_id'),
+              'frame_ref':(frame or {}).get('observation_id'), 'page':pages.page(observation),
+              'frame_current':bool(frame and frame.get('observation_id')==observation.get('observation_id')),
+              'reason':reason, 'candidates':candidates,
+              'action':control(previous or observation,action), 'rebound':control(observation,rebound)}
+        if previous:
+            data['previous_source']=previous.get('observation_id')
+        if reason=='action_rejected':
+            receipt=self.guide.get('last_offer_action') or {}
+            data['receipt']={k:receipt.get(k) for k in ('key','sent','accepted','error')}
+        self.runtime.store.event(self.args[0],'GUIDED_OFFER_ENTRY_DIAGNOSTIC',
+                                 message='优惠入口尚未打开，已记录定位原因',data=data)
+
     def find(self, observation, frame):
         for i in range(3):
             if self.product_changed(observation):
+                self.entry_diagnostic(observation,frame,'identity_changed')
                 return observation, None
             if observation['package'] != self.package or pages.page(observation) != 'PRODUCT_DETAIL':
+                self.entry_diagnostic(observation,frame,'not_product_detail')
                 break
             title = pages.detail_title(observation, self.guide['query'])
             action = pages.offer_action(observation, bool(frame))
             words = []
+            jd_ocr_entry = False
             if not action and frame:
                 words = self.runtime._frame_words(frame)
                 if pages.breakdown([r.get('text', '') for r in words]):
                     return {**observation, 'visual_breakdown': True}, frame
                 action = pages.offer_text_action(observation, words)
+                jd_ocr_entry = bool(action and observation['package']=='com.jingdong.app.mall')
+                if jd_ocr_entry and (not frame.get('observation_id')
+                        or frame['observation_id']!=observation.get('observation_id')):
+                    self.entry_diagnostic(observation,frame,'stale_entry_frame',action)
+                    break
             if action:
                 current = self.read()
                 if self.product_changed(current, title):
+                    self.entry_diagnostic(current,frame,'identity_changed_after_read',action,observation)
                     return current, None
                 if current['package'] != self.package or pages.page(current) != 'PRODUCT_DETAIL':
+                    self.entry_diagnostic(current,frame,'page_changed_after_read',action,observation)
                     return current, None
+                if jd_ocr_entry and not pages.same_capture_surface(observation,current):
+                    self.entry_diagnostic(current,frame,'page_changed_after_read',action,observation)
+                    return current,None
                 rebound = pages.offer_action(current, bool(frame)) or pages.offer_text_action(current, words)
                 if not pages.same_control(observation, action, current, rebound):
+                    self.entry_diagnostic(current,frame,'control_changed',action,observation,rebound)
                     break
                 self.root_entry = next((name for name, n in pages.browse_links(current).items()
                                         if n['id'] == rebound['target_id']), None)
@@ -180,13 +217,22 @@ class OfferScan:
                             data={'attempt':i+1,'source':current['observation_id'],'error':receipt['error']})
                         self.runtime._pause(self.args[0],.25)
                         observation=self.read();frame=None
-                        if self.product_changed(observation, title):return observation,None
+                        if self.product_changed(observation, title):
+                            self.entry_diagnostic(observation,frame,'identity_changed_after_retry')
+                            return observation,None
                         if surface_name(observation):return observation,None
                         continue
-                if self.product_changed(current, title):return current,None
+                    self.entry_diagnostic(current,frame,'action_rejected',action,observation,rebound)
+                if self.product_changed(current, title):
+                    self.entry_diagnostic(current,frame,'identity_changed_after_action',action,observation,rebound)
+                    return current,None
                 if current['package'] == self.package and not surface_name(current):
-                    return self.probe(current, 'offer-open-check')
+                    checked,checked_frame=self.probe(current, 'offer-open-check')
+                    if not surface_name(checked):
+                        self.entry_diagnostic(checked,checked_frame or frame,'opened_surface_unconfirmed',action,observation)
+                    return checked,checked_frame
                 return current, None
+            self.entry_diagnostic(observation,frame,'entry_not_found')
             break  # Entry search never scrolls the underlying product detail.
         return observation, frame
 
