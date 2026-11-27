@@ -538,6 +538,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             # Permission to inspect fresh pixels of the same confirmed surface;
             # _cart_probe must still classify those pixels before using them.
             surface = 'picture_cart'
+        read_started = time.monotonic()
         observation = self.device.observe(
             task_id,
             context['runtime']['serial'],
@@ -547,6 +548,13 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             expected=expected,
             **extra,
         )
+        if surface == 'search':
+            self.store.event(task_id, 'GUIDED_SEARCH_READ', message='读取搜索页面',
+                duration_ms=round((time.monotonic() - read_started) * 1000, 3),
+                data={'after_action': (guide.get('last_search_action') or {}).get('intent', 'initial'),
+                      'observation_id': observation.get('observation_id'), 'package': observation.get('package'),
+                      'target_count': len(observation.get('targets') or []), 'error': observation.get('error'),
+                      'capture_diagnostics': observation.get('capture_diagnostics')})
         self._check(task_id, generation)
         if not observation.get('ok') or not (observation.get('native_state') or {}).get('screenReady'):
             if picture:
@@ -638,6 +646,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             task_id,
             'GUIDED_ACTION',
             message=('输入搜索词：' + action.get('text', '')) if intent == 'TYPE_SEARCH' else action.get('target_text') or intent,
+            duration_ms=result.get('duration_ms') if guide['step'] == 'search' else None,
             data={
                 'intent': intent,
                 'source': observation['observation_id'],
@@ -646,6 +655,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 'error': result.get('error'),
                 'detail': result.get('detail'),
                 'capture_diagnostics': result.get('capture_diagnostics'),
+                'timings': result.get('timings') if guide['step'] == 'search' else None,
                 'request_id': request['request_id'],
                 'target_text': action.get('target_text'),
                 'input_text': action.get('text') if intent == 'TYPE_SEARCH' else None,
@@ -960,9 +970,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         return observation
 
     def _guide_after(self, task_id, context, generation, ready, waits=None):
-        waits = waits or ((0.20, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (.25, .40, .65, 1.0))
+        waits = waits or ((0, 0.45, 1.0, 1.8, 2.8) if context['guided']['step'] == 'search' else (.25, .40, .65, 1.0))
         for delay in waits:
-            self._pause(task_id, delay)
+            if delay:
+                self._pause(task_id, delay)
             observation = self._guide_read(task_id, context, generation)
             if ready(observation):
                 break
@@ -983,10 +994,11 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             scope += ':' + str(guide.get('resume_attempt_id') or '')
         stamp = scope + ':' + fingerprint
         seen = guide.setdefault('pictures', {})
-        if (section == 'offers' and guide['step'] in {'picture_offers', 'read_offers'}
-                and stamp in seen and guide.get('command_id')):
+        if (section in {'detail', 'offers'} and guide['step'] in {'picture_offers', 'read_offers'}
+                and guide.get('command_id')):
             # A new manual handoff may show different WebView pixels with the same native labels.
-            # A previously failed screenshot must not poison a new explicit retry.
+            # Scope the first read too: one command reuses its own frame, while a
+            # later explicit retry never reuses a previous frame or failed read.
             stamp += ':' + guide['command_id']
         if stamp in seen:
             ref = seen[stamp]

@@ -33,6 +33,10 @@ class MobileService : Service() {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction("task_control")
                 .putExtra("task", task).putExtra("control", action))
         }
+        fun message(context: Context, task: String, requestId: String, text: String) {
+            context.startForegroundService(Intent(context, MobileService::class.java).setAction("task_message")
+                .putExtra("task", task).putExtra("request_id", requestId).putExtra("text", text))
+        }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val controller get() = (application as MobileApplication).controller
@@ -71,6 +75,27 @@ class MobileService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "task_message") scope.launch {
+            val taskId = intent.getStringExtra("task").orEmpty()
+            val requestId = intent.getStringExtra("request_id").orEmpty()
+            val result = runCatching { controller.message(taskId, requestId, intent.getStringExtra("text").orEmpty()) }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { receipt ->
+                    // Only the UI still holding this exact submission may consume its acknowledgement.
+                    // A late message response must not replace the status of a newer task.
+                    if (receipt.optBoolean("accepted") && receipt.optString("task_id") == taskId &&
+                        receipt.optString("request_id") == requestId) {
+                        PhoneAccessibilityService.instance?.messageAccepted(taskId, requestId)
+                    } else {
+                        PhoneAccessibilityService.instance?.messageFailed(taskId, requestId,
+                            receipt.optString("message").takeIf { it.isNotBlank() } ?: "消息尚未确认接收，请重试")
+                    }
+                }.onFailure {
+                    PhoneAccessibilityService.instance?.messageFailed(taskId, requestId,
+                        "消息尚未确认接收，内容已保留，请重试或回 DP 查看")
+                }
+            }
+        }
         if (intent?.action == "workbench_entered") scope.launch {
             val id = NativeActionPolicy.taskId(intent.getStringExtra("task")) ?: return@launch
             runCatching { controller.workbenchEntered(id) }.onSuccess { result ->
@@ -89,7 +114,7 @@ class MobileService : Service() {
             val result = runCatching { controller.controlTask(intent.getStringExtra("task").orEmpty(), intent.getStringExtra("control").orEmpty()) }
             withContext(Dispatchers.Main) {
                 result.onSuccess { PhoneAccessibilityService.instance?.showStatus(it) }.onFailure {
-                    PhoneAccessibilityService.instance?.choiceFailed()
+                    PhoneAccessibilityService.instance?.choiceFailed(intent.getStringExtra("task").orEmpty())
                     android.widget.Toast.makeText(this@MobileService, "操作未完成，请重试或回 DP 查看", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
@@ -99,7 +124,7 @@ class MobileService : Service() {
                 intent.getStringExtra("choice").orEmpty(),intent.getBooleanExtra("automatic", false)) }
             withContext(Dispatchers.Main) {
                 result.onSuccess { PhoneAccessibilityService.instance?.showStatus(it) }.onFailure {
-                    PhoneAccessibilityService.instance?.choiceFailed()
+                    PhoneAccessibilityService.instance?.choiceFailed(intent.getStringExtra("task").orEmpty())
                     if (!intent.getBooleanExtra("automatic",false))
                         android.widget.Toast.makeText(this@MobileService,"交接已更新，请查看当前任务进度",android.widget.Toast.LENGTH_SHORT).show()
                 }

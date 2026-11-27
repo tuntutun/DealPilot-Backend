@@ -165,9 +165,13 @@ def _device_type(adb, targets_for_state):
         def ensure_visual(self, task_id, serial, observation):
             return observation if observation.get('screenshot_path') else self.observe(task_id, serial)
 
-        def _foreground_check(self, serial, record, action, timings):
-            state = (_rpc(self.bridge, 'guided_state', {'platform': record['payload']['guided_platform']})
+        def _foreground_check(self, serial, record, action, timings, *, window_only=False):
+            started = time.monotonic()
+            state = (_rpc(self.bridge, 'state', {'window_only': True}) if window_only else
+                     _rpc(self.bridge, 'guided_state', {'platform': record['payload']['guided_platform']})
                      if record['payload'].get('guided_platform') else _rpc(self.bridge, 'state'))['state']
+            timings.append({'stage': 'foreground_check', 'window_only': window_only,
+                            'duration_ms': round((time.monotonic() - started) * 1000, 3)})
             expected = record['payload']['native_state']
             if (state.get('observerEpoch'), state.get('windowId'), state.get('packageName'),
                     state.get('width'), state.get('height')) != (
@@ -295,6 +299,7 @@ def _device_type(adb, targets_for_state):
 
         def _execute(self, task_id, serial, proposal, observation, owner, handoff=None):
             started = time.monotonic()
+            timings = []
             result = {'ok': False, 'status': 'rejected', 'sent': False,
                       'system_accepted': False, 'effect_verified': False}
             dispatching = False
@@ -318,7 +323,17 @@ def _device_type(adb, targets_for_state):
                     else:
                         if not observation.get('input_allowed'):
                             raise adb.ADBError('observation_foreground_unverified', 'Observe a stable unlocked screen first')
-                        self._foreground_check(serial, record, action, [])
+                        # Search only needs window identity here. Android still
+                        # binds a fresh full page and target immediately before
+                        # dispatch; no offer/cart/capture inherits this shortcut.
+                        search_control = (action, args.get('native_intent')) in {
+                            ('tap', 'OPEN_SEARCH'), ('type_text', 'TYPE_SEARCH'), ('tap', 'SUBMIT_SEARCH')}
+                        search_launch = action == 'open_app' and args.get('search_home') is True
+                        search_check = (observation.get('surface') == 'search' and
+                                        observation.get('guided_platform') and args.get('guided') is True and
+                                        (search_control or search_launch))
+                        args['search_dispatch'] = bool(search_check)
+                        self._foreground_check(serial, record, action, timings, window_only=bool(search_check))
                         self._owner_check(serial, owner, task_id)
                         # Mark before calling Android: an interrupted bridge response
                         # must never cause a possibly delivered gesture to be replayed.
@@ -360,7 +375,7 @@ def _device_type(adb, targets_for_state):
                     result.update(status='rejected', error='android_precheck_failed',
                                   detail=str(error)[:200], sent=False)
             result['duration_ms'] = round((time.monotonic() - started) * 1000, 3)
-            result['timings'] = []
+            result['timings'] = timings
             result['adb_ms'] = 0
             return result
     return AndroidDevice
@@ -2159,6 +2174,46 @@ def control_task(task_id, action):
         raise ValueError('不支持的任务操作')
     _host['runtime'].control(str(task_id), {'action': action})
     return status()
+
+
+def message_task(task_id, request_id, text):
+    """Submit native-overlay text through the same conversation entry as /messages.
+
+    The overlay must first obtain a persisted pause (or an already stopped error).
+    The existing runtime handles
+    generation invalidation, request idempotency, five-round history and Doubao;
+    this bridge never interprets text or restarts shopping itself.
+    """
+    def receipt(accepted, message=''):
+        return json.dumps({'accepted':accepted,'task_id':task_id,'request_id':request_id,
+                           'message':message},ensure_ascii=False)
+
+    if not _host: return receipt(False,'工作台尚未就绪，请稍后重试')
+    if not isinstance(task_id,str) or not task_id:
+        return receipt(False,'当前任务已变化，请回 DP 查看')
+    if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',request_id):
+        return receipt(False,'消息标识无效，请重新打开输入框')
+    if not isinstance(text,str) or not text.strip() or len(text)>20000:
+        return receipt(False,'请输入消息，且不超过20000字')
+    runtime,store=_host['runtime'],_host['store']
+    with runtime._condition:
+        task=store.get_task(task_id)
+        if not task: return receipt(False,'当前任务已删除，请回 DP 查看')
+        duplicate=any(turn.get('request_id')==request_id
+                      for turn in (task.get('conversation') or {}).get('turns',[]))
+        if not duplicate:
+            current=runtime._active_task_id or _recent_task_id(store)
+            if current!=task_id or _overlay_task(task) is None:
+                return receipt(False,'当前任务已变化或结束，请回 DP 查看')
+            if task.get('status') not in {'PAUSED','ERROR'}:
+                return receipt(False,'请先暂停当前任务，再发送消息')
+        try:
+            # Duplicate requests still pass through the runtime's content-signature
+            # check. A lost acknowledgement cannot append a second user message.
+            runtime.conversation_message(task_id,{'text':text,'images':[],'request_id':request_id})
+        except (ValueError,RuntimeError) as error:
+            return receipt(False,str(error))
+    return receipt(True)
 
 
 def control_guided(task_id, handoff_id, choice, automatic=False):

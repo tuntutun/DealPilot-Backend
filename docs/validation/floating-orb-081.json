@@ -1,0 +1,52 @@
+{
+  "version": "0.5.81-floating-orb",
+  "version_code": 82,
+  "base_test_commit": "9bd481ac8ecd6da34ec2c21fde612cbe5fca44e4",
+  "included_search_offer_commit": "7c1a72b350f1c1181118903e5730302cb546c561",
+  "scope": [
+    "Native translucent orb with state icons, four action bubbles, drag/snap, reduced-motion support and manual handoff hints",
+    "Long-press task options, all server handoff choices, retry, pause/resume, return to DP and demand editing",
+    "Real conversation transport with task/request binding, idempotent retry and up to five previous conversation turns",
+    "Explicit cancellation authorization; uncertain cancellation stays paused; changed requirements retain prior results",
+    "Input freezes subsequent shopping actions, observers and screenshots; capture suppresses all overlay windows; completed single-platform tasks remain finished",
+    "In-session drafts; stable panels preserve scroll; no per-frame drawing allocations"
+  ],
+  "validation": {
+    "python_full_suite": {
+      "tests": 737,
+      "passed": 737
+    },
+    "python_final_message_suite": {
+      "tests": 13,
+      "passed": 13,
+      "note": "Includes one additional ERROR-state demand-editing regression added after the full suite; 738 unique tests passed across these runs."
+    },
+    "android_unit": {
+      "tests": 201,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "assemble_debug": "passed",
+    "assemble_android_test": "passed",
+    "lint": {
+      "Fatal": 0,
+      "Error": 0,
+      "Warning": 27
+    },
+    "kernel_verification": {
+      "passed": true,
+      "files": 68,
+      "kernel_id": "25c678150de79613144823006a8b3c50a42faee340558e67581f92596d3077dd"
+    },
+    "independent_review": "Input gates, exact task/invitation binding, message idempotency and cancellation authorization reviewed; missing task options access fixed."
+  },
+  "limits": {
+    "live_doubao_semantics_verified": false,
+    "native_orb_device_flow_verified": false,
+    "live_shopping_flow_verified": false,
+    "device_search_latency_measured": false,
+    "installation": "Pending merge to test; user performs shopping tests",
+    "demo_uploaded": false
+  }
+}

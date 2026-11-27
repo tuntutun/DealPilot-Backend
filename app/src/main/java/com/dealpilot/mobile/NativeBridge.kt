@@ -50,7 +50,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
                 calls.values.filter { it.first == id }.forEach { it.second.cancel() }
                 JSONObject().put("ok", true)
             }
-            "state" -> runBlocking { withContext(Dispatchers.Main) { phone().state() } }
+            "state" -> runBlocking { withContext(Dispatchers.Main) { phone().state(input.optBoolean("window_only", false)) } }
             "guided_state" -> runBlocking { withContext(Dispatchers.Main) { phone().readGuidedState(input.getString("platform")) } }
             "guided_picture" -> runBlocking { withContext(Dispatchers.Main) {
                 if (owner != "AGENT" || ownerTask != input.getString("task_id")) JSONObject().put("ok", false).put("error", "manual_owner")
