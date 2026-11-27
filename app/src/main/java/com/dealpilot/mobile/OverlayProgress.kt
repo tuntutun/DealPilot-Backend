@@ -17,6 +17,9 @@ internal data class OverlayProgress(
     val summary: String = "",
     val guidance: OverlayGuidance? = null
 ) {
+    fun primaryChoice(manual: Boolean): Pair<String, String>? =
+        (if (manual) choices.firstOrNull { it.first == "read_offers" } else null) ?: choices.firstOrNull()
+
     companion object {
         private val phases = listOf(
             setOf("DEMAND") to "理解需求",

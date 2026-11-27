@@ -262,7 +262,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     suspend fun readGuidedState(platform: String): JSONObject {
         hideControls()
-        try { awaitControlsHidden(); return guidedState(platform) }
+        try { if (!awaitControlsHidden()) return overlayHiddenFailure(); return guidedState(platform) }
         finally { restoreControls() }
     }
     private fun snapshot(packages: Set<String>? = null, suppliedRoot: AccessibilityNodeInfo? = null, live: List<Node>? = null): JSONObject {
@@ -322,7 +322,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     suspend fun state(): JSONObject {
         // Pre-dispatch checks need the same unobscured surface as screenshots.
         hideControls()
-        try { awaitControlsHidden(); return JSONObject().put("ok", true).put("state", snapshot()) }
+        try { if (!awaitControlsHidden()) return overlayHiddenFailure(); return JSONObject().put("ok", true).put("state", snapshot()) }
         finally { restoreControls() }
     }
     fun restoreShop(platform: String): JSONObject {
@@ -347,7 +347,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     /** Window removal and accessibility-cache invalidation are asynchronous on some phones.
      * Wait for our removed window to disappear; never exempt overlays from input guards. */
-    private suspend fun awaitControlsHidden() {
+    private suspend fun awaitControlsHidden(): Boolean {
         val deadline = android.os.SystemClock.elapsedRealtime() + 900
         do {
             delay(80)
@@ -356,9 +356,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                 window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
                     (window.id == taskOverlay.removedWindowId || window.root?.packageName?.toString() == packageName)
             }
-            if (!pending) return
+            if (!pending) return true
         } while (android.os.SystemClock.elapsedRealtime() < deadline)
+        return false
     }
+
+    private fun overlayHiddenFailure() = receipt(false, false, "overlay_not_hidden")
+        .put("message", "悬浮指引尚未收起，请稍后重试。")
+        .put("capture_diagnostics", JSONObject().put("overlay", taskOverlay.diagnostics()))
 
     private suspend fun screenshotOnce(): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -402,7 +407,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val expectedSku = SelectedSku.from(expected)
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             // Retry while the page is still scrolling or loading, so the PNG and
             // the native tree describe the same layout. Text-only changes such
             // as countdowns do not count as motion.
@@ -553,7 +558,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (kind == "type_text" && (rebound == null || !rebound.live.isEditable)) return receipt(false, false, "input_target_changed")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
             // Hiding the overlay and waiting can invalidate an AccessibilityNodeInfo.
@@ -606,7 +611,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val py = args.getInt(if (kind == "tap") "y" else "y1")
                 val current = snapshot()
                 if (pointCovered(current, px, py, target == null))
-                    return receipt(false, false, "input_point_obscured")
+                    return obscuredReceipt(current, px, py, target == null)
                 // The proposal's own label is the model's claim; also gate the
                 // controls actually under the point, without the tree node cap.
                 if (kind == "tap" && !args.has("visual_offer_ref")) {
@@ -763,14 +768,28 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun pointCovered(state: JSONObject, x: Int, y: Int, sameAppPopup: Boolean = false): Boolean {
+        return ForegroundWindowPolicy.pointCovered(state.getInt("windowId"), x, y, inputWindows(state), allowSameAppPopups = sameAppPopup)
+    }
+
+    private fun inputWindows(state: JSONObject): List<InputWindow> {
         val visible = state.getJSONArray("windows")
-        val windows = (0 until visible.length()).map { index ->
+        return (0 until visible.length()).map { index ->
             val win = visible.getJSONObject(index)
             val box = win.getJSONObject("bounds")
             InputWindow(win.getInt("id"), win.getInt("layer"), box.getInt("left"), box.getInt("top"),
                 box.getInt("right"), box.getInt("bottom"), win.optInt("type"), if (win.isNull("package")) null else win.optString("package"))
         }
-        return ForegroundWindowPolicy.pointCovered(state.getInt("windowId"), x, y, windows, allowSameAppPopups = sameAppPopup)
+    }
+
+    private fun obscuredReceipt(state: JSONObject, x: Int, y: Int, sameAppPopup: Boolean): JSONObject {
+        val blockers = ForegroundWindowPolicy.blockingWindows(state.getInt("windowId"), x, y, inputWindows(state), sameAppPopup)
+        val diagnostic = JSONObject().put("x", x).put("y", y).put("window_id", state.getInt("windowId"))
+            .put("blocking_windows", JSONArray(blockers.map { win -> JSONObject().put("id", win.id).put("layer", win.layer)
+                .put("type", win.type).put("package", win.packageName).put("own_overlay", win.packageName == packageName)
+                .put("bounds", JSONArray(listOf(win.left, win.top, win.right, win.bottom))) }))
+        return receipt(false, false, "input_point_obscured")
+            .put("message", "目标位置被悬浮控件遮挡，请移开遮挡后重试。")
+            .put("capture_diagnostics", JSONObject().put("input_occlusion", diagnostic).put("overlay", taskOverlay.diagnostics()))
     }
 
     private fun sameButton(a: JSONObject, b: JSONObject): Boolean =
@@ -795,7 +814,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             ?:return receipt(false,false,"readonly_offer_image_missing")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge=(application as MobileApplication).controller.bridge
             fun permitted(state:JSONObject)=bridge.owner=="AGENT" && bridge.ownerTask==task &&
                 state.optString("packageName") in guidedPackages(args.optString("platform")) &&
@@ -868,7 +887,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             ?:return receipt(false,false,"cart_discount_image_missing")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge=(application as MobileApplication).controller.bridge
             fun permitted(state:JSONObject)=bridge.owner=="AGENT"&&bridge.ownerTask==task&&
                 state.optString("packageName")=="com.taobao.taobao"&&sameSurface(expected,state)&&
@@ -919,7 +938,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             ?: return recorded(false,false,"cart_offer_image_missing")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge=(application as MobileApplication).controller.bridge
             fun permission(state:JSONObject):JSONObject {
                 val failure=GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)
@@ -1032,7 +1051,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             ?: return receipt(false,false,"receipt_image_missing")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge=(application as MobileApplication).controller.bridge
             val before=snapshot(guidedPackages(args.optString("platform")))
             if(bridge.owner!="AGENT" || bridge.ownerTask!=task || !sameSurface(expected,before) ||
@@ -1104,7 +1123,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             lastGuidedFrame != (taskId to proof.ref)) return receipt(false,false,"selection_image_mismatch")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             awaitQuiet(600)
             val bridge = (application as MobileApplication).controller.bridge
             val allowed = guidedPackages(args.optString("platform"))
@@ -1184,7 +1203,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val id = input.getString("request_id")
         hideControls()
         try {
-            awaitControlsHidden()
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge = (application as MobileApplication).controller.bridge
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId) return receipt(false, false, "manual_owner")
             if (id in dispatched) return receipt(false, false, "action_already_sent")

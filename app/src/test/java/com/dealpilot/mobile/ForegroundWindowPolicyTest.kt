@@ -12,6 +12,18 @@ class ForegroundWindowPolicyTest {
         assertFalse(ForegroundWindowPolicy.pointCovered(2807, 1000, 1697, windows))
         assertTrue(ForegroundWindowPolicy.pointCovered(-1, 1000, 1697, windows))
     }
+
+    @Test fun diagnosticsDistinguishOurCardFromSystemShortcutWithoutExemptingEither() {
+        val shop = InputWindow(1, 0, 0, 0, 1280, 2772, 1, "com.taobao.taobao")
+        val own = InputWindow(2, 2, 50, 1400, 1100, 2000, 4, "com.dealpilot.mobile")
+        val shortcut = InputWindow(3, 3, 1123, 1450, 1280, 1800, 4, "com.android.systemui")
+        val windows = listOf(shop, own, shortcut)
+        assertEquals(listOf(own), ForegroundWindowPolicy.blockingWindows(1, 600, 1600, windows, true))
+        assertEquals(listOf(shortcut), ForegroundWindowPolicy.blockingWindows(1, 1200, 1600, windows, true))
+        assertTrue(ForegroundWindowPolicy.pointCovered(1, 600, 1600, windows, true))
+        assertFalse(ForegroundWindowPolicy.pointCovered(1, 600, 1600, listOf(shop, shortcut), true))
+        assertTrue(ForegroundWindowPolicy.pointCovered(1, 1200, 1600, listOf(shop, shortcut), true))
+    }
     @Test fun activeAccessibilityOverlayDoesNotReplaceTheFocusedShop() {
         assertEquals(10, ForegroundWindowPolicy.select(listOf(
             ObservedWindow(10, true, true, false, 0),

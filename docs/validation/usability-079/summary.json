@@ -1,0 +1,35 @@
+{
+  "version": "0.5.79-usability",
+  "incident_task": "58d8b640-9ea0-494a-b956-0c3af58683c9",
+  "incident": {
+    "action": "OPEN_DISCOUNT_PANEL",
+    "sent": false,
+    "error": "input_point_obscured",
+    "offer_frames": 0,
+    "previous_behavior": "returned to the existing product page and silently advanced to cart selection",
+    "occluding_window_identity": "not present in the old receipt; both app progress card and system shortcuts visible in inspection screenshot"
+  },
+  "behavior": [
+    "Unopened offer reading waits for explicit retry, manual reading or skip.",
+    "Own overlay must be removed before screenshot or gesture. Blocking windows are reported.",
+    "Compact top-positioned overlay keeps primary action and failure recovery visible.",
+    "Results reveal once; received content is immediately shown on return.",
+    "Batch deletion previews selected task count and reports partial failures.",
+    "Named new-conversation entry preserves drafts and pauses unfinished work."
+  ],
+  "validation": {
+    "python_tests": 694,
+    "android_tests": 194,
+    "lint_errors": 0,
+    "lint_warnings": 25,
+    "full_live_shopping_run": false,
+    "frontend_tests": 191,
+    "browser_checks": 19,
+    "additional_browser_checks": [
+      "select all after manual selection",
+      "cancel all after manual selection",
+      "batch footer visible in viewport"
+    ]
+  },
+  "frontend": "e940b92f5cf3d239952a5dbfdcbf12bfc7ef9d33"
+}
