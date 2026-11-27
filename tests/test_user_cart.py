@@ -35,13 +35,14 @@ class UserCartFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'), 1)
         self.assertNotIn('SELECT_CART_ROW', self.bridge.operations)
 
-    def test_user_can_stop_observing_without_readding(self):
+    def test_result_automatically_stops_observing_without_readding(self):
         invitation = self.selected_panel()
         self.choose(invitation, 'add_selected')
         self.choose(self.wait('cart_select'), 'confirm_cart')
         result = self.wait('result','COMPLETED')
-        stopped = self.choose(result,'stop_observing')
+        stopped = result
         self.assertFalse(stopped['context']['guided']['cart_observing'])
+        self.assertNotIn('stop_observing', [b['id'] for b in stopped['context']['guided']['result_actions']['buttons']])
         with self.assertRaises(ValueError):
             self.choose(stopped,'read_cart',actor='cart_observer')
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),1)
@@ -60,7 +61,9 @@ class UserCartFlowTests(unittest.TestCase):
         self.assertIsNone(facts['target_total_minor'])
         old_ref=result['context']['guided']['cart_frame_ref']
         self.bridge.views['two']=cart_nodes(target_checked=True,other_checked=False,count=1)
-        queued=self.choose(result,'read_cart',actor='cart_observer')
+        with self.assertRaises(ValueError):
+            self.choose(result,'read_cart',actor='cart_observer')
+        queued=self.choose(result,'refresh')
         self.assertTrue(queued['context']['guided']['quote_pending'])
         self.assertIsNone(queued['context']['platform_reports']['source']['purchase']['baseline']['amount_minor'])
         changed=self.wait('result','COMPLETED')

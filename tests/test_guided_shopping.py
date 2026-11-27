@@ -452,8 +452,13 @@ class GuidedFlowTests(unittest.TestCase):
         )
         self.assertEqual(facts['selected_items'][0]['spec'], '规格：512 GB')
         self.assertIn('待结算商品', done['result']['summary'])
-        self.assertEqual(_overlay_task(done)['cart_signature'], 'cart-state')
-        # The cart's shop-side work is done: DealPilot's task page is brought forward once.
+        self.assertEqual(done['context']['guided']['cart_signature'], 'cart-state')
+        self.assertIsNone(_overlay_task(done))
+        # Completion is now committed before returning to DP. Wait for the
+        # separate foreground handoff rather than racing the completed checkpoint.
+        deadline = time.monotonic() + 3
+        while not any(e['kind'] == 'GUIDED_RETURN_APP' for e in self.store.events(self.id)) and time.monotonic() < deadline:
+            time.sleep(.01)
         self.assertEqual(self.bridge.shown_tasks, [(self.id, 'cart')])
         self.assertIn('GUIDED_RETURN_APP', [e['kind'] for e in self.store.events(self.id)])
         # The drawer fits on screen: its end is proven, so no end-audit pictures.

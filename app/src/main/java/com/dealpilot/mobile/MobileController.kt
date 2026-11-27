@@ -50,6 +50,8 @@ class MobileController(private val context: Context) {
     }
     fun status(): JSONObject = if (url == null) JSONObject().put("ready", false) else
         JSONObject(Python.getInstance().getModule("mobile_host").callAttr("status").toString())
+    fun workbenchEntered(expectedTaskId: String): JSONObject = JSONObject(Python.getInstance().getModule("mobile_host")
+        .callAttr("workbench_entered", expectedTaskId).toString())
     fun control(action: String): JSONObject = JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_active", action).toString())
     fun controlTask(task: String, action: String): JSONObject {
         require(task.isNotBlank() && action in setOf("pause", "resume", "cancel"))

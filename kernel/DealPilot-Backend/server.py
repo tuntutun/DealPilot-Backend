@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
+import hashlib
 import json
 import mimetypes
 import os
@@ -175,6 +176,10 @@ def _task_input(body):
     if isinstance(quantity, bool) or not isinstance(quantity, int) or not 1 <= quantity <= 9999:
         raise RequestError(400, "invalid_quantity", "quantity must be an integer between 1 and 9999")
     result.update(source_platform=platform, quantity=quantity)
+    if 'conversation_mode' in body:
+        if not isinstance(body['conversation_mode'], bool):
+            raise RequestError(400, 'invalid_input', 'conversation_mode must be boolean')
+        result['conversation_mode'] = body['conversation_mode']
     images = body.get("images", [])
     if not isinstance(images, list) or len(images) > MAX_IMAGES:
         raise RequestError(400, "invalid_images", "images must be a list of at most %d images" % MAX_IMAGES)
@@ -609,6 +614,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, result)
         elif len(segments) == 4 and segments[:2] == ["api", "tasks"] and segments[3] == "control":
             self._post_control(segments[2])
+        elif len(segments) == 4 and segments[:2] == ["api", "tasks"] and segments[3] == "messages":
+            self._post_message(segments[2])
         elif path == "/api/device/observe":
             body = self._body(optional=True)
             task_id = body.get("task_id")
@@ -631,6 +638,49 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, store.restore_experience(entry["id"], self._id(version_id)))
         else:
             raise RequestError(404, "not_found")
+
+    def _post_message(self, task_id):
+        task = self._task(task_id)
+        body = self._body()
+        if not hasattr(self.server.runtime, 'conversation_message'):
+            raise RequestError(409,'conversation_unavailable','当前运行环境不支持对话续接')
+        request_id = body.get('request_id')
+        if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',request_id):
+            raise RequestError(400,'invalid_request_id','请为消息提供唯一 request_id')
+        data, uploads = _task_input({'text':body.get('text',''),'images':body.get('images',[])})
+        saved=[]
+        try:
+            with self.server.runtime._condition:
+                # Idempotency is checked before persisting another copy of an upload.
+                current=self._task(task_id)
+                duplicate=next((t for t in (current.get('conversation') or {}).get('turns',[])
+                                if t.get('request_id')==request_id),None)
+                if duplicate:
+                    data['images']=[{k:v for k,v in image.items() if k!='data'} for image in uploads]
+                else:
+                    directory=self.server.store.data_dir/'tasks'/task_id
+                    directory.mkdir(parents=True,exist_ok=True)
+                    for image in uploads:
+                        name='message-'+uuid.uuid4().hex+_IMAGE_TYPES[image['type']]
+                        path=directory/name
+                        path.write_bytes(image['data'])
+                        saved.append(path)
+                        data['images'].append({**{k:v for k,v in image.items() if k!='data'},
+                            'sha256':hashlib.sha256(image['data']).hexdigest(),
+                            'path':str(path),'url':'/artifacts/%s/%s'%(task_id,name)})
+                if duplicate:
+                    for metadata,image in zip(data['images'],uploads):
+                        metadata['sha256']=hashlib.sha256(image['data']).hexdigest()
+                try:
+                    response=self.server.runtime.conversation_message(task_id,{**data,'request_id':request_id})
+                except RuntimeError as error:
+                    raise RequestError(409,'conversation_conflict',str(error)) from error
+            self._json(202,response)
+        except Exception:
+            accepted=self.server.store.get_task(task_id) or {}
+            if not any(t.get('request_id')==request_id for t in (accepted.get('conversation') or {}).get('turns',[])):
+                for path in saved: path.unlink(missing_ok=True)
+            raise
 
     def _post_control(self, task_id):
         store, runtime = self.server.store, self.server.runtime

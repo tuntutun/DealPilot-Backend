@@ -53,6 +53,7 @@ internal data class OverlayProgress(
         fun from(status: JSONObject, now: Instant = Instant.now()): OverlayProgress? {
             val task = status.optJSONObject("task") ?: return null
             val id = task.text("id")
+            if (!task.optBoolean("overlay_active", true) || task.text("status") in setOf("COMPLETED", "CANCELLED", "FAILED", "DONE")) return null
             if (id.isNotEmpty() && task.optBoolean("guided") && task.text("status") != "CANCELLED") {
                 val route = listOf("AI 联网理解需求","AI 站内搜索","在平台选品","查看优惠","选择购买规格","核对购物车","购买建议")
                 val step = task.optInt("step",1).coerceIn(1,route.size)

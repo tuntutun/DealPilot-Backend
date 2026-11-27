@@ -66,11 +66,47 @@ class ComparisonCompletionTests(unittest.TestCase):
         self.assertFalse(done['context']['guided']['cart_observing'])
         self.assertIsNone(_overlay_task(done))
 
-    def test_single_platform_keeps_opt_in_compare_and_existing_observation(self):
+    def test_single_platform_keeps_only_explicit_compare_without_observation(self):
         done = self.finish(self.make_task(side='SOURCE'))
-        self.assertTrue(done['context']['guided']['cart_observing'])
-        self.assertTrue(_overlay_task(done)['cart_observing'])
+        self.assertFalse(done['context']['guided']['cart_observing'])
+        self.assertIsNone(_overlay_task(done))
         self.assertIn('compare', [b['id'] for b in done['context']['guided']['result_actions']['buttons']])
+
+    def test_single_platform_old_cart_observer_cannot_restart(self):
+        done = self.finish(self.make_task(side='SOURCE'))
+        for legacy in (False, True):
+            context = copy.deepcopy(done['context'])
+            if legacy:
+                context['guided'].update(cart_observing=True, cart_observation_requested=True)
+            self.store.update_task(self.id, {'context': context})
+            with self.assertRaisesRegex(ValueError, '需要你明确开始'):
+                self.runtime.control(self.id, {'action': 'guided_step', 'choice': 'read_cart',
+                    'handoff_id': context['guided']['result_actions']['id'], 'actor': 'cart_observer'})
+            self.assertEqual(self.store.get_task(self.id)['status'], 'COMPLETED')
+            self.assertEqual(self.bridge.operations, [])
+
+    def test_explicit_message_can_continue_only_saved_first_platform(self):
+        context = self.make_task(side='SOURCE')
+        context['target_platform'] = 'JD'
+        done = self.finish(context)
+        updated = self.runtime._conversation_continue_comparison(self.id)
+        self.assertEqual(updated['status'], 'QUEUED')
+        self.assertEqual(updated['side'], 'TARGET')
+        self.assertEqual(updated['context']['guided']['step'], 'search')
+        self.assertEqual(updated['context']['platform_reports']['source'], done['result']['platform_reports']['source'])
+        self.assertEqual(self.bridge.operations, [])
+
+    def test_already_queued_single_platform_observer_is_retired(self):
+        done = self.finish(self.make_task(side='SOURCE'))
+        context = copy.deepcopy(done['context'])
+        context['guided'].update(step='read_cart', cart_observation_requested=True, cart_observing=True)
+        self.store.update_task(self.id, {'status': 'RUNNING', 'context': context, 'result': None})
+        self.runtime._run(self.id, self.runtime._flag(self.id)['generation'])
+        closed = self.store.get_task(self.id)
+        self.assertEqual(closed['status'], 'COMPLETED')
+        self.assertIn('compare', [b['id'] for b in closed['context']['guided']['result_actions']['buttons']])
+        self.assertEqual(self.bridge.pictures, [])
+        self.assertEqual(self.bridge.operations, [])
 
     def test_stale_observer_cannot_reopen_new_or_legacy_completed_comparison(self):
         done = self.finish(self.make_task())
