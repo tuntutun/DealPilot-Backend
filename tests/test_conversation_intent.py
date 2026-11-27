@@ -33,36 +33,60 @@ class ConversationTests(unittest.TestCase):
 
     def ready(self):return self.until(lambda t:t['status']=='HUMAN_WAIT' and (t.get('manual_request') or {}).get('type')=='guided_demand')
 
-    def test_initial_intent_before_search_and_confirmation(self):
+    def test_first_message_goes_straight_to_search_term_and_one_card(self):
+        # 0.5.79: intent model -> question -> intent model -> search term for one sentence.
         self.setup_intent();self.create();t=self.ready()
         calls=[c.args[2]['subtask'] for c in self.engine.call.call_args_list]
-        self.assertEqual(calls[:2],['conversation_intent','prepare_platform_search'])
-        self.assertFalse(self.intent.call_args.args[2]['web_search'])
+        self.assertEqual(calls,['prepare_platform_search'])
+        self.intent.assert_not_called()
+        self.assertEqual(t['input']['text'],'手机')
         self.assertEqual(self.bridge.operations,[])
         self.assertEqual(len(t['conversation']['messages']),2)
+        self.assertTrue(any(e['kind']=='CONVERSATION_DIRECT' for e in self.store.events(self.id)))
 
     def test_pause_while_first_model_is_blocked_discards_late_reply_and_resume_runs_once(self):
-        self.setup_intent(); entered=threading.Event(); release=threading.Event();reply=self.intent.return_value
+        self.setup_intent(); entered=threading.Event(); release=threading.Event();reply=self.demand.return_value
         def blocked(*args,**kwargs):entered.set();release.wait(2);return reply
-        self.intent.side_effect=blocked
+        self.demand.side_effect=blocked
         self.create();self.assertTrue(entered.wait(1));self.runtime.control(self.id,{'action':'pause'})
         release.set();time.sleep(.08)
-        self.assertEqual(self.store.get_task(self.id)['status'],'PAUSED');self.demand.assert_not_called()
-        self.intent.side_effect=None;self.runtime.control(self.id,{'action':'resume'});self.ready()
-        self.assertEqual(self.demand.call_count,1)
+        self.assertEqual(self.store.get_task(self.id)['status'],'PAUSED');self.assertEqual(self.bridge.operations,[])
+        self.demand.side_effect=None;self.runtime.control(self.id,{'action':'resume'});t=self.ready()
+        self.assertEqual(self.demand.call_count,2);self.assertEqual(t['context']['guided']['step'],'confirm_demand')
 
     def test_cancel_during_interpretation_never_searches(self):
-        self.setup_intent(); entered=threading.Event();release=threading.Event();reply=self.intent.return_value
-        self.intent.side_effect=lambda *a,**k:(entered.set(),release.wait(2),reply)[-1]
+        self.setup_intent(); entered=threading.Event();release=threading.Event();reply=self.demand.return_value
+        self.demand.side_effect=lambda *a,**k:(entered.set(),release.wait(2),reply)[-1]
         self.create();self.assertTrue(entered.wait(1));self.runtime.control(self.id,{'action':'cancel'});release.set();time.sleep(.08)
-        self.assertEqual(self.store.get_task(self.id)['status'],'CANCELLED');self.demand.assert_not_called()
+        self.assertEqual(self.store.get_task(self.id)['status'],'CANCELLED');self.assertEqual(self.bridge.operations,[])
 
     def test_ambiguous_message_asks_without_search(self):
-        self.setup_intent('clarify','你想比较哪一件？','');self.create()
+        self.setup_intent()
+        self.demand.return_value['data']['missing_product']=True
+        self.create()
         t=self.until(lambda t:t['status']=='HUMAN_WAIT')
-        self.assertEqual(t['manual_request']['type'],'conversation_clarification');self.demand.assert_not_called()
+        self.assertEqual(t['manual_request']['type'],'conversation_clarification')
+        self.assertIn('还缺少要购买的商品',t['manual_request']['instructions'])
+        self.assertEqual(self.demand.call_count,1);self.intent.assert_not_called();self.assertEqual(self.bridge.operations,[])
+        self.assertEqual(t['conversation']['demand_preparation']['asked_rounds'],1)
         self.runtime.control(self.id,{'action':'pause'})
         with self.assertRaises(ValueError):self.runtime.control(self.id,{'action':'resume'})
+        # The answer goes through the intent model and starts this goal without another card.
+        self.intent.return_value['data'].update(intent='new_task',resolved_request='冰箱')
+        self.demand.return_value['data']['missing_product']=False
+        self.runtime.conversation_message(self.id,{'text':'想买冰箱','request_id':'product'})
+        t=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
+        self.assertEqual(t['conversation']['active_task_id'],self.id);self.assertEqual(t['input']['text'],'冰箱')
+
+    def test_search_not_run_is_retried_once_without_stopping(self):
+        self.setup_intent();reply=self.demand.return_value
+        self.demand.side_effect=[RuntimeError('模型请求失败：豆包尚未完成火山 web_search，未把模型回答当作联网结果'),reply]
+        self.id=self.store.create_task({'text':'最新的小米旗舰款顶配','url':'','images':[],'quantity':1,
+                                        'source_platform':'AUTO','conversation_mode':True})['id']
+        self.runtime.submit(self.id);self.ready()
+        self.assertEqual(self.demand.call_count,2)
+        kinds=[e['kind'] for e in self.store.events(self.id)]
+        self.assertIn('GUIDED_DEMAND_RETRY',kinds);self.assertNotIn('ERROR',kinds)
 
     def test_answer_does_not_search_or_lose_existing_result(self):
         self.setup_intent();self.create();self.ready();self.demand.reset_mock()
@@ -99,7 +123,7 @@ class ConversationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.runtime.control(parent,{'action':'resume'})
         child=self.until(lambda t:t['status']=='HUMAN_WAIT',new)
         self.assertEqual(child['conversation']['id'],parent);self.assertEqual(child['input']['text'],'咖啡机')
-        self.assertEqual(self.intent.call_count,2)
+        self.assertEqual(self.intent.call_count,1)
         self.assertEqual(child['conversation']['turns'][-1]['previous_result']['result']['amount'],299)
 
     def test_new_task_does_not_relabel_completed_previous_result(self):
@@ -178,7 +202,9 @@ class ConversationTests(unittest.TestCase):
 
 
     def test_intent_failure_is_resumable_without_searching_or_losing_message(self):
-        self.setup_intent();self.intent.side_effect=RuntimeError('暂时不可用');self.create()
+        self.setup_intent('supplement','好的。','手机 256G');self.create();self.ready();self.demand.reset_mock()
+        self.intent.side_effect=RuntimeError('暂时不可用')
+        self.runtime.conversation_message(self.id,{'text':'要256G','request_id':'later'})
         t=self.until(lambda t:t['status']=='ERROR')
         self.assertIsNotNone(t['conversation']['pending']);self.demand.assert_not_called()
         self.intent.side_effect=None
@@ -298,7 +324,7 @@ class MessageApiTests(unittest.TestCase):
             images=list((self.store.data_dir/'tasks'/self.id).glob('message-*.png'))
             self.assertEqual(len(images),1)
             status,data=post({**body,'text':'different'});self.assertEqual(status,400)
-            self.assertEqual(self.intent.call_count,2)
+            self.assertEqual(self.intent.call_count,1)
             self.store.set_task_archived(self.id,True)
             status,data=post({**body,'request_id':'archived-message'});self.assertEqual(status,409)
             self.assertEqual(data['error'],'conversation_conflict')

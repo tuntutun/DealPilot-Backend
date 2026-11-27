@@ -94,6 +94,12 @@ def compare_query(guide):
     return ' '.join([query, *parts]) if query else None
 
 
+SEARCH_NOT_RUN = '尚未完成火山 web_search'
+# Stops whose cause the workflow already states with its saved evidence.
+KNOWN_STOP = re.compile(r'搜索「.*」中断|弹窗挡住了搜索栏|需求未完成，尚未开始站内搜索|尚未形成可输入的商品搜索词|'
+                        r'未返回匹配商品|当前在其他应用|页面反复跳转')
+
+
 def cart_open_attempted(guide):
     previous = guide.get('cart_retry_token') or guide.get('cart_ref')
     key = 'OPEN_CART' + (':' + previous if previous else '')
@@ -705,8 +711,37 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                      else '正在整理站内搜索词。')
         self._save(task_id, context, generation, phase='DEMAND')
         today = date.today().isoformat()
-        try:
-            answer = self._call('demand', task_id, generation, {
+        for attempt in (1, 2):
+            try:
+                answer = self._demand_call(task_id, generation, research, today, temporal, corrections, guide, data)
+                break
+            except RuntimeError as error:
+                self._check(task_id, generation)
+                if attempt == 1 and research and SEARCH_NOT_RUN in str(error):
+                    # 0.5.79: the model answered without running the search once; the
+                    # task stopped, a diagnosis model ran and the user had to resume.
+                    self.store.event(task_id, 'GUIDED_DEMAND_RETRY', message='模型未执行联网搜索，自动重试一次')
+                    continue
+                if getattr(error, 'error_kind', None) == 'research_configuration':
+                    raise RuntimeError('请在模型设置中检查豆包配置及火山联网开通状态，再从需求理解处恢复。') from error
+                raise RuntimeError(('联网核实' if research else '整理') + '需求未完成，尚未开始站内搜索。' + str(error)) from error
+        demand = answer['data']
+        if demand.get('missing_product') and not link and not data.get('images'):
+            return self._ask_product(task_id, context, generation)
+        query = ' '.join((demand.get('search_query') or '').split())
+        selected = data.get('source_platform')
+        platform = selected if selected in PLATFORM_PACKAGES else (
+            link[1] if link else demand.get('source_platform'))
+        if corrections and demand.get('source_platform') in PLATFORM_PACKAGES:
+            platform = demand['source_platform']
+        if platform not in PLATFORM_PACKAGES:
+            platform = 'JD' if '京东' in data.get('text', '') else 'TAOBAO_FAMILY'
+        url = link[0] if link and link[1] == platform else None
+        return self._demand_ready(task_id, context, generation, guide, data, demand, query, platform, url,
+                                  research, temporal, answer, today)
+
+    def _demand_call(self, task_id, generation, research, today, temporal, corrections, guide, data):
+        return self._call('demand', task_id, generation, {
                 'subtask': 'prepare_platform_search', 'web_search': research,
                 # Text or product photos only need one search term back: short prompt,
                 # one strict call, ~1-2 s without search.
@@ -718,21 +753,9 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 'human_clarifications': [{'type': 'clarify', 'note': c} for c in corrections],
                 'supplement': {'id': guide.get('correction_id')} if corrections else {},
             }, data.get('images') or [])
-        except RuntimeError as error:
-            self._check(task_id, generation)
-            if getattr(error, 'error_kind', None) == 'research_configuration':
-                raise RuntimeError('请在模型设置中检查豆包配置及火山联网开通状态，再从需求理解处恢复。') from error
-            raise RuntimeError(('联网核实' if research else '整理') + '需求未完成，尚未开始站内搜索。' + str(error)) from error
-        demand = answer['data']
-        query = ' '.join((demand.get('search_query') or '').split())
-        selected = data.get('source_platform')
-        platform = selected if selected in PLATFORM_PACKAGES else (
-            link[1] if link else demand.get('source_platform'))
-        if corrections and demand.get('source_platform') in PLATFORM_PACKAGES:
-            platform = demand['source_platform']
-        if platform not in PLATFORM_PACKAGES:
-            platform = 'JD' if '京东' in data.get('text', '') else 'TAOBAO_FAMILY'
-        url = link[0] if link and link[1] == platform else None
+
+    def _demand_ready(self, task_id, context, generation, guide, data, demand, query, platform, url,
+                      research, temporal, answer, today):
         if re.search(r'https?://', query, re.I) or len(query) > 120:
             query = ''
         if not query and not url:
@@ -764,6 +787,49 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         self.store.event(task_id, 'GUIDED_DEMAND_READY', role='demand', message=guide['message'],
                          data={'query': query, 'platform': platform, 'sources': cited,
                                'start_authorized':bool(guide.get('demand_start_authorized'))})
+
+    def _ask_product(self, task_id, context, generation):
+        """Nothing to buy could be read from the first message: one question, no search."""
+        from runtime import _Interrupted
+        from conversation_intent import MISSING_PRODUCT
+        with self._condition:
+            self._check(task_id, generation)
+            conversation = copy.deepcopy(self.store.get_task(task_id).get('conversation') or {})
+            if conversation:
+                conversation.setdefault('messages', []).append({'id': uuid.uuid4().hex + '-assistant', 'role': 'assistant',
+                                                                'content': MISSING_PRODUCT, 'task_id': task_id})
+                if conversation.get('turns'):
+                    conversation['turns'][-1].update(intent='clarify', state='clarification',
+                                                     assistant={'text': MISSING_PRODUCT})
+                conversation['demand_preparation'] = {'asked_rounds': 1, 'known_request': '', 'known_input': {}}
+                conversation['decision'] = {'intent': 'clarify', 'reply': MISSING_PRODUCT, 'task_id': task_id}
+                self.store.update_task(task_id, {'conversation': conversation})
+            context['guided'].update(step='demand', message=MISSING_PRODUCT)
+            self._save(task_id, context, generation, status='HUMAN_WAIT', phase='DEMAND',
+                       manual_request={'type': 'conversation_clarification', 'title': MISSING_PRODUCT,
+                                       'instructions': MISSING_PRODUCT, 'buttons': []})
+            self.store.event(task_id, 'GUIDED_DEMAND_CLARIFY', message=MISSING_PRODUCT, status='HUMAN_WAIT')
+            self._invalidate(task_id)
+        raise _Interrupted()
+
+    def _diagnose_async(self, task_id, failure):
+        """A rule-explained stop needs no diagnosis model; others get at most one per task.
+
+        0.5.79 ran it after each of 6 stops (4-8 s each) to draft developer notes.
+        """
+        task = self.store.get_task(task_id) or {}
+        context = copy.deepcopy(task.get('context') or {})
+        if context.get('guided'):
+            if failure is None or KNOWN_STOP.search(str(failure)) or context.get('diagnosed'):
+                return None
+            with self._condition:
+                latest = self.store.get_task(task_id) or {}
+                saved = copy.deepcopy(latest.get('context') or {})
+                if saved.get('diagnosed'):
+                    return None
+                saved['diagnosed'] = True
+                self.store.update_task(task_id, {'context': saved})
+        return super()._diagnose_async(task_id, failure)
 
     @staticmethod
     def _demand_review(context):
