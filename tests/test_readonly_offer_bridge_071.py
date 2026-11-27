@@ -163,6 +163,7 @@ class ReadonlyOfferHandoffTests(unittest.TestCase):
         with patch('guided_offer_semantic.SemanticOfferBrowse') as semantic,patch('guided_shopping.OfferScan') as scanner:
             semantic.return_value.inspect.return_value=augmented
             scanner.return_value.restore.return_value=True
+            scanner.return_value.needs_manual_recovery=False  # Successful scan, after unfamiliar-page recognition.
             self.assertEqual(runtime._guide_detail('task',context,1,observation),'next')
             self.assertTrue(runtime._handoff_frame.call_args.kwargs['readonly_offer'])
             runtime._queue_reading.assert_called_once()

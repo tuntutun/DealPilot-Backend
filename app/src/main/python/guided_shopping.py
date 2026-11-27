@@ -26,9 +26,9 @@ LABELS = {
     'confirm_link': '确认，打开商品链接并查优惠',
     'revise_demand': '修改需求，重新识别',
     'detail': '我已进详情，查优惠',
-    'read_offers': '我已展开，读取',
+    'read_offers': '我已手动展开，读取',
     'detail_ready': '已回到商品，继续选规格',
-    'skip_offers': '跳过优惠',
+    'skip_offers': '跳过优惠，继续加购',
     'add_selected': '选好了，加购并打开购物车',
     'confirm_cart': '已选好，开始核价',
     'stop_observing': '结束购物车观测',
@@ -36,7 +36,7 @@ LABELS = {
     'read_cart': '已在购物车，核价',
     'verify_cart': '打开购物车核实',
     'reread_cart': '重新读取购物车',
-    'picture_offers': '补看已打开的优惠',
+    'picture_offers': '重试查优惠',
     'picture_cart': '我已在购物车，读取当前页',
     'finish': '保留已有结果',
     'compare': '查看另一平台',
@@ -257,7 +257,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         elif step in {'read_cart', 'open_cart', 'refresh', 'picture_cart', 'cart_wait', 'cart_follow'}:
             stage, choices = 'cart_wait', ['picture_cart' if cart_open_attempted(guide) else 'open_cart', 'finish']
         elif step in {'read_offers', 'picture_offers', 'offers_wait'}:
-            stage, choices = 'offers_wait', ['read_offers', 'skip_offers', 'finish']
+            stage, choices = 'offers_wait', ['picture_offers', 'read_offers', 'skip_offers', 'finish']
         elif step == 'add_selected' and (guide.get('add_evidence') or {}).get('dispatch') in {'sent', 'reserved', 'uncertain'}:
             stage, choices = 'cart_wait', ['verify_cart', 'finish']
         elif step in {'add', 'add_selected'}:
@@ -977,8 +977,9 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         stamp = scope + ':' + fingerprint
         seen = guide.setdefault('pictures', {})
         if (section == 'offers' and guide['step'] in {'picture_offers', 'read_offers'}
-                and stamp in seen and seen[stamp] and guide.get('command_id')):
+                and stamp in seen and guide.get('command_id')):
             # A new manual handoff may show different WebView pixels with the same native labels.
+            # A previously failed screenshot must not poison a new explicit retry.
             stamp += ':' + guide['command_id']
         if stamp in seen:
             ref = seen[stamp]
@@ -1079,6 +1080,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                                      'subsidies': pages.standalone_subsidies(observation)})
         scan = OfferScan(self, task_id, context, generation)
         message = scan.run(observation, frame)
+        if scan.needs_manual_recovery:
+            # Returning to the product does not prove the offer drawer opened.
+            # A rejected tap used to fall through straight to the cart handoff.
+            return self._offer_wait(task_id, context, generation, message)
         if not scan.restore('PRODUCT_DETAIL'):
             self._guide_wait(task_id, context, generation, 'detail_return', '优惠已保存，请回到商品',
                              message + '。请关闭当前优惠页面，回到本次商品后继续选规格。后台会继续识别已存图片。',
@@ -1089,8 +1094,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide = context['guided']
         guide['offer_status'] = 'unreadable' if guide.get('offer_status') == 'unreadable' else 'unopened'
         self._guide_wait(task_id, context, generation, 'offers_wait', '优惠明细待核',
-                         reason + ' 你可以自行展开后读取，或跳过优惠继续加购。',
-                         ['read_offers', 'skip_offers', 'finish'])
+                         reason + ' 请重试查优惠，或手动展开优惠后继续读取。只有你选择跳过，才继续加购。',
+                         ['picture_offers', 'read_offers', 'skip_offers', 'finish'])
 
     def _guide_add(self, task_id, context, generation, message='', allow_add=True):
         guide = context['guided']

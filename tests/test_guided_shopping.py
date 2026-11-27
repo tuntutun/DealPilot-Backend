@@ -662,10 +662,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'detail'
         self.bridge.hold_panel = True
         self.choose(pick, 'detail')
-        add = self.wait('add')
-        self.assertIn('未核实到展开的优惠明细', add['manual_request']['instructions'])
-        self.choose(add, 'picture_offers')
-        self.wait('add')
+        waiting = self.wait('offers_wait')
+        self.assertIn('未核实到展开的优惠明细', waiting['manual_request']['instructions'])
+        self.choose(waiting, 'picture_offers')
+        self.wait('offers_wait')
         self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
 
     def test_claim_only_and_protected_pages_never_trigger_capture_or_claim(self):
@@ -674,10 +674,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'detail'
         self.bridge.unsafe = True
         self.choose(pick, 'detail')
-        add = self.wait('add')
+        waiting = self.wait('offers_wait')
         self.assertNotIn('OPEN_DISCOUNT_PANEL', self.bridge.operations)
         self.bridge.page = 'blocked'
-        self.choose(add, 'picture_offers')
+        self.choose(waiting, 'picture_offers')
         blocked = self.wait('blocked')
         self.assertTrue(all(page == 'detail' for page in self.bridge.pictures))
         self.runtime.control(self.id, {'action': 'pause'})
@@ -690,14 +690,14 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'panel'
         self.bridge.fail_picture = True
         self.choose(pick, 'detail')
-        add = self.wait('add')
+        waiting = self.wait('offers_wait')
         self.bridge.page = 'panel'
-        self.choose(add, 'picture_offers')
-        again = self.wait('add')
+        self.choose(waiting, 'picture_offers')
+        again = self.wait('offers_wait')
         self.bridge.page = 'panel'
         self.choose(again, 'picture_offers')
-        self.wait('add')
-        self.assertEqual(self.bridge.calls.count('guided_picture'), 3)
+        self.wait('offers_wait')
+        self.assertEqual(self.bridge.calls.count('guided_picture'), 9)  # Three per explicit handoff.
         self.demand.assert_called_once()
         self.page_reader.assert_not_called()
 

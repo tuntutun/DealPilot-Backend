@@ -125,6 +125,7 @@ class JdAuthDetailTests(unittest.TestCase):
                 runtime._offer_wait.side_effect=AssertionError('reliable detail must reach capture')
                 with patch('guided_shopping.OfferScan') as scan_type:
                     scan=scan_type.return_value;scan.run.return_value='saved';scan.restore.return_value=True
+                    scan.needs_manual_recovery=False  # This fixture represents a saved, opened offer viewer.
                     GuidedShopping._guide_detail(runtime,'task',context,1,observed)
                 self.assertEqual(runtime._handoff_frame.call_args.args[-1],'detail')
                 scan.run.assert_called_once()

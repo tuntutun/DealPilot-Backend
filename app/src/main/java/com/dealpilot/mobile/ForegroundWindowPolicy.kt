@@ -18,8 +18,15 @@ internal object ForegroundWindowPolicy {
      */
     fun pointCovered(appWindowId: Int, x: Int, y: Int, windows: List<InputWindow>,
                      allowSameAppPopups: Boolean = false): Boolean {
-        val base = windows.singleOrNull { it.id == appWindowId } ?: return true
-        return windows.any { it.id != base.id && it.layer > base.layer &&
+        if (windows.count { it.id == appWindowId } != 1) return true
+        return blockingWindows(appWindowId, x, y, windows, allowSameAppPopups).isNotEmpty()
+    }
+
+    /** Keep the actual blockers for diagnostics; never discard system or own overlays. */
+    fun blockingWindows(appWindowId: Int, x: Int, y: Int, windows: List<InputWindow>,
+                        allowSameAppPopups: Boolean = false): List<InputWindow> {
+        val base = windows.singleOrNull { it.id == appWindowId } ?: return emptyList()
+        return windows.filter { it.id != base.id && it.layer > base.layer &&
             x >= it.left && x < it.right && y >= it.top && y < it.bottom &&
             !(allowSameAppPopups && it.type == APPLICATION_WINDOW && it.packageName != null && it.packageName == base.packageName) }
     }

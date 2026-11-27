@@ -72,6 +72,32 @@ class OverlayGuidanceTest {
         assertTrue(guidance.manualInstruction.contains("回到本次商品详情"))
     }
 
+    @Test fun blockedOfferKeepsTheReasonAndBothRecoveryChoices() {
+        val instruction = "优惠入口被悬浮控件遮挡，请移开后重试。也可手动打开优惠详情后继续读取。"
+        val request = JSONObject().put("id", "retry-offer").put("type", "guided_shop")
+            .put("title", "优惠还未读取").put("instructions", instruction)
+            .put("buttons", JSONArray().put(JSONObject().put("id", "picture_offers").put("label", "重试查优惠"))
+                .put(JSONObject().put("id", "read_offers").put("label", "我已手动展开，读取")))
+        val progress = OverlayProgress.from(JSONObject().put("task", task("offers_wait").put("manual_request", request)))!!
+        assertTrue(progress.guidance!!.failed)
+        assertTrue(progress.guidance.needsUser)
+        assertEquals("优惠还未读取", progress.guidance.title)
+        assertEquals(instruction, progress.guidance.instruction)
+        assertEquals("移开悬浮控件后重试", progress.guidance.compactFailure)
+        assertEquals(listOf("picture_offers", "read_offers"), progress.choices.map { it.first })
+        assertEquals("picture_offers", progress.primaryChoice(manual = false)?.first)
+        assertEquals("read_offers", progress.primaryChoice(manual = true)?.first)
+        assertFalse(progress.guidance.instruction.contains("加购"))
+    }
+
+    @Test fun compactFailureDifferentiatesWindowRemovalFromMissingOfferContents() {
+        fun withInstruction(value: String) = OverlayGuidance.from(task("offers_wait").put("manual_request", JSONObject()
+            .put("title", "优惠明细待核").put("instructions", value)))
+        assertEquals("悬浮指引未收起，请稍后重试", withInstruction("悬浮指引尚未收起，请稍后重试。").compactFailure)
+        assertEquals("优惠未读全，可重试或手动打开", withInstruction("未核实到展开的优惠明细，请重试或手动打开。").compactFailure)
+        assertEquals("", OverlayGuidance.from(task("pick")).compactFailure)
+    }
+
     @Test fun aCompletedSideIsNotShownAsAnActiveTaskOrInvitedToRetry() {
         val guidance = OverlayGuidance.from(task("result", "COMPLETED").put("quote_status", "incomplete"))
         assertEquals("本平台核价待确认", guidance.title)

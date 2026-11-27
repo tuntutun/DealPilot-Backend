@@ -52,7 +52,7 @@ internal class TaskProgressOverlay(
         .put("removedWindowId", removedWindowId).put("viewAttached", root?.isAttachedToWindow == true)
     private var progress: OverlayProgress? = null
     private var viewportSize = 0 to 0
-    private var expanded = true
+    private var expanded = false
     private var menuExpanded = false
     private var stopConfirmation = false
     private var manual = false
@@ -78,7 +78,7 @@ internal class TaskProgressOverlay(
         if (changedCheckpoint) {
             pending = null; pendingControl = null; feedback = ""; manual = false
             menuExpanded = false; stopConfirmation = false
-            if (changedTask || next?.guidance?.needsUser == true) expanded = true
+            if (changedTask || next?.guidance?.needsUser == true) expanded = false
         }
         progress = next
         visibility.update(next?.taskId, foregroundAllowed)
@@ -104,12 +104,12 @@ internal class TaskProgressOverlay(
         primary = null; secondary = null; actionRow = null; menu = null; feedbackView = null
     }
     fun choiceFailed() {
-        pending = null; pendingControl = null; feedback = "操作未完成，请重试或回 DP 查看。"; render()
+        pending = null; pendingControl = null; feedback = "操作未完成，请重试或回 DP 查看。"; expanded = true; render()
     }
     private fun sendChoice(choice: String) {
         val value = progress ?: return
         if (value.invitation.isBlank() || pending != null || pendingControl != null || value.choices.none { it.first == choice }) return
-        pending = value.invitation; feedback = ""; render()
+        pending = value.invitation; feedback = ""; expanded = false; render()
         onChoice(value.taskId, value.invitation, choice)
     }
     private fun control(action: String) {
@@ -127,7 +127,7 @@ internal class TaskProgressOverlay(
         val full = layout == OverlayLayout.GUIDANCE
         val busy = layout == OverlayLayout.BUSY
         val bounds = manager.currentWindowMetrics.bounds
-        val width = min(dp(if (layout == OverlayLayout.COLLAPSED) 220 else 310), bounds.width() - dp(32))
+        val width = min(dp(if (layout == OverlayLayout.COLLAPSED) 260 else 310), bounds.width() - dp(32))
         if (params.width != width) {
             params.width = width
             params.x = params.x.coerceIn(0, (bounds.width() - width).coerceAtLeast(0))
@@ -136,23 +136,25 @@ internal class TaskProgressOverlay(
         root?.setPadding(dp(if (busy) 14 else 16), dp(if (busy) 10 else 2), dp(if (busy) 14 else 16), dp(if (full) 14 else if (busy) 10 else 2))
         handleView?.apply {
             text = if (full && (showingMenu || stopConfirmation || manual)) "DP · ${guidance.platform}" else if (full || busy) guidance.title else "DP · ${guidance.title}"
-            textSize = if (full && !showingMenu && !stopConfirmation && !manual) 16f else if (busy) 13f else 12f
+            textSize = if (full && !showingMenu && !stopConfirmation && !manual) 16f else 13f
             setTextColor(if (busy || full) INK else MUTED)
             minHeight = if (busy) 0 else dp(36)
         }
         handleView?.contentDescription = "${guidance.title}，点按${if (expanded) "收起" else "展开"}指引，拖动可移动"
+        actionRow?.layoutParams = (actionRow?.layoutParams as? LinearLayout.LayoutParams)?.apply { topMargin = dp(if (full) 12 else 3) }
         busySubtitle?.apply {
             text = when {
+                layout == OverlayLayout.COLLAPSED && guidance.failed -> guidance.compactFailure
                 guidance.title == "正在整理购物车结果" -> "截图已保存，可回 DP 查看"
                 guidance.instruction.startsWith("先保持") -> "先保持当前页面"
                 else -> "暂时不用操作"
             }
-            visibility = if (busy) View.VISIBLE else View.GONE
+            visibility = if (busy || layout == OverlayLayout.COLLAPSED && guidance.failed && guidance.needsUser) View.VISIBLE else View.GONE
         }
         identityDot?.layoutParams = LinearLayout.LayoutParams(dp(if (busy) 7 else 5), dp(if (busy) 7 else 5)).apply { marginEnd = dp(if (busy) 12 else 8) }
         collapseButton?.text = if (expanded) "−" else "+"
         collapseButton?.contentDescription = if (expanded) "收起指引" else "展开指引"
-        collapseButton?.visibility = View.GONE
+        collapseButton?.visibility = if (busy) View.GONE else View.VISIBLE
         content?.visibility = if (full) View.VISIBLE else View.GONE
         heading?.text = when { stopConfirmation -> "终止这次任务？"; showingMenu -> "任务选项"; manual -> "由你准备当前页面"; else -> guidance.title }
         heading?.setTextColor(INK)
@@ -192,7 +194,7 @@ internal class TaskProgressOverlay(
             }
             showingMenu -> Unit
             else -> {
-                val first = value.choices.firstOrNull()
+                val first = value.primaryChoice(manual)
                 if (first != null) { mainLabel = first.second; mainAction = { sendChoice(first.first) } }
                 else if (guidance.canResume) {
                     mainLabel = if (manual) "准备好了，继续" else if (guidance.failed) "重试这一步" else "继续任务"
@@ -201,7 +203,7 @@ internal class TaskProgressOverlay(
                     mainLabel = "回 DP 查看"; mainAction = { onOpen(value.taskId) }
                 }
                 if (manual) { secondLabel = "返回指引"; secondAction = { manual = false; render() } }
-                else if (guidance.failed && guidance.needsUser) { secondLabel = "我来手动处理"; secondAction = { manual = true; render() } }
+                else if (guidance.failed && guidance.needsUser) { secondLabel = "我来手动处理"; secondAction = { manual = true; expanded = true; render() } }
             }
         }
         primary?.apply {
@@ -211,11 +213,11 @@ internal class TaskProgressOverlay(
             isEnabled = !actionWaiting; setOnClickListener { mainAction?.invoke() }
         }
         secondary?.apply {
-            visibility = if (secondLabel == null) View.GONE else View.VISIBLE
+            visibility = if (secondLabel == null || !layout.showsRecovery(guidance)) View.GONE else View.VISIBLE
             text = secondLabel; isEnabled = if (stopConfirmation) pendingControl == null else !waiting
             setOnClickListener { secondAction?.invoke() }
         }
-        actionRow?.visibility = if (full && (mainLabel != null || secondLabel != null)) View.VISIBLE else View.GONE
+        actionRow?.visibility = if (layout.showsAction(guidance) && (mainLabel != null || secondLabel != null)) View.VISIBLE else View.GONE
         feedbackView?.apply {
             text = feedback
             visibility = if (full && text.isNotEmpty() && !showingMenu && !stopConfirmation) View.VISIBLE else View.GONE
@@ -233,7 +235,8 @@ internal class TaskProgressOverlay(
         }
     }
     private fun createView() {
-        if (progress?.guided == true) params.y = manager.currentWindowMetrics.bounds.height() / 2
+        // Start above price and offer sections, rather than covering the middle of the page.
+        params.y = dp(88)
         val panel = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(20))
             background = surface(WHITE, 20, LINE); elevation = dp(3).toFloat()
@@ -244,8 +247,10 @@ internal class TaskProgressOverlay(
         val handleColumn = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         val handle = TextView(service).apply {
             textSize = 11f; setTextColor(MUTED); minHeight = dp(44)
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setOnClickListener { toggleExpanded() }
+            background = RippleDrawable(ColorStateList.valueOf(0x1F9B804C), null, surface(WHITE, 8))
         }
         handleView = handle
         handleColumn.addView(handle, LinearLayout.LayoutParams(-1, -2))
@@ -295,9 +300,13 @@ internal class TaskProgressOverlay(
         val slop = ViewConfiguration.get(service).scaledTouchSlop
         handle.setOnTouchListener { view, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = params.x; startY = params.y; downX = event.rawX; downY = event.rawY; moving = false; true }
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x; startY = params.y; downX = event.rawX; downY = event.rawY; moving = false
+                    view.drawableHotspotChanged(event.x, event.y); view.isPressed = true; true
+                }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX; val dy = event.rawY - downY; moving = moving || abs(dx) > slop || abs(dy) > slop
+                    view.isPressed = !moving
                     if (moving) {
                         val bounds = manager.currentWindowMetrics.bounds
                         params.x = (startX + dx.toInt()).coerceIn(0, (bounds.width() - panel.width).coerceAtLeast(0))
@@ -306,8 +315,8 @@ internal class TaskProgressOverlay(
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> { if (!moving) view.performClick(); true }
-                MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_UP -> { if (!moving) view.performClick(); view.isPressed = false; true }
+                MotionEvent.ACTION_CANCEL -> { view.isPressed = false; true }
                 else -> false
             }
         }

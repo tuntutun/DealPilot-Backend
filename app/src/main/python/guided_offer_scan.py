@@ -79,6 +79,8 @@ class OfferScan:
         # tree; once one was seen, only a fresh picture can show it has closed.
         self.seen_visual_drawer = False
         self.entry_result = None
+        self.opened_surface = False
+        self.needs_manual_recovery = False
 
     def product_changed(self, observation, expected=None):
         """Reject a known different detail product, including a title behind its drawer."""
@@ -193,6 +195,15 @@ class OfferScan:
                                  message='优惠入口尚未打开，已记录定位原因',data=data)
 
     def find(self, observation, frame):
+        prior = self.guide.get('last_offer_action') or {}
+        entry_key = 'OPEN_DISCOUNT_PANEL'
+        # A new explicit retry may replace only a proven-unsent entry request.
+        # Keep sent/uncertain receipts reserved, even across user handoffs.
+        if (self.guide.get('step') == 'picture_offers' and self.guide.get('command_id')
+                and prior.get('intent') == entry_key and prior.get('sent') is False
+                and prior.get('accepted') is False):
+            entry_key += ':handoff:' + self.guide['command_id']
+        obscured_retried = False
         for i in range(3):
             if self.product_changed(observation):
                 self.entry_diagnostic(observation,frame,'identity_changed')
@@ -231,7 +242,7 @@ class OfferScan:
                     break
                 self.root_entry = next((name for name, n in pages.browse_links(current).items()
                                         if n['id'] == rebound['target_id']), None)
-                key='OPEN_DISCOUNT_PANEL'+(':retry:%d'%i if i else '')
+                key=entry_key+(':retry:%d'%i if i else '')
                 if self.action(current, rebound, key):
                     # Opaque drawers never show up in the native tree, so a long
                     # native wait only delays the image probe below (~3.5 s observed).
@@ -239,9 +250,11 @@ class OfferScan:
                 else:
                     receipt=self.guide.get('last_offer_action') or {}
                     full_key=('' if self.scope=='detail' else self.scope+':')+key
+                    obscured = receipt.get('error') == 'input_point_obscured'
                     if (i<2 and receipt.get('key')==full_key and receipt.get('source')==current.get('observation_id')
                             and receipt.get('sent') is False and receipt.get('error') in
-                            {'guided_page_changed','page_state_changed','target_changed'}):
+                            {'guided_page_changed','page_state_changed','target_changed','input_point_obscured'}
+                            and (not obscured or not obscured_retried)):
                         self.runtime.store.event(self.args[0],'GUIDED_OFFER_RELOCATE',
                             message='优惠点击尚未发送，重新读取页面并定位入口',
                             data={'attempt':i+1,'source':current['observation_id'],'error':receipt['error']})
@@ -251,6 +264,15 @@ class OfferScan:
                             self.entry_diagnostic(observation,frame,'identity_changed_after_retry')
                             return observation,None
                         if surface_name(observation):return observation,None
+                        if obscured:
+                            # One fresh-picture relocation only. Native still has
+                            # to prove the target is unobscured before sending.
+                            obscured_retried = True
+                            observation, frame = self.probe(observation, 'offer-obscured-retry:' + uuid.uuid4().hex)
+                            if not frame:
+                                self.entry_diagnostic(observation, frame, 'obscured_retry_unpictured')
+                                return observation, None
+                            if surface_name(observation):return observation,frame
                         continue
                     self.entry_diagnostic(current,frame,'action_rejected',action,observation,rebound)
                 if self.product_changed(current, title):
@@ -269,6 +291,7 @@ class OfferScan:
     def save(self, observation, frame, route, signature, force=False):
         if self.product_changed(observation):
             return
+        self.opened_surface = True
         evidence = self.guide.setdefault('offer_evidence', [])
         if any(e['route'] == route and e.get('scope', 'detail') == self.scope
                and (e.get('ref') == (frame or {}).get('observation_id') or not force and e.get('signature') == signature)
@@ -337,7 +360,7 @@ class OfferScan:
             if semantic_complete(data):return observation
             entry=self.semantic.reserve(observation,frame)
             if not entry:
-                self.issues.append('仍有未展开、裁切或边界不明的优惠内容，已保留截图待核')
+                self.issues.append('仍有未展开、裁切或边界不明的优惠内容，需要手动展开后继续读取')
                 return observation
             before=frame
             entry['receipt_key']=('' if self.scope=='detail' else self.scope+':')+entry['key']
@@ -756,15 +779,18 @@ class OfferScan:
 
     def run(self, observation, frame):
         self.package = observation['package']
+        self.guide.pop('offer_entry_absent', None)
         prior_receipt=self.guide.get('last_offer_action')
         if not surface_name(observation):
             observation, frame = self.find(observation, frame)
         current = observation
         name = surface_name(observation) if observation['package'] == self.package else None
+        self.opened_surface = bool(name) and not self.product_changed(observation)
         if name and (observation.get('offer_surface') or pages.page(observation)=='OFFER_PANEL') and not self.product_changed(observation):
             current = self.browse(observation, name, frame)
         receipt=self.guide.get('last_offer_action') or {}
-        if (not name and receipt and receipt is not prior_receipt and receipt.get('sent') is not False):
+        if (not name and receipt and (receipt is not prior_receipt or receipt.get('intent') == 'OPEN_DISCOUNT_PANEL') and
+                (receipt.get('sent') is not False or receipt.get('error') in {'input_point_obscured', 'overlay_not_hidden'})):
             # A legacy open already sent but not observed is not permission to
             # click its model-located equivalent a second time.
             self.semantic.state['stopped']=True;self.semantic.persist()
@@ -786,14 +812,24 @@ class OfferScan:
                                        allow_legacy=not bool(name))
         self.observation = current
         self.note_unreviewed_history()
-        count = len(self.guide.get('offer_evidence', []))
+        count = len([e for e in self.guide.get('offer_evidence', []) if e.get('scope', 'detail') == self.scope])
         if not count and '未核实到展开的优惠明细' not in self.issues:
             self.issues.append('未核实到展开的优惠明细')
-        coverage = '已保存 %s 张优惠截图' % count
+        obstruction = {'input_point_obscured': '优惠入口被遮挡，请移动悬浮控件后重试',
+                       'overlay_not_hidden': '悬浮指引尚未收起，请稍后重试'}.get(receipt.get('error'))
+        if not self.opened_surface and obstruction:
+            self.issues.insert(0, obstruction)
+        coverage = '已保存 %s 张优惠截图' % count if count else '未保存到优惠明细截图'
         coverage += '。' + '。'.join(dict.fromkeys(self.issues)) if self.issues else '，已浏览可见优惠页签与各页内容'
         self.guide.update(offer_coverage_note=coverage, offer_coverage='partial' if self.issues else 'complete')
         if not count and not self.guide.get('offer_text_only'):
             self.guide['offer_status'] = 'unopened'
+        self.needs_manual_recovery = not self.opened_surface or not count or self.identity_conflict
+        self.guide['offer_scan_result'] = {
+            'opened': self.opened_surface, 'frames': count,
+            'needs_manual_recovery': self.needs_manual_recovery,
+            'entry_result': self.entry_result,
+        }
         self.runtime.store.event(self.args[0], 'GUIDED_OFFER_COVERAGE', message=coverage,
                                  data={'frames': count, 'coverage': self.guide['offer_coverage'], 'tabs':self.tab_coverage})
         return coverage

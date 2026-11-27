@@ -15,6 +15,16 @@ internal data class OverlayGuidance(
     val canResume: Boolean,
     val manualInstruction: String
 ) {
+    /** A compact failure still says what the user can do, without the diagnostic history. */
+    val compactFailure: String get() = when {
+        !failed -> ""
+        instruction.contains("尚未收起") -> "悬浮指引未收起，请稍后重试"
+        instruction.contains("遮挡") -> "移开悬浮控件后重试"
+        instruction.contains("优惠") -> "优惠未读全，可重试或手动打开"
+        instruction.contains("底部合计") -> "请让购物车底部合计显示后重试"
+        else -> "这一步未完成，可重试或手动处理"
+    }
+
     companion object {
         private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key).trim()
 
@@ -53,8 +63,8 @@ internal data class OverlayGuidance(
                 stage == "demand" -> "正在理解购买需求" to "暂时不用操作，完成后请你确认。"
                 stage == "search" -> "正在查找商品" to "先保持当前页面，找到后交给你选择。"
                 stage == "pick" -> "选择你要买的商品" to "进入目标商品的详情页，再点下方按钮查看优惠。"
-                stage == "offers_wait" -> "优惠详情还需要确认" to
-                    "请自行打开本次商品的优惠详情，展开后继续读取。"
+                stage == "offers_wait" -> requestTitle.ifEmpty { "优惠详情还需要确认" } to
+                    requestInstructions.ifEmpty { "请自行打开本次商品的优惠详情，展开后继续读取。" }
                 stage in setOf("detail_return", "detail_ready") && !busy -> "请回到本次商品" to
                     "关闭当前优惠页面，回到商品详情后继续。"
                 offers -> "正在查看商品优惠" to "暂时不用操作，读完后交还给你。"
