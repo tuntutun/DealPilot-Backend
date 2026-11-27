@@ -160,8 +160,10 @@ class ShoppingBridge:
         elif method == 'show_task':
             self.shown_tasks.append((data['task_id'], self.page))
             answer = {'ok': True}
-        elif method in {'guided_state', 'guided_picture'}:
+        elif method in {'state', 'guided_state', 'guided_picture'}:
             answer = {'ok': True, 'consistent': True, 'state': self.state()}
+            if method == 'state' and data.get('window_only'):
+                answer['state']['targets'] = []
             if method == 'guided_picture':
                 if data.get('surface')=='offer_readonly':
                     # Simulate the dedicated native capture receipt, separately

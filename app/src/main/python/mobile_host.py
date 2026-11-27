@@ -165,9 +165,13 @@ def _device_type(adb, targets_for_state):
         def ensure_visual(self, task_id, serial, observation):
             return observation if observation.get('screenshot_path') else self.observe(task_id, serial)
 
-        def _foreground_check(self, serial, record, action, timings):
-            state = (_rpc(self.bridge, 'guided_state', {'platform': record['payload']['guided_platform']})
+        def _foreground_check(self, serial, record, action, timings, *, window_only=False):
+            started = time.monotonic()
+            state = (_rpc(self.bridge, 'state', {'window_only': True}) if window_only else
+                     _rpc(self.bridge, 'guided_state', {'platform': record['payload']['guided_platform']})
                      if record['payload'].get('guided_platform') else _rpc(self.bridge, 'state'))['state']
+            timings.append({'stage': 'foreground_check', 'window_only': window_only,
+                            'duration_ms': round((time.monotonic() - started) * 1000, 3)})
             expected = record['payload']['native_state']
             if (state.get('observerEpoch'), state.get('windowId'), state.get('packageName'),
                     state.get('width'), state.get('height')) != (
@@ -295,6 +299,7 @@ def _device_type(adb, targets_for_state):
 
         def _execute(self, task_id, serial, proposal, observation, owner, handoff=None):
             started = time.monotonic()
+            timings = []
             result = {'ok': False, 'status': 'rejected', 'sent': False,
                       'system_accepted': False, 'effect_verified': False}
             dispatching = False
@@ -318,7 +323,17 @@ def _device_type(adb, targets_for_state):
                     else:
                         if not observation.get('input_allowed'):
                             raise adb.ADBError('observation_foreground_unverified', 'Observe a stable unlocked screen first')
-                        self._foreground_check(serial, record, action, [])
+                        # Search only needs window identity here. Android still
+                        # binds a fresh full page and target immediately before
+                        # dispatch; no offer/cart/capture inherits this shortcut.
+                        search_control = (action, args.get('native_intent')) in {
+                            ('tap', 'OPEN_SEARCH'), ('type_text', 'TYPE_SEARCH'), ('tap', 'SUBMIT_SEARCH')}
+                        search_launch = action == 'open_app' and args.get('search_home') is True
+                        search_check = (observation.get('surface') == 'search' and
+                                        observation.get('guided_platform') and args.get('guided') is True and
+                                        (search_control or search_launch))
+                        args['search_dispatch'] = bool(search_check)
+                        self._foreground_check(serial, record, action, timings, window_only=bool(search_check))
                         self._owner_check(serial, owner, task_id)
                         # Mark before calling Android: an interrupted bridge response
                         # must never cause a possibly delivered gesture to be replayed.
@@ -360,7 +375,7 @@ def _device_type(adb, targets_for_state):
                     result.update(status='rejected', error='android_precheck_failed',
                                   detail=str(error)[:200], sent=False)
             result['duration_ms'] = round((time.monotonic() - started) * 1000, 3)
-            result['timings'] = []
+            result['timings'] = timings
             result['adb_ms'] = 0
             return result
     return AndroidDevice

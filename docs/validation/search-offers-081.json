@@ -1,0 +1,29 @@
+{
+  "version": "0.5.81-search-offers",
+  "base_commit": "9bd481ac8ecd6da34ec2c21fde612cbe5fca44e4",
+  "scope": [
+    "Reduce repeated full accessibility scans for guided search launch and input",
+    "Read ready search pages immediately while retaining bounded waits and verified results",
+    "Open one visible read-only offer entry when row-specific selection is inconclusive",
+    "Refresh detail and offer screenshots on a new explicit offer command"
+  ],
+  "validation": {
+    "python_tests": 725,
+    "python_passed": 725,
+    "python_loopback_note": "723 passed in restricted run; two local HTTP tests passed on retry with loopback access",
+    "android_unit_tests": 194,
+    "android_failures": 0,
+    "assemble_debug": "passed",
+    "lint_errors": 0,
+    "lint_fatal": 0,
+    "lint_warnings": 25,
+    "kernel_verification": "passed",
+    "independent_review": "no blocking findings"
+  },
+  "limits": {
+    "real_device_speed_measured": false,
+    "installed": false,
+    "floating_orb_demo_included": false,
+    "live_shopping_flow_verified": false
+  }
+}

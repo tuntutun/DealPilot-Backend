@@ -335,9 +335,56 @@ def detail_title(observation, query):
     return ranked[0] if ranked else None
 
 
+def _visible_offer_entry(node, observation):
+    native = node.get('native_target') or {}
+    if any(source.get(key) is False for source in (node, native)
+           for key in ('enabled', 'visible', 'visibleToUser')):
+        return False
+    left, top, right, bottom = node['bounds']
+    return 0 <= left < right <= observation['width'] and 0 <= top < bottom <= observation['height']
+
+
+def _first_offer_entry(observation, matches):
+    """Multiple explicit viewers are alternatives, not an ambiguous business action.
+
+    Keep row-aware selection first, then choose one visible viewer in screen order.
+    A named narrow arrow is preferable to promoting it into a broad parent row.
+    Opening and reading its contents still have to be verified by OfferScan.
+    """
+    candidates = []
+    for node in matches:
+        if label(node) not in ENTRY - SECTION or not _visible_offer_entry(node, observation):
+            continue
+        target = node if node.get('clickable') or _narrow_offer(node, observation) else _click_target(node, observation)
+        if (not _visible_offer_entry(target, observation)
+                or not target.get('clickable') and not _narrow_offer(target, observation)):
+            continue
+        candidates.append(target)
+    # Identically bounded parent/child wrappers describe the same visible entry.
+    candidates = [n for n in candidates if not any(
+        other.get('parent_id') == n['id'] and other['bounds'] == n['bounds']
+        for other in candidates)]
+    if not candidates:
+        return None
+    def order(node):
+        left, top, right, bottom = node['bounds']
+        return top, left, (right-left)*(bottom-top), label(node)
+    return {**min(candidates, key=order), 'offer_entry_fallback': True}
+
+
 def entry(observation):
+    matches = [t for t in observation.get('targets', []) if label(t) in ENTRY and _visible_offer_entry(t, observation)]
     node = nav.offer_entry_target(observation)
-    if node:
+    if node and not label(node) and not node.get('preferred_point'):
+        left, top, right, bottom = node['bounds']
+        contained = {tuple(t['bounds']) for t in matches
+                     if left <= t['bounds'][0] < t['bounds'][2] <= right
+                     and top <= t['bounds'][1] < t['bounds'][3] <= bottom}
+        # Several named children do not turn their shared blank container into
+        # one viewer. Choose an actual entry below instead of tapping the row.
+        if len(contained) > 1:
+            node = None
+    if node and _visible_offer_entry(node, observation):
         if node.get('preferred_point'):
             arrows = [
                 t
@@ -347,9 +394,10 @@ def entry(observation):
                 and t['center'] == node['preferred_point']
                 and str(t.get('class') or '').endswith('ImageView')
             ]
-            return arrows[0] if len(arrows) == 1 else None
-        return _click_target(node, observation)
-    matches = [t for t in observation.get('targets', []) if label(t) in ENTRY]
+            if len(arrows) == 1:
+                return arrows[0]
+        else:
+            return _click_target(node, observation)
     primary = [t for t in matches if label(t) not in SECTION]
     matches = primary or matches
     if len(matches) != 1:
@@ -360,7 +408,7 @@ def entry(observation):
             group = [n for n in matches if label(n) == name]
             if len(group) == 1 and name in SECTION and _click_target(group[0], observation).get('clickable'):
                 return _click_target(group[0], observation)
-        return None
+        return _first_offer_entry(observation, matches)
     target = matches[0]
     parent = next((t for t in observation.get('targets', []) if t['id'] == target.get('parent_id')), None)
     if parent and parent.get('clickable') and parent['bounds'] == target['bounds'] and not label(parent):
@@ -544,12 +592,14 @@ def offer_action(observation, captured):
         return action
     if not captured or label(target) not in ENTRY:
         return None
-    # Taobao names its narrow chevron in the accessibility tree. A separate
-    # discount amount in the same row identifies this control before OCR finishes.
+    # A captured, explicitly named narrow arrow can open one of several viewers
+    # even when their surrounding offer rows use an unfamiliar layout.
     left, top, right, bottom = target['bounds']
     if not (left >= observation['width'] * .7 and 0 < right - left <= observation['width'] * .10
             and 0 < bottom - top <= observation['height'] * .06):
         return None
+    if target.get('offer_entry_fallback') and label(target) in ENTRY - SECTION:
+        return {**action, 'visual_entry': True}
     siblings = {n['id'] for n in observation['targets'] if n.get('parent_id') == target.get('parent_id')}
     for node in observation['targets']:
         x1, y1, x2, y2 = node['bounds']

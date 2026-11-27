@@ -137,9 +137,14 @@ class PhoneAccessibilityService : AccessibilityService() {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
             if (event?.packageName?.toString() in shops) {
                 shopRevision++
-                if (applicationRoot()?.packageName?.toString() in shops) {
-                    val bridge = (application as MobileApplication).controller.bridge
-                    lastShopTaskId = bridge.ownerTask ?: visibleTaskId
+                val bridge = (application as MobileApplication).controller.bridge
+                val candidate = bridge.ownerTask ?: visibleTaskId
+                // A loading home/feed emits many content events. Rechecking the
+                // same already-confirmed task needlessly blocks the main thread
+                // on repeated root IPC. consumeShopReturn clears this marker.
+                if (candidate != lastShopTaskId &&
+                    applicationRoot()?.packageName?.toString() in shops) {
+                    lastShopTaskId = candidate
                 }
             }
             val watch = cartWatch
@@ -244,9 +249,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         "TAOBAO_FAMILY" -> setOf("com.taobao.taobao", "com.tmall.wireless")
         else -> emptySet()
     }
-    fun guidedState(platform: String): JSONObject {
+    fun guidedState(platform: String): JSONObject = guidedState(platform, snapshot(shops))
+    private fun guidedState(platform: String, state: JSONObject): JSONObject {
         val allowed = guidedPackages(platform)
-        val state = snapshot(shops)
         if (state.optString("packageName") !in allowed) {
             state.put("protectedShop", GuidedSurface.protectedShop(state))
             state.put("targets", JSONArray())
@@ -327,10 +332,11 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
             }
     }
-    suspend fun state(): JSONObject {
+    suspend fun state(windowOnly: Boolean = false): JSONObject {
         // Pre-dispatch checks need the same unobscured surface as screenshots.
         hideControls()
-        try { if (!awaitControlsHidden()) return overlayHiddenFailure(); return JSONObject().put("ok", true).put("state", snapshot()) }
+        try { if (!awaitControlsHidden()) return overlayHiddenFailure(); return JSONObject().put("ok", true)
+            .put("state", if (windowOnly) snapshot(live = emptyList()) else snapshot()) }
         finally { restoreControls() }
     }
     fun restoreShop(platform: String): JSONObject {
@@ -567,13 +573,21 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (CommerceControlPolicy.blockedAction(kind, label, args.optString("native_intent")))
             return receipt(false, false, "prohibited_commerce_action")
         val target = input.optJSONObject("target")
-        val live = nodes(applicationRoot())
+        val searchControl = args.optBoolean("search_dispatch") && args.optBoolean("guided") && target != null && when (kind) {
+            "tap" -> args.optString("native_intent") in setOf("OPEN_SEARCH", "SUBMIT_SEARCH")
+            "type_text" -> args.optString("native_intent") == "TYPE_SEARCH"
+            else -> false
+        }
+        val searchLaunch = args.optBoolean("search_dispatch") && args.optBoolean("guided") && kind == "open_app" && args.optBoolean("search_home")
+        // A pre-hide binding immediately becomes stale when the cache is cleared.
+        // Search binds once after hiding; the full fresh page is also validated.
+        val live = if (searchControl || searchLaunch) emptyList() else nodes(applicationRoot())
         var rebound: Node? = null
-        if (target != null) {
+        if (target != null && !searchControl) {
             rebound = live.singleOrNull { node -> GuidedSurface.exactTarget(target,node.json) }
             if (rebound == null || !rebound.live.isEnabled) return receipt(false, false, "target_changed")
         }
-        if (kind == "type_text" && (rebound == null || !rebound.live.isEditable)) return receipt(false, false, "input_target_changed")
+        if (kind == "type_text" && !searchControl && (rebound == null || !rebound.live.isEditable)) return receipt(false, false, "input_target_changed")
         hideControls()
         try {
             if (!awaitControlsHidden()) return overlayHiddenFailure()
@@ -581,12 +595,20 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot(live = emptyList()))) return receipt(false, false, "page_state_changed")
             // Hiding the overlay and waiting can invalidate an AccessibilityNodeInfo.
             // Rebind only the exact current control; a retry never replays a sent tap.
+            var searchState: JSONObject? = null
             if(target!=null) {
-                rebound=nodes(applicationRoot()).singleOrNull { GuidedSurface.exactTarget(target,it.json) }
+                val freshRoot = applicationRoot()
+                val freshNodes = nodes(freshRoot)
+                rebound=freshNodes.singleOrNull { GuidedSurface.exactTarget(target,it.json) }
                 if(rebound==null || !rebound.live.isEnabled)return receipt(false,false,"target_changed")
+                if (kind == "type_text" && !rebound.live.isEditable) return receipt(false, false, "input_target_changed")
+                if (searchControl) {
+                    // The tree and the bound control come from this same root.
+                    searchState = guidedState(args.getString("platform"), snapshot(shops, freshRoot, freshNodes)).getJSONObject("state")
+                }
             }
             if (args.optBoolean("guided")) {
-                val current = guidedState(args.getString("platform")).getJSONObject("state")
+                val current = searchState ?: guidedState(args.getString("platform")).getJSONObject("state")
                 if (!GuidedSurface.permits(kind, args.optString("native_intent"), current, expected, packageName,
                         current.optString("packageName") in guidedPackages(args.getString("platform")),
                         otherSupportedShop = current.optString("packageName") in shops,
@@ -714,6 +736,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 return receipt(result,result,if (result) null else "semantic_click_unavailable")
             }
+            if (searchControl || searchLaunch) {
+                val current = snapshot(live = emptyList())
+                if (bridge.owner != "AGENT" || bridge.ownerTask != taskId) return receipt(false, false, "manual_owner")
+                if (!current.optBoolean("screenReady")) return receipt(false, false, "screen_not_ready")
+                if (!sameSurface(expected, current)) return receipt(false, false, "page_state_changed")
+                if (searchControl && !refreshSearchTarget(kind, requireNotNull(target), rebound?.live))
+                    return receipt(false, false, "input_target_changed")
+            }
             markDispatched(id)
             if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_offer_close") && !args.has("visual_offer_control") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET","CLOSE_POPUP","RETURN_SEARCH_HOME")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
@@ -780,6 +810,18 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
             }
         } finally { restoreControls() }
+    }
+
+    /** Refresh only the bound search control after the shared full-page read. */
+    private fun refreshSearchTarget(kind: String, expected: JSONObject, node: AccessibilityNodeInfo?): Boolean {
+        if (node == null || !node.refresh() || !node.isEnabled || !node.isVisibleToUser ||
+            kind == "type_text" && !node.isEditable || node.isClickable != expected.optBoolean("clickable")) return false
+        val box = Rect().also { node.getBoundsInScreen(it) }
+        val current = JSONObject().put("text", listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+            .distinct().joinToString(" ").take(300)).put("resourceId", node.viewIdResourceName)
+            .put("className", node.className?.toString()).put("enabled", node.isEnabled)
+            .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom))
+        return GuidedSurface.exactTarget(expected, current)
     }
 
     private fun markDispatched(id: String) {

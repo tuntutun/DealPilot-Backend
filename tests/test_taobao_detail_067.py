@@ -58,14 +58,17 @@ class TaobaoDetailTests(unittest.TestCase):
         self.assertEqual(pages.page(observed),'PROTECTED')
         self.assertFalse(pages.taobao_readonly_detail(observed))
 
-    def test_two_unbound_or_ambiguous_chevrons_do_not_pick_the_first(self):
+    def test_multiple_named_viewers_fall_back_to_one_without_strict_row_semantics(self):
         for mutation in ('same_heading','wrong_row','missing_amount','large_target'):
             observed=observation();nodes={n['id']:n for n in observed['targets']}
             if mutation=='same_heading':nodes['n18']['text']='已享受:'
             elif mutation=='wrong_row':nodes['n17']['bounds']=[1170,1800,1225,1855]
             elif mutation=='missing_amount':nodes['n16']['text']='补贴待核'
             else:nodes['n17']['bounds'][0]=0
-            self.assertIsNone(pages.offer_action(observed,True),mutation)
+            action=pages.offer_action(observed,True)
+            self.assertEqual(action['target_id'],'n22' if mutation in {'wrong_row','large_target'} else 'n17',mutation)
+            self.assertTrue(action['visual_entry'],mutation)
+            self.assertIsNone(pages.offer_action(observed,False),mutation)
         observed=observation();observed['targets'][17]['text']='查看优惠并领取'
         self.assertEqual(pages.offer_action(observed,True)['target_id'],'n22')
 
@@ -77,7 +80,7 @@ class TaobaoDetailTests(unittest.TestCase):
         rebound=pages.offer_action(after,True)
         self.assertFalse(pages.same_control(before,action,after,rebound))
 
-    def test_actual_unlabelled_discount_strip_needs_two_terms_and_adjacent_product_price(self):
+    def test_actual_unlabelled_discount_strip_does_not_require_fixed_offer_wording(self):
         observed=observation('double_offer_state')
         action=pages.offer_action(observed,True)
         self.assertEqual((action['target_id'],action['x'],action['y']),('n20',1198,1601))
@@ -86,7 +89,7 @@ class TaobaoDetailTests(unittest.TestCase):
             if missing=='price':nodes['n14']['text']='商品价格待核'
             elif missing=='terms':nodes['n18']['text']='会员权益待核'
             else:nodes['n24']['text']='其他活动'
-            self.assertIsNone(pages.offer_action(changed,True),missing)
+            self.assertEqual(pages.offer_action(changed,True)['target_id'],'n20',missing)
 
 
 if __name__=='__main__':unittest.main()
