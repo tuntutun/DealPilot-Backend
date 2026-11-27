@@ -15,6 +15,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # Write is used only by the test-latest release step below (push to test).
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -62,12 +65,30 @@ jobs:
               exit 1
             fi
           done
+      # Delivery APK for the phone: a rolling prerelease, outside the Actions artifact
+      # quota (2026-11-27: 128 artifacts at 14 days filled it and blocked the test APK).
+      - name: Publish test-latest release
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
+          name="BaXianAPP-$version.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/$name"
+          (cd "$RUNNER_TEMP" && sha256sum "$name" > "$name.sha256")
+          gh release delete test-latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
+          gh release create test-latest "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "test-latest ($version)" \
+            --notes "Backend test ${GITHUB_SHA} · ${version} · run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+      # Branch/PR builds keep their APK and reports for a day; a full quota never fails the build.
       - name: APK and lint report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: DealPilot-Mobile-pc-qwen
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: warn
           path: |
             app/build/outputs/apk/debug/*.apk
