@@ -72,6 +72,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val skuAddMode = SkuAddMode()
     private var cartWatch: JSONObject? = null
     private var guidedPlatform: String? = null
+    private var visibleTaskId: String? = null
+    private var lastShopTaskId: String? = null
+    /** Only an actual shop -> workbench transition pauses shopping, never an IME,
+     * permission dialog or photo picker returning to an already visible workbench. */
+    fun consumeShopReturn(): String? = lastShopTaskId.also {
+        lastShopTaskId = null
+        if (it != null) { cartWatch = null; handler.removeCallbacks(cartChanged) }
+    }
     private var lastCartEvent = ""
     private var shopRevision = 0L
     private var lastCartObservationAt = 0L
@@ -127,7 +135,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
-            if (event?.packageName?.toString() in shops) shopRevision++
+            if (event?.packageName?.toString() in shops) {
+                shopRevision++
+                if (applicationRoot()?.packageName?.toString() in shops) {
+                    val bridge = (application as MobileApplication).controller.bridge
+                    lastShopTaskId = bridge.ownerTask ?: visibleTaskId
+                }
+            }
             val watch = cartWatch
             if (watch != null && event?.packageName?.toString() in guidedPackages(watch.optString("platform"))) {
                 if (!handler.hasCallbacks(cartChanged)) handler.postDelayed(cartChanged,420)
@@ -1235,11 +1249,12 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     fun showStatus(status: JSONObject) {
         val candidate = status.optJSONObject("task")
+        visibleTaskId = candidate?.optString("id")?.takeIf { it.isNotBlank() }
         guidedPlatform = candidate?.takeIf { it.optBoolean("guided") }?.optString("platform")?.takeIf { it in setOf("JD","TAOBAO_FAMILY") }
-        cartWatch = candidate?.takeIf { it.optBoolean("guided") && (
+        cartWatch = candidate?.takeIf { it.optBoolean("guided") && it.optBoolean("overlay_active", true) &&
             it.optString("status")=="HUMAN_WAIT" && it.optString("cart_selection_owner")!="user" &&
-                it.optString("stage") in setOf("add","cart_wait","cart_follow") ||
-            it.optString("status")=="COMPLETED" && it.optString("stage")=="result" && it.optBoolean("cart_observing")) }
+                it.optString("stage") in setOf("add","cart_wait","cart_follow") }
+        if (cartWatch == null) handler.removeCallbacks(cartChanged)
         taskOverlay.update(status, overlayAllowed())
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }

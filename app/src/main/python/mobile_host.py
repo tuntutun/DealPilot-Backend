@@ -955,6 +955,8 @@ class MobileModelEngine:
         _rpc(self.bridge, 'cancel', {'task_id': task_id})
 
     def call(self, role, task_id, input_data, images=None, cancelled=None):
+        if role == 'demand' and input_data.get('subtask') == 'conversation_intent':
+            return self._conversation_intent(task_id, input_data, images, cancelled)
         if (role == 'demand' and input_data.get('subtask') == 'prepare_platform_search'
                 and input_data.get('fast_search_term')):
             return self._search_term(task_id, input_data, images, cancelled)
@@ -985,6 +987,42 @@ class MobileModelEngine:
         result['status'] = next((s for s in ('FAILED', 'WAITING_USER', 'PARTIAL') if s in statuses), 'SUCCESS')
         result['summary'] = left['summary'] + '；' + right['summary']
         return result
+
+    def _conversation_intent(self, task_id, input_data, images=None, cancelled=None):
+        from conversation_intent import SCHEMA, RULES
+        from agents import EngineError, validate_shape
+        request_id = uuid.uuid4().hex
+        while not self._slots.acquire(timeout=.25):
+            if cancelled and cancelled(): raise EngineError('角色请求已取消')
+        try:
+            if cancelled and cancelled(): raise EngineError('角色请求已取消')
+            self.pin(task_id)
+            directory = self.store.data_dir / 'tasks' / task_id
+            directory.mkdir(parents=True, exist_ok=True)
+            request = {k: input_data.get(k) for k in ('history','latest_message','current_task','observed_result','initial')}
+            request['history'] = (request.get('history') or [])[-5:]
+            payload = {'role':'demand','subtask':'conversation_intent','task_id':task_id,'request_id':request_id,
+                'instructions':RULES,'input':request,'schema':SCHEMA,'web_search':False,'response_mode':'structure',
+                'direct_image_result':True,
+                'images':_search_term_images(images or [], directory, request_id),
+                'max_output_tokens':1400,'request_budget_ms':20000}
+            with self._lock: self._active[request_id] = {'role':'demand','subtask':'conversation_intent','task_id':task_id}
+            self.store.event(task_id,'ROLE_START',role='demand',step_id=request_id,message='豆包理解当前对话',
+                data={'subtask':'conversation_intent','web_search':False,'history_rounds':len(request['history'])})
+            (directory / ('input-'+request_id+'.json')).write_text(json.dumps(request,ensure_ascii=False))
+            response = _rpc(self.bridge,'model',payload)
+            if cancelled and cancelled(): raise EngineError('角色请求已取消')
+            found = _first_json_object(response.get('content'))
+            validate_shape(found,SCHEMA)
+            if not found['reply'].strip() or len(found['resolved_request'])>20000 or len(found['reply'])>10000:
+                raise EngineError('意图理解输出不完整')
+            answer={'status':'SUCCESS','summary':found['reply'],'data':found,'evidence_refs':[], 'missing_fields':[], 'conflicts':[]}
+            self.store.event(task_id,'ROLE_END',role='demand',step_id=request_id,status='SUCCESS',message=found['reply'],
+                data={'subtask':'conversation_intent','web_search':False,'intent':found['intent']})
+            return answer
+        finally:
+            with self._lock: self._active.pop(request_id,None)
+            self._slots.release()
 
     def _search_term(self, task_id, input_data, images=None, cancelled=None):
         """One short call (text and/or product photos), with the same evidence and retry budget as other roles.
@@ -1854,14 +1892,17 @@ def mobile_runtime_type(base, bridge):
                         return self._guide_control(previous,payload)
                     if payload.get('action') not in {'pause','resume','cancel'}:
                         raise ValueError('请使用当前购物步骤的明确操作')
-                    if payload.get('action')=='resume' and previous['status'] in {'PAUSED','ERROR'}:
-                        from guided_shopping import comparison_finished
-                        if (comparison_finished(previous['context'])
+                    if payload.get('action')=='resume' and (previous.get('manual_request') or {}).get('type') == 'conversation_clarification':
+                        raise ValueError('请先在聊天输入框补充需求')
+                    if (payload.get('action')=='resume' and previous['status'] in {'PAUSED','ERROR'}
+                            and not (previous.get('conversation') or {}).get('pending')):
+                        from guided_shopping import platform_result_saved
+                        if (platform_result_saved(previous['context'])
                                 and previous['context']['guided'].get('cart_observation_requested')):
                             return self._finish_saved_comparison(previous)
                         self._guide_restore(previous)
                     updated = super().control(task_id,payload)
-                    if payload.get('action') == 'resume':
+                    if payload.get('action') == 'resume' and not (previous.get('conversation') or {}).get('pending'):
                         self._resume_readings(task_id)
                     return updated
                 if task_id in getattr(self,'_legacy_at_start',()) and payload.get('action') not in {'pause','cancel'}:
@@ -1979,7 +2020,7 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
 
 
 def _overlay_task(task):
-    if not task:
+    if not task or task.get('status') in {'COMPLETED','CANCELLED'}:
         return None
     context = task.get('context') or {}
     state = context.get('runtime') or {}
@@ -1989,6 +2030,8 @@ def _overlay_task(task):
     progress = context.get(side + '_detail_offer_progress') or {}
     guided = context.get('guided')
     if guided:
+        if guided.get('overlay_active') is False:
+            return None
         from guided_shopping import STEPS, comparison_finished
         if task.get('status') == 'COMPLETED' and comparison_finished(context):
             # Also retires watches from results saved before the completion fix.
@@ -2026,15 +2069,15 @@ def _recent_task_id(store, now=None):
     now = time.time() if now is None else now
     best = None
     for task in store.list_tasks():
-        if task['status']=='CANCELLED' or (task['status']=='COMPLETED' and not (task.get('context') or {}).get('guided')):
-            continue
         try:
             updated = datetime.fromisoformat(str(task.get('updated_at')).replace('Z', '+00:00')).timestamp()
         except ValueError:
             continue
         if now - updated <= OVERLAY_RECENT_S and (best is None or updated > best[0]):
-            best = (updated, task['id'])
-    return best[1] if best else None
+            best = (updated, task['id'], task.get('status'))
+    # A completed newest task closes the overlay session; do not resurrect an
+    # older paused/error task merely because the user opens a shopping app.
+    return best[1] if best and best[2] not in {'CANCELLED','COMPLETED'} else None
 
 
 def _prune_old_evidence(store, days=EVIDENCE_RETENTION_DAYS, now=None):
@@ -2059,12 +2102,37 @@ def _prune_old_evidence(store, days=EVIDENCE_RETENTION_DAYS, now=None):
     return removed
 
 
+def workbench_entered(expected_task_id=None):
+    """Returning to DP relinquishes shopping control; leaving DP never resumes it."""
+    if not _host: return json.dumps({'paused':False,'reason':'not_ready'})
+    runtime,store=_host['runtime'],_host['store']
+    with runtime._condition:
+        task=store.get_task(runtime._active_task_id) if runtime._active_task_id else None
+        if not task: return json.dumps({'paused':False,'reason':'no_active_task'})
+        if expected_task_id and str(expected_task_id)!=task['id']:
+            return json.dumps({'paused':False,'reason':'task_changed'})
+        guide=(task.get('context') or {}).get('guided') or {}
+        step=guide.get('step')
+        # Demand/replies and processing already captured evidence can stay in DP.
+        if (not guide or task['status'] in {'PAUSED','COMPLETED','CANCELLED','ERROR'}
+                or (task.get('conversation') or {}).get('pending')
+                or step in {'demand','confirm_demand','finish','result'}
+                or guide.get('overlay_active') is False
+                or (guide.get('cart_ref') and step in {'cart_review','cart_reading'})):
+            return json.dumps({'paused':False,'task_id':task['id'],'reason':'no_shop_execution'})
+        runtime.control(task['id'],{'action':'pause'})
+        store.event(task['id'],'WORKBENCH_PAUSED',message='已回到 DealPilot，购物操作已暂停，需明确恢复')
+        return json.dumps({'paused':True,'task_id':task['id'],'reason':'returned_to_dp'})
+
+
 def status():
     if not _host:
         return json.dumps({'ready': False})
     runtime, store = _host['runtime'], _host['store']
     current = runtime.status()
     active = current.get('active_task_id')
+    if active:
+        _overlay_cache.update(at=time.monotonic(), task_id=active)
     if not active and time.monotonic() - _overlay_cache['at'] > 5:
         _overlay_cache.update(at=time.monotonic(), task_id=_recent_task_id(store))
     task = store.get_task(active or _overlay_cache['task_id']) if (active or _overlay_cache['task_id']) else None

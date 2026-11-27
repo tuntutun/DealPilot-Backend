@@ -107,6 +107,12 @@ def comparison_finished(context):
                for side in ('source', 'target'))
 
 
+def platform_result_saved(context):
+    side = (context.get('runtime') or {}).get('side', 'SOURCE').lower()
+    report = (context.get('platform_reports') or {}).get(side)
+    return isinstance(report, dict) and bool(report.get('platform'))
+
+
 def stop_comparison_observation(context):
     guide = context['guided']
     guide.update(cart_observing=False, cart_observation_requested=False, automatic_cart=False)
@@ -158,7 +164,9 @@ def needs_web_search(text, temporal, has_link):
 # reads the cart the user selected. The agent-add path stays for old handoffs.
 AGENT_ADDS_TO_CART = False
 
-class GuidedShopping(HandoffReadings):
+from conversation_intent import ConversationRuntime
+
+class GuidedShopping(ConversationRuntime, HandoffReadings):
     def _guide_current(self, task_id, generation):
         from runtime import _Interrupted
         try:
@@ -292,12 +300,16 @@ class GuidedShopping(HandoffReadings):
                     task_id,
                     {
                         'context': {
-                            'guided': {'step': 'demand', 'dispatches': [], 'message': 'AI 正在联网理解购买需求'},
+                            'guided': {'step': 'demand', 'dispatches': [], 'message': '正在理解你的需求'},
                             'runtime': {'stage': 'guided', 'side': 'SOURCE'},
                         },
                         'phase': 'DEMAND',
                     },
                 )
+            task = self.store.get_task(task_id)
+            if task['input'].get('conversation_mode') and not task.get('conversation'):
+                from conversation_intent import initial
+                self.store.update_task(task_id, {'conversation': initial(task)})
             return super().submit(task_id)
 
     def _guide_wait(self, task_id, context, generation, step, title, hint, choices, review=None):
@@ -339,6 +351,22 @@ class GuidedShopping(HandoffReadings):
             self._invalidate(task_id)
         raise _Interrupted()
 
+    def _conversation_continue_comparison(self, task_id):
+        """Only called after a new user message explicitly requests the other platform."""
+        with self._condition:
+            task = self.store.get_task(task_id)
+            context = task.get('context') or {}
+            guide = context.get('guided') or {}
+            if (not platform_result_saved(context) or comparison_finished(context)
+                    or (context.get('runtime') or {}).get('side') != 'SOURCE'):
+                raise ValueError('先完成当前平台核价，才能继续比较另一平台')
+            invitation = guide.get('result_actions') or {}
+            if 'compare' not in {b['id'] for b in invitation.get('buttons', [])}:
+                raise ValueError('当前没有可继续的另一平台，请先确认当前任务')
+            task = self.store.update_task(task_id, {'status': 'COMPLETED', 'manual_request': None})
+            return self._guide_control(task, {'action': 'guided_step', 'choice': 'compare',
+                'handoff_id': invitation['id'], 'actor': 'user'})
+
     def _guide_control(self, task, payload):
         from runtime import TERMINAL
 
@@ -348,6 +376,8 @@ class GuidedShopping(HandoffReadings):
         invitation = guide.get('result_actions') if closed else task.get('manual_request')
         choice = payload.get('choice')
         actor = payload.get('actor', 'user')
+        if actor == 'cart_observer' and (closed or platform_result_saved(task.get('context') or {})):
+            raise ValueError('本平台结果已保存，本次任务已结束。继续比价需要你明确开始。')
         if comparison_finished(task.get('context') or {}) and (closed or actor == 'cart_observer'):
             raise ValueError('两个平台的结果已保存，本次任务已结束。重新比价请回首页发起新任务。')
         observed_cart = actor == 'cart_observer' and choice == 'read_cart' and (
@@ -1552,8 +1582,11 @@ class GuidedShopping(HandoffReadings):
         if facts.get('item_details_pending'):
             self._queue_reading(task_id, context, generation, 'cart', frame,
                                 {'user_cart': True, 'facts': facts, 'quantity': facts.get('quantity') or 1})
+        # Commit the completed execution before foregrounding DP: onResume may
+        # immediately request pause and invalidate an unfinished generation.
+        result = self._guide_finish(task_id, context, generation, pages.cart_note(facts))
         self._show_task(task_id, context)
-        return self._guide_finish(task_id, context, generation, pages.cart_note(facts))
+        return result
 
     def _show_task(self, task_id, context):
         """The shop-side work of this cart is done: bring DealPilot's task page forward."""
@@ -1574,8 +1607,6 @@ class GuidedShopping(HandoffReadings):
         guide = context['guided']
         side = context['runtime']['side'].lower()
         choices = ['refresh'] if guide.get('cart_ref') else []
-        if guide.get('cart_observing') and guide.get('user_cart_ack'):
-            choices.append('stop_observing')
         if (guide.get('cart') or {}).get('threshold'):
             choices.insert(0, 'follow')
         if side == 'source':
@@ -1613,8 +1644,9 @@ class GuidedShopping(HandoffReadings):
             'detail_facts': guide.get('detail_facts'),
         }
         finished = comparison_finished(context)
+        # A saved platform closes this execution. Revisiting the cart is not consent.
+        stop_comparison_observation(context)
         if finished:
-            stop_comparison_observation(context)
             guide['result_actions']['buttons'] = []
         from dealpilot_algorithm.guided_contract import execution_contract
         facts = guide.get('cart') or {}
@@ -1680,9 +1712,11 @@ class GuidedShopping(HandoffReadings):
             context = copy.deepcopy(task['context'])
             stop_comparison_observation(context)
             guide = context['guided']
-            note = '两个平台的结果已保存，本次任务已结束。重新比价请回首页发起新任务。'
+            both = comparison_finished(context)
+            note = ('两个平台的结果已保存，本次任务已结束。重新比价请回首页发起新任务。' if both else
+                    '本平台结果已保存，当前执行已结束。另一平台需要你明确开始。')
             guide.update(step='result', message=note, result_actions={
-                'id': uuid.uuid4().hex, 'buttons': []})
+                'id': uuid.uuid4().hex, 'buttons': [] if both else buttons(['compare'])})
             side = context['runtime']['side'].lower()
             report = context['platform_reports'][side]
             result = copy.deepcopy(task.get('result') or {})
@@ -1697,16 +1731,18 @@ class GuidedShopping(HandoffReadings):
             if self._active_task_id in {None, task['id']}:
                 self._owner('NONE', task['id'], context['runtime'].get('serial'))
             self.store.event(task['id'], 'GUIDED_COMPARISON_CLOSED', message=note,
-                data={'reason': 'retired_automatic_cart_restart', 'comparison_finished': True})
+                data={'reason': 'retired_automatic_cart_restart', 'comparison_finished': both})
             return updated
 
     def _run(self, task_id, generation):
+        if self._conversation_run(task_id, generation):
+            return
         task = self.store.get_task(task_id)
         context = copy.deepcopy(task.get('context') or {})
         guide = context.get('guided')
         if not guide:
             return super()._run(task_id, generation)
-        if comparison_finished(context) and guide.get('cart_observation_requested'):
+        if platform_result_saved(context) and guide.get('cart_observation_requested'):
             return self._finish_saved_comparison(task, generation)
         step = guide['step']
         runtime = context['runtime']

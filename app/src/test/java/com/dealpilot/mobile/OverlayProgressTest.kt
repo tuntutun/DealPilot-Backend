@@ -7,6 +7,15 @@ import org.junit.Test
 import java.time.Instant
 
 class OverlayProgressTest {
+    @Test fun finishedOrInactiveShopSessionsNeverReopenTheOverlay() {
+        val task = JSONObject().put("id", "t").put("guided", true).put("status", "COMPLETED")
+            .put("stage", "result").put("cart_observing", true)
+        assertNull(OverlayProgress.from(JSONObject().put("task", task)))
+        task.put("status", "HUMAN_WAIT").put("overlay_active", false)
+        assertNull(OverlayProgress.from(JSONObject().put("task", task)))
+        task.put("overlay_active", true).put("stage", "cart_wait")
+        assertNotNull(OverlayProgress.from(JSONObject().put("task", task)))
+    }
     @Test fun savedCartAnalysisShowsProgressWithoutRequestingUserInput() {
         val task = JSONObject().put("id", "t").put("guided", true).put("status", "HUMAN_WAIT")
             .put("stage", "cart_reading").put("step", 6).put("cart_summary", "合计待核")

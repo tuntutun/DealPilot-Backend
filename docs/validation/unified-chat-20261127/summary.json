@@ -1,0 +1,32 @@
+{
+  "scope": "PR review only; not merged or installed",
+  "frontend_pr": "https://github.com/tuntutun/DealPilot-BaXianAPP-Frontend/pull/21",
+  "frontend_commit": "a207dc6fa7a3bc2a87e76acd9ab785499f87d820",
+  "checks": {
+    "frontend_unit": {
+      "passed": 167
+    },
+    "python_full_regression_before_final_continue_and_overlay_patches": {
+      "passed": 676
+    },
+    "final_conversation_targeted": {
+      "passed": 21
+    },
+    "final_overlay_targeted": {
+      "passed": 4
+    },
+    "android_unit": {
+      "passed": 190
+    },
+    "android_lint": {
+      "errors": 0,
+      "warnings": 25
+    },
+    "instrumentation_tests": "compiled; not executed on device",
+    "browser": "persistent composer and scroll; sent text cleared; pause/resume; collapse; messages endpoint; draft retention; no overflow; full result reveal; orientation continuity"
+  },
+  "limitations": [
+    "No live phone shopping flow or live Doubao intent execution performed.",
+    "Merge frontend PR into test before merging this backend PR; do not install this review worktree."
+  ]
+}

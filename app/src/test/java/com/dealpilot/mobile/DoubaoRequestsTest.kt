@@ -153,6 +153,25 @@ class DoubaoRequestsTest {
         assertEquals(8192, body.getInt("max_output_tokens"))
     }
 
+    @Test fun conversationIntentReadsUserImageWithoutSearchingOrDroppingSchema() {
+        val photo = JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/png;base64,AA=="))
+        val input = input().put("role", "demand").put("subtask", "conversation_intent")
+            .put("response_mode", "structure").put("direct_image_result", true)
+            .put("web_search", false).put("images", JSONArray().put("user-reference.png"))
+            .put("max_output_tokens", 1400)
+        input.getJSONObject("input").put("latest_message", "只要图里这款的 256G")
+        val body = DoubaoRequests.body("m", input, JSONArray().put(DoubaoRequests.text(input)).put(photo))
+        assertFalse("Intent understanding must finish before any web search", body.has("tools"))
+        assertFalse(body.has("max_tool_calls"))
+        val parts = body.getJSONArray("input").getJSONObject(0).getJSONArray("content")
+        assertEquals("input_image", parts.getJSONObject(1).getString("type"))
+        assertEquals("data:image/png;base64,AA==", parts.getJSONObject(1).getString("image_url"))
+        assertEquals(input.getJSONObject("schema").toString(),
+            body.getJSONObject("text").getJSONObject("format").getJSONObject("schema").toString())
+        assertTrue(body.getJSONObject("text").getJSONObject("format").getBoolean("strict"))
+        assertEquals(1400, body.getInt("max_output_tokens"))
+    }
+
     @Test fun demandResearchBoundsOutputAndSearchWithoutDroppingSourceRules() {
         val input = input().put("role", "demand").put("subtask", "prepare_platform_search")
             .put("web_search", true).put("max_output_tokens", 1600)

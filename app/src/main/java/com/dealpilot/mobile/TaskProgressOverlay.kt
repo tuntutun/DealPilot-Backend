@@ -51,6 +51,7 @@ internal class TaskProgressOverlay(
     fun diagnostics() = JSONObject().put("attached", attached).put("suppressed", visibility.suppressed)
         .put("removedWindowId", removedWindowId).put("viewAttached", root?.isAttachedToWindow == true)
     private var progress: OverlayProgress? = null
+    private var viewportSize = 0 to 0
     private var expanded = true
     private var menuExpanded = false
     private var stopConfirmation = false
@@ -69,7 +70,11 @@ internal class TaskProgressOverlay(
         val next = OverlayProgress.from(status)
         val changedTask = progress?.taskId != next?.taskId
         val changedCheckpoint = changedTask || progress?.invitation != next?.invitation || progress?.state != next?.state
-        val redraw = next != progress
+        val bounds = manager.currentWindowMetrics.bounds
+        val size = bounds.width() to bounds.height()
+        val resized = size != viewportSize
+        viewportSize = size
+        val redraw = next != progress || resized
         if (changedCheckpoint) {
             pending = null; pendingControl = null; feedback = ""; manual = false
             menuExpanded = false; stopConfirmation = false
@@ -80,6 +85,7 @@ internal class TaskProgressOverlay(
         if (next != null && visibility.visible && root == null) createView()
         if (changedTask) content?.scrollTo(0, 0)
         if (redraw) render()
+        if (resized) root?.requestLayout()
         sync()
     }
 
@@ -233,7 +239,7 @@ internal class TaskProgressOverlay(
             background = surface(WHITE, 20, LINE); elevation = dp(3).toFloat()
         }
         val header = LinearLayout(service).apply { gravity = Gravity.CENTER_VERTICAL }
-        identityDot = View(service).apply { background = surface(BLUE, 8) }
+        identityDot = View(service).apply { background = surface(GOLD, 8) }
             .also { header.addView(it, LinearLayout.LayoutParams(dp(5), dp(5)).apply { marginEnd = dp(8) }) }
         val handleColumn = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
         val handle = TextView(service).apply {
@@ -252,9 +258,9 @@ internal class TaskProgressOverlay(
             expanded = true; menuExpanded = !menuExpanded; stopConfirmation = false; render()
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
         panel.addView(header)
-        val maxBodyHeight = (manager.currentWindowMetrics.bounds.height() * 0.4).toInt()
         val scroller = object : ScrollView(service) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxBodyHeight = (manager.currentWindowMetrics.bounds.height() * 0.4).toInt()
                 val available = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) maxBodyHeight
                     else min(maxBodyHeight, View.MeasureSpec.getSize(heightMeasureSpec))
                 super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(available, View.MeasureSpec.AT_MOST))
@@ -277,7 +283,7 @@ internal class TaskProgressOverlay(
         val actions = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }; actionRow = actions
         primary = actionButton("", primary = true).also { actions.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         secondary = actionButton("", border = false).apply {
-            setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(0xFF969DA8.toInt(), MUTED)))
+            setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(DISABLED, MUTED)))
             textSize = 12f
         }
             .also { actions.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) }) }
@@ -324,9 +330,11 @@ internal class TaskProgressOverlay(
         minHeight = dp(if (primary) 46 else 44); minimumHeight = dp(if (primary) 46 else 44); minWidth = 0; minimumWidth = 0
         setPadding(dp(10), dp(8), dp(10), dp(8)); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(if (primary) 0xFFB3B7BF.toInt() else 0xFF969DA8.toInt(), if (primary) WHITE else if (dangerous) DANGER else INK)))
-        background = RippleDrawable(ColorStateList.valueOf(if (primary) 0x33FFFFFF else 0x142D5BFF),
-            surface(if (primary) INK else WHITE, 9, if (!primary && border) LINE else null), null)
+            intArrayOf(DISABLED, if (dangerous) DANGER else if (primary) GOLD_INK else INK)))
+        background = RippleDrawable(ColorStateList.valueOf(0x1F9B804C),
+            if (primary) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFE9D9B6.toInt(), 0xFFDFCA9E.toInt())).apply {
+                cornerRadius = dp(11).toFloat(); setStroke(dp(1), 0xFFDDC89E.toInt())
+            } else surface(WHITE, 11, if (border) LINE else null), null)
     }
     private fun surface(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat(); stroke?.let { setStroke(dp(1), it) }
@@ -334,10 +342,12 @@ internal class TaskProgressOverlay(
     private fun dp(value: Int) = (value * service.resources.displayMetrics.density).toInt()
     companion object {
         private const val WHITE = 0xFFFFFFFF.toInt()
-        private const val INK = 0xFF17191E.toInt()
-        private const val MUTED = 0xFF626975.toInt()
-        private const val LINE = 0xFFE1E5EC.toInt()
-        private const val BLUE = 0xFF2D5BFF.toInt()
+        private const val INK = 0xFF665638.toInt()
+        private const val MUTED = 0xFF8C7957.toInt()
+        private const val LINE = 0xFFE4D8BB.toInt()
+        private const val GOLD = 0xFFBA9D62.toInt()
+        private const val GOLD_INK = 0xFF725A2E.toInt()
+        private const val DISABLED = 0xFFB4A995.toInt()
         private const val DANGER = 0xFF9B6055.toInt()
     }
 }

@@ -25,6 +25,10 @@ class MobileService : Service() {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction("guided")
                 .putExtra("task",task).putExtra("invitation",invitation).putExtra("choice",choice).putExtra("automatic",automatic))
         }
+        fun workbenchEntered(context: Context, task: String) {
+            context.startForegroundService(Intent(context, MobileService::class.java).setAction("workbench_entered")
+                .putExtra("task", task))
+        }
         fun controlTask(context: Context, task: String, action: String) {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction("task_control")
                 .putExtra("task", task).putExtra("control", action))
@@ -67,6 +71,20 @@ class MobileService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "workbench_entered") scope.launch {
+            val id = NativeActionPolicy.taskId(intent.getStringExtra("task")) ?: return@launch
+            runCatching { controller.workbenchEntered(id) }.onSuccess { result ->
+                withContext(Dispatchers.Main) {
+                    if (result.optBoolean("paused")) android.widget.Toast.makeText(this@MobileService,
+                        "任务已暂停；点击继续后才会恢复购物操作", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure {
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(this@MobileService,
+                        "暂停结果尚未确认，请在当前任务中重试暂停", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         if (intent?.action == "task_control") scope.launch {
             val result = runCatching { controller.controlTask(intent.getStringExtra("task").orEmpty(), intent.getStringExtra("control").orEmpty()) }
             withContext(Dispatchers.Main) {

@@ -33,3 +33,23 @@ class OverlayStatusTests(unittest.TestCase):
         with mock.patch.object(mobile_host, '_host', {'runtime': runtime, 'store': store}):
             result = json.loads(mobile_host.status())
         self.assertEqual(result['active_roles'], [{'task_id': 't', 'section': 'identity'}])
+
+    def test_finished_latest_task_does_not_resurrect_older_paused_overlay(self):
+        store = mock.Mock()
+        store.list_tasks.return_value = [
+            {'id':'paused','status':'PAUSED','updated_at':'2026-11-27T00:00:00+00:00'},
+            {'id':'done','status':'COMPLETED','updated_at':'2026-11-27T00:01:00+00:00'}]
+        now = mobile_host.datetime.fromisoformat('2026-11-27T00:02:00+00:00').timestamp()
+        self.assertIsNone(mobile_host._recent_task_id(store, now))
+        store.list_tasks.return_value[1]['status'] = 'PAUSED'
+        self.assertEqual(mobile_host._recent_task_id(store, now), 'done')
+
+    def test_completed_active_task_replaces_cached_old_overlay(self):
+        runtime, store = mock.Mock(), mock.Mock()
+        runtime.status.return_value = {'active_task_id':'done'}
+        store.get_task.side_effect = lambda tid: {'id':tid,'status':'COMPLETED' if tid=='done' else 'PAUSED'}
+        cache = {'at':mobile_host.time.monotonic(),'task_id':'older-paused'}
+        with mock.patch.object(mobile_host, '_host', {'runtime':runtime,'store':store}), mock.patch.object(mobile_host, '_overlay_cache', cache):
+            self.assertIsNone(json.loads(mobile_host.status())['task'])
+            runtime.status.return_value = {'active_task_id':None}
+            self.assertIsNone(json.loads(mobile_host.status())['task'])

@@ -184,7 +184,10 @@ class IncidentFlowTests(unittest.TestCase):
         self.choose(waiting,'confirm_cart');done=self.wait('result','COMPLETED')
         first=done['context']['guided']['cart_frame_ref']
         for _ in range(4):
-            self.choose(done,'read_cart',actor='cart_observer');done=self.wait('result','COMPLETED')
+            with self.assertRaises(ValueError):
+                self.choose(done,'read_cart',actor='cart_observer')
+            # A saved quote only refreshes after a new explicit user action.
+            self.choose(done,'refresh');done=self.wait('result','COMPLETED')
             self.assertEqual(done['context']['guided']['cart']['basket_total_minor'],949900)
             self.assertNotEqual(done['context']['guided']['cart_frame_ref'],first)
         self.assertTrue(all(surface=='picture_cart' for surface in capture_surfaces[1:]))

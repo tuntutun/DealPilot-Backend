@@ -1,0 +1,304 @@
+"""Conversation interruption and interpretation use the real single worker/generation gate."""
+import copy
+import threading
+import time
+import unittest
+from unittest.mock import Mock
+import test_guided_shopping as fixtures
+from conversation_intent import history, initial
+
+class ConversationTests(unittest.TestCase):
+    setUp=fixtures.GuidedFlowTests.setUp
+    tearDown=fixtures.GuidedFlowTests.tearDown
+    semantic_reader=fixtures.GuidedFlowTests.semantic_reader
+
+    def setup_intent(self, intent='new_task', reply='我理解了。', request='手机 256G'):
+        self.intent=Mock(return_value={'status':'SUCCESS','data':{'intent':intent,'reply':reply,'resolved_request':request,
+            'quantity':1,'source_platform':'AUTO','product_url':''}})
+        original=self.engine.call.side_effect
+        self.engine.call.side_effect=lambda role,tid,data,**kw: self.intent(role,tid,data,**kw) if data.get('subtask')=='conversation_intent' else original(role,tid,data,**kw)
+
+    def create(self):
+        self.id=self.store.create_task({'text':'手机','url':'','images':[],'quantity':1,'source_platform':'AUTO','conversation_mode':True})['id']
+        self.runtime.submit(self.id)
+        return self.id
+
+    def until(self, predicate, task_id=None):
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            t=self.store.get_task(task_id or self.id)
+            if predicate(t):return t
+            time.sleep(.01)
+        self.fail(str(t))
+
+    def ready(self):return self.until(lambda t:t['status']=='HUMAN_WAIT' and (t.get('manual_request') or {}).get('type')=='guided_demand')
+
+    def test_initial_intent_before_search_and_confirmation(self):
+        self.setup_intent();self.create();t=self.ready()
+        calls=[c.args[2]['subtask'] for c in self.engine.call.call_args_list]
+        self.assertEqual(calls[:2],['conversation_intent','prepare_platform_search'])
+        self.assertFalse(self.intent.call_args.args[2]['web_search'])
+        self.assertEqual(self.bridge.operations,[])
+        self.assertEqual(len(t['conversation']['messages']),2)
+
+    def test_pause_while_first_model_is_blocked_discards_late_reply_and_resume_runs_once(self):
+        self.setup_intent(); entered=threading.Event(); release=threading.Event();reply=self.intent.return_value
+        def blocked(*args,**kwargs):entered.set();release.wait(2);return reply
+        self.intent.side_effect=blocked
+        self.create();self.assertTrue(entered.wait(1));self.runtime.control(self.id,{'action':'pause'})
+        release.set();time.sleep(.08)
+        self.assertEqual(self.store.get_task(self.id)['status'],'PAUSED');self.demand.assert_not_called()
+        self.intent.side_effect=None;self.runtime.control(self.id,{'action':'resume'});self.ready()
+        self.assertEqual(self.demand.call_count,1)
+
+    def test_cancel_during_interpretation_never_searches(self):
+        self.setup_intent(); entered=threading.Event();release=threading.Event();reply=self.intent.return_value
+        self.intent.side_effect=lambda *a,**k:(entered.set(),release.wait(2),reply)[-1]
+        self.create();self.assertTrue(entered.wait(1));self.runtime.control(self.id,{'action':'cancel'});release.set();time.sleep(.08)
+        self.assertEqual(self.store.get_task(self.id)['status'],'CANCELLED');self.demand.assert_not_called()
+
+    def test_ambiguous_message_asks_without_search(self):
+        self.setup_intent('clarify','你想比较哪一件？','');self.create()
+        t=self.until(lambda t:t['status']=='HUMAN_WAIT')
+        self.assertEqual(t['manual_request']['type'],'conversation_clarification');self.demand.assert_not_called()
+        self.runtime.control(self.id,{'action':'pause'})
+        with self.assertRaises(ValueError):self.runtime.control(self.id,{'action':'resume'})
+
+    def test_answer_does_not_search_or_lose_existing_result(self):
+        self.setup_intent();self.create();self.ready();self.demand.reset_mock()
+        self.store.update_task(self.id,{'result':{'amount':299}})
+        self.intent.return_value['data'].update(intent='answer',reply='已核实299元。',resolved_request='')
+        self.runtime.conversation_message(self.id,{'text':'这个金额包含京豆吗','request_id':'answer-1'})
+        t=self.until(lambda t:t['status']=='PAUSED' and not t['conversation']['pending'])
+        self.assertEqual(t['result']['amount'],299);self.demand.assert_not_called()
+        self.assertIn('原任务已暂停',t['conversation']['messages'][-1]['content'])
+
+    def test_modify_resets_quotes_requires_confirmation_and_deduplicates_request(self):
+        self.setup_intent();self.create();self.ready()
+        old=self.store.get_task(self.id);ctx=old['context'];ctx['platform_reports']={'source':{'platform':'JD','amount':299}}
+        self.store.update_task(self.id,{'context':ctx,'input':{**old['input'],'url':'https://item.jd.com/old','requirements':'旧要求'},'result':{'amount':299}})
+        self.intent.return_value['data'].update(intent='modify',resolved_request='手机 512G 两件',quantity=2,source_platform='JD')
+        data={'text':'改成512G，两件，京东','request_id':'modify-1'}
+        self.runtime.conversation_message(self.id,data);t=self.ready()
+        self.assertEqual(t['input']['quantity'],2);self.assertEqual(t['input']['url'],'');self.assertEqual(t['input']['requirements'],'')
+        self.assertIsNone(t['result']);self.assertNotIn('platform_reports',t['context'])
+        self.assertEqual(t['conversation']['turns'][-1]['previous_result']['result']['amount'],299)
+        n=len(t['conversation']['turns']);self.runtime.conversation_message(self.id,data)
+        self.assertEqual(len(self.store.get_task(self.id)['conversation']['turns']),n)
+        with self.assertRaises(ValueError):self.runtime.conversation_message(self.id,{**data,'text':'不同消息'})
+
+    def test_new_task_cancels_parent_execution_and_links_new_id(self):
+        self.setup_intent();self.create();self.ready()
+        self.intent.return_value['data'].update(intent='new_task',resolved_request='咖啡机')
+        self.store.update_task(self.id,{'result':{'amount':299}})
+        parent=self.id;self.runtime.conversation_message(parent,{'text':'另外看看咖啡机','request_id':'new-1'})
+        t=self.until(lambda t:t['conversation']['active_task_id']!=parent)
+        new=t['conversation']['active_task_id'];self.assertEqual(t['status'],'CANCELLED')
+        self.assertIsNone(t['manual_request']);self.assertNotIn(parent,self.runtime._queue)
+        self.assertTrue(self.runtime._flag(parent)['cancelled'].is_set())
+        with self.assertRaises(RuntimeError):self.runtime.control(parent,{'action':'resume'})
+        child=self.until(lambda t:t['status']=='HUMAN_WAIT',new)
+        self.assertEqual(child['conversation']['id'],parent);self.assertEqual(child['input']['text'],'咖啡机')
+        self.assertEqual(self.intent.call_count,2)
+        self.assertEqual(child['conversation']['turns'][-1]['previous_result']['result']['amount'],299)
+
+    def test_new_task_does_not_relabel_completed_previous_result(self):
+        self.setup_intent();self.create();self.ready()
+        self.store.update_task(self.id,{'status':'COMPLETED','manual_request':None,'result':{'amount':299}})
+        self.intent.return_value['data'].update(intent='new_task',resolved_request='咖啡机')
+        self.runtime.conversation_message(self.id,{'text':'接着看咖啡机','request_id':'after-done'})
+        t=self.until(lambda t:t['conversation']['active_task_id']!=self.id)
+        self.assertEqual(t['status'],'COMPLETED');self.assertEqual(t['result']['amount'],299)
+
+    def test_continue_task_restores_demand_invitation_without_confirming_or_researching(self):
+        self.setup_intent();self.create();before=self.ready();self.demand.reset_mock()
+        self.intent.return_value['data'].update(intent='continue_task',resolved_request='')
+        self.runtime.conversation_message(self.id,{'text':'继续刚才的任务','request_id':'resume-demand'})
+        t=self.until(lambda t:t['status']=='HUMAN_WAIT' and not t['conversation']['pending'])
+        self.assertEqual(t['manual_request'],before['manual_request'])
+        self.assertEqual(t['input'],before['input']);self.demand.assert_not_called()
+        self.assertEqual(self.bridge.operations,[])
+        self.assertEqual(t['conversation']['decision']['intent'],'continue_task')
+
+    def test_continue_task_restores_paused_shop_invitation_without_replaying_search(self):
+        self.setup_intent();self.create();before=self.ready()
+        fixtures.GuidedFlowTests.choose(self,before,'confirm_search')
+        pick=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
+        self.runtime.control(self.id,{'action':'pause'});operations=list(self.bridge.operations);self.demand.reset_mock()
+        self.intent.return_value['data'].update(intent='continue_task',resolved_request='')
+        self.runtime.conversation_message(self.id,{'text':'恢复刚才那个','request_id':'resume-pick'})
+        t=self.until(lambda t:t['status']=='HUMAN_WAIT' and not t['conversation']['pending'])
+        self.assertEqual(t['manual_request']['id'],pick['manual_request']['id'])
+        self.assertEqual(t['context']['guided']['step'],'pick')
+        self.assertEqual(self.bridge.operations,operations);self.demand.assert_not_called()
+
+    def test_continue_finished_task_only_explains_and_does_not_restart(self):
+        self.setup_intent();self.create();self.ready()
+        self.store.update_task(self.id,{'status':'COMPLETED','manual_request':None,'result':{'amount':299}})
+        self.demand.reset_mock();self.intent.return_value['data'].update(intent='continue_task',resolved_request='')
+        self.runtime.conversation_message(self.id,{'text':'继续','request_id':'resume-done'})
+        t=self.until(lambda t:t['status']=='COMPLETED' and not t['conversation']['pending'])
+        self.assertEqual(t['result']['amount'],299);self.demand.assert_not_called()
+        self.assertIn('已结束',t['conversation']['messages'][-1]['content'])
+
+    def test_cancel_while_interpreting_continue_cannot_restore_old_invitation(self):
+        self.setup_intent();self.create();self.ready();self.demand.reset_mock()
+        entered=threading.Event();release=threading.Event()
+        reply=copy.deepcopy(self.intent.return_value);reply['data'].update(intent='continue_task',resolved_request='')
+        self.intent.side_effect=lambda *a,**k:(entered.set(),release.wait(2),reply)[-1]
+        self.runtime.conversation_message(self.id,{'text':'继续原任务','request_id':'late-continue'})
+        self.assertTrue(entered.wait(1));self.runtime.control(self.id,{'action':'cancel'});release.set();time.sleep(.08)
+        t=self.store.get_task(self.id);self.assertEqual(t['status'],'CANCELLED');self.assertIsNone(t['manual_request'])
+        self.demand.assert_not_called()
+
+    def test_latest_five_complete_rounds_exclude_pending_and_other_conversations(self):
+        self.setup_intent();self.create();self.ready()
+        t=self.store.get_task(self.id);c=t['conversation'];c['turns']=[{'id':str(i),'user':{'text':str(i)},'assistant':{'text':'a'+str(i)}} for i in range(8)]
+        self.store.update_task(self.id,{'conversation':c});self.intent.return_value['data'].update(intent='answer',resolved_request='')
+        self.runtime.conversation_message(self.id,{'text':'最新问题','request_id':'history-1'})
+        self.until(lambda t:t['status']=='PAUSED')
+        request=self.intent.call_args.args[2]
+        self.assertEqual([h['user'] for h in request['history']],['3','4','5','6','7'])
+        self.assertEqual(request['latest_message'],'最新问题')
+
+    def test_new_message_supersedes_blocked_old_interpretation(self):
+        self.setup_intent();self.create();self.ready();self.demand.reset_mock()
+        entered=threading.Event();release=threading.Event();stale=copy.deepcopy(self.intent.return_value)
+        stale['data'].update(intent='modify',resolved_request='旧修改')
+        def blocked(*args,**kwargs):entered.set();release.wait(2);return stale
+        self.intent.side_effect=blocked
+        self.runtime.conversation_message(self.id,{'text':'改成旧规格','request_id':'old'})
+        self.assertTrue(entered.wait(1))
+        self.runtime.conversation_message(self.id,{'text':'不，改成新规格','request_id':'new'})
+        self.intent.side_effect=None;self.intent.return_value['data'].update(intent='modify',resolved_request='新修改');release.set()
+        t=self.ready();self.assertEqual(t['input']['text'],'新修改');self.assertEqual(self.demand.call_count,1)
+        self.assertEqual(t['conversation']['turns'][-2]['state'],'superseded')
+
+
+
+
+    def test_intent_failure_is_resumable_without_searching_or_losing_message(self):
+        self.setup_intent();self.intent.side_effect=RuntimeError('暂时不可用');self.create()
+        t=self.until(lambda t:t['status']=='ERROR')
+        self.assertIsNotNone(t['conversation']['pending']);self.demand.assert_not_called()
+        self.intent.side_effect=None
+        self.runtime.control(self.id,{'action':'resume'});self.ready()
+        self.assertEqual(self.demand.call_count,1)
+
+
+    def test_history_retains_interrupted_user_message_but_excludes_current_pending(self):
+        conversation={'turns':[{'id':str(i),'user':{'text':str(i)},'assistant':{'text':'a'}} for i in range(6)]}
+        conversation['turns'] += [
+            {'id':'interrupted','user':{'text':'改成256G'},'state':'superseded'},
+            {'id':'current','user':{'text':'还要白色'},'state':'interpreting'}]
+        conversation['pending']={'turn_id':'current'}
+        selected=history(conversation)
+        self.assertEqual(len(selected),5)
+        self.assertEqual(selected[-1],{'user':'改成256G','assistant':''})
+        self.assertNotIn('还要白色',[t['user'] for t in selected])
+
+
+    def test_history_keeps_bounded_old_price_facts_without_evidence(self):
+        c={'turns':[{'id':'old','user':{'text':'x'*3000},'assistant':{'text':'y'*3000},
+            'previous_result':{'input':{'text':'原来的256G手机'},'platform_reports':{
+                'source':{'platform':'JD','purchase':{'baseline':{'status':'verified','amount_minor':25999}},
+                    'offer_evidence':['huge-screenshot-reference']},
+                'target':{'platform':'TAOBAO_FAMILY','purchase':{'baseline':{'status':'incomplete','amount_minor':None}}}}}}]}
+        row=history(c)[0]
+        self.assertEqual(len(row['user']),2000);self.assertEqual(len(row['assistant']),2000)
+        self.assertEqual(row['previous_quote']['quotes'][0]['amount_minor'],25999)
+        self.assertEqual(row['previous_quote']['quotes'][1]['status'],'incomplete')
+        self.assertIn('不是当前报价',row['previous_quote']['scope'])
+        self.assertNotIn('huge-screenshot-reference',str(row))
+
+
+class IntentTransportTests(unittest.TestCase):
+    import test_mobile_host as model_fixtures
+    setUp=model_fixtures.ModelAdapterTests.setUp
+    tearDown=model_fixtures.ModelAdapterTests.tearDown
+
+    def test_doubao_receives_five_rounds_and_never_web_search(self):
+        answer={'intent':'answer','reply':'已见京豆可抵2.59元。','resolved_request':'',
+                'quantity':1,'source_platform':'AUTO','product_url':''}
+        self.responses.append(answer)
+        from PIL import Image
+        directory=self.store.data_dir/'tasks'/self.task['id'];directory.mkdir(parents=True,exist_ok=True)
+        image=directory/'user-photo.png';Image.new('RGB',(8,8),'white').save(image)
+        result=self.engine.call('demand',self.task['id'],{'subtask':'conversation_intent',
+            'history':[{'user':str(i),'assistant':'a'} for i in range(10)],'latest_message':'京豆是多少？',
+            'current_task':{},'observed_result':{},'initial':False},images=[str(image)])
+        sent=self.requests[0]
+        self.assertFalse(sent['web_search']);self.assertEqual(len(sent['input']['history']),5)
+        self.assertEqual(sent['response_mode'],'structure');self.assertEqual(result['data'],answer)
+        self.assertTrue(sent['direct_image_result']);self.assertEqual(len(sent['images']),1)
+
+class WorkbenchPauseTests(unittest.TestCase):
+    setUp=fixtures.GuidedFlowTests.setUp
+    tearDown=fixtures.GuidedFlowTests.tearDown
+    semantic_reader=fixtures.GuidedFlowTests.semantic_reader
+    task=fixtures.GuidedFlowTests.task
+    wait=fixtures.GuidedFlowTests.wait
+    choose=fixtures.GuidedFlowTests.choose
+    confirm_review=fixtures.GuidedFlowTests.confirm_review
+
+    def test_returning_to_dp_pauses_shop_and_stale_callback_does_not_pause_new_task(self):
+        import mobile_host
+        from unittest.mock import patch
+        self.task();self.wait('pick')
+        with patch.object(mobile_host,'_host',{'runtime':self.runtime,'store':self.store}):
+            import json
+            response=json.loads(mobile_host.workbench_entered('wrong-task'))
+            self.assertEqual(response['reason'],'task_changed')
+            self.assertEqual(self.store.get_task(self.id)['status'],'HUMAN_WAIT')
+            response=json.loads(mobile_host.workbench_entered(self.id))
+            self.assertTrue(response['paused'])
+            self.assertEqual(self.store.get_task(self.id)['status'],'PAUSED')
+            self.assertFalse(json.loads(mobile_host.workbench_entered(self.id))['paused'])
+
+    def test_demand_is_not_paused_by_opening_dp(self):
+        import mobile_host,json
+        from unittest.mock import patch
+        self.task(confirm=False);self.wait('confirm_demand')
+        with patch.object(mobile_host,'_host',{'runtime':self.runtime,'store':self.store}):
+            self.assertFalse(json.loads(mobile_host.workbench_entered(self.id))['paused'])
+        self.assertEqual(self.store.get_task(self.id)['status'],'HUMAN_WAIT')
+
+class MessageApiTests(unittest.TestCase):
+    setUp=fixtures.GuidedFlowTests.setUp
+    tearDown=fixtures.GuidedFlowTests.tearDown
+    semantic_reader=fixtures.GuidedFlowTests.semantic_reader
+    setup_intent=ConversationTests.setup_intent
+    create=ConversationTests.create
+    ready=ConversationTests.ready
+    until=ConversationTests.until
+
+    def test_http_message_is_async_and_image_retry_is_idempotent(self):
+        import base64, http.client, json, io
+        from PIL import Image
+        from server import make_server
+        self.setup_intent();self.create();self.ready()
+        self.intent.return_value['data'].update(intent='answer',resolved_request='')
+        server=make_server(self.store,self.runtime,port=0)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        image=io.BytesIO();Image.new('RGB',(3,3),'white').save(image,format='PNG')
+        body={'text':'看一下这张图','request_id':'image-retry','images':[{'name':'photo.png','type':'image/png',
+                'data':base64.b64encode(image.getvalue()).decode()}]}
+        def post(payload):
+            connection=http.client.HTTPConnection('127.0.0.1',server.server_port)
+            connection.request('POST','/api/tasks/'+self.id+'/messages',json.dumps(payload),{'Content-Type':'application/json'})
+            response=connection.getresponse();status=response.status;data=json.loads(response.read());connection.close()
+            return status,data
+        try:
+            status,data=post(body);self.assertEqual(status,202);self.assertEqual(data['task']['id'],self.id)
+            self.until(lambda t:t['status']=='PAUSED')
+            status,data=post(body);self.assertEqual(status,202)
+            self.assertEqual(len(data['conversation']['turns']),2)
+            images=list((self.store.data_dir/'tasks'/self.id).glob('message-*.png'))
+            self.assertEqual(len(images),1)
+            status,data=post({**body,'text':'different'});self.assertEqual(status,400)
+            self.assertEqual(self.intent.call_count,2)
+            self.store.set_task_archived(self.id,True)
+            status,data=post({**body,'request_id':'archived-message'});self.assertEqual(status,409)
+            self.assertEqual(data['error'],'conversation_conflict')
+        finally:
+            server.shutdown();server.server_close();thread.join()

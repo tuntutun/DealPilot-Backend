@@ -196,7 +196,7 @@ class GuidedSurfaceTest {
         assertFalse(GuidedSurface.isCart(state("全选","结算(1)","关闭","红包详情")))
     }
 
-    @Test fun overlayShowsTheExactInvitationAndFinalThreshold() {
+    @Test fun overlayShowsTheExactInvitationAndLeavesFinalResultsInTheWorkbench() {
         val task = JSONObject().put("id","task").put("guided",true).put("status","HUMAN_WAIT").put("step",3).put("platform","JD")
             .put("manual_request",JSONObject().put("id","selection").put("title","在京东站内选商品")
                 .put("buttons",JSONArray().put(JSONObject().put("id","detail").put("label","我已进详情，查优惠"))))
@@ -208,7 +208,7 @@ class GuidedSurfaceTest {
         task.put("status","PAUSED")
         assertTrue(OverlayProgress.from(JSONObject().put("task",task))!!.choices.isEmpty())
         task.put("status","COMPLETED").put("step",7).put("alert","还差20元可再减10元")
-        assertTrue(OverlayProgress.from(JSONObject().put("task",task))!!.headline.contains("还差20元"))
+        assertNull(OverlayProgress.from(JSONObject().put("task",task)))
     }
     @Test fun demandIsReviewedInTheWorkbenchAndTheCartScopeIsVisibleWhenCollapsed() {
         val request = JSONObject().put("type","guided_demand").put("id","review")
