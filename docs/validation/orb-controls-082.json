@@ -1,0 +1,61 @@
+{
+  "version": "0.5.82-orb-controls",
+  "version_code": 83,
+  "base_test_commit": "4e6cd2bbeb75a43af0d054e384198a18078f0d4a",
+  "scope": "UI-only repair; preserve original shopping workflow and server handoff choices",
+  "confirmed_defects": [
+    "The shared tactile listener cleared isPressed before Android handled ACTION_UP",
+    "Only icon bounds were clickable; command labels were outside the target",
+    "Opening the orb menu hid the original product/cart handoff prompt",
+    "Paused error checkpoints and ERROR action labels were misleading; labels lacked opaque contrast"
+  ],
+  "device_log_evidence": {
+    "observed_date": "2026-11-27",
+    "timezone": "Asia/Shanghai",
+    "overlay_touch_pairs": 46,
+    "repeated_hint_touches": "14:59:03–14:59:05; four DOWN/UP pairs reached the same hint window without a subsequent sheet window",
+    "limit": "This shopping task is no longer in the task store; system touch logs cannot establish the precise backend task step. Raw system logs remain local."
+  },
+  "changes": [
+    "Default Android click handling preserved; feedback only animates scale",
+    "Entire icon and label area clickable",
+    "Original primary handoff directly visible with menu open or closed",
+    "Exact task/invitation/choice binding rejects stale UI callbacks",
+    "Logo blue #2d5bff and opaque high-contrast labels",
+    "Paused/busy/manual/error presentation uses actual status",
+    "Compact small-screen arrangement keeps handoff and controls separate"
+  ],
+  "unchanged_business_paths": [
+    "app/src/main/python",
+    "kernel",
+    "repositories.lock.json",
+    "app/src/main/java/com/dealpilot/mobile/PhoneAccessibilityService.kt",
+    "app/src/main/java/com/dealpilot/mobile/MobileController.kt",
+    "app/src/main/java/com/dealpilot/mobile/MobileService.kt",
+    "app/src/main/java/com/dealpilot/mobile/OverlayProgress.kt",
+    "app/src/main/java/com/dealpilot/mobile/OverlayGuidance.kt"
+  ],
+  "validation": {
+    "android_unit": {
+      "tests": 207,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "debug_apk": "built",
+    "android_test_apk": "built",
+    "lint": {
+      "Fatal": 0,
+      "Error": 0,
+      "Warning": 27
+    },
+    "kernel_files_verified": 68,
+    "device_touch_tests": {
+      "compiled": 12,
+      "executed": false,
+      "coverage": "Production views receive actual DOWN/UP through window roots; old pressed-state bug negative control; icon/label, handoff, pause/resume, retry, edit, sheet and stale callbacks"
+    },
+    "independent_review": "UI binding and unchanged workflow reviewed"
+  },
+  "delivery_boundary": "Device touch tests run after merge to test and installation; user authorized an isolated test host. No shopping/model actions are performed by the fixture."
+}

@@ -25,9 +25,13 @@ internal object OverlayOrbLayout {
         for (offsets in candidates) {
             val boxes = offsets.map { (dx, dy) -> Box(cx + dp(dx) * sign - width / 2, cy + dp(dy) - height / 2, width, height) }
             if (boxes.all { it.x >= inset && it.y >= inset && it.x + width <= screenWidth - inset && it.y + height <= screenHeight - inset && !it.overlaps(orb) } &&
-                boxes.indices.all { i -> (i + 1 until boxes.size).none { j -> boxes[i].overlaps(boxes[j]) } }) return boxes
+                boxes.indices.all { i -> (i + 1 until boxes.size).none { j -> boxes[i].overlaps(boxes[j]) } } &&
+                // A vertically spread fan can fit while leaving no room for the user's next action.
+                // Reserve the largest compact handoff before choosing it; otherwise use the 2×2 fan.
+                OverlayHandoffLayout.find(dp(252).coerceAtMost(screenWidth-dp(24)),dp(152),
+                    screenWidth,screenHeight,orb,boxes,density)!=null) return boxes
         }
-        // A landscape/small-screen fallback keeps four separate windows within a compact 2×2 fan.
+        // A compact 2×2 fan also leaves an uninterrupted area for the handoff on narrower screens.
         val gridWidth = width * 2 + gap; val gridHeight = height * 2 + gap
         val startX = (if (right) orb.x - gridWidth - gap else orb.x + orb.width + gap)
             .coerceIn(inset, (screenWidth - gridWidth - inset).coerceAtLeast(inset))
