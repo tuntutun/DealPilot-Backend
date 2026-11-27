@@ -687,11 +687,11 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         link = submitted_product_link(data)
         corrections = guide.get('corrections', [])
         temporal = _needs_current_product(' '.join([data.get('text', ''), *corrections]))
-        # Only "which model is current" needs the web. A named model ("小米18 Pro"),
-        # a category or a link is turned into a search term directly: the 0.5.53 run
-        # spent 16 s searching and returned the user's own words as the query.
-        research = needs_web_search(' '.join([data.get('text', ''), *corrections]), temporal, bool(link))
-        guide.update(step='demand', message='正在联网核实当前在售型号，随后整理站内搜索词。' if research
+        # Current-model questions use research by default. A direct-start demand
+        # handoff also requests research, without another clarification/review.
+        research = bool(guide.get('research_requested')) or needs_web_search(
+            ' '.join([data.get('text', ''), *corrections]), temporal, bool(link))
+        guide.update(step='demand', message='正在按已知条件联网检索，随后整理站内搜索词。' if research
                      else '正在整理站内搜索词。')
         self._save(task_id, context, generation, phase='DEMAND')
         today = date.today().isoformat()
@@ -734,7 +734,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         if unverified:
             # The user confirms the term before anything is typed; an uncited current-model
             # answer is shown with a check note instead of ending the task.
-            note = '联网未取得可核验来源，请核对搜索词里的型号是否为当前在售款'
+            note = ('联网未取得可核验来源，请核对搜索词里的型号是否为当前在售款' if temporal else
+                    '联网未取得可核验来源，先按你提供的商品条件搜索')
             demand['unknowns'] = list(dict.fromkeys([*(demand.get('unknowns') or []), note]))
         context.update(demand=demand, source_platform=platform,
                        target_platform='JD' if platform == 'TAOBAO_FAMILY' else 'TAOBAO_FAMILY',
@@ -744,9 +745,15 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide.update(step='confirm_demand', platform=platform, query=query, url=url,
                      message=('型号未能联网核实' if unverified else '已核实当前型号' if research else '需求已整理')
                              + '，请核对后开始')
+        if guide.get('demand_start_authorized'):
+            # Explicit start, or the answer to our one clarification, already
+            # authorizes searching this goal. Product/spec/cart handoffs remain.
+            guide.update(step='search',confirmed_review=self._demand_review(context),
+                         message='已按现有条件整理搜索词，正在进入平台搜索。')
         self._save(task_id, context, generation, phase='DEMAND', platform=platform)
         self.store.event(task_id, 'GUIDED_DEMAND_READY', role='demand', message=guide['message'],
-                         data={'query': query, 'platform': platform, 'sources': cited})
+                         data={'query': query, 'platform': platform, 'sources': cited,
+                               'start_authorized':bool(guide.get('demand_start_authorized'))})
 
     @staticmethod
     def _demand_review(context):

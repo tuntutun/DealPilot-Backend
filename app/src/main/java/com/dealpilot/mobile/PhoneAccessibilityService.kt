@@ -261,8 +261,16 @@ class PhoneAccessibilityService : AccessibilityService() {
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
     suspend fun readGuidedState(platform: String): JSONObject {
+        val started = android.os.SystemClock.elapsedRealtime()
         hideControls()
-        try { if (!awaitControlsHidden()) return overlayHiddenFailure(); return guidedState(platform) }
+        try {
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
+            val hiddenAt = android.os.SystemClock.elapsedRealtime()
+            val result = guidedState(platform)
+            return result.put("capture_diagnostics", JSONObject()
+                .put("overlay_wait_ms", hiddenAt - started)
+                .put("native_read_ms", android.os.SystemClock.elapsedRealtime() - hiddenAt))
+        }
         finally { restoreControls() }
     }
     private fun snapshot(packages: Set<String>? = null, suppliedRoot: AccessibilityNodeInfo? = null, live: List<Node>? = null): JSONObject {
@@ -515,6 +523,14 @@ class PhoneAccessibilityService : AccessibilityService() {
         .put("system_accepted", ok).put("effect_verified", false).apply { if (error != null) put("error", error) }
 
     suspend fun execute(input: JSONObject, owner: String, taskId: String?, selectedSku: Boolean = false): JSONObject {
+        val started = android.os.SystemClock.elapsedRealtime()
+        val result = executeChecked(input, owner, taskId, selectedSku)
+        val diagnostics = result.optJSONObject("capture_diagnostics") ?: JSONObject()
+        diagnostics.put("native_execute_ms", android.os.SystemClock.elapsedRealtime() - started)
+        return result.put("capture_diagnostics", diagnostics)
+    }
+
+    private suspend fun executeChecked(input: JSONObject, owner: String, taskId: String?, selectedSku: Boolean): JSONObject {
         check(Looper.myLooper() == Looper.getMainLooper())
         val id = input.getString("request_id")
         if (owner != "AGENT" || taskId != input.getString("task_id")) return receipt(false, false, "manual_owner")
@@ -523,7 +539,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (id in dispatched) return receipt(false, false, "action_already_sent")
         if (!screenReady()) return receipt(false, false, "screen_not_ready")
         val expected = input.getJSONObject("expected")
-        if (!sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
+        // Surface identity needs current windows, package and dimensions, not a
+        // fresh traversal of every product tile. Targets are rebound below.
+        if (!sameSurface(expected, snapshot(live = emptyList()))) return receipt(false, false, "page_state_changed")
         val kind = input.getString("action")
         val args = input.getJSONObject("args")
         if(args.has("readonly_offer") && args.optString("native_intent")!="BROWSE_OFFER_READONLY")
@@ -560,7 +578,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         try {
             if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge = (application as MobileApplication).controller.bridge
-            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot())) return receipt(false, false, "page_state_changed")
+            if (bridge.owner != "AGENT" || bridge.ownerTask != taskId || !sameSurface(expected, snapshot(live = emptyList()))) return receipt(false, false, "page_state_changed")
             // Hiding the overlay and waiting can invalidate an AccessibilityNodeInfo.
             // Rebind only the exact current control; a retry never replays a sent tap.
             if(target!=null) {
@@ -609,7 +627,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                 // A swipe starting under another window is delivered to that window.
                 val px = args.getInt(if (kind == "tap") "x" else "x1")
                 val py = args.getInt(if (kind == "tap") "y" else "y1")
-                val current = snapshot()
+                // Occlusion is a window check. Keep the separate, uncapped
+                // text-at-point commerce guard and the full guided page check.
+                val current = snapshot(live = emptyList())
                 if (pointCovered(current, px, py, target == null))
                     return obscuredReceipt(current, px, py, target == null)
                 // The proposal's own label is the model's claim; also gate the
