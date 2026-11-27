@@ -226,11 +226,13 @@ class IntentTransportTests(unittest.TestCase):
         image=directory/'user-photo.png';Image.new('RGB',(8,8),'white').save(image)
         result=self.engine.call('demand',self.task['id'],{'subtask':'conversation_intent',
             'history':[{'user':str(i),'assistant':'a'} for i in range(10)],'latest_message':'京豆是多少？',
-            'current_task':{},'observed_result':{},'initial':False},images=[str(image)])
+            'current_task':{},'observed_result':{},'initial':False,
+            'clarification_policy':{'asked_rounds':1,'max_rounds':1}},images=[str(image)])
         sent=self.requests[0]
         self.assertFalse(sent['web_search']);self.assertEqual(len(sent['input']['history']),5)
         self.assertEqual(sent['response_mode'],'structure');self.assertEqual(result['data'],answer)
         self.assertTrue(sent['direct_image_result']);self.assertEqual(len(sent['images']),1)
+        self.assertEqual(sent['input']['clarification_policy'],{'asked_rounds':1,'max_rounds':1})
 
 class WorkbenchPauseTests(unittest.TestCase):
     setUp=fixtures.GuidedFlowTests.setUp

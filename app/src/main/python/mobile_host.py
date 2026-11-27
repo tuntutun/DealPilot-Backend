@@ -504,7 +504,9 @@ def _research_response(outer, *, allow_uncited=False):
 SEARCH_TERM_RULES = ('按最新补充修订需求；历史购买仅参考，不得覆盖本次需求。product_goal简述用户购买意图，不把搜索推断的型号当已选；'
                      'search_query为站内搜索词，保留明确品牌、型号、规格，去掉口语。平台仅按用户明确指定：'
                      '淘宝/天猫为TAOBAO_FAMILY，京东为JD，否则UNKNOWN。只输出JSON。')
-SEARCH_TERM_WEB = '需求要“最新/新款/今年”时，先搜索一次确认当前在售的具体型号，再用该型号作搜索词。'
+SEARCH_TERM_WEB = ('先调用一次联网搜索，按用户已给的商品和限制核实搜索方向；未提供的预算、颜色等保持未知，不再追问。'
+                   '用户已明确型号时保留该型号，不擅自替换。需求要“最新/新款/今年”且没有指定型号时，确认当前在售型号后作搜索词。'
+                   '不要把检索中推断的具体规格、型号说成用户已选。')
 SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['product_goal', 'search_query', 'source_platform'],
                       'properties': {'product_goal': {'type': 'string', 'minLength': 1, 'maxLength': 100},
                                      'search_query': {'type': 'string', 'minLength': 1, 'maxLength': 60},
@@ -999,7 +1001,7 @@ class MobileModelEngine:
             self.pin(task_id)
             directory = self.store.data_dir / 'tasks' / task_id
             directory.mkdir(parents=True, exist_ok=True)
-            request = {k: input_data.get(k) for k in ('history','latest_message','current_task','observed_result','initial')}
+            request = {k: input_data.get(k) for k in ('history','latest_message','current_task','observed_result','initial','clarification_policy')}
             request['history'] = (request.get('history') or [])[-5:]
             payload = {'role':'demand','subtask':'conversation_intent','task_id':task_id,'request_id':request_id,
                 'instructions':RULES,'input':request,'schema':SCHEMA,'web_search':False,'response_mode':'structure',
