@@ -2176,6 +2176,46 @@ def control_task(task_id, action):
     return status()
 
 
+def message_task(task_id, request_id, text):
+    """Submit native-overlay text through the same conversation entry as /messages.
+
+    The overlay must first obtain a persisted pause (or an already stopped error).
+    The existing runtime handles
+    generation invalidation, request idempotency, five-round history and Doubao;
+    this bridge never interprets text or restarts shopping itself.
+    """
+    def receipt(accepted, message=''):
+        return json.dumps({'accepted':accepted,'task_id':task_id,'request_id':request_id,
+                           'message':message},ensure_ascii=False)
+
+    if not _host: return receipt(False,'工作台尚未就绪，请稍后重试')
+    if not isinstance(task_id,str) or not task_id:
+        return receipt(False,'当前任务已变化，请回 DP 查看')
+    if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',request_id):
+        return receipt(False,'消息标识无效，请重新打开输入框')
+    if not isinstance(text,str) or not text.strip() or len(text)>20000:
+        return receipt(False,'请输入消息，且不超过20000字')
+    runtime,store=_host['runtime'],_host['store']
+    with runtime._condition:
+        task=store.get_task(task_id)
+        if not task: return receipt(False,'当前任务已删除，请回 DP 查看')
+        duplicate=any(turn.get('request_id')==request_id
+                      for turn in (task.get('conversation') or {}).get('turns',[]))
+        if not duplicate:
+            current=runtime._active_task_id or _recent_task_id(store)
+            if current!=task_id or _overlay_task(task) is None:
+                return receipt(False,'当前任务已变化或结束，请回 DP 查看')
+            if task.get('status') not in {'PAUSED','ERROR'}:
+                return receipt(False,'请先暂停当前任务，再发送消息')
+        try:
+            # Duplicate requests still pass through the runtime's content-signature
+            # check. A lost acknowledgement cannot append a second user message.
+            runtime.conversation_message(task_id,{'text':text,'images':[],'request_id':request_id})
+        except (ValueError,RuntimeError) as error:
+            return receipt(False,str(error))
+    return receipt(True)
+
+
 def control_guided(task_id, handoff_id, choice, automatic=False):
     _host['runtime'].control(str(task_id),{'action':'guided_step','handoff_id':str(handoff_id),'choice':str(choice),
                                          'actor':'cart_observer' if automatic else 'user'})

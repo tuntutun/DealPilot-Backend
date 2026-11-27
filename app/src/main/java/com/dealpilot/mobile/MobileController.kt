@@ -57,6 +57,9 @@ class MobileController(private val context: Context) {
         require(task.isNotBlank() && action in setOf("pause", "resume", "cancel"))
         return JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_task", task, action).toString())
     }
+    fun message(task: String, requestId: String, text: String): JSONObject =
+        JSONObject(Python.getInstance().getModule("mobile_host")
+            .callAttr("message_task", task, requestId, text).toString())
     fun guided(task: String, invitation: String, choice: String, automatic: Boolean): JSONObject =
         JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_guided",task,invitation,choice,automatic).toString())
     fun selfCheck(): String = checkRuntime(requireNotNull(url)).also {

@@ -219,7 +219,7 @@ class IntentTransportTests(unittest.TestCase):
 
     def test_doubao_receives_five_rounds_and_never_web_search(self):
         answer={'intent':'answer','reply':'已见京豆可抵2.59元。','resolved_request':'',
-                'quantity':1,'source_platform':'AUTO','product_url':''}
+                'quantity':1,'source_platform':'AUTO','product_url':'','cancel_authorization':'not_requested'}
         self.responses.append(answer)
         from PIL import Image
         directory=self.store.data_dir/'tasks'/self.task['id'];directory.mkdir(parents=True,exist_ok=True)

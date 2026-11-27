@@ -43,9 +43,17 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var lastEvent = 0L
     private val taskOverlay by lazy {
         TaskProgressOverlay(this,
-            onControl = { task, action -> MobileService.controlTask(this, task, action) },
+            onControl = { task, action ->
+                if (action in setOf("pause", "cancel")) {
+                    val bridge = (application as MobileApplication).controller.bridge
+                    if (bridge.ownerTask == task) bridge.owner = "PAUSED"
+                    handler.removeCallbacks(cartChanged)
+                }
+                MobileService.controlTask(this, task, action)
+            },
             onOpen = { taskId -> startActivity(MainActivity.taskIntent(this, taskId)) },
-            onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) })
+            onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) },
+            onMessage = { task, requestId, text -> MobileService.message(this, task, requestId, text) })
     }
     private val screenAwake by lazy { ScreenAwake(this) }
 
@@ -56,8 +64,11 @@ class PhoneAccessibilityService : AccessibilityService() {
      */
     fun showTask(taskId: String): JSONObject = try {
         require(taskId.isNotBlank())
-        startActivity(MainActivity.taskIntent(this, taskId))
-        JSONObject().put("ok", true)
+        if (taskOverlay.inputActive) overlayInputFailure()
+        else {
+            startActivity(MainActivity.taskIntent(this, taskId))
+            JSONObject().put("ok", true)
+        }
     } catch (failure: Exception) {
         JSONObject().put("ok", false).put("error", "show_task_failed")
     }
@@ -84,6 +95,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var shopRevision = 0L
     private var lastCartObservationAt = 0L
     private val cartChanged: Runnable = Runnable {
+        if (taskOverlay.inputActive || (application as MobileApplication).controller.bridge.owner == "PAUSED") return@Runnable
         val task = cartWatch ?: return@Runnable
         if (!screenReady()) return@Runnable
         val root = applicationRoot() ?: return@Runnable
@@ -148,7 +160,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
             }
             val watch = cartWatch
-            if (watch != null && event?.packageName?.toString() in guidedPackages(watch.optString("platform"))) {
+            if (watch != null && !taskOverlay.inputActive &&
+                (application as MobileApplication).controller.bridge.owner != "PAUSED" &&
+                event?.packageName?.toString() in guidedPackages(watch.optString("platform"))) {
                 if (!handler.hasCallbacks(cartChanged)) handler.postDelayed(cartChanged,420)
             }
         }
@@ -266,10 +280,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
     suspend fun readGuidedState(platform: String): JSONObject {
+        if (taskOverlay.inputActive) return overlayInputFailure()
         val started = android.os.SystemClock.elapsedRealtime()
         hideControls()
         try {
             if (!awaitControlsHidden()) return overlayHiddenFailure()
+            if (taskOverlay.inputActive) return overlayInputFailure()
             val hiddenAt = android.os.SystemClock.elapsedRealtime()
             val result = guidedState(platform)
             return result.put("capture_diagnostics", JSONObject()
@@ -333,13 +349,17 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
     }
     suspend fun state(windowOnly: Boolean = false): JSONObject {
+        if (taskOverlay.inputActive) return overlayInputFailure()
         // Pre-dispatch checks need the same unobscured surface as screenshots.
         hideControls()
-        try { if (!awaitControlsHidden()) return overlayHiddenFailure(); return JSONObject().put("ok", true)
+        try { if (!awaitControlsHidden()) return overlayHiddenFailure()
+            if (taskOverlay.inputActive) return overlayInputFailure()
+            return JSONObject().put("ok", true)
             .put("state", if (windowOnly) snapshot(live = emptyList()) else snapshot()) }
         finally { restoreControls() }
     }
     fun restoreShop(platform: String): JSONObject {
+        if (taskOverlay.inputActive) return overlayInputFailure()
         val candidates = if (platform == "JD") listOf("com.jingdong.app.mall") else listOf("com.taobao.taobao", "com.tmall.wireless")
         val current = applicationRoot()?.packageName?.toString()
         if (current in candidates) return JSONObject().put("ok", true).put("launched", JSONObject.NULL).put("foreground", current)
@@ -368,7 +388,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
             val pending = windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-                    (window.id == taskOverlay.removedWindowId || window.root?.packageName?.toString() == packageName)
+                    (window.id in taskOverlay.removedWindowIds || window.root?.packageName?.toString() == packageName)
             }
             if (!pending) return true
         } while (android.os.SystemClock.elapsedRealtime() < deadline)
@@ -378,6 +398,18 @@ class PhoneAccessibilityService : AccessibilityService() {
     private fun overlayHiddenFailure() = receipt(false, false, "overlay_not_hidden")
         .put("message", "悬浮指引尚未收起，请稍后重试。")
         .put("capture_diagnostics", JSONObject().put("overlay", taskOverlay.diagnostics()))
+
+    private fun overlayInputFailure() = receipt(false, false, "overlay_input_active")
+        .put("message", "正在修改需求，购物操作已暂停。")
+
+    /** A coroutine may have yielded for screenshot/OCR since its first permission check. */
+    private fun inputLeaseFailure(taskId: String?): JSONObject? {
+        if (taskOverlay.inputActive) return overlayInputFailure()
+        val bridge = (application as MobileApplication).controller.bridge
+        if (bridge.owner != "AGENT" || bridge.ownerTask != taskId) return receipt(false, false, "manual_owner")
+        if (!screenReady()) return receipt(false, false, "screen_not_ready")
+        return null
+    }
 
     private suspend fun screenshotOnce(): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -408,6 +440,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     suspend fun observe(path: String, guidedPlatform: String? = null, guidedTask: String? = null, expected: JSONObject? = null,
                         cartHandoff: Boolean = false, confirmedCart: Boolean = false, selectedSku: Boolean = false,
                         readonlyOfferHandoff: String? = null): JSONObject {
+        if (taskOverlay.inputActive) return overlayInputFailure()
         check(Looper.myLooper() == Looper.getMainLooper())
         readonlyOfferSession.invalidate()
         val readonly = readonlyOfferHandoff != null
@@ -432,10 +465,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val before = snapshot(allowed)
                 fun permitted(state: JSONObject): Boolean {
                     val bridge = (application as MobileApplication).controller.bridge
-                    return allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
+                    return !taskOverlay.inputActive && (allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
                         state.optString("packageName") in allowed && GuidedSurface.canCapture(state,cartHandoff,confirmedCart,selectedSku,readonly) && expected != null &&
                         sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state) &&
-                        (!selectedSku || expectedSku == SelectedSku.from(state)))
+                        (!selectedSku || expectedSku == SelectedSku.from(state))))
                 }
                 fun failure(code: String, state: JSONObject): JSONObject {
                     val bridge = (application as MobileApplication).controller.bridge
@@ -463,6 +496,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                         .put("message", error.message).put("capture_attempts", attempt + 1)
                 }
                 try {
+                    if (taskOverlay.inputActive) return overlayInputFailure()
                     val after = snapshot(allowed)
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
                     val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
@@ -483,6 +517,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                             val latest=snapshot(allowed)
                             if(!permitted(latest))return failure("guided_page_changed",latest)
                         }
+                        if (taskOverlay.inputActive) return overlayInputFailure()
                         destination.parentFile!!.mkdirs()
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                         if (selectedSku && guidedTask != null && expectedSku == null) {
@@ -490,6 +525,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                             val bridge = (application as MobileApplication).controller.bridge
                             val rows = try { withContext(Dispatchers.IO) { bridge.imageText(bitmap) } }
                                 catch (_: Exception) { JSONArray() }
+                            if (taskOverlay.inputActive) return overlayInputFailure()
+                            val latest = snapshot(allowed)
+                            if (!permitted(latest)) return failure("guided_page_changed", latest)
                             val button = VisualSkuAdd.find(rows, bitmap.width, bitmap.height, after.optBoolean("skuOpenedForAdd"), after.optBoolean("skuOpenedForPurchase"))
                             if (button != null) {
                                 val ref = destination.nameWithoutExtension.removePrefix("screen-")
@@ -537,6 +575,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private suspend fun executeChecked(input: JSONObject, owner: String, taskId: String?, selectedSku: Boolean): JSONObject {
+        if (taskOverlay.inputActive) return overlayInputFailure()
         check(Looper.myLooper() == Looper.getMainLooper())
         val id = input.getString("request_id")
         if (owner != "AGENT" || taskId != input.getString("task_id")) return receipt(false, false, "manual_owner")
@@ -677,6 +716,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val down = node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
                         ?: node.actionList.firstOrNull { it.id == android.R.id.accessibilityActionScrollDown }
                         ?: return receipt(false,false,"scroll_unavailable")
+                    inputLeaseFailure(taskId)?.let { return it }
                     val moved = node.performAction(down.id)
                     if (moved) dispatched += id
                     return receipt(moved,moved,if (moved) null else "scroll_unavailable")
@@ -732,10 +772,12 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser || !node.isClickable || !node.isCheckable ||
                     !CartIsolationGuard.checkbox(args.optString("native_intent"),node.isChecked,target?.opt("checked"),target?.optString("text").orEmpty()))
                     return receipt(false,false,"cart_checkbox_changed")
+                inputLeaseFailure(taskId)?.let { return it }
                 markDispatched(id)
                 val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 return receipt(result,result,if (result) null else "semantic_click_unavailable")
             }
+            inputLeaseFailure(taskId)?.let { return it }
             if (searchControl || searchLaunch) {
                 val current = snapshot(live = emptyList())
                 if (bridge.owner != "AGENT" || bridge.ownerTask != taskId) return receipt(false, false, "manual_owner")
@@ -878,7 +920,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         try {
             if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge=(application as MobileApplication).controller.bridge
-            fun permitted(state:JSONObject)=bridge.owner=="AGENT" && bridge.ownerTask==task &&
+            fun permitted(state:JSONObject)=!taskOverlay.inputActive && bridge.owner=="AGENT" && bridge.ownerTask==task &&
                 state.optString("packageName") in guidedPackages(args.optString("platform")) &&
                 sameSurface(expected,state) && GuidedSurface.sameCaptureContent(expected,state) &&
                 GuidedSurface.captureFailure(state,readonlyOfferHandoff=true)==null
@@ -915,6 +957,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if(bound==null || target==null || !target.live.isEnabled || !GuidedSurface.exactTarget(bound,target.json))
                     return receipt(false,false,"target_changed")
             }
+            inputLeaseFailure(task)?.let { return it }
             if(!readonlyOfferSession.consume(task,proposal.frameRef,proposal.handoffId,id))
                 return receipt(false,false,"readonly_offer_budget_exhausted")
             markDispatched(id);lastGuidedFrame=null
@@ -951,7 +994,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         try {
             if (!awaitControlsHidden()) return overlayHiddenFailure()
             val bridge=(application as MobileApplication).controller.bridge
-            fun permitted(state:JSONObject)=bridge.owner=="AGENT"&&bridge.ownerTask==task&&
+            fun permitted(state:JSONObject)=!taskOverlay.inputActive&&bridge.owner=="AGENT"&&bridge.ownerTask==task&&
                 state.optString("packageName")=="com.taobao.taobao"&&sameSurface(expected,state)&&
                 GuidedSurface.captureFailure(state,cartHandoff=true,confirmedCart=true)==null
             if(!permitted(snapshot()))return receipt(false,false,"page_state_changed")
@@ -970,6 +1013,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 pointCovered(current,button.x,button.y,true))return receipt(false,false,"cart_discount_image_changed")
             if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),button.x,button.y,saved.width.toLong()*saved.height*2/5)))
                 return receipt(false,false,"prohibited_commerce_action")
+            inputLeaseFailure(task)?.let { return it }
             markDispatched(id);lastGuidedFrame=null
             var sent=false
             val path=Path().apply { moveTo(button.x.toFloat(),button.y.toFloat()) }
@@ -1007,7 +1051,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val checks=JSONObject().put("owner_match",bridge.owner=="AGENT").put("task_match",bridge.ownerTask==task)
                     .put("package_allowed",state.optString("packageName") in guidedPackages(args.optString("platform")))
                     .put("surface_match",sameSurface(expected,state)).put("capture_failure",failure ?: JSONObject.NULL)
-                checks.put("permitted",checks.getBoolean("owner_match") && checks.getBoolean("task_match") &&
+                checks.put("input_inactive", !taskOverlay.inputActive)
+                checks.put("permitted",checks.getBoolean("input_inactive") && checks.getBoolean("owner_match") && checks.getBoolean("task_match") &&
                     checks.getBoolean("package_allowed") && checks.getBoolean("surface_match") && failure==null)
                 if(!checks.getBoolean("surface_match")) checks.put("surface_changed",JSONArray(
                     listOf("observerEpoch","packageName","windowId","width","height").filter { expected.opt(it)!=state.opt(it) }))
@@ -1088,6 +1133,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             if(rejected!=null)return recorded(false,false,"cart_offer_image_changed",rejected)
             if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),button.x,button.y,saved.width.toLong()*saved.height*2/5)))
                 return recorded(false,false,"prohibited_commerce_action")
+            inputLeaseFailure(task)?.let { return it }
             markDispatched(id)
             lastGuidedFrame=null
             var sent=false
@@ -1133,6 +1179,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 return receipt(false,false,"receipt_image_changed")
             if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),original.x,original.y,saved.width.toLong()*saved.height*2/5)))
                 return receipt(false,false,"prohibited_commerce_action")
+            inputLeaseFailure(task)?.let { return it }
             markDispatched(id)
             var sent=false
             val path=Path().apply { moveTo(original.x.toFloat(),original.y.toFloat()) }
@@ -1149,6 +1196,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     suspend fun bindSelectedSku(input: JSONObject, owner: String, ownerTask: String?): JSONObject {
+        if (taskOverlay.inputActive) return overlayInputFailure()
         check(Looper.myLooper() == Looper.getMainLooper())
         val task=input.optString("task_id");val ref=input.optString("frame_ref");val handoff=input.optString("handoff")
         if (owner!="AGENT" || ownerTask!=task) return receipt(false,false,"manual_owner")
@@ -1165,6 +1213,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         try {
             val bridge=(application as MobileApplication).controller.bridge
             val rows=withContext(Dispatchers.IO) { bridge.imageText(bitmap) }
+            inputLeaseFailure(task)?.let { return it }
             if (bridge.owner!="AGENT" || bridge.ownerTask!=task || lastGuidedFrame != (task to ref))
                 return receipt(false,false,"selection_image_mismatch")
             val button=ModelSkuAction.bind(input.optJSONObject("candidate") ?: JSONObject(),ref,bitmap.width,bitmap.height,rows,
@@ -1192,6 +1241,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             var current = snapshot(allowed)
             fun refused(state: JSONObject): JSONObject? {
                 val reason = when {
+                    taskOverlay.inputActive -> "overlay_input_active"
                     bridge.owner != "AGENT" || bridge.ownerTask != taskId -> "manual_owner"
                     id in dispatched -> "action_already_sent"
                     state.optString("packageName") !in allowed -> "unsupported_foreground"
@@ -1231,6 +1281,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (nativeLabels.any { !SelectedSkuCart.isAdd(it) && CommerceControlPolicy.blockedControls(listOf(it)) })
                 return receipt(false,false,"prohibited_commerce_action")
             val sequence = transientTexts.sequence
+            inputLeaseFailure(taskId)?.let { return it }
             markDispatched(id)
             visualSkuFrame = null; skuFrame = null; skuAddMode.clear()
             var sent = false
@@ -1297,6 +1348,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
             val now = android.os.SystemClock.elapsedRealtime()
             val before = transientTexts.sequence
+            inputLeaseFailure(taskId)?.let { return it }
             markDispatched(id)
             if (adding) { skuFrame = null; skuAddMode.clear() }
             val accepted = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -1339,7 +1391,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         taskOverlay.update(status, overlayAllowed())
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }
-    fun choiceFailed() = taskOverlay.choiceFailed()
+    fun choiceFailed(taskId: String? = null) = taskOverlay.choiceFailed(taskId)
+    fun messageAccepted(taskId: String, requestId: String) = taskOverlay.messageAccepted(taskId, requestId)
+    fun messageFailed(taskId: String, requestId: String, message: String) = taskOverlay.messageFailed(taskId, requestId, message)
 
     /** Texts of visible nodes containing the point, at most [maxArea] px each. */
     private fun textsAt(root: AccessibilityNodeInfo?, x: Int, y: Int, maxArea: Long): List<String> {
