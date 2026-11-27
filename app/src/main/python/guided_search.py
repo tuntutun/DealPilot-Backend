@@ -49,10 +49,34 @@ def jd_home_entry(observation):
     return next(iter(groups.values())) if len(groups) == 1 else None
 
 
+def jd_search_input(observation):
+    """JD's current search editor: an id-less EditText and a "搜索 按钮" control.
+
+    Recorded 2026-11-27 (0.5.79): the shared kernel read this page as UNKNOWN, so the
+    search waited 15 s for an input page that was already open and then stopped.
+    """
+    if observation.get('package') != 'com.jingdong.app.mall' or not nav.usable(observation):
+        return None
+    top = [n for n in observation.get('targets', []) if nav.top(n, observation) and n.get('enabled', True)]
+    fields = [n for n in top if n.get('editable')]
+    submits = [n for n in top if not n.get('editable') and n.get('clickable')
+               and re.fullmatch(r'搜索(?:按钮)?', _label(n))]
+    backs = [n for n in top if re.fullmatch(r'返回(?:上一页|按钮)?', _label(n))]
+    if len(fields) != 1 or len(submits) != 1 or not backs:
+        return None
+    return {'field': fields[0], 'submit': submits[0]}
+
+
 def assess(observation):
     base = nav.assess(observation) or {}
     if base.get('page_type') not in {None, 'UNKNOWN', 'HOME'} or base.get('overlays'):
         return base
+    controls = jd_search_input(observation) if base.get('page_type') != 'HOME' else None
+    if controls:
+        field = controls['field']
+        return {**base, 'page_type': 'SEARCH_INPUT', 'platform': 'JD', 'page_loaded': True, 'overlays': [],
+                'search_query': field.get('value') or field.get('text') or '',
+                'search_scope': base.get('search_scope') or 'UNKNOWN', 'evidence_source': 'android_accessibility'}
     entry = jd_home_entry(observation)
     if entry:
         return {**base, 'page_type': 'HOME', 'platform': 'JD', 'page_loaded': True,
@@ -62,6 +86,18 @@ def assess(observation):
 
 
 def operation(observation, assessment, query, context):
+    controls = jd_search_input(observation) if assessment.get('page_type') == 'SEARCH_INPUT' else None
+    if controls:
+        if assessment.get('search_scope') != 'GLOBAL':
+            return None
+        field, submit = controls['field'], controls['submit']
+        if nav.key(field.get('value') or field.get('text')) != nav.key(query):
+            return {'type': 'type_text', 'native_intent': 'TYPE_SEARCH', 'target_id': field['id'],
+                    'target_text': field.get('text') or '搜索框', 'text': query,
+                    'x': field['center'][0], 'y': field['center'][1]}
+        point = unobscured_point(observation, submit['bounds'], submit['center'])
+        return point and {'type': 'tap', 'native_intent': 'SUBMIT_SEARCH', 'target_id': submit['id'],
+                          'target_text': submit.get('text') or '搜索', 'x': point[0], 'y': point[1]}
     if assessment.get('page_type') == 'HOME':
         entry = jd_home_entry(observation)
         if entry:
@@ -108,6 +144,21 @@ def cart_home_entry(observation):
 # shared kernel only knew "关闭/跳过/×" next to red-packet wording, so the search-bar
 # tap went into the popup's backdrop and the search stopped.
 POPUP_CLOSES = {'关闭', '关闭按钮', '关闭弹窗', '关闭广告', '关闭浮层', '关闭窗口', '×', '✕', '✖', '跳过', '跳过广告'}
+
+
+def system_banner(observation):
+    """A system notification banner over the top of the shop (not the status bar).
+
+    2026-11-27 (0.5.79): a heads-up notification (systemui window 0..367 px) covered
+    Taobao's 搜索 button right after typing; the search stopped instead of waiting.
+    """
+    h = observation.get('height') or 0
+    for window in (observation.get('native_state') or {}).get('windows') or []:
+        b = window.get('bounds') or {}
+        if (window.get('package') == 'com.android.systemui' and h and b.get('top', h) <= h * .05
+                and h * .06 < b.get('bottom', 0) <= h * .35):
+            return window
+    return None
 
 
 def _label(node):
