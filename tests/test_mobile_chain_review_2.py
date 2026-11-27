@@ -1,5 +1,6 @@
 """0.5.22 adapter fixes from the second chain review; synthetic, no phone or API."""
 import json
+from datetime import datetime
 import os
 from pathlib import Path
 import sys
@@ -263,7 +264,12 @@ class OverlayAndRetentionTests(unittest.TestCase):
         self.assertEqual(mobile_host._recent_task_id(self.store), failed['id'])
         done = self.store.create_task({'text': 'done'})
         self.store.update_task(done['id'], {'status': 'COMPLETED'})
-        self.assertEqual(mobile_host._recent_task_id(self.store), failed['id'])
+        # Finishing the newest task ends this overlay session; an older error
+        # must not resurrect a floating guide when the user returns to the shop.
+        self.stamp(failed['id'], '2026-11-27T00:00:00.000Z')
+        self.stamp(done['id'], '2026-11-27T00:01:00.000Z')
+        now = datetime.fromisoformat('2026-11-27T00:02:00+00:00').timestamp()
+        self.assertIsNone(mobile_host._recent_task_id(self.store, now))
 
     def test_only_screenshots_of_long_finished_tasks_are_removed(self):
         tasks = {}
