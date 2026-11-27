@@ -88,10 +88,10 @@ class OverlayControlsDeviceTest {
 
     @Test fun errorRetryCommandRespondsToBothItsIconAndItsLabel() {
         for (zone in listOf("icon", "label")) {
-            reset("ERROR", "blocked")
+            reset("ERROR", "read_offers")
             expand()
             tap(commandZone("retry", zone))
-            assertEvents(Event("control", fixture.taskId, "resume"))
+            assertEvents(Event("retry", fixture.taskId, fixture.retryToken))
         }
     }
 
@@ -149,14 +149,58 @@ class OverlayControlsDeviceTest {
         assertEvents(Event("control", fixture.taskId, "cancel"))
     }
 
-    @Test fun disabledRetryAndCancelledGestureCannotDispatchAnAction() {
-        reset("RUNNING", "search")
-        expand()
-        tap(commandZone("retry", "icon"), mustHandle = false)
-        tap(commandZone("retry", "label"), mustHandle = false)
-        assertEvents()
+    @Test fun normalPausedAndHumanWaitMenusDoNotContainRetry() {
+        for((status,stage)in listOf("RUNNING" to "search","PAUSED" to "offers_wait","HUMAN_WAIT" to "cart_select")){
+            reset(status,stage)
+            expand()
+            assertFalse(main { fixture.manager.views.flatMap(::descendants).any { it.tag=="command:retry" } })
+            assertEquals(3,main { fixture.manager.views.count { it.tag?.toString()?.startsWith("command:")==true } })
+            assertEvents()
+        }
+        reset("RUNNING","search");expand()
         tap(commandZone("state", "label"), cancel = true)
         assertEvents()
+    }
+
+    @Test fun retryQueuedForAnOldFailureCannotRetryItsReplacement(){
+        for(newTask in listOf(false,true)){
+            reset("ERROR","read_offers");expand()
+            val previous=fixture.retryToken
+            tap(commandZone("retry","label"),afterUp={fixture.rebind(newTask)})
+            assertNotEquals(previous,fixture.retryToken);assertEvents()
+            expand();tap(commandZone("retry","icon"))
+            assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
+        }
+    }
+
+    @Test fun errorPrimaryRetryUsesTheSameBoundCurrentStepCommand(){
+        reset("ERROR","read_offers")
+        tap(tagged("handoff-primary"))
+        assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
+    }
+
+    @Test fun failedOfferAndCartHandoffButtonsUseTheSameProtocolAsTheRetryOrb(){
+        for((stage,choice,label)in listOf(Triple("offers_wait","picture_offers","重试查优惠"),
+            Triple("cart_review","reread_cart","重新读取购物车"))){
+            for(inSheet in listOf(false,true)){
+                reset("HUMAN_WAIT",stage,listOf(choice to label,"finish" to "保留已有结果"))
+                main { fixture.markRetryChoice(choice) }
+                if(inSheet){tap(tagged("handoff-details"));tap(button(label))}
+                else tap(tagged("handoff-primary"))
+                assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
+            }
+        }
+    }
+
+    @Test fun oldHandoffRetryCannotApplyToANewFailureWithTheSameInvitation(){
+        reset("HUMAN_WAIT","offers_wait",listOf("picture_offers" to "重试查优惠"))
+        main { fixture.markRetryChoice("picture_offers") }
+        val oldInvitation=fixture.invitation
+        tap(tagged("handoff-primary"),afterUp={fixture.markRetryChoice("picture_offers")})
+        assertEquals(oldInvitation,fixture.invitation)
+        assertEvents()
+        tap(tagged("handoff-primary"))
+        assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
     }
 
     @Test fun touchHarnessExposesTheOldPressedStateBugInsteadOfBypassingIt() {
@@ -274,25 +318,34 @@ class OverlayControlsDeviceTest {
         var overlay: TaskProgressOverlay? = null
         var taskId = ""
         var invitation = ""
+        var retryToken = ""
         private var currentState = ""
         private var currentStage = ""
         private var currentChoices = emptyList<Pair<String, String>>()
+        private var currentRetryChoice = ""
 
         fun reset(state: String, stage: String, choices: List<Pair<String, String>>) {
             overlay?.close(); manager.clear(); events.clear()
-            taskId = "touch-task-${UUID.randomUUID()}"; invitation = "touch-invitation-${UUID.randomUUID()}"
+            taskId = "touch-task-${UUID.randomUUID()}"; invitation = "touch-invitation-${UUID.randomUUID()}";retryToken="failure-${UUID.randomUUID()}"
             overlay = TaskProgressOverlay(service,
                 onControl = { task, action -> events.add(Event("control", task, action)) },
                 onOpen = { task -> events.add(Event("open", task)) },
                 onChoice = { task, handoff, choice -> events.add(Event("choice", task, choice, handoff)) },
-                onMessage = { task, request, text -> events.add(Event("message", task, text, request)) })
-            currentState = state; currentStage = stage; currentChoices = choices
+                onMessage = { task, request, text -> events.add(Event("message", task, text, request)) },
+                onRetry = { task, token -> events.add(Event("retry", task, token)) })
+            currentState = state; currentStage = stage; currentChoices = choices; currentRetryChoice = ""
+            updateStatus()
+        }
+
+        fun markRetryChoice(choice:String){
+            currentRetryChoice=choice;retryToken="failure-${UUID.randomUUID()}"
             updateStatus()
         }
 
         fun rebind(newTask: Boolean) {
             if (newTask) taskId = "touch-task-${UUID.randomUUID()}"
             invitation = "touch-invitation-${UUID.randomUUID()}"
+            retryToken="failure-${UUID.randomUUID()}"
             updateStatus()
         }
 
@@ -300,6 +353,9 @@ class OverlayControlsDeviceTest {
             val state = currentState; val stage = currentStage; val choices = currentChoices
             val task = JSONObject().put("id", taskId).put("status", state).put("guided", true)
                 .put("stage", stage).put("step", if (stage == "cart_select") 6 else 3).put("platform", "JD")
+            if(state=="ERROR")task.put("retry_current_step",JSONObject().put("token",retryToken).put("step",stage))
+            if(state=="HUMAN_WAIT"&&currentRetryChoice.isNotBlank())task.put("retry_current_step",JSONObject()
+                .put("token",retryToken).put("step",stage).put("choice",currentRetryChoice))
             if (choices.isNotEmpty()) task.put("manual_request", JSONObject().put("id", invitation).put("type", "guided_shop")
                 .put("title", if (stage == "cart_select") "请准备本次核价商品" else "选择你要买的商品")
                 .put("buttons", JSONArray(choices.map { (id, label) -> JSONObject().put("id", id).put("label", label) })))

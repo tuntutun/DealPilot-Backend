@@ -15,7 +15,9 @@ internal data class OverlayProgress(
     val invitation: String = "",
     val choices: List<Pair<String,String>> = emptyList(),
     val summary: String = "",
-    val guidance: OverlayGuidance? = null
+    val guidance: OverlayGuidance? = null,
+    val retryToken: String = "",
+    val retryChoice: String = ""
 ) {
     fun primaryChoice(manual: Boolean): Pair<String, String>? =
         (if (manual) choices.firstOrNull { it.first == "read_offers" } else null) ?: choices.firstOrNull()
@@ -83,7 +85,9 @@ internal data class OverlayProgress(
                     else if (task.text("stage")=="add" && task.text("offer_preview").isNotEmpty()) route[step-1] + " · " + task.text("offer_preview").take(35)
                     else if (task.text("stage")=="confirm_demand") "回任务页确认需求" else route[step-1])
                 return OverlayProgress(id,state,headline,"$state\n$message\n\n完整流程：\n$trail",statusName in setOf("HUMAN_WAIT","RUNNING","QUEUED"),
-                    true,headline,request?.text("id").orEmpty(),actions,message,OverlayGuidance.from(task))
+                    true,headline,request?.text("id").orEmpty(),actions,message,OverlayGuidance.from(task),
+                    task.optJSONObject("retry_current_step")?.text("token").orEmpty(),
+                    task.optJSONObject("retry_current_step")?.text("choice").orEmpty())
             }
             if (id.isEmpty() || task.text("status") in setOf("COMPLETED", "CANCELLED", "FAILED", "DONE")) return null
             val request = task.optJSONObject("manual_request")

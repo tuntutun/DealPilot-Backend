@@ -12,14 +12,17 @@ internal object OverlayOrbLayout {
         return Box(x.coerceIn(safe, (screenWidth - w - safe).coerceAtLeast(safe)),
             y.coerceIn(safe, (screenHeight - h - safe).coerceAtLeast(safe)), w, h)
     }
-    fun commands(orb: Box, screenWidth: Int, screenHeight: Int, density: Float): List<Box> {
+    fun commands(orb: Box, screenWidth: Int, screenHeight: Int, density: Float, count: Int = 4): List<Box> {
+        require(count in 3..4)
         fun dp(value: Int) = (value * density).toInt()
         val width = dp(70); val height = dp(76); val gap = dp(12); val inset = dp(8)
         val cx = orb.x + orb.width / 2; val cy = orb.y + orb.height / 2
         val right = cx > screenWidth / 2
         val sign = if (right) 1 else -1
-        val middle = listOf(-38 to -145, -118 to -72, -118 to 18, -38 to 108)
-        val down = listOf(-85 to 0, -137 to 88, -85 to 176, -7 to 254)
+        val middle = if (count == 3) listOf(-38 to -105, -118 to 0, -38 to 105)
+                     else listOf(-38 to -145, -118 to -72, -118 to 18, -38 to 108)
+        val down = if (count == 3) listOf(-85 to 0, -120 to 90, -38 to 180)
+                   else listOf(-85 to 0, -137 to 88, -85 to 176, -7 to 254)
         val up = down.map { it.first to -it.second - 18 }
         val candidates = if (cy < dp(210)) listOf(down, middle, up) else if (cy > screenHeight - dp(230)) listOf(up, middle, down) else listOf(middle, down, up)
         for (offsets in candidates) {
@@ -36,7 +39,8 @@ internal object OverlayOrbLayout {
         val startX = (if (right) orb.x - gridWidth - gap else orb.x + orb.width + gap)
             .coerceIn(inset, (screenWidth - gridWidth - inset).coerceAtLeast(inset))
         val startY = (cy - gridHeight / 2).coerceIn(inset, (screenHeight - gridHeight - inset).coerceAtLeast(inset))
-        return listOf(1 to 0, 0 to 0, 0 to 1, 1 to 1).map { (col, row) ->
+        val grid = if (count == 3) listOf(1 to 0, 0 to 0, 0 to 1) else listOf(1 to 0, 0 to 0, 0 to 1, 1 to 1)
+        return grid.map { (col, row) ->
             Box(startX + col * (width + gap), startY + row * (height + gap), width, height)
         }
     }

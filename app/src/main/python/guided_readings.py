@@ -239,6 +239,7 @@ class HandoffReadings:
             self.store.update_task(task_id, {'context': context, 'manual_request': {
                 'id': uuid.uuid4().hex, 'type': 'guided_shop', 'platform': guide['platform'],
                 'title': '已进入购物车，报价待核', 'instructions': hint,
+                'retry_choice': 'reread_cart',
                 'buttons': [{'id': 'reread_cart', 'label': '重新读取购物车'}, {'id': 'finish', 'label': '保留已有结果'}]}})
             return
         self._renew(task_id)
@@ -331,6 +332,7 @@ class HandoffReadings:
             item = (task.get('context') or {}).get('guided_readings', {}).get(side, {}).get(storage_key, {})
             return (not self._stopping.is_set() and not task.get('archived_at')
                     and task.get('status') not in {'CANCELLED', 'PAUSED'} and item.get('ref') == ref
+                    and item.get('state') == 'pending'
                     and (task.get('context') or {}).get('guided',{}).get('reading_epoch') == reading.get('reading_epoch'))
         try:
             if not current():

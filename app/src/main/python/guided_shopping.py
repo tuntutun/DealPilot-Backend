@@ -312,7 +312,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 self.store.update_task(task_id, {'conversation': initial(task)})
             return super().submit(task_id)
 
-    def _guide_wait(self, task_id, context, generation, step, title, hint, choices, review=None):
+    def _guide_wait(self, task_id, context, generation, step, title, hint, choices, review=None, retry_choice=None):
         from runtime import _Interrupted
 
         with self._condition:
@@ -332,6 +332,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             }
             if review is not None:
                 manual['review'] = review
+            if retry_choice is not None:
+                if retry_choice not in choices:
+                    raise ValueError('失败重试必须绑定本次交接操作')
+                manual['retry_choice'] = retry_choice
             self._owner('HUMAN', task_id, context['runtime'].get('serial'))
             phase = {'confirm_demand': 'DEMAND', 'pick': 'CHOOSE', 'add': 'USER_CART', 'cart_wait': 'CART', 'cart_select': 'CART',
                      'cart_review': 'CART', 'cart_reading': 'CART', 'cart_follow': 'CART'}.get(
@@ -600,6 +604,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         if not user_cart.POLICY['agent_changes_selection'] and intent in {'SELECT_CART_ROW','DESELECT_CART_ROW','SELECT_ALL_CART'}:
             raise RuntimeError('购物车勾选由用户决定，助手仅负责读取与核算。')
         key = key or intent
+        logical_key = key
+        if (guide.get('step_retry_id') and guide.get('step_retry_stage') == guide['step']
+                and guide['step'] != 'search'):
+            key += ':step-retry:' + guide['step_retry_id']
         if key in guide['dispatches']:
             return False
         search_input = guide['step'] == 'search' and intent in SEARCH_INPUTS
@@ -620,6 +628,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             'request_id': task_id + ':' + context['runtime']['side'] + ':' + key + (':%d' % attempt if attempt > 1 else '')
                 + (':' + guide['search_retry_id'] if search_input and guide.get('search_retry_id') else ''),
         }
+        if guide.get('step_retry_id') and guide.get('step_retry_stage') == guide['step']:
+            request['request_id'] += ':step-retry:' + guide['step_retry_id']
         serial = context['runtime']['serial']
         if selected_handoff:
             result = self.device.add_selected_sku(task_id, serial, request, observation, selected_handoff)
@@ -632,7 +642,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         else:
             result = self.device.execute(task_id, serial, request, observation)
         if intent in {'OPEN_DISCOUNT_PANEL','OPEN_OFFER_SECTION','CLOSE_OFFER_VIEW','BROWSE_OFFER_READONLY'}:
-            guide['last_offer_action'] = {'key':key,'intent':intent,'source':observation['observation_id'],
+            guide['last_offer_action'] = {'key':logical_key,'intent':intent,'source':observation['observation_id'],
                 'sent':result.get('sent'),'accepted':result.get('ok') is True,'error':result.get('error')}
             self._save(task_id,context,generation)
         if intent == 'OPEN_CART':
@@ -1114,7 +1124,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide['offer_status'] = 'unreadable' if guide.get('offer_status') == 'unreadable' else 'unopened'
         self._guide_wait(task_id, context, generation, 'offers_wait', '优惠明细待核',
                          reason + ' 请重试查优惠，或手动展开优惠后继续读取。只有你选择跳过，才继续加购。',
-                         ['picture_offers', 'read_offers', 'skip_offers', 'finish'])
+                         ['picture_offers', 'read_offers', 'skip_offers', 'finish'], retry_choice='picture_offers')
 
     def _guide_add(self, task_id, context, generation, message='', allow_add=True):
         guide = context['guided']
@@ -1560,7 +1570,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                     raise RuntimeError('自动核价未完成：' + '、'.join(missing) + '尚未核实。已保存证据，不输出未核实价格。')
                 self._guide_wait(task_id, context, generation, 'cart_review', '已进入购物车，报价待核',
                                  '已进入购物车。' + guide['cart_summary'] + '。可让' + '、'.join(missing) + '可见后重新读取，也可保留已有结果。',
-                                 ['reread_cart', 'finish'])
+                                 ['reread_cart', 'finish'], retry_choice='reread_cart')
             return self._guide_finish(task_id, context, generation, pages.cart_note(facts))
 
     def _read_user_cart(self, task_id, context, generation, observation, frame):
@@ -1572,7 +1582,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         if settling and settling!='timed_out':
             self._guide_wait(task_id,context,generation,'cart_select','购物车画面需要重新确认',
                 '等待优惠计算时页面发生变化或未取得新的购物车画面，已停止自动重读。请回到购物车后继续核价。',
-                ['confirm_cart','finish'])
+                ['confirm_cart','finish'], retry_choice='confirm_cart')
         # The quote comes from the footer (OCR + native). Item rows needing the model
         # are read in the background after the phone is handed back.
         facts = user_cart.read(self, task_id, guide, frame, lambda: self._guide_current(task_id, generation), model=False)
@@ -1599,10 +1609,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             if facts.get('calculation_pending'):
                 self._guide_wait(task_id,context,generation,'cart_select','平台仍在计算优惠',
                     '购物车仍显示“优惠计算中”，已自动重新截图核对，尚未出现待结算合计。优惠前价格不作为报价；平台计算完成后可继续核价。',
-                    ['confirm_cart','finish'])
+                    ['confirm_cart','finish'], retry_choice='confirm_cart')
             self._guide_wait(task_id, context, generation, 'cart_select', '待结算合计尚未读全',
                 '尚未读到：' + '、'.join(pages.missing_cart(facts)) + '。请让购物车底部合计可见后继续。',
-                ['confirm_cart', 'finish'])
+                ['confirm_cart', 'finish'], retry_choice='confirm_cart')
         if facts.get('item_details_pending'):
             self._queue_reading(task_id, context, generation, 'cart', frame,
                                 {'user_cart': True, 'facts': facts, 'quantity': facts.get('quantity') or 1})

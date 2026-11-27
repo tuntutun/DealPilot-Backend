@@ -7,6 +7,22 @@ import org.junit.Test
 import java.time.Instant
 
 class OverlayProgressTest {
+    @Test fun serverDeclaredRetryChoiceRemainsBoundToItsFailureToken(){
+        val task=JSONObject().put("id","t").put("guided",true).put("status","HUMAN_WAIT")
+            .put("stage","offers_wait").put("retry_current_step",JSONObject()
+                .put("token","failure-a").put("choice","picture_offers"))
+            .put("manual_request",JSONObject().put("id","handoff-a").put("buttons",JSONArray()
+                .put(JSONObject().put("id","picture_offers").put("label","重试查优惠"))
+                .put(JSONObject().put("id","read_offers").put("label","读取已打开的优惠"))))
+        val progress=OverlayProgress.from(JSONObject().put("task",task))!!
+        assertEquals("failure-a",progress.retryToken)
+        assertEquals("picture_offers",progress.retryChoice)
+        assertEquals("picture_offers",progress.primaryChoice(false)?.first)
+        assertEquals("read_offers",progress.primaryChoice(true)?.first)
+        task.remove("retry_current_step")
+        val ordinary=OverlayProgress.from(JSONObject().put("task",task))!!
+        assertEquals("",ordinary.retryToken);assertEquals("",ordinary.retryChoice)
+    }
     @Test fun finishedOrInactiveShopSessionsNeverReopenTheOverlay() {
         val task = JSONObject().put("id", "t").put("guided", true).put("status", "COMPLETED")
             .put("stage", "result").put("cart_observing", true)

@@ -6,8 +6,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OverlayUiStateTest {
-    private fun state(status:String,stage:String):OverlayUiState {
+    private fun state(status:String,stage:String,retryToken:String=""):OverlayUiState {
         val task=JSONObject().put("id","task-a").put("guided",true).put("status",status).put("stage",stage)
+        if(retryToken.isNotEmpty())task.put("retry_current_step",JSONObject().put("token",retryToken).put("step",stage))
         if(status=="HUMAN_WAIT")task.put("manual_request",JSONObject().put("id","request-a").put("buttons",JSONArray().put(JSONObject().put("id","detail").put("label","我已选好，查看优惠"))))
         return OverlayUiState.from(OverlayProgress.from(JSONObject().put("task",task))!!,status)
     }
@@ -21,7 +22,7 @@ class OverlayUiStateTest {
         assertTrue(ui.busy);assertEquals("spark",ui.icon);assertFalse(ui.needsHandoff);assertFalse(ui.notice)
     }
     @Test fun errorIsStoppedWithRetryAndNeverOffersPause(){
-        val ui=state("ERROR","read_offers")
+        val ui=state("ERROR","read_offers","failed-step-a")
         assertEquals("已停止",ui.pauseLabel);assertNull(ui.pauseAction);assertEquals("retry",ui.icon);assertTrue(ui.canRetry)
     }
     @Test fun pickingAProductKeepsTheOriginalHumanHandoffVisible(){
@@ -31,5 +32,20 @@ class OverlayUiStateTest {
     @Test fun ordinaryRunningReadShowsRunningAndNoManualPrompt(){
         val ui=state("RUNNING","read_offers")
         assertTrue(ui.busy);assertEquals("spark",ui.icon);assertFalse(ui.canRetry);assertFalse(ui.needsHandoff)
+    }
+    @Test fun errorWithoutExplicitRetryCapabilityDoesNotExposeAnUnboundRetry(){
+        val ui=state("ERROR","read_offers")
+        assertEquals("retry",ui.icon);assertFalse(ui.canRetry);assertNull(ui.pauseAction)
+    }
+    @Test fun humanWaitStageNamesDoNotInventFailureOrRetry(){
+        for(stage in listOf("pick","cart_select","cart_wait","cart_review","offers_wait","blocked")){
+            val ui=state("HUMAN_WAIT",stage)
+            assertEquals("hand",ui.icon);assertFalse(ui.canRetry);assertTrue(ui.needsHandoff)
+        }
+    }
+    @Test fun explicitFailedHandoffShowsRetryButBusyAndPausedNeverDo(){
+        assertTrue(state("HUMAN_WAIT","offers_wait","offer-failed").canRetry)
+        for(status in listOf("RUNNING","QUEUED","PAUSED"))assertFalse(state(status,"read_offers","stale-capability").canRetry)
+        assertFalse(state("HUMAN_WAIT","cart_reading","stale-capability").canRetry)
     }
 }

@@ -29,4 +29,17 @@ class OverlayOrbLayoutTest {
         assertEquals(306,rotated.y)
         assertEquals(328,rotated.x)
     }
+    @Test fun threeCommandsUseTheirOwnFanAndFitWithoutOverlappingAtEveryEdge(){
+        for((width,height)in listOf(390 to 844,844 to 390,320 to 568,568 to 320)){
+            for(x in listOf(8,width-68))for(y in listOf(24,height/2,height-84)){
+                val orb=OverlayOrbLayout.clamp(x,y,60,60,width,height,24)
+                val commands=OverlayOrbLayout.commands(orb,width,height,1f,3)
+                assertEquals(3,commands.size)
+                commands.forEach{assertTrue(it.x>=0&&it.y>=0&&it.x+it.width<=width&&it.y+it.height<=height);assertFalse(it.overlaps(orb))}
+                for(i in commands.indices)for(j in i+1 until commands.size)assertFalse(commands[i].overlaps(commands[j]))
+            }
+        }
+        val orb=OverlayOrbLayout.Box(322,480,60,60)
+        assertNotEquals(OverlayOrbLayout.commands(orb,390,844,1f,4).take(3),OverlayOrbLayout.commands(orb,390,844,1f,3))
+    }
 }
