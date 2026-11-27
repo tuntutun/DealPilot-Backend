@@ -19,9 +19,15 @@ class DemandClarificationTests(unittest.TestCase):
     ready = conversations.ConversationTests.ready
 
     def clarification(self, request='手机 256G'):
+        # The first message goes to the demand card; an optional question comes from
+        # a later message the intent model reads.
         self.setup_intent('clarify', '有预算偏好吗？', request)
         self.create()
-        return self.until(lambda t:t['status']=='HUMAN_WAIT')
+        self.ready()
+        self.demand.reset_mock()
+        self.runtime.conversation_message(self.id,{'text':'想买个手机','request_id':'ask'})
+        return self.until(lambda t:t['status']=='HUMAN_WAIT' and not t['conversation']['pending']
+                          and t['manual_request']['type']=='conversation_clarification')
 
     def pick(self):
         return self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
@@ -40,8 +46,9 @@ class DemandClarificationTests(unittest.TestCase):
         self.assertTrue(self.demand.call_args.args[2]['web_search'])
         self.assertEqual(self.intent.call_args.args[2]['clarification_policy']['asked_rounds'],1)
         self.assertEqual(task['conversation']['active_task_id'],self.id)
-        self.assertFalse(any(e['kind']=='GUIDED_HANDOFF' and e['data'].get('step')=='confirm_demand'
-                             for e in self.store.events(self.id)))
+        # Only the first message's card; the answered question does not bring another.
+        self.assertEqual(sum(e['kind']=='GUIDED_HANDOFF' and e['data'].get('step')=='confirm_demand'
+                             for e in self.store.events(self.id)),1)
         self.assertNotIn('ADD_SELECTED_SKU',self.bridge.operations)
         self.assertNotIn('OPEN_CART',self.bridge.operations)
         self.runtime.conversation_message(self.id,{'text':'不用补充，直接开始','request_id':'next'})
@@ -57,12 +64,15 @@ class DemandClarificationTests(unittest.TestCase):
         self.assertEqual(self.demand.call_count,1)
 
     def test_first_explicit_start_skips_optional_questions_and_demand_card(self):
-        self.setup_intent('start_search','开始检索','手机 256G')
-        self.create()
-        self.pick()
-        self.assertEqual(self.intent.call_count,1)
+        self.setup_intent()
+        self.id=self.store.create_task({'text':'手机 256G，直接开始','url':'','images':[],
+            'quantity':1,'source_platform':'AUTO','conversation_mode':True})['id']
+        self.runtime.submit(self.id)
+        task=self.pick()
+        self.intent.assert_not_called()
         self.assertEqual(self.demand.call_count,1)
         self.assertTrue(self.demand.call_args.args[2]['web_search'])
+        self.assertEqual(task['conversation']['decision']['intent'],'start_search')
 
     def test_missing_product_is_not_invented_from_a_start_command(self):
         self.setup_intent('start_search','开始','')
@@ -163,9 +173,11 @@ class DemandClarificationTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations,[])
 
     def test_mate90_normal_first_message_retains_one_review_and_one_web_search(self):
-        self.setup_intent('new_task','好的，我将查找最新的华为Mate90。','购买最新的华为mate90手机')
-        self.create();self.ready()
-        self.assertEqual(self.intent.call_count,1)
+        self.setup_intent()
+        self.id=self.store.create_task({'text':'购买最新的华为mate90手机','url':'','images':[],
+            'quantity':1,'source_platform':'AUTO','conversation_mode':True})['id']
+        self.runtime.submit(self.id);self.ready()
+        self.intent.assert_not_called()
         self.assertEqual(self.demand.call_count,1)
         self.assertTrue(self.demand.call_args.args[2]['web_search'])
         self.assertEqual(self.bridge.operations,[])

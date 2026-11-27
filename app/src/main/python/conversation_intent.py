@@ -111,6 +111,37 @@ def explicit_search_start(text):
         r'按你(?:的)?建议(?:的)?(?:来)?|随便|都可以|没有(?:其他|别的)要求)(?:吧|了)?',text))
 
 
+DIRECT_START = re.compile(r'直接(?:开始|搜索?|检索)|不用(?:再)?确认|无需确认')
+NOT_DIRECT = re.compile(r'(?:不要|别|先别|不必)直接')
+MISSING_PRODUCT = '还缺少要购买的商品。告诉我商品名称或品类，或者发一张商品图，就可以开始。'
+
+
+def first_message_decision(task, pending):
+    """The first message is always a purchase goal: no intent model before the search term.
+
+    2026-11-27 (0.5.79): "最新的小米旗舰款顶配" went intent model -> question ->
+    intent model again -> search-term model, re-understanding one sentence twice
+    and asking before the demand card that already lets the user correct it.
+    The search-term model now reads the user's own words; only a bare start
+    command with nothing to buy is answered here, without a model.
+    """
+    text=str(pending.get('text') or '').strip()
+    has_goal=bool(pending.get('images') or task['input'].get('url'))
+    decision={'intent':'new_task','reply':'收到，正在理解需求并整理站内搜索词。',
+              'resolved_request':text or ('按附图找同款' if pending.get('images') else ''),
+              'quantity':task['input'].get('quantity') or 1,
+              'source_platform':task['input'].get('source_platform') or 'AUTO',
+              'product_url':'','cancel_authorization':'not_requested'}
+    if not has_goal and (not text or explicit_search_start(text)):
+        decision.update(intent='clarify',reply=MISSING_PRODUCT,resolved_request='')
+    elif DIRECT_START.search(text) and not NOT_DIRECT.search(text):
+        # "手机 256G，直接开始": the user waives the demand card for this goal.
+        decision.update(intent='start_search',reply='按现有条件开始联网检索；商品和规格仍由你选择。')
+    if not decision['resolved_request'] and decision['intent']=='new_task':
+        decision['resolved_request']=task['input'].get('url') or ''
+    return decision
+
+
 def demand_decision(decision, policy, text):
     """Stop optional clarification loops without inferring a missing product."""
     decision=copy.deepcopy(decision)
@@ -131,7 +162,7 @@ def demand_decision(decision, policy, text):
                 decision.update(intent='start_search',resolved_request=request,
                                 reply='按现有条件开始联网检索；未提供的偏好先保留，商品和规格仍由你选择。')
             else:
-                decision.update(intent='clarify',reply='还缺少要购买的商品。告诉我商品名称或品类后即可开始。')
+                decision.update(intent='clarify',reply=MISSING_PRODUCT)
         elif intent=='clarify' and policy['asked_rounds']>=1:
             decision['reply']='还缺少明确的商品目标。告诉我商品名称或品类后即可开始。'
     elif intent=='start_search':
@@ -205,6 +236,11 @@ class ConversationRuntime:
         if not pending: return False
         old_context=copy.deepcopy(task.get('context') or {})
         policy=preparation_policy(task,conversation,pending)
+        if pending.get('initial'):
+            decision=first_message_decision(task,pending)
+            self.store.event(task_id,'CONVERSATION_DIRECT',message='首条消息直接整理需求，不另调意图模型',
+                             data={'intent':decision['intent']})
+            return self._conversation_apply(task_id,generation,task,conversation,pending,policy,decision,old_context,False)
         answer=self._call('demand',task_id,generation,{'subtask':'conversation_intent','web_search':False,
             'history':history(conversation),'latest_message':pending['text'],
             'clarification_policy':policy,
@@ -222,6 +258,11 @@ class ConversationRuntime:
         decision=copy.deepcopy(model_decision) if uncertain_cancellation else demand_decision(model_decision,policy,pending['text'])
         if uncertain_cancellation:
             decision.update(intent='clarify',resolved_request='',reply='你是要终止当前比价任务吗？已保存的结果和截图会保留。')
+        return self._conversation_apply(task_id,generation,task,conversation,pending,policy,decision,old_context,
+                                        uncertain_cancellation)
+
+    def _conversation_apply(self, task_id, generation, task, conversation, pending, policy, decision, old_context,
+                            uncertain_cancellation):
         intent=decision['intent']
         if intent not in INTENTS: raise ValueError('未识别的对话意图')
         if intent in {'new_task','modify','supplement','start_search'} and not str(decision.get('resolved_request') or '').strip():

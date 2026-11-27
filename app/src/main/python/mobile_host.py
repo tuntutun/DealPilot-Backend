@@ -518,14 +518,17 @@ def _research_response(outer, *, allow_uncited=False):
 
 SEARCH_TERM_RULES = ('按最新补充修订需求；历史购买仅参考，不得覆盖本次需求。product_goal简述用户购买意图，不把搜索推断的型号当已选；'
                      'search_query为站内搜索词，保留明确品牌、型号、规格，去掉口语。平台仅按用户明确指定：'
-                     '淘宝/天猫为TAOBAO_FAMILY，京东为JD，否则UNKNOWN。只输出JSON。')
+                     '淘宝/天猫为TAOBAO_FAMILY，京东为JD，否则UNKNOWN。'
+                     'missing_product仅在完全看不出要买什么时为true。只输出JSON。')
 SEARCH_TERM_WEB = ('先调用一次联网搜索，按用户已给的商品和限制核实搜索方向；未提供的预算、颜色等保持未知，不再追问。'
                    '用户已明确型号时保留该型号，不擅自替换。需求要“最新/新款/今年”且没有指定型号时，确认当前在售型号后作搜索词。'
                    '不要把检索中推断的具体规格、型号说成用户已选。')
-SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['product_goal', 'search_query', 'source_platform'],
+SEARCH_TERM_SCHEMA = {'type': 'object', 'additionalProperties': False,
+                      'required': ['product_goal', 'search_query', 'source_platform', 'missing_product'],
                       'properties': {'product_goal': {'type': 'string', 'minLength': 1, 'maxLength': 100},
                                      'search_query': {'type': 'string', 'minLength': 1, 'maxLength': 60},
-                                     'source_platform': {'type': 'string', 'enum': ['TAOBAO_FAMILY', 'JD', 'UNKNOWN']}}}
+                                     'source_platform': {'type': 'string', 'enum': ['TAOBAO_FAMILY', 'JD', 'UNKNOWN']},
+                                     'missing_product': {'type': 'boolean'}}}
 
 # A screenshot shows price, shop and promotion text; none of that belongs in a search term.
 SEARCH_TERM_PHOTO = '附图是用户想买的商品：从图中认出品牌、型号和规格，文字需求优先；不写价格、店铺和促销词。'
@@ -1137,6 +1140,9 @@ class MobileModelEngine:
                     self.store.event(task_id, 'ROLE_SEARCH_UNCITED', role='demand', step_id=request_id,
                                      message=unknowns[0], data={'request_id': request_id})
             found = _first_json_object(response.get('content'))
+            if isinstance(found, dict) and 'missing_product' not in found:
+                # With the search tool Ark may drop a field; only an explicit true asks the user.
+                found['missing_product'] = False
             goal_filled = _fill_search_goal(found, request)
             if goal_filled:
                 (directory / ('invalid-' + request_id + '-goal.json')).write_text(str(response.get('content') or ''))
@@ -1156,7 +1162,8 @@ class MobileModelEngine:
             answer = {'status': 'PARTIAL' if unknowns else 'SUCCESS', 'summary': '站内搜索词：' + query,
                       'evidence_refs': [s['url'] for s in sources], 'missing_fields': [], 'conflicts': [],
                       'data': {'product_goal': goal, 'source_platform': found['source_platform'],
-                               'search_query': query, 'requirements': [], 'unknowns': unknowns}}
+                               'search_query': query, 'requirements': [], 'unknowns': unknowns,
+                               'missing_product': found['missing_product'] is True}}
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
             if time.monotonic() >= deadline:

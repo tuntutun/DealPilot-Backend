@@ -40,6 +40,12 @@ class SearchTermTests(unittest.TestCase):
         self.assertEqual(answer['data']['product_goal'], '小米18 Pro')
         self.assertEqual(answer['evidence_refs'], [])
 
+    def test_missing_product_is_only_an_explicit_true(self):
+        answer, _ = self.ask('小米18 Pro', False, {'content': '{"product_goal":"小米18 Pro","search_query":"小米18 Pro","source_platform":"UNKNOWN"}'})
+        self.assertFalse(answer['data']['missing_product'])
+        answer, _ = self.ask('直接开始吧', False, {'content': '{"product_goal":"未说明","search_query":"直接开始","source_platform":"UNKNOWN","missing_product":true}'})
+        self.assertTrue(answer['data']['missing_product'])
+
     def test_current_model_search_keeps_its_cited_source_and_reads_past_stray_text(self):
         url = 'https://www.mi.com/launch'
         reply = {'content': '>{"product_goal":"小米最新手机","search_query": "小米18 Pro", "source_platform": "UNKNOWN"}',
