@@ -12,7 +12,7 @@ import android.graphics.Shader
 import android.os.SystemClock
 import android.view.View
 
-/** A translucent white surface; geometry and paint resources are reused on every animation frame. */
+/** Logo-blue bubbles with opaque, contrasting glyphs; drawing resources are reused per frame. */
 internal class OverlayOrbIconView(context: Context) : View(context) {
     var icon = "spark"
         set(value) { field = value; invalidate() }
@@ -42,31 +42,31 @@ internal class OverlayOrbIconView(context: Context) : View(context) {
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        paint.style = Paint.Style.FILL; paint.shader = glass
+        paint.style = Paint.Style.FILL; paint.shader = if (isEnabled) glass else null; paint.color = 0xFFE4E9F4.toInt()
         canvas.drawCircle(centerX, centerY, radius, paint); paint.shader = null
         paint.style = Paint.Style.STROKE; paint.strokeWidth = resources.displayMetrics.density
-        paint.color = 0xDDFFFFFF.toInt(); canvas.drawCircle(centerX, centerY, radius - .5f, paint)
+        paint.color = if (isEnabled) 0xFF6687FF.toInt() else 0xFFD6DFEF.toInt(); canvas.drawCircle(centerX, centerY, radius - .5f, paint)
         if (spinning && ValueAnimator.areAnimatorsEnabled()) {
-            paint.color = 0x8096A5B1.toInt()
+            paint.color = 0xB3FFFFFF.toInt()
             val angle = (SystemClock.uptimeMillis() % 3400L) * 360f / 3400f
             canvas.drawArc(ringBounds, angle, 94f, false, paint)
             if (isAttachedToWindow && visibility == VISIBLE) postInvalidateDelayed(32L)
         }
         canvas.save()
         canvas.translate(centerX - 12 * iconUnit, centerY - 12 * iconUnit); canvas.scale(iconUnit, iconUnit)
-        paint.color = if (isEnabled) 0xFF64758A.toInt() else 0xFFADB8C2.toInt()
+        paint.color = if (isEnabled) Color.WHITE else 0xFF687B9C.toInt()
         paint.strokeWidth = 1.65f; paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
         canvas.drawPath(GLYPHS[icon] ?: GLYPHS.getValue("spark"), paint)
         canvas.restore()
         if (notice) {
             paint.style = Paint.Style.FILL; paint.color = Color.WHITE
             canvas.drawCircle(width - 5 * iconUnit, 5 * iconUnit, 4 * iconUnit, paint)
-            paint.color = 0xFFB8A072.toInt()
+            paint.color = 0xFF2D5BFF.toInt()
             canvas.drawCircle(width - 5 * iconUnit, 5 * iconUnit, 2.5f * iconUnit, paint)
         }
     }
     companion object {
-        private val GLASS_COLORS = intArrayOf(0xF5FFFFFF.toInt(), 0xBFFFFFFF.toInt(), 0xCDECF0F3.toInt())
+        private val GLASS_COLORS = intArrayOf(0xFF4770FF.toInt(), 0xFF2D5BFF.toInt(), 0xFF234BD6.toInt())
         private fun path(vararg points: Float) = Path().apply {
             moveTo(points[0], points[1])
             for (i in 2 until points.size step 2) lineTo(points[i], points[i + 1])

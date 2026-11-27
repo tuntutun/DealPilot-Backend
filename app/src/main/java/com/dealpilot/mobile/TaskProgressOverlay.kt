@@ -31,7 +31,7 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.min
 
-/** Independent small windows leave the shopping app touchable between the floating controls. */
+/** Small logo-blue controls preserve the server-issued handoffs from the original card. */
 internal class TaskProgressOverlay(
     private val service: AccessibilityService,
     private val onControl: (String, String) -> Unit,
@@ -165,15 +165,16 @@ internal class TaskProgressOverlay(
         if (!visibility.visible) return
         ensureOrb()
         val orb = windows["orb"]!!.view.findViewWithTag<OverlayOrbIconView>("orb-icon")
-        orb.icon = when { menuOpen -> "close"; value.state == "已暂停" -> "pause"; guidance.failed -> "retry"; guidance.needsUser -> "hand"; else -> "spark" }
-        orb.notice = guidance.failed || guidance.needsUser && value.state != "已暂停"
-        orb.spinning = guidance.busy && !menuOpen
+        val ui = OverlayUiState.from(value, taskStatus)
+        orb.icon = if(menuOpen) "close" else ui.icon
+        orb.notice = ui.notice && !menuOpen
+        orb.spinning = ui.busy && !menuOpen
         orb.contentDescription = "${guidance.title}，点按展开任务操作，长按打开终止与隐藏选项，拖动可移动"
         if (menuOpen) renderCommands()
         if (sheet == null) remove("sheet")
         if (editorOpen) { remove("hint"); remove("sheet"); ensureEditor(); updateEditor() }
         else if (sheet != null) { remove("hint"); renderSheet() }
-        else if (!menuOpen && guidance.needsUser && value.state != "已暂停") ensureHint()
+        else if (ui.needsHandoff) ensureHint()
         else remove("hint")
     }
     private fun makeWindow(key: String, view: View, box: OverlayOrbLayout.Box, focusable: Boolean = false): FloatingWindow {
@@ -252,7 +253,7 @@ internal class TaskProgressOverlay(
     }
     private fun openMenu() {
         if (progress == null || editorOpen) return
-        sheet=null;remove("sheet");remove("hint");menuOpen=true;generation++
+        sheet=null;remove("sheet");menuOpen=true;generation++
         animations.forEach { it.cancel() };animations.clear()
         renderCommands();render();sync()
         windows["orb"]?.view?.findViewWithTag<OverlayOrbIconView>("orb-icon")?.let { icon ->
@@ -268,14 +269,14 @@ internal class TaskProgressOverlay(
         menuOpen=false;generation++;animations.forEach { it.cancel() };animations.clear()
         val token=generation
         val controls=windows.filterKeys { it.startsWith("command") }.toList()
-        controls.forEach { (_, window) -> window.view.findViewWithTag<OverlayOrbIconView>("icon")?.isEnabled=false }
+        controls.forEach { (_, window) -> window.view.isEnabled=false;window.view.findViewWithTag<OverlayOrbIconView>("icon")?.isEnabled=false }
         if(animated && ValueAnimator.areAnimatorsEnabled() && visibility.visible) {
             controls.forEachIndexed { index,(_,win)->animateWindow(win,OverlayOrbLayout.Box(win.params.x,win.params.y,win.params.width,win.params.height),false,index,token) }
             handler.postDelayed({if(token==generation&&!menuOpen){controls.forEach { (key,_) -> remove(key) };render();sync()}},230)
         } else controls.forEach { (key,_) -> remove(key) }
         windows["orb"]?.view?.findViewWithTag<OverlayOrbIconView>("orb-icon")?.apply {
             if(ValueAnimator.areAnimatorsEnabled())animate().rotation(0f).setDuration(180).start() else rotation=0f
-            icon=if(progress?.state=="已暂停") "pause" else "spark"
+            icon=progress?.let { OverlayUiState.from(it,taskStatus).icon } ?: "spark"
         }
     }
     private fun animateWindow(window: FloatingWindow, target: OverlayOrbLayout.Box, opening: Boolean, index: Int, token: Int) {
@@ -294,63 +295,94 @@ internal class TaskProgressOverlay(
         animations.add(animator);animator.start()
     }
     private fun renderCommands() {
-        val value=progress?:return;val g=value.guidance?:return
-        val paused=value.state=="已暂停"
-        val busy=pending!=null||pendingControl!=null
-        val stateLabel=if(paused)"恢复" else "暂停"
-        val choices=listOf(Triple(if(paused)"play" else "pause",stateLabel,!busy&&(paused||value.canPause)),Triple("home","返回 DP",true),Triple("edit","修改",messageRequest==null),Triple("retry","重试",g.failed&&!busy))
+        val value=progress?:return
+        val ui=OverlayUiState.from(value,taskStatus)
+        val waiting=pending!=null||pendingControl!=null
+        val choices=listOf(Triple(if(ui.pauseAction=="resume")"play" else "pause",ui.pauseLabel,!waiting&&ui.pauseAction!=null),
+            Triple("home","返回 DP",true),Triple("edit","修改",messageRequest==null),Triple("retry","重试",ui.canRetry&&!waiting))
         val boxes=OverlayOrbLayout.commands(mainBox,viewportSize.first,viewportSize.second,density())
+        val names=listOf("state","home","edit","retry")
         choices.forEachIndexed { index,(iconName,label,enabled)->
             val key="command$index"
             if(windows[key]==null){
-                val col=LinearLayout(service).apply { orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(0,dp(2),0,0) }
-                val icon=OverlayOrbIconView(service).apply { tag="icon";isClickable=true;isFocusable=true }
+                val col=LinearLayout(service).apply {
+                    tag="command:${names[index]}";orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL
+                    setPadding(0,dp(2),0,0);isClickable=true;isFocusable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                val icon=OverlayOrbIconView(service).apply { tag="icon";isClickable=false;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
                 col.addView(icon,LinearLayout.LayoutParams(dp(46),dp(46)))
-                col.addView(text(label,10f,MUTED).apply { tag="label";gravity=Gravity.CENTER },LinearLayout.LayoutParams(-1,dp(22)))
-                makeWindow(key,col,boxes[index])
-                tactile(icon)
-                icon.setOnClickListener { when(index){0->control(if(progress?.state=="已暂停")"resume" else "pause");1->openDP();2->openEditor();3->retry()} }
+                col.addView(text(label,11f,INK).apply {
+                    tag="label";gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                    background=surface(0xFFFFFFFF.toInt(),8);setPadding(dp(4),0,dp(4),0);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },LinearLayout.LayoutParams(-1,dp(24)).apply { topMargin=dp(2) })
+                makeWindow(key,col,boxes[index]);tactile(col)
             }
             windows[key]?.view?.apply {
-                findViewWithTag<OverlayOrbIconView>("icon").apply { icon=iconName;isEnabled=enabled;contentDescription=if(index==3&&!enabled)"重试，仅失败时可用" else label }
-                findViewWithTag<TextView>("label").apply { text=label;setTextColor(if(enabled)MUTED else DISABLED) }
-                alpha=if(enabled)1f else .6f
+                isEnabled=enabled
+                contentDescription=if(index==3&&!enabled)"重试，仅失败时可用" else label
+                findViewWithTag<OverlayOrbIconView>("icon").apply { icon=iconName;isEnabled=enabled }
+                findViewWithTag<TextView>("label").apply { text=label;setTextColor(if(enabled)INK else DISABLED) }
+                alpha=1f
+                setOnClickListener {
+                    if(progress?.taskId!=value.taskId)return@setOnClickListener
+                    when(index){
+                        0->ui.pauseAction?.let { control(it,value.taskId) }
+                        1->openDP(value.taskId)
+                        2->openEditor(value.taskId)
+                        3->retry(value.taskId,value.invitation)
+                    }
+                }
             }
         }
     }
     private fun ensureHint() {
         val value=progress?:return;val g=value.guidance?:return
-        val label=if(g.failed)g.compactFailure else g.title
-        val width=min(dp(238),viewportSize.first-dp(86));val right=mainBox.x>viewportSize.first/2
-        val box=OverlayOrbLayout.clamp(if(right)mainBox.x-width-dp(5) else mainBox.x+mainBox.width+dp(5),mainBox.y-dp(24),width,dp(60),viewportSize.first,viewportSize.second,dp(12))
-        val signature="$label|$box"
+        val first=value.primaryChoice(false)
+        val waiting=pending!=null||pendingControl!=null
+        val label=if(waiting)"正在处理…" else first?.second ?: if(g.canResume)"重试这一步" else "回 DP 处理"
+        val width=min(dp(252),viewportSize.first-dp(24))
+        val signature=listOf(value.taskId,value.invitation,g.title,first,label,waiting,mainBox,menuOpen,viewportSize).joinToString("|")
         if(windows["hint"]?.signature==signature)return
-        remove("hint")
-        val hint=text("$label  ›",12f,INK).apply {
-            gravity=Gravity.CENTER_VERTICAL;maxLines=2;setPadding(dp(14),dp(10),dp(14),dp(10));background=surface(0xE8FFFFFF.toInt(),18);isClickable=true
-            contentDescription="$label，点按查看需要你做什么";setOnClickListener{manual=false;sheet="guidance";closeMenu(false);render();sync()};tactile(this)
+        val panel=LinearLayout(service).apply {
+            orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(7),dp(12),dp(10));background=surface(0xFFFFFFFF.toInt(),18)
         }
-        makeWindow("hint",hint,box).signature=signature
+        val row=LinearLayout(service).apply { gravity=Gravity.CENTER_VERTICAL }
+        row.addView(text(g.title,12f,INK).apply {maxLines=2;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)},LinearLayout.LayoutParams(0,-2,1f))
+        row.addView(button("详情") {
+            if(progress?.taskId==value.taskId&&progress?.invitation==value.invitation){manual=false;sheet="guidance";closeMenu(false);render();sync()}
+        }.apply {tag="handoff-details";textSize=11f;contentDescription="查看当前指引和所有任务选项";setPadding(dp(4),0,dp(4),0)},LinearLayout.LayoutParams(dp(44),dp(44)))
+        panel.addView(row)
+        panel.addView(button(label,primary=true){
+            when {first!=null->sendChoice(value.taskId,value.invitation,first.first)
+                g.canResume->control("resume",value.taskId)
+                else->openDP(value.taskId)}
+        }.apply {tag="handoff-primary";isEnabled=!waiting;contentDescription=label},LinearLayout.LayoutParams(-1,dp(44)))
+        val height=measureHeight(panel,width,dp(152))
+        val box=handoffBox(width,height)
+        remove("hint");makeWindow("hint",panel,box).signature=signature
     }
-    private fun retry() {
-        val value=progress?:return;val g=value.guidance?:return;if(!g.failed)return
+    private fun handoffBox(width:Int,height:Int)=OverlayHandoffLayout.place(width,height,viewportSize.first,viewportSize.second,mainBox,
+        if(menuOpen)OverlayOrbLayout.commands(mainBox,viewportSize.first,viewportSize.second,density())else emptyList(),density())
+    private fun retry(expectedTask: String, expectedInvitation: String) {
+        val value=progress?:return;val g=value.guidance?:return
+        if(value.taskId!=expectedTask||value.invitation!=expectedInvitation||!OverlayUiState.from(value,taskStatus).canRetry)return
         val action=value.choices.firstOrNull { it.first in setOf("picture_offers","retry","recover","confirm_cart") }
-        if(action!=null)sendChoice(action.first) else if(g.canResume)control("resume") else {sheet="guidance";closeMenu(false);render();sync()}
+        if(action!=null)sendChoice(value.taskId,value.invitation,action.first) else if(g.canResume)control("resume",value.taskId) else {sheet="guidance";closeMenu(false);render();sync()}
     }
-    private fun control(action: String) {
-        val value=progress?:return;if(pendingControl!=null)return
+    private fun control(action: String, expectedTask: String) {
+        val value=progress?:return;if(value.taskId!=expectedTask||pendingControl!=null)return
         pendingControl=action;feedback="";closeMenu(false);if(action=="cancel")sheet=null
         render();sync();onControl(value.taskId,action)
     }
-    private fun sendChoice(choice:String) {
+    private fun sendChoice(expectedTask:String,expectedInvitation:String,choice:String) {
         val value=progress?:return
-        if(value.invitation.isBlank()||pending!=null||pendingControl!=null||value.choices.none{it.first==choice})return
+        if(value.taskId!=expectedTask||value.invitation!=expectedInvitation||value.invitation.isBlank()||pending!=null||pendingControl!=null||value.choices.none{it.first==choice})return
         pending=value.invitation;feedback="";sheet=null;manual=false;closeMenu(false);render();sync();onChoice(value.taskId,value.invitation,choice)
     }
-    private fun openDP(){val id=progress?.taskId?:return;closeMenu(false);sheet=null;if(editorOpen&&messageRequest==null)finishEditor(false);onOpen(id)}
+    private fun openDP(expectedTask:String){val id=progress?.taskId?:return;if(id!=expectedTask)return;closeMenu(false);sheet=null;if(editorOpen&&messageRequest==null)finishEditor(false);onOpen(id)}
     private fun renderSheet() {
         val value=progress?:return;val g=value.guidance?:return
-        val signature=listOf(sheet,manual,g.title,g.instruction,g.manualInstruction,value.invitation,value.choices,pending,pendingControl,feedback,viewportSize).joinToString("|")
+        val signature=listOf(value.taskId,sheet,manual,g.title,g.instruction,g.manualInstruction,value.invitation,value.choices,pending,pendingControl,feedback,viewportSize).joinToString("|")
         if(windows["sheet"]?.signature==signature)return
         val previousScroll=(windows["sheet"]?.view as? ScrollView)?.scrollY?:0
         remove("sheet")
@@ -363,16 +395,16 @@ internal class TaskProgressOverlay(
         val waiting=pending!=null||pendingControl!=null
         if(feedback.isNotBlank())body.addView(text(feedback,12f,MUTED))
         if(sheet=="stop"){
-            body.addView(button(if(pendingControl=="cancel")"正在终止…" else "确认终止",primary=true){control("cancel")}.apply {isEnabled=pendingControl==null})
+            body.addView(button(if(pendingControl=="cancel")"正在终止…" else "确认终止",primary=true){control("cancel",value.taskId)}.apply {isEnabled=pendingControl==null})
             body.addView(button("暂不终止"){sheet="guidance";render();sync()})
         } else {
             val first=value.primaryChoice(manual)
             // Keep every server-issued handoff action; unfamiliar requests always retain a DP escape route.
-            if(first!=null)body.addView(button(if(waiting)"处理中…" else first.second,primary=true){sendChoice(first.first)}.apply {isEnabled=!waiting})
-            value.choices.filter{it.first!=first?.first}.forEach{(id,label)->body.addView(button(label){sendChoice(id)}.apply{isEnabled=!waiting})}
-            if(first==null&&g.canResume)body.addView(button(if(g.failed)"重试这一步" else "准备好了，继续",primary=true){control("resume")}.apply{isEnabled=!waiting})
+            if(first!=null)body.addView(button(if(waiting)"处理中…" else first.second,primary=true){sendChoice(value.taskId,value.invitation,first.first)}.apply {isEnabled=!waiting})
+            value.choices.filter{it.first!=first?.first}.forEach{(id,label)->body.addView(button(label){sendChoice(value.taskId,value.invitation,id)}.apply{isEnabled=!waiting})}
+            if(first==null&&g.canResume)body.addView(button(if(g.failed)"重试这一步" else "准备好了，继续",primary=true){control("resume",value.taskId)}.apply{isEnabled=!waiting})
             if(g.failed&&!manual)body.addView(button("我来手动处理"){manual=true;render();sync()})
-            body.addView(button("回 DP 查看"){openDP()})
+            body.addView(button("回 DP 查看"){openDP(value.taskId)})
             if(g.canStop)body.addView(button("终止任务"){sheet="stop";render();sync()}.apply{isEnabled=pendingControl!="cancel"})
             body.addView(button("隐藏悬浮球"){sheet=null;hide()})
         }
@@ -382,8 +414,8 @@ internal class TaskProgressOverlay(
         makeWindow("sheet",scroll,OverlayOrbLayout.Box((viewportSize.first-width)/2,viewportSize.second-height-dp(24),width,height)).signature=signature
         scroll.post { scroll.scrollTo(0,previousScroll) }
     }
-    private fun openEditor() {
-        val value=progress?:return;if(editorOpen)return
+    private fun openEditor(expectedTask:String) {
+        val value=progress?:return;if(value.taskId!=expectedTask||editorOpen)return
         closeMenu(false);sheet=null;remove("sheet");remove("hint")
         editorOpen=true;editorTask=value.taskId;draftState=loadDraft(value.taskId);messageError="";pauseFailed=false
         render();sync()
@@ -392,11 +424,12 @@ internal class TaskProgressOverlay(
         updateEditor()
     }
     private fun ensureEditor() {
+        val expectedTask=editorTask?:return
         if(windows["editor"]!=null)return
         val col=LinearLayout(service).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(12),dp(18),dp(14));background=surface(0xFAFFFFFF.toInt(),24)}
         val row=LinearLayout(service).apply{gravity=Gravity.CENTER_VERTICAL}
         row.addView(text("修改这次需求",17f,INK),LinearLayout.LayoutParams(0,-2,1f))
-        row.addView(button("×"){if(messageRequest==null){finishEditor(false);render();sync()}}.apply{contentDescription="关闭输入，任务保持暂停";textSize=23f},LinearLayout.LayoutParams(dp(44),dp(44)))
+        row.addView(button("×"){if(editorTask==expectedTask&&messageRequest==null){finishEditor(false);render();sync()}}.apply{contentDescription="关闭输入，任务保持暂停";textSize=23f},LinearLayout.LayoutParams(dp(44),dp(44)))
         col.addView(row)
         editorNotice=text("正在暂停原任务…",12f,MUTED).also{col.addView(it)}
         editor=EditText(service).apply {
@@ -405,7 +438,7 @@ internal class TaskProgressOverlay(
             background=surface(0xFFF3F5F7.toInt(),14);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){draft=s?.toString().orEmpty();editorTask?.let { saveDraft(it) };updateEditor()};override fun afterTextChanged(s:Editable?){}})
         }.also{col.addView(it,LinearLayout.LayoutParams(-1,dp(106)).apply{topMargin=dp(12);bottomMargin=dp(10)})}
-        sendButton=button("发送",primary=true){submitMessage()}.also{col.addView(it,LinearLayout.LayoutParams(-1,dp(46)))}
+        sendButton=button("发送",primary=true){submitMessage(expectedTask)}.also{col.addView(it,LinearLayout.LayoutParams(-1,dp(46)))}
         val width=min(dp(430),viewportSize.first-dp(24));val height=measureHeight(col,width,viewportSize.second-dp(80))
         val paramsBox=OverlayOrbLayout.Box((viewportSize.first-width)/2,viewportSize.second-height-dp(24),width,height)
         val win=makeWindow("editor",col,paramsBox,true)
@@ -433,8 +466,9 @@ internal class TaskProgressOverlay(
             isEnabled=messageRequest==null&&(pauseFailed&&!paused||draftState.canSubmit(paused))
         }
     }
-    private fun submitMessage() {
+    private fun submitMessage(expectedTask:String) {
         val value=progress?:return
+        if(value.taskId!=expectedTask||editorTask!=expectedTask)return
         if(pauseFailed&&!editingStopped()&&!draftState.retriesSameSubmission){pauseFailed=false;messageError="";pendingControl="pause";updateEditor();onControl(value.taskId,"pause");return}
         if(!editorOpen||editorTask!=value.taskId)return
         val request=draftState.begin(editingStopped())?:return
@@ -448,16 +482,16 @@ internal class TaskProgressOverlay(
     }
     private fun measureHeight(view:View,width:Int,limit:Int):Int{view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));return view.measuredHeight.coerceAtMost(limit)}
     private fun press(view:View,down:Boolean){view.animate().cancel();if(ValueAnimator.areAnimatorsEnabled())view.animate().scaleX(if(down).88f else 1f).scaleY(if(down).88f else 1f).setDuration(if(down)80L else 230L).setInterpolator(OvershootInterpolator(.8f)).start()else{view.scaleX=1f;view.scaleY=1f};view.isPressed=down}
-    private fun tactile(view:View){view.setOnTouchListener{v,e->when(e.actionMasked){MotionEvent.ACTION_DOWN->press(v,true);MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->press(v,false)};false}}
+    private fun tactile(view:View)=OverlayTouchFeedback.attach(view)
     private fun text(value:String,size:Float,color:Int)=TextView(service).apply{text=value;textSize=size;setTextColor(color);setLineSpacing(dp(3).toFloat(),1f);typeface=Typeface.create("sans-serif",Typeface.NORMAL)}
     private fun button(label:String,primary:Boolean=false,action:()->Unit)=Button(service).apply{
         text=label;textSize=13f;isAllCaps=false;minimumHeight=dp(44);minHeight=dp(44);minimumWidth=0;minWidth=0;setPadding(dp(12),dp(7),dp(12),dp(7))
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(DISABLED,INK)))
-        background=RippleDrawable(ColorStateList.valueOf(0x1864758A),surface(if(primary)0xFFE8EDF2.toInt()else 0x00FFFFFF,14),null)
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(if(primary)0xFFD6DFFF.toInt()else DISABLED,if(primary)0xFFFFFFFF.toInt()else INK)))
+        background=RippleDrawable(ColorStateList.valueOf(if(primary)0x30FFFFFF else 0x182D5BFF),surface(if(primary)0xFF2D5BFF.toInt()else 0xFFFFFFFF.toInt(),14),null)
         setOnClickListener{action()};tactile(this)
     }
     private fun surface(color:Int,radius:Int)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),0xBDFFFFFF.toInt())}
     private fun density()=service.resources.displayMetrics.density
     private fun dp(value:Int)=(value*density()).toInt()
-    companion object{private const val INK=0xFF4F6074.toInt();private const val MUTED=0xFF7B8898.toInt();private const val DISABLED=0xFFAAB5C1.toInt()}
+    companion object{private const val INK=0xFF172B4D.toInt();private const val MUTED=0xFF52647A.toInt();private const val DISABLED=0xFF718096.toInt()}
 }
