@@ -1,0 +1,274 @@
+{
+ "source": "0.5.79 GUIDED_SEARCH_SURFACE 8ec821da801f49a1bee61b0ec3bb40ab",
+ "package": "com.jingdong.app.mall",
+ "controls": [
+  {
+   "id": "n0",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    44,
+    117,
+    143,
+    219
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n1",
+   "parent_id": "n0",
+   "text": "返回",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    83,
+    117,
+    105,
+    219
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n2",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.EditText",
+   "bounds": [
+    143,
+    145,
+    1036,
+    200
+   ],
+   "clickable": true,
+   "editable": true
+  },
+  {
+   "id": "n3",
+   "parent_id": null,
+   "text": "搜索京东商品/店铺",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    143,
+    147,
+    474,
+    199
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n4",
+   "parent_id": null,
+   "text": "智能模式, 已关闭, 开关",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    68,
+    244,
+    327,
+    321
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n5",
+   "parent_id": null,
+   "text": "拍照购",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    767,
+    255,
+    822,
+    310
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n6",
+   "parent_id": null,
+   "text": "搜索 按钮",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    855,
+    244,
+    1012,
+    321
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n7",
+   "parent_id": null,
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/b6",
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    44,
+    352,
+    1080,
+    567
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n8",
+   "parent_id": "n7",
+   "text": "搜索历史",
+   "resource_id": "com.jd.lib.search.feature:id/a9x",
+   "class": "android.widget.TextView",
+   "bounds": [
+    44,
+    391,
+    220,
+    449
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n9",
+   "parent_id": "n7",
+   "text": "删除",
+   "resource_id": "com.jd.lib.search.feature:id/hx",
+   "class": "android.widget.ImageView",
+   "bounds": [
+    984,
+    391,
+    1058,
+    457
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n10",
+   "parent_id": "n7",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/xz",
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    44,
+    477,
+    970,
+    556
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n11",
+   "parent_id": "n10",
+   "text": "小米18Pro手机新品上市小米徕卡双两亿超清影像小米官方旗舰店官网小米澎湃OS小米18pro",
+   "resource_id": "com.jd.lib.search.feature:id/a_3",
+   "class": "android.widget.Button",
+   "bounds": [
+    44,
+    491,
+    970,
+    542
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n12",
+   "parent_id": null,
+   "text": "搜索发现",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    44,
+    611,
+    220,
+    669
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n13",
+   "parent_id": null,
+   "text": "搜索发现 折叠",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    998,
+    621,
+    1036,
+    660
+   ],
+   "clickable": true,
+   "editable": false
+  }
+ ],
+ "windows": [
+  {
+   "id": 423,
+   "type": 3,
+   "layer": 3,
+   "package": "com.miui.home",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 2272,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 435,
+   "type": 3,
+   "layer": 2,
+   "package": "com.android.systemui",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 90
+   }
+  },
+  {
+   "id": 417,
+   "type": 2,
+   "layer": 1,
+   "package": "com.sohu.inputmethod.sogou.xiaomi",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 1411,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 468,
+   "type": 1,
+   "layer": 0,
+   "package": "com.jingdong.app.mall",
+   "active": true,
+   "focused": true,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 2340
+   }
+  }
+ ]
+}

@@ -139,22 +139,29 @@ def _checkbox(frame, rect):
     w=frame['width']; left,top,right,bottom=0,rect[1],int(w*.15),rect[3]
     with Image.open(frame['screenshot_path']) as im:
         im=im.convert('RGB').crop((left,top,right,bottom))
-        pixels=im.load(); pending=set()
+        pixels=im.load(); kinds={}
         for y in range(im.height):
             for x in range(im.width):
                 r,g,b=pixels[x,y]
-                if (max(r,g,b)-min(r,g,b)<25 and 70<(r+g+b)/3<230) or (r>180 and 30<g<190 and b<130 and r>g*1.2):
-                    pending.add((x,y))
+                if r>180 and 30<g<190 and b<130 and r>g*1.2:
+                    kinds[(x,y)]='fill'
+                elif max(r,g,b)-min(r,g,b)<25 and 70<(r+g+b)/3<230:
+                    kinds[(x,y)]='ring'
+    # Grow a ring and an orange fill separately: on Taobao's grey 2026-11 cart
+    # background the fill touched grey pixels and the gutter became one blob.
+    pending=set(kinds)
     candidates=[]
     while pending:
         seed=pending.pop(); stack=[seed]; component=[seed]
         while stack:
             x,y=stack.pop()
             for p in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
-                if p in pending: pending.remove(p); stack.append(p); component.append(p)
+                if p in pending and kinds[p]==kinds[seed]: pending.remove(p); stack.append(p); component.append(p)
         xs,ys=zip(*component)
         box=[min(xs)-2,top+min(ys)-2,max(xs)+3,top+max(ys)+3]
         if inside(box,rect) and checkbox_state(frame,box) is not None: candidates.append(box)
+    # The tick's grey anti-aliasing inside an orange fill is part of that checkbox.
+    candidates=[c for c in candidates if not any(o!=c and inside(c,o) for o in candidates)]
     return candidates[0] if len(candidates)==1 else None
 
 

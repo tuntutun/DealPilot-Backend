@@ -1,0 +1,228 @@
+{
+ "source": "0.5.79 GUIDED_SEARCH_SURFACE 4ef1845876d7464e9df49b06b0588d5c",
+ "package": "com.taobao.taobao",
+ "controls": [
+  {
+   "id": "n4",
+   "parent_id": null,
+   "text": "返回上一页",
+   "resource_id": "com.taobao.taobao:id/btn_go_back",
+   "class": "android.widget.ImageView",
+   "bounds": [
+    39,
+    123,
+    97,
+    181
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n5",
+   "parent_id": null,
+   "text": "",
+   "resource_id": "com.taobao.taobao:id/searchbar_inner",
+   "class": "android.widget.LinearLayout",
+   "bounds": [
+    119,
+    109,
+    904,
+    192
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n6",
+   "parent_id": "n5",
+   "text": "小米17 Ultra 顶配版",
+   "resource_id": "com.taobao.taobao:id/searchEdit",
+   "class": "android.widget.EditText",
+   "bounds": [
+    119,
+    109,
+    840,
+    192
+   ],
+   "clickable": true,
+   "editable": true
+  },
+  {
+   "id": "n7",
+   "parent_id": "n5",
+   "text": "큋 清空搜索框中内容",
+   "resource_id": "com.taobao.taobao:id/edit_del_btn",
+   "class": "android.widget.TextView",
+   "bounds": [
+    840,
+    109,
+    881,
+    192
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n8",
+   "parent_id": null,
+   "text": "搜索",
+   "resource_id": "com.taobao.taobao:id/searchbtn",
+   "class": "android.widget.Button",
+   "bounds": [
+    904,
+    110,
+    1047,
+    191
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n9",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "androidx.recyclerview.widget.RecyclerView",
+   "bounds": [
+    0,
+    211,
+    1080,
+    1411
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n10",
+   "parent_id": "n9",
+   "text": "小米17ultra版 ",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    35,
+    211,
+    1052,
+    335
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n11",
+   "parent_id": "n9",
+   "text": "小米xiaomi17ultra ",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    35,
+    338,
+    1052,
+    462
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n12",
+   "parent_id": "n9",
+   "text": "小米智能手表s10ultra顶配蜂窝版 ",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    35,
+    465,
+    1052,
+    589
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n13",
+   "parent_id": "n9",
+   "text": "小米17pro <mark>妙享背屏 功能上新</mark>",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    35,
+    592,
+    1052,
+    716
+   ],
+   "clickable": true,
+   "editable": false
+  }
+ ],
+ "windows": [
+  {
+   "id": 423,
+   "type": 3,
+   "layer": 4,
+   "package": "com.miui.home",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 2272,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 432,
+   "type": 3,
+   "layer": 3,
+   "package": "com.android.systemui",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 39,
+    "top": 0,
+    "right": 1041,
+    "bottom": 367
+   }
+  },
+  {
+   "id": 435,
+   "type": 3,
+   "layer": 2,
+   "package": "com.android.systemui",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 90
+   }
+  },
+  {
+   "id": 417,
+   "type": 2,
+   "layer": 1,
+   "package": "com.sohu.inputmethod.sogou.xiaomi",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 1411,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 448,
+   "type": 1,
+   "layer": 0,
+   "package": "com.taobao.taobao",
+   "active": true,
+   "focused": true,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 2340
+   }
+  }
+ ]
+}

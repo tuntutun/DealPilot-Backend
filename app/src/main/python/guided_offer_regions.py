@@ -7,8 +7,14 @@ import unicodedata
 from difflib import SequenceMatcher
 
 
+# ML Kit's Chinese model often returns traditional glyphs for simplified screen text
+# (2026-11-27 Taobao cart: "黑銀色" for 黑银色 dropped the user's selected row).
+TRADITIONAL = str.maketrans('銀換補紅價貨優減滿選擇號規顏藍綠機寶運費種類單雙現預計積贈禮間時當後張條長電視腦筆記線頭隻幣領劵購買車','银换补红价货优减满选择号规颜蓝绿机宝运费种类单双现预计积赠礼间时当后张条长电视脑笔记线头只币领券购买车')
+
+
 def canonical(text):
-    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥').replace('満', '满'))
+    return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥')
+                  .replace('満', '满').translate(TRADITIONAL))
 
 
 def valid_records(records):

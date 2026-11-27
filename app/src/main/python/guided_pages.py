@@ -921,6 +921,9 @@ def cart_title_key(value):
     return _key(text)
 
 
+CART_TITLE_OCR_RATIO = .85
+
+
 def cart_name_matches(known, visible):
     """Match a meaningful visible fragment; cart titles need not repeat the full detail title."""
     # A quantity merged by OCR is not part of the product model.
@@ -950,7 +953,12 @@ def cart_name_matches(known, visible):
     overlap = left[match.a:match.a + match.size]
     minimum = CART_IDENTITY['minimum_product_fragment'] if len(re.findall(r'[\u4e00-\u9fff]', overlap)) >= 4 else 8
     shortest = min(len(left), len(right))
-    return match.size >= minimum and (match.size == shortest if shortest < 8 else match.size / shortest >= CART_IDENTITY['minimum_fragment_ratio'])
+    if match.size >= minimum and (match.size == shortest if shortest < 8 else match.size / shortest >= CART_IDENTITY['minimum_fragment_ratio']):
+        return True
+    # OCR misreads a letter or two inside the same title (2026-11-27 Taobao cart:
+    # "小米17utra侠卡版" for "小米17ultra徕卡版" dropped the user's selected row). Model
+    # numbers were already required to agree above.
+    return shortest >= 8 and SequenceMatcher(None, left, right, autojunk=False).ratio() >= CART_TITLE_OCR_RATIO
 
 
 def _amount(value):

@@ -898,8 +898,23 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         # A receipt never licenses sending the same gesture again on a slow or resumed page.
         submitted_here = False
         for _ in range(len(SEARCH_INPUTS) * MAX_ATTEMPTS + 1):
+            for _wait in range(10):
+                # A notification banner leaves on its own within a few seconds.
+                if observation['package'] not in shop or not search.system_banner(observation):
+                    break
+                self._pause(task_id, .5)
+                observation = self._guide_read(task_id, context, generation)
             if observation['package'] not in shop:
                 break
+            if guide.get('search_stopped') and pages.page(observation) in {'SEARCH_RESULTS', 'PRODUCT_DETAIL'}:
+                # After a stop the user searched in the shop app themselves (0.5.79 JD:
+                # three more stops on the user's own results and detail pages).
+                guide.pop('search_stopped')
+                guide['result_ref'] = observation['observation_id']
+                guide['search_by_user'] = True
+                self.store.event(task_id, 'GUIDED_SEARCH_BY_USER', message='你已在购物 App 里完成搜索，接着选商品',
+                                 data={'page': pages.page(observation), 'source': observation['observation_id']})
+                return self._pick(task_id, context, generation, '你已在购物 App 里完成搜索，请选商品。')
             assessment = search.assess(observation)
             scope = pages.search_scope(observation, assessment)
             kind = pages.page(observation)
@@ -972,6 +987,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 break
             if intent == 'SUBMIT_SEARCH':
                 submitted_here = True
+                guide.pop('search_stopped', None)
                 guide['search_submission'] = guide['search_input']
                 guide['message'] = 'AI 已提交「%s」，正在核实平台搜索结果' % query
                 self._save(task_id, context, generation)
@@ -999,6 +1015,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                           'SUBMIT_SEARCH':'搜索词已输入，但提交未发出'}[last['intent']]
         self.store.event(task_id, 'GUIDED_SEARCH_STOP', message=checkpoint,
                          data={'page': pages.page(observation), 'dispatches': guide['dispatches'], 'error': reason})
+        guide['search_stopped'] = True
+        self._save(task_id, context, generation)
         raise RuntimeError('搜索「%s」中断：%s%s。' % (query, checkpoint, detail))
 
     def _close_search_popup(self, task_id, context, generation, observation, close):
