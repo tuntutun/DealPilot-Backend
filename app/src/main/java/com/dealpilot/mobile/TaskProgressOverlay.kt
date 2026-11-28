@@ -169,9 +169,10 @@ internal class TaskProgressOverlay(
         ensureOrb()
         val orb = windows["orb"]!!.view.findViewWithTag<OverlayOrbIconView>("orb-icon")
         val ui = OverlayUiState.from(value, taskStatus)
-        orb.icon = if(menuOpen) "close" else ui.icon
+        orb.icon = ui.icon
         orb.notice = ui.notice && !menuOpen
-        orb.spinning = ui.busy && !menuOpen
+        orb.motionVisible = taskStatus != "ERROR" && !ui.canRetry
+        orb.spinning = ui.busy
         orb.contentDescription = "${guidance.title}，点按展开任务操作，长按打开终止与隐藏选项，拖动可移动"
         if (menuOpen) renderCommands()
         if (sheet == null) remove("sheet")
@@ -212,8 +213,8 @@ internal class TaskProgressOverlay(
     private fun ensureOrb() {
         if (windows["orb"] == null) {
             val root = FrameLayout(service)
-            val icon = OverlayOrbIconView(service).apply { tag = "orb-icon"; isClickable = true; isFocusable = true }
-            root.addView(icon, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER))
+            val icon = OverlayOrbIconView(service).apply { tag = "orb-icon"; mainOrb = true; isClickable = true; isFocusable = true }
+            root.addView(icon, FrameLayout.LayoutParams(dp(70), dp(70), Gravity.CENTER))
             makeWindow("orb", root, mainBox)
             icon.setOnClickListener { if (!editorOpen) { if (menuOpen) closeMenu() else openMenu() } }
             icon.setOnLongClickListener {
@@ -244,7 +245,7 @@ internal class TaskProgressOverlay(
         windows["orb"]?.let { move(it,mainBox.x,mainBox.y) }
     }
     private fun safeOrb(x: Int, y: Int): OverlayOrbLayout.Box {
-        val size=dp(60)
+        val size=dp(76)
         return OverlayOrbLayout.clamp(x,y,size,size,viewportSize.first,viewportSize.second,dp(8)).let {
             it.copy(y=it.y.coerceIn(dp(24),(viewportSize.second-size-dp(24)).coerceAtLeast(dp(24))))
         }
@@ -260,7 +261,7 @@ internal class TaskProgressOverlay(
         animations.forEach { it.cancel() };animations.clear()
         renderCommands();render();sync()
         windows["orb"]?.view?.findViewWithTag<OverlayOrbIconView>("orb-icon")?.let { icon ->
-            if(ValueAnimator.areAnimatorsEnabled())icon.animate().rotation(90f).setDuration(220).start() else icon.rotation=90f
+            icon.rotation=0f
         }
         val token=generation
         commandBoxes().forEachIndexed { index, box ->
@@ -278,7 +279,7 @@ internal class TaskProgressOverlay(
             handler.postDelayed({if(token==generation&&!menuOpen){controls.forEach { (key,_) -> remove(key) };render();sync()}},230)
         } else controls.forEach { (key,_) -> remove(key) }
         windows["orb"]?.view?.findViewWithTag<OverlayOrbIconView>("orb-icon")?.apply {
-            if(ValueAnimator.areAnimatorsEnabled())animate().rotation(0f).setDuration(180).start() else rotation=0f
+            rotation=0f
             icon=progress?.let { OverlayUiState.from(it,taskStatus).icon } ?: "spark"
         }
     }
@@ -315,11 +316,17 @@ internal class TaskProgressOverlay(
                     setPadding(0,dp(2),0,0);isClickable=true;isFocusable=true;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 }
                 val icon=OverlayOrbIconView(service).apply { tag="icon";isClickable=false;isFocusable=false;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-                col.addView(icon,LinearLayout.LayoutParams(dp(46),dp(46)))
-                col.addView(text(label,11f,INK).apply {
+                val bubble=LinearLayout(service).apply {
+                    orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+                    background=surface(0xFFFFFFFF.toInt(),27)
+                    elevation=dp(3).toFloat()
+                }
+                col.addView(bubble,LinearLayout.LayoutParams(dp(54),dp(54)))
+                bubble.addView(icon,LinearLayout.LayoutParams(dp(30),dp(30)))
+                bubble.addView(text(label,10f,INK).apply {
                     tag="label";gravity=Gravity.CENTER;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                     background=surface(0xFFFFFFFF.toInt(),8);setPadding(dp(4),0,dp(4),0);importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                },LinearLayout.LayoutParams(-1,dp(24)).apply { topMargin=dp(2) })
+                },LinearLayout.LayoutParams(-1,dp(17)))
                 makeWindow(key,col,boxes[index]);tactile(col)
             }
             windows[key]?.view?.apply {
@@ -451,7 +458,7 @@ internal class TaskProgressOverlay(
         editor=EditText(service).apply {
             hint="补充条件，或告诉我接下来怎么做…";textSize=15f;setTextColor(INK);setHintTextColor(DISABLED)
             setText(draft);minLines=2;maxLines=4;gravity=Gravity.TOP;setPadding(dp(12),dp(12),dp(12),dp(12))
-            background=surface(0xFFF3F5F7.toInt(),14);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background=surface(0xFFF3F3F3.toInt(),14);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){draft=s?.toString().orEmpty();editorTask?.let { saveDraft(it) };updateEditor()};override fun afterTextChanged(s:Editable?){}})
         }.also{col.addView(it,LinearLayout.LayoutParams(-1,dp(106)).apply{topMargin=dp(12);bottomMargin=dp(10)})}
         sendButton=button("发送",primary=true){submitMessage(expectedTask)}.also{col.addView(it,LinearLayout.LayoutParams(-1,dp(46)))}
@@ -502,12 +509,12 @@ internal class TaskProgressOverlay(
     private fun text(value:String,size:Float,color:Int)=TextView(service).apply{text=value;textSize=size;setTextColor(color);setLineSpacing(dp(3).toFloat(),1f);typeface=Typeface.create("sans-serif",Typeface.NORMAL)}
     private fun button(label:String,primary:Boolean=false,action:()->Unit)=Button(service).apply{
         text=label;textSize=13f;isAllCaps=false;minimumHeight=dp(44);minHeight=dp(44);minimumWidth=0;minWidth=0;setPadding(dp(12),dp(7),dp(12),dp(7))
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(if(primary)0xFFD6DFFF.toInt()else DISABLED,if(primary)0xFFFFFFFF.toInt()else INK)))
-        background=RippleDrawable(ColorStateList.valueOf(if(primary)0x30FFFFFF else 0x182D5BFF),surface(if(primary)0xFF2D5BFF.toInt()else 0xFFFFFFFF.toInt(),14),null)
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(if(primary)0xFFDDDDDD.toInt()else DISABLED,if(primary)0xFFFFFFFF.toInt()else INK)))
+        background=RippleDrawable(ColorStateList.valueOf(if(primary)0x30FFFFFF else 0x18000000),surface(if(primary)0xFF303030.toInt()else 0xFFFFFFFF.toInt(),14),null)
         setOnClickListener{action()};tactile(this)
     }
     private fun surface(color:Int,radius:Int)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),0xBDFFFFFF.toInt())}
     private fun density()=service.resources.displayMetrics.density
     private fun dp(value:Int)=(value*density()).toInt()
-    companion object{private const val INK=0xFF172B4D.toInt();private const val MUTED=0xFF52647A.toInt();private const val DISABLED=0xFF718096.toInt()}
+    companion object{private const val INK=0xFF303030.toInt();private const val MUTED=0xFF666666.toInt();private const val DISABLED=0xFF999999.toInt()}
 }

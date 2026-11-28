@@ -19,7 +19,7 @@ class OverlayUiStateTest {
     }
     @Test fun savedCartReadIsBusyDespiteHumanWaitStatus(){
         val ui=state("HUMAN_WAIT","cart_reading")
-        assertTrue(ui.busy);assertEquals("spark",ui.icon);assertFalse(ui.needsHandoff);assertFalse(ui.notice)
+        assertTrue(ui.busy);assertEquals("document",ui.icon);assertFalse(ui.needsHandoff);assertFalse(ui.notice)
     }
     @Test fun errorIsStoppedWithRetryAndNeverOffersPause(){
         val ui=state("ERROR","read_offers","failed-step-a")
@@ -31,7 +31,7 @@ class OverlayUiStateTest {
     }
     @Test fun ordinaryRunningReadShowsRunningAndNoManualPrompt(){
         val ui=state("RUNNING","read_offers")
-        assertTrue(ui.busy);assertEquals("spark",ui.icon);assertFalse(ui.canRetry);assertFalse(ui.needsHandoff)
+        assertTrue(ui.busy);assertEquals("offer",ui.icon);assertFalse(ui.canRetry);assertFalse(ui.needsHandoff)
     }
     @Test fun errorWithoutExplicitRetryCapabilityDoesNotExposeAnUnboundRetry(){
         val ui=state("ERROR","read_offers")

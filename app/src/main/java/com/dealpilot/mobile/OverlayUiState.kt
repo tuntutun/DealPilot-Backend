@@ -12,6 +12,13 @@ internal data class OverlayUiState(
     val busy: Boolean
 ) {
     companion object {
+        private fun stepIcon(step: String?, title: String?): String = when {
+            title?.contains("整理") == true || title?.contains("结果") == true -> "document"
+            else -> when (step?.substringBefore('/')?.trim()) {
+                "2" -> "search"; "3" -> "hand"; "4" -> "offer"; "5" -> "bag"; "6" -> "cart"; "7" -> "document"
+                else -> if (title?.contains("优惠") == true) "offer" else "search"
+            }
+        }
         fun from(value: OverlayProgress, rawStatus: String): OverlayUiState {
             val g = value.guidance
             val paused = rawStatus == "PAUSED"
@@ -20,7 +27,7 @@ internal data class OverlayUiState(
             val failed = !paused && !busy && (rawStatus == "ERROR" || canRetry)
             val manual = !paused && !busy && g?.needsUser == true
             return OverlayUiState(
-                when { paused -> "pause"; busy -> "spark"; failed -> "retry"; manual -> "hand"; else -> "spark" },
+                when { paused -> "pause"; busy -> stepIcon(g?.step, g?.title); failed -> "retry"; manual -> when(g?.step?.substringBefore('/')?.trim()) { "5" -> "bag"; "6" -> "select"; else -> "hand" }; else -> stepIcon(g?.step, g?.title) },
                 when { paused -> "已暂停"; busy -> g?.title.orEmpty(); failed -> "需要处理"; manual -> g?.title.orEmpty(); else -> value.state },
                 when { paused -> "恢复"; rawStatus == "ERROR" -> "已停止"; else -> "暂停" },
                 when { paused -> "resume"; value.canPause && rawStatus != "ERROR" -> "pause"; else -> null },
