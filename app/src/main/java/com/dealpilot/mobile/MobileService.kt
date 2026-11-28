@@ -33,6 +33,10 @@ class MobileService : Service() {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction("task_control")
                 .putExtra("task", task).putExtra("control", action))
         }
+        fun retryCurrentStep(context: Context, task: String, token: String) {
+            context.startForegroundService(Intent(context, MobileService::class.java).setAction("retry_current_step")
+                .putExtra("task", task).putExtra("retry_token", token))
+        }
         fun message(context: Context, task: String, requestId: String, text: String) {
             context.startForegroundService(Intent(context, MobileService::class.java).setAction("task_message")
                 .putExtra("task", task).putExtra("request_id", requestId).putExtra("text", text))
@@ -75,6 +79,15 @@ class MobileService : Service() {
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "retry_current_step") scope.launch {
+            val taskId = intent.getStringExtra("task").orEmpty()
+            val token = intent.getStringExtra("retry_token").orEmpty()
+            val result = runCatching { controller.retryCurrentStep(taskId, token) }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { PhoneAccessibilityService.instance?.retrySucceeded(taskId, token, it) }
+                    .onFailure { PhoneAccessibilityService.instance?.retryFailed(taskId, token) }
+            }
+        }
         if (intent?.action == "task_message") scope.launch {
             val taskId = intent.getStringExtra("task").orEmpty()
             val requestId = intent.getStringExtra("request_id").orEmpty()

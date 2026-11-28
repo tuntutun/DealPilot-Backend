@@ -1908,6 +1908,9 @@ def mobile_runtime_type(base, bridge):
                                   stop_at_page, initial_observation)
 
         def control(self, task_id, payload):
+            if payload.get('action') == 'retry_step':
+                from guided_retry import retry_failed_step
+                return retry_failed_step(self, task_id, payload.get('token'))
             # Restore the existing page before explicit human handoff resumes.
             with self._condition:
                 previous = self.store.get_task(task_id) or {}
@@ -2061,8 +2064,10 @@ def _overlay_task(task):
             # Also retires watches from results saved before the completion fix.
             return None
         from guided_user_cart import POLICY as cart_policy
+        from guided_retry import retry_capability
         return {**{k:task.get(k) for k in ('id','status','side','phase','platform','manual_request','error')},
                 'guided':True,'stage':guided['step'],'step':STEPS.get(guided.get('resume_step') if guided['step']=='blocked' else guided['step'],1),
+                'retry_current_step':retry_capability(task),
                 'title':guided.get('title') or guided.get('query') or '站内购物',
                 'message':guided.get('message','AI 正在联网理解购买需求'),'image_note':guided.get('image_note',''),
                 'background_note':guided.get('background_note',''),'cart_summary':guided.get('cart_summary',''),
@@ -2180,6 +2185,12 @@ def control_task(task_id, action):
     if action not in {'pause', 'resume', 'cancel'}:
         raise ValueError('不支持的任务操作')
     _host['runtime'].control(str(task_id), {'action': action})
+    return status()
+
+
+def retry_current_step(task_id, token):
+    """A native retry is bound to the displayed failure, separate from resume."""
+    _host['runtime'].control(str(task_id), {'action': 'retry_step', 'token': token})
     return status()
 
 

@@ -53,7 +53,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             },
             onOpen = { taskId -> startActivity(MainActivity.taskIntent(this, taskId)) },
             onChoice = { task, invitation, choice -> MobileService.guided(this,task,invitation,choice) },
-            onMessage = { task, requestId, text -> MobileService.message(this, task, requestId, text) })
+            onMessage = { task, requestId, text -> MobileService.message(this, task, requestId, text) },
+            onRetry = { task, token -> MobileService.retryCurrentStep(this, task, token) })
     }
     private val screenAwake by lazy { ScreenAwake(this) }
 
@@ -1392,6 +1393,10 @@ class PhoneAccessibilityService : AccessibilityService() {
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }
     fun choiceFailed(taskId: String? = null) = taskOverlay.choiceFailed(taskId)
+    fun retrySucceeded(taskId: String, token: String, status: JSONObject) {
+        if (taskOverlay.acceptsRetryReply(taskId, token)) showStatus(status)
+    }
+    fun retryFailed(taskId: String, token: String) = taskOverlay.retryFailed(taskId, token)
     fun messageAccepted(taskId: String, requestId: String) = taskOverlay.messageAccepted(taskId, requestId)
     fun messageFailed(taskId: String, requestId: String, message: String) = taskOverlay.messageFailed(taskId, requestId, message)
 

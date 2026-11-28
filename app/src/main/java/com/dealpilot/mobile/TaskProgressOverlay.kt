@@ -37,7 +37,8 @@ internal class TaskProgressOverlay(
     private val onControl: (String, String) -> Unit,
     private val onOpen: (String) -> Unit,
     private val onChoice: (String, String, String) -> Unit,
-    private val onMessage: (String, String, String) -> Unit
+    private val onMessage: (String, String, String) -> Unit,
+    private val onRetry: (String, String) -> Unit
 ) {
     private data class FloatingWindow(val view: View, val params: WindowManager.LayoutParams, var attached: Boolean = false, var signature: String = "")
     private val manager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -88,7 +89,7 @@ internal class TaskProgressOverlay(
         val next = OverlayProgress.from(status)
         if (editorOpen && !foregroundAllowed) finishEditor(clearDraft = false)
         val changedTask = progress?.taskId != next?.taskId
-        val checkpoint = changedTask || progress?.invitation != next?.invitation || progress?.state != next?.state
+        val checkpoint = changedTask || progress?.invitation != next?.invitation || progress?.state != next?.state || progress?.retryToken != next?.retryToken
         val bounds = manager.currentWindowMetrics.bounds
         val size = bounds.width() to bounds.height()
         val resized = viewportSize != size
@@ -107,6 +108,8 @@ internal class TaskProgressOverlay(
 
     fun hide() { visibility.hide(); preferences.edit().putString("hidden_task_id", visibility.hiddenTaskId).apply(); closeMenu(false); sync() }
     fun show() { visibility.show(); preferences.edit().remove("hidden_task_id").apply(); sync() }
+    fun acceptsRetryReply(taskId: String, token: String) = progress?.taskId == taskId && pendingControl == "retry:$token"
+    fun retryFailed(taskId: String, token: String) { if (acceptsRetryReply(taskId, token)) choiceFailed(taskId) }
     fun suppress() { visibility.suppress(); sync() }
     fun restore(foregroundAllowed: Boolean) { if (!foregroundAllowed && editorOpen) finishEditor(false); visibility.update(progress?.taskId, foregroundAllowed); visibility.restore(); sync() }
     fun close() { visibility.update(null, false); finishEditor(clearDraft = false); menuOpen = false; sheet = null; removeAll(); windows.clear(); drafts.clear(); progress = null }
@@ -260,7 +263,7 @@ internal class TaskProgressOverlay(
             if(ValueAnimator.areAnimatorsEnabled())icon.animate().rotation(90f).setDuration(220).start() else icon.rotation=90f
         }
         val token=generation
-        OverlayOrbLayout.commands(mainBox,viewportSize.first,viewportSize.second,density()).forEachIndexed { index, box ->
+        commandBoxes().forEachIndexed { index, box ->
             windows["command$index"]?.let { animateWindow(it,box,true,index,token) }
         }
     }
@@ -298,9 +301,11 @@ internal class TaskProgressOverlay(
         val value=progress?:return
         val ui=OverlayUiState.from(value,taskStatus)
         val waiting=pending!=null||pendingControl!=null
-        val choices=listOf(Triple(if(ui.pauseAction=="resume")"play" else "pause",ui.pauseLabel,!waiting&&ui.pauseAction!=null),
-            Triple("home","返回 DP",true),Triple("edit","修改",messageRequest==null),Triple("retry","重试",ui.canRetry&&!waiting))
-        val boxes=OverlayOrbLayout.commands(mainBox,viewportSize.first,viewportSize.second,density())
+        val choices=mutableListOf(Triple(if(ui.pauseAction=="resume")"play" else "pause",ui.pauseLabel,!waiting&&ui.pauseAction!=null),
+            Triple("home","返回 DP",true),Triple("edit","修改",messageRequest==null))
+        if(ui.canRetry)choices.add(Triple("retry","重试",!waiting))
+        else remove("command3")
+        val boxes=commandBoxes()
         val names=listOf("state","home","edit","retry")
         choices.forEachIndexed { index,(iconName,label,enabled)->
             val key="command$index"
@@ -319,7 +324,7 @@ internal class TaskProgressOverlay(
             }
             windows[key]?.view?.apply {
                 isEnabled=enabled
-                contentDescription=if(index==3&&!enabled)"重试，仅失败时可用" else label
+                contentDescription=if(index==3)"重试当前失败步骤" else label
                 findViewWithTag<OverlayOrbIconView>("icon").apply { icon=iconName;isEnabled=enabled }
                 findViewWithTag<TextView>("label").apply { text=label;setTextColor(if(enabled)INK else DISABLED) }
                 alpha=1f
@@ -329,7 +334,7 @@ internal class TaskProgressOverlay(
                         0->ui.pauseAction?.let { control(it,value.taskId) }
                         1->openDP(value.taskId)
                         2->openEditor(value.taskId)
-                        3->retry(value.taskId,value.invitation)
+                        3->retry(value.taskId,value.retryToken)
                     }
                 }
             }
@@ -339,9 +344,10 @@ internal class TaskProgressOverlay(
         val value=progress?:return;val g=value.guidance?:return
         val first=value.primaryChoice(false)
         val waiting=pending!=null||pendingControl!=null
-        val label=if(waiting)"正在处理…" else first?.second ?: if(g.canResume)"重试这一步" else "回 DP 处理"
+        val ui=OverlayUiState.from(value,taskStatus)
+        val label=if(waiting)"正在处理…" else first?.second ?: if(ui.canRetry)"重试这一步" else "回 DP 处理"
         val width=min(dp(252),viewportSize.first-dp(24))
-        val signature=listOf(value.taskId,value.invitation,g.title,first,label,waiting,mainBox,menuOpen,viewportSize).joinToString("|")
+        val signature=listOf(value.taskId,value.invitation,value.retryToken,g.title,first,label,waiting,mainBox,menuOpen,viewportSize).joinToString("|")
         if(windows["hint"]?.signature==signature)return
         val panel=LinearLayout(service).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(7),dp(12),dp(10));background=surface(0xFFFFFFFF.toInt(),18)
@@ -353,8 +359,8 @@ internal class TaskProgressOverlay(
         }.apply {tag="handoff-details";textSize=11f;contentDescription="查看当前指引和所有任务选项";setPadding(dp(4),0,dp(4),0)},LinearLayout.LayoutParams(dp(44),dp(44)))
         panel.addView(row)
         panel.addView(button(label,primary=true){
-            when {first!=null->sendChoice(value.taskId,value.invitation,first.first)
-                g.canResume->control("resume",value.taskId)
+            when {first!=null->sendChoice(value.taskId,value.invitation,first.first,value.retryToken)
+                ui.canRetry->retry(value.taskId,value.retryToken)
                 else->openDP(value.taskId)}
         }.apply {tag="handoff-primary";isEnabled=!waiting;contentDescription=label},LinearLayout.LayoutParams(-1,dp(44)))
         val height=measureHeight(panel,width,dp(152))
@@ -362,27 +368,36 @@ internal class TaskProgressOverlay(
         remove("hint");makeWindow("hint",panel,box).signature=signature
     }
     private fun handoffBox(width:Int,height:Int)=OverlayHandoffLayout.place(width,height,viewportSize.first,viewportSize.second,mainBox,
-        if(menuOpen)OverlayOrbLayout.commands(mainBox,viewportSize.first,viewportSize.second,density())else emptyList(),density())
-    private fun retry(expectedTask: String, expectedInvitation: String) {
-        val value=progress?:return;val g=value.guidance?:return
-        if(value.taskId!=expectedTask||value.invitation!=expectedInvitation||!OverlayUiState.from(value,taskStatus).canRetry)return
-        val action=value.choices.firstOrNull { it.first in setOf("picture_offers","retry","recover","confirm_cart") }
-        if(action!=null)sendChoice(value.taskId,value.invitation,action.first) else if(g.canResume)control("resume",value.taskId) else {sheet="guidance";closeMenu(false);render();sync()}
+        if(menuOpen)commandBoxes()else emptyList(),density())
+    private fun commandBoxes() = OverlayOrbLayout.commands(mainBox,viewportSize.first,viewportSize.second,density(),
+        if(progress?.let { OverlayUiState.from(it,taskStatus).canRetry }==true)4 else 3)
+    private fun retry(expectedTask: String, expectedToken: String) {
+        val value=progress?:return
+        if(value.taskId!=expectedTask||value.retryToken!=expectedToken||pendingControl!=null||pending!=null||
+            !OverlayUiState.from(value,taskStatus).canRetry)return
+        pendingControl="retry:$expectedToken";feedback="";sheet=null;manual=false;closeMenu(false)
+        render();sync();onRetry(value.taskId,expectedToken)
     }
     private fun control(action: String, expectedTask: String) {
         val value=progress?:return;if(value.taskId!=expectedTask||pendingControl!=null)return
         pendingControl=action;feedback="";closeMenu(false);if(action=="cancel")sheet=null
         render();sync();onControl(value.taskId,action)
     }
-    private fun sendChoice(expectedTask:String,expectedInvitation:String,choice:String) {
+    private fun sendChoice(expectedTask:String,expectedInvitation:String,choice:String,expectedRetryToken:String="") {
         val value=progress?:return
         if(value.taskId!=expectedTask||value.invitation!=expectedInvitation||value.invitation.isBlank()||pending!=null||pendingControl!=null||value.choices.none{it.first==choice})return
+        // Every visible spelling of this failure retry uses one attempt-bound
+        // command. Normal handoffs keep their original choice protocol.
+        if(value.retryChoice==choice&&OverlayUiState.from(value,taskStatus).canRetry){
+            retry(expectedTask,expectedRetryToken)
+            return
+        }
         pending=value.invitation;feedback="";sheet=null;manual=false;closeMenu(false);render();sync();onChoice(value.taskId,value.invitation,choice)
     }
     private fun openDP(expectedTask:String){val id=progress?.taskId?:return;if(id!=expectedTask)return;closeMenu(false);sheet=null;if(editorOpen&&messageRequest==null)finishEditor(false);onOpen(id)}
     private fun renderSheet() {
         val value=progress?:return;val g=value.guidance?:return
-        val signature=listOf(value.taskId,sheet,manual,g.title,g.instruction,g.manualInstruction,value.invitation,value.choices,pending,pendingControl,feedback,viewportSize).joinToString("|")
+        val signature=listOf(value.taskId,sheet,manual,g.title,g.instruction,g.manualInstruction,value.invitation,value.retryToken,value.choices,pending,pendingControl,feedback,viewportSize).joinToString("|")
         if(windows["sheet"]?.signature==signature)return
         val previousScroll=(windows["sheet"]?.view as? ScrollView)?.scrollY?:0
         remove("sheet")
@@ -400,9 +415,10 @@ internal class TaskProgressOverlay(
         } else {
             val first=value.primaryChoice(manual)
             // Keep every server-issued handoff action; unfamiliar requests always retain a DP escape route.
-            if(first!=null)body.addView(button(if(waiting)"处理中…" else first.second,primary=true){sendChoice(value.taskId,value.invitation,first.first)}.apply {isEnabled=!waiting})
-            value.choices.filter{it.first!=first?.first}.forEach{(id,label)->body.addView(button(label){sendChoice(value.taskId,value.invitation,id)}.apply{isEnabled=!waiting})}
-            if(first==null&&g.canResume)body.addView(button(if(g.failed)"重试这一步" else "准备好了，继续",primary=true){control("resume",value.taskId)}.apply{isEnabled=!waiting})
+            if(first!=null)body.addView(button(if(waiting)"处理中…" else first.second,primary=true){sendChoice(value.taskId,value.invitation,first.first,value.retryToken)}.apply {isEnabled=!waiting})
+            value.choices.filter{it.first!=first?.first}.forEach{(id,label)->body.addView(button(label){sendChoice(value.taskId,value.invitation,id,value.retryToken)}.apply{isEnabled=!waiting})}
+            if(first==null&&OverlayUiState.from(value,taskStatus).canRetry)body.addView(button("重试这一步",primary=true){retry(value.taskId,value.retryToken)}.apply{isEnabled=!waiting})
+            else if(first==null&&taskStatus=="PAUSED")body.addView(button("恢复任务",primary=true){control("resume",value.taskId)}.apply{isEnabled=!waiting})
             if(g.failed&&!manual)body.addView(button("我来手动处理"){manual=true;render();sync()})
             body.addView(button("回 DP 查看"){openDP(value.taskId)})
             if(g.canStop)body.addView(button("终止任务"){sheet="stop";render();sync()}.apply{isEnabled=pendingControl!="cancel"})
