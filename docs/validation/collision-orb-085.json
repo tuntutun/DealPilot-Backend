@@ -1,0 +1,19 @@
+{
+  "version": "0.5.85-collision-orb",
+  "version_code": 86,
+  "python_regressions": {
+    "tests": 766,
+    "failures": 0
+  },
+  "android_unit_tests": {
+    "tests": 214,
+    "failures": 0,
+    "errors": 0
+  },
+  "android_build": "passed",
+  "android_lint": "passed",
+  "frontend_pin": "738371f9696c7a1bb444ebf69203086e7e587029",
+  "shopping_flow_device_tested": false,
+  "design": "monochrome 2D bar catches and nudges dot; static native layers, rotation-only animation",
+  "workflow": "existing guided actions and screenshot suppression preserved; retry capability from MR57"
+}
