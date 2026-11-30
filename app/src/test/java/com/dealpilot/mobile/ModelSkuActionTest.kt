@@ -53,6 +53,12 @@ class ModelSkuActionTest {
         assertFalse(GuidedSurface.readOnlyOfferTab("开通立享",400,2600,2300,2360))
         assertFalse(GuidedSurface.readOnlyOfferTab("一键开通",400,2600,500,560))
     }
+    @Test fun offerExpansionRequiresTheWholeReadOnlyLabel() {
+        for (label in listOf("已享优惠详情", "展开优惠明细", "查看全部优惠", "查看更多", "查看更多(1)", "查看更多（12）"))
+            assertTrue(label, GuidedSurface.readOnlyOfferExpansion(label))
+        for (label in listOf("查看更多并领取", "开通后查看更多", "查看更多(1)立即购买", "查看更多(1）", "查看更多()"))
+            assertFalse(label, GuidedSurface.readOnlyOfferExpansion(label))
+    }
     @Test fun cartReceiptNavigationUsesOnlyTheUniqueCloseGlyph() {
         fun text(label:String,l:Int,t:Int,r:Int,b:Int)=JSONObject().put("text",label).put("bounds",JSONArray(listOf(l,t,r,b)))
         val rows=JSONArray(listOf(text("加入购物车成功",491,832,868,883),text("X",1175,585,1216,626),

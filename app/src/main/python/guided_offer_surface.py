@@ -75,7 +75,9 @@ def jd_cart_footer_proof(frame, records):
     if not any(b[1]>=h*.85 and b[2]<w*.4 and re.fullmatch(r'[O0〇○]?全选',name)
         and abs((b[1]+b[3]-box[1]-box[3])/2)<=h*.065 for name,b in pairs):
         return False
-    totals=[b for name,b in pairs if re.fullmatch(r'[¥￥*]?(?:\d{1,8}\.\d{2}|\d{3,10})',name)
+    # This is only a positional landmark for opening read-only details. A yen
+    # prefix or a small zero can be misread here; neither establishes a price.
+    totals=[b for name,b in pairs if re.fullmatch(r'[¥￥*yYvVxX]?(?:\d{1,8}\.[\dOo]{2}|\d{3,10})',name)
         and b[1]>=h*.85 and b[3]<=h*.985 and b[0]>=w*.3 and b[2]<=box[0]-w*.04
         and b[3]-b[1]<=h*.045 and abs((b[1]+b[3]-box[1]-box[3])/2)<=h*.065]
     return len(totals)==1
@@ -108,7 +110,7 @@ def cart_entry(frame, records):
         text=footer.normalized(row['text'])
         match=re.fullmatch(r'(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\d+(?:\.\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?',text)
         if not match and jd_proof:
-            match=re.fullmatch(r'共[减減][¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?',text)
+            match=re.fullmatch(r'共[减減滅]{1,2}[¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?',text)
         if not match:
             continue
         l,t,r,b=row['bounds']
@@ -160,7 +162,14 @@ def identify(observation, frame, records):
     tab_rows=tab_records(records)
     tab_strip=any(len({r['text'].strip().replace('亨','享') for r in tab_rows
         if min(first['bounds'][3],r['bounds'][3])>max(first['bounds'][1],r['bounds'][1])})>=2 for first in tab_rows)
-    if not (pages.breakdown(labels) or (heading or image_heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
+    # The last JD section can contain only a membership saving ("额外省")
+    # and usage restrictions. Its fixed offer tabs still identify the same
+    # viewer; requiring a coupon/reduction keyword here discarded that saved
+    # frame and aborted the remaining tab tour. The close icon, modal pixels
+    # and tab geometry below remain mandatory; these are not payment actions.
+    jd_tabs = observation.get('package') == 'com.jingdong.app.mall' and tab_strip
+    if not (pages.breakdown(labels) or jd_tabs
+            or (heading or image_heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
         return None
     if len(close) != 1:
         # Accessible viewers retain their native scoped controls. Never invent
@@ -302,7 +311,11 @@ def expand(observation, records, visited):
     from guided_offer_regions import valid_records
     for row in valid_records(records):
         text=row['text'].replace('已亨优惠详情','已享优惠详情')
-        for label in ('已享优惠详情','展开优惠明细','查看全部优惠'):
+        # JD exposes remaining rows as "查看更多(1)" inside this drawer.
+        # Match the entire short label, not a link to another product/activity.
+        more = re.fullmatch(r'\s*查看更多\s*(?:[（(]\d{1,2}[)）])?\s*[vV∨⌄﹀<>›]?\s*',text)
+        labels=('已享优惠详情','展开优惠明细','查看全部优惠') + (('查看更多',) if more else ())
+        for label in labels:
             if label in visited or label not in text or not inside(row['bounds'],surface['bounds']): continue
             if re.search(r'领取|领券|入会|开通|购买|结算',row['text']): continue
             l,t,r,b=row['bounds']; unit=(r-l)/len(text); index=text.index(label)

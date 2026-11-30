@@ -280,17 +280,21 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (state.optString("packageName") in allowed && state.has("cartPageEvidence")) state.put("cartSignature",GuidedSurface.cartKey(state))
         return JSONObject().put("ok", true).put("consistent", state.optBoolean("screenReady")).put("state", state)
     }
-    suspend fun readGuidedState(platform: String): JSONObject {
+    suspend fun readGuidedState(platform: String, searchObservation: Boolean = false): JSONObject {
         if (taskOverlay.inputActive) return overlayInputFailure()
         val started = android.os.SystemClock.elapsedRealtime()
         hideControls()
         try {
-            if (!awaitControlsHidden()) return overlayHiddenFailure()
+            // Android invalidates its accessibility cache from window/content events.
+            // A read-only search observation can use it; dispatch still clears the
+            // cache and rebinds the exact control against a full fresh page below.
+            if (!awaitControlsHidden(refreshCache = !searchObservation)) return overlayHiddenFailure()
             if (taskOverlay.inputActive) return overlayInputFailure()
             val hiddenAt = android.os.SystemClock.elapsedRealtime()
             val result = guidedState(platform)
             return result.put("capture_diagnostics", JSONObject()
                 .put("overlay_wait_ms", hiddenAt - started)
+                .put("search_event_cache", searchObservation)
                 .put("native_read_ms", android.os.SystemClock.elapsedRealtime() - hiddenAt))
         }
         finally { restoreControls() }
@@ -382,11 +386,11 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     /** Window removal and accessibility-cache invalidation are asynchronous on some phones.
      * Wait for our removed window to disappear; never exempt overlays from input guards. */
-    private suspend fun awaitControlsHidden(): Boolean {
+    private suspend fun awaitControlsHidden(refreshCache: Boolean = true): Boolean {
         val deadline = android.os.SystemClock.elapsedRealtime() + 900
         do {
             delay(80)
-            if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
+            if (refreshCache && android.os.Build.VERSION.SDK_INT >= 33) clearCache()
             val pending = windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
                     (window.id in taskOverlay.removedWindowIds || window.root?.packageName?.toString() == packageName)
@@ -680,7 +684,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                         GuidedSurface.readOnlyOfferTab(args.optString("target_text"),rect.top,rect.bottom,c.top,c.bottom)
                     val close=args.has("visual_offer_close") && !args.optBoolean("visual_offer_tab") && args.optString("native_intent")=="CLOSE_OFFER_VIEW" && c.width()<=w*.2
                     val expand=args.has("visual_offer_control") && args.optString("native_intent")=="OPEN_OFFER_SECTION" &&
-                        !args.optBoolean("visual_offer_tab") && args.optString("target_text") in setOf("已享优惠详情","展开优惠明细","查看全部优惠") && c.width()<=w*.55
+                        !args.optBoolean("visual_offer_tab") && GuidedSurface.readOnlyOfferExpansion(args.optString("target_text")) && c.width()<=w*.55
                     if (!(close || expand || tab) || !rect.contains(c) || c.height()>h*.1 ||
                         !c.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"offer_control_invalid")
                 }

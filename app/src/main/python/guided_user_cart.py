@@ -227,11 +227,18 @@ def recover_footer_total(facts, model, words, frame, read_crop):
                 proofs.append(proof)
                 found.append((proof['amount_minor'],proof))
                 continue
-            match=re.fullmatch(r'(?:[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(\d+(?:,\d{3})*\.\d{1,2}))',text)
+            # ML Kit can read a small yen glyph as y/v/x while preserving the
+            # entire decimal amount. Only ignore that single prefix here, in
+            # the independently located checkout line; never repair any digit
+            # or decimal punctuation, and never accept an unpunctuated number.
+            alias=re.fullmatch(r'[yYvVxX]\s*(\d+(?:,\d{3})*\.\d{2})',text)
+            numeric=alias[1] if alias else text
+            match=re.fullmatch(r'(?:[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(\d+(?:,\d{3})*\.\d{1,2}))',numeric)
             # Discount-detail amounts may be split from "共减" by OCR. They
             # sit below the primary checkout line and cannot become its total.
             if match and primary(row):
-                found.append((int(Decimal((match[1] or match[2]).replace(',',''))*100),row))
+                evidence={**row,'normalized_text':numeric,'source':'checkout_ocr_currency_prefix'} if alias else row
+                found.append((int(Decimal((match[1] or match[2]).replace(',',''))*100),evidence))
         attempts.append({'kind':stage,'bounds':bounds,'records':[
             {key:row[key] for key in ('text','bounds','source_frame_ref','crop_ref') if key in row}
             for row in local[:20]],'amounts_minor':sorted({v for v,row in found}),
@@ -270,7 +277,7 @@ def recover_footer_total(facts, model, words, frame, read_crop):
     facts['cart_total_minor']=expected
     facts['total_evidence']=[{'text':row['text'],'bounds':row['bounds'],'source_frame_ref':ref,
         'crop_ref':row.get('crop_ref'),'source':row.get('source','checkout_image_ocr'),
-        **({key:row[key] for key in ('normalized_text','pixel_proof')} if row.get('pixel_proof') else {})}
+        **{key:row[key] for key in ('normalized_text','pixel_proof') if key in row}}
         for value,row in found]
     result('supported',crop_used=crop_used,checkout_bounds=box)
 
