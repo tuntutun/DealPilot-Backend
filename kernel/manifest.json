@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "3b3a62c1a93b17612563bf68f5640c35b54fd419da828cb38d21c0a63b5be1c3",
+  "kernel_id": "262f044cf7fb31a03fcfb52c221ef0a5db9de09da98cece73a88933476d69737",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -32,18 +32,19 @@
     "DealPilot-Backend/retry_policy.py": "42940ad120b6312975342c7f644cea6f20a7d7ec08c64807b347cbfccb8ff5c1",
     "DealPilot-Backend/task_cleanup.py": "09fb74b326e1fb73b894fc7b09bab73ada8496f6e83e582dbddd99b49813e70b",
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
-    "DealPilot-Frontend/index.html": "894fc13dea37b9639b84e3dccae80cd2922e8cad3b513fc637f63e17399e24a0",
+    "DealPilot-Frontend/index.html": "16c1599de4644572f20dd845c33d3225a1c7d95c38466c916664f43e4dc9e13a",
     "DealPilot-Frontend/home.css": "d59cd8171a451062cf116bd3c578a01026a7af772a6f40a70da0dd51e44cc90a",
     "DealPilot-Frontend/result-reveal.js": "1e3157794fb3131a514849a72b096fa94486feaae14f200f66b91cf839e19599",
-    "DealPilot-Frontend/conversation-results.js": "1465ab55bae9416bd9f4c236cc78e386780fda1a5a844da011ce42a08aec8963",
+    "DealPilot-Frontend/conversation-results.js": "951944a224542e316e0f998390c5ff7e91bbf83d99bc489e6f263b91d5c36631",
     "DealPilot-Frontend/mobile-model.js": "08a2f4c4e330e0a11095cea5b80f8146460335c5f6443c71274ccee50eadd861",
     "DealPilot-Frontend/result-reveal.css": "69526e3c9f1f879a0747ec76d4d7d4a0869f6f31b5dc5997a2d8d52eaf3e0436",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/workbench.html": "7e436e4ac240835454339e19c0e6fe1acc926ab3a179edfdb10980382425d8dd",
     "DealPilot-Frontend/purchase-summary.js": "f91f0110f356b222b5cee6ff1f6df926903ff92f4a0c6e1ef4aee830a70f8532",
     "DealPilot-Frontend/style.css": "f210cb5833102ef4f02ce25f174075c0ceb5eebe1c4814fa964b425d27f1e85e",
-    "DealPilot-Frontend/mobile-app.js": "781a48de250df578e32a7ed108fdce5a275714196ae52d7bd6e513f3df6691e2",
-    "DealPilot-Frontend/home-composer.js": "1a134cf70c8127bf02b22e578eb59ef1199034de7ee4922ebe7e8a6a0ee7906f",
+    "DealPilot-Frontend/minimal.css": "922cecd6f104392086e62e5881afd568361b38d3e5e52b9f56ac9d61c1fcb9cb",
+    "DealPilot-Frontend/mobile-app.js": "b2c64a5e1232538bf876696212aa271b3bf126e81446eec6f149e3c9d9cb24ae",
+    "DealPilot-Frontend/home-composer.js": "a19cb8366db3601a6b511219bdfcf336bfa8bf4ae044200fcc295bf3ee36dec5",
     "DealPilot-Frontend/app.js": "5c0e0644cab5bbfe77cbe2245eda8a2b5ad225b98388ba47ffd210379c8ef856",
     "DealPilot-Frontend/mobile.css": "4e60652b18bd4fdd3d865bb780ff4a5f990029d9ad391562c131de92eef3d8ae",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
@@ -95,7 +96,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "738371f9696c7a1bb444ebf69203086e7e587029",
+    "frontend": "748cb82c657ca815a6e3b51f69825d6406d0d5bd",
     "algorithm": "25cdaad9642e5fd38501935ca71d0779a187a765"
   },
   "compatible_cart_recovery": [
