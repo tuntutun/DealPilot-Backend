@@ -68,6 +68,8 @@ class OfferScan:
         self.scope = scope
         self.observation = None
         self.completed_routes = set()
+        self.expanded_routes = {}
+        self.expansion_gaps = set()
         self.tab_coverage = {}
         self.cart_capture = None
         self.cart_probe_count = 0
@@ -81,6 +83,10 @@ class OfferScan:
         self.entry_result = None
         self.opened_surface = False
         self.needs_manual_recovery = False
+
+    def complete_route(self, route):
+        if route not in self.expansion_gaps:
+            self.completed_routes.add(route)
 
     def product_changed(self, observation, expected=None):
         """Reject a known different detail product, including a title behind its drawer."""
@@ -508,7 +514,7 @@ class OfferScan:
                            'surface_bounds':a['bounds']}
         if proof:
             self.guide.setdefault('offer_tab_transitions',[]).append(proof)
-            self.completed_routes.add(route)
+            self.complete_route(route)
             self.runtime.store.event(self.args[0],'GUIDED_OFFER_TAB_BOUNDARY',
                 message='已保存分区末尾，上滑进入下一优惠分区，继续核对其余页签',data=proof)
         else:
@@ -568,7 +574,7 @@ class OfferScan:
         if missing:
             self.issues.append('优惠页签尚未完整核实：'+'、'.join(missing))
         else:
-            self.completed_routes.add(route)
+            self.complete_route(route)
         return observation
 
     def initial_viewer_binding(self, before, after, frame):
@@ -654,7 +660,7 @@ class OfferScan:
                     self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉已无新增内容',
                         data={'frame_ref': frame['observation_id'], 'basis': 'viewer_unchanged_after_bounded_scrolls',
                               'surface': observation.get('offer_surface')})
-                    self.completed_routes.add(route)
+                    self.complete_route(route)
                     break
                 if not observation.get('offer_surface'):
                     self.issues.append('优惠内容未变化，尚未确认页底')
@@ -666,6 +672,36 @@ class OfferScan:
             self.save(observation, frame, route, signature)
             if not frame:
                 break
+            # Expand a visible read-only row before scrolling can move past its
+            # anchored section. A successful expansion still gets the JD scroll
+            # check below, and each label is attempted only once per section.
+            if self.scope == 'detail':
+                # Repeated labels belong to separate anchored sections. The
+                # per-scan ledger resets when the user retries this step.
+                expanded = (self.expanded_routes.setdefault(route, []) if tab_pass else
+                            self.guide.setdefault('offer_expanded_controls', []))
+            else:
+                # A fresh cart handoff may reopen the same collapsed section.
+                # Keep attempted controls within their screenshot/quote scope.
+                expanded = self.guide.setdefault('offer_expanded_controls_by_scope', {}).setdefault(self.scope, [])
+            expand = viewer.expand(observation, self.runtime._frame_words(frame), expanded)
+            if expand:
+                expanded.append(expand['target_text'])
+                if self.action(observation, expand, 'offer-expand:'+route+':'+expand['target_text']):
+                    self.runtime._pause(self.args[0], .3)
+                    observation, frame = self.probe(self.read(), 'offer-expand:'+expand['target_text'])
+                    if not frame or viewport(observation,frame) == signature:
+                        self.issues.append(expand['target_text']+'展开效果未确认')
+                        self.expansion_gaps.add(route)
+                        seen.discard(signature)
+                    else:
+                        remaining=viewer.expand(observation,self.runtime._frame_words(frame),[])
+                        if remaining and remaining['target_text']==expand['target_text']:
+                            self.issues.append(expand['target_text']+'仍有未展开内容，覆盖待核')
+                            self.expansion_gaps.add(route)
+                    continue
+                self.issues.append(expand['target_text']+'未能展开')
+                self.expansion_gaps.add(route)
             if needs_first_scroll:
                 move = self.scroll_move(observation, frame)
                 if not move or not self.action(observation, move, 'offer-first-scroll:'+route):
@@ -687,23 +723,6 @@ class OfferScan:
                 self.save(observation, frame, route, viewport(observation, frame), force=True)
                 needs_first_scroll = False
                 continue
-            if self.scope == 'detail':
-                expanded = self.guide.setdefault('offer_expanded_controls', [])
-            else:
-                # A fresh cart handoff may reopen the same collapsed section.
-                # Keep attempted controls within their screenshot/quote scope.
-                expanded = self.guide.setdefault('offer_expanded_controls_by_scope', {}).setdefault(self.scope, [])
-            expand = viewer.expand(observation, self.runtime._frame_words(frame), expanded)
-            if expand:
-                expanded.append(expand['target_text'])
-                if self.action(observation, expand, 'offer-expand:'+route+':'+expand['target_text']):
-                    self.runtime._pause(self.args[0], .3)
-                    observation, frame = self.probe(self.read(), 'offer-expand:'+expand['target_text'])
-                    if viewport(observation,frame) == signature:
-                        self.issues.append(expand['target_text']+'展开效果未确认')
-                        seen.discard(signature)
-                    continue
-                self.issues.append(expand['target_text']+'未能展开')
             for name in list(pages.browse_links(observation)):
                 if name in viewer.OFFER_TABS:
                     continue  # These tabs require saved-image selection proof above.
@@ -748,14 +767,14 @@ class OfferScan:
                 if viewer.cart_discount_state(observation,self.runtime._frame_words(frame)) in {'collapsed','unknown'}:
                     self.issues.append('金额明细中的店铺优惠尚未核实展开，已保留原图')
                     break
-                self.completed_routes.add(route)
+                self.complete_route(route)
                 break
             if observation['package'] != 'com.jingdong.app.mall' and viewer.content_ended(observation, self.runtime._frame_words(frame)):
                 # Two proof scrolls of a drawer that already fits on screen cost ~6 s.
                 self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉内容已全部可见',
                     data={'frame_ref': frame['observation_id'], 'basis': 'viewer_content_fits',
                           'surface': observation.get('offer_surface')})
-                self.completed_routes.add(route)
+                self.complete_route(route)
                 break
             move = self.scroll_move(observation, frame)
             if move and observation.get('visual_breakdown'):

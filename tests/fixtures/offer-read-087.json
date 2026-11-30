@@ -1,0 +1,879 @@
+{
+  "description": "Minimized saved-image OCR/model replay from 0.5.86; product/account details excluded.",
+  "pages": [
+    {
+      "ref": "cf79420686874995866b39ce20f9844f",
+      "width": 1280,
+      "height": 2772,
+      "records": [
+        {
+          "text": "已亨受优惠",
+          "bounds": [
+            57,
+            624,
+            257,
+            663
+          ]
+        },
+        {
+          "text": "可再享优惠",
+          "bounds": [
+            55,
+            774,
+            287,
+            822
+          ]
+        },
+        {
+          "text": "1件贈品",
+          "bounds": [
+            126,
+            975,
+            274,
+            1033
+          ]
+        },
+        {
+          "text": "国家贴息",
+          "bounds": [
+            51,
+            1164,
+            202,
+            1199
+          ]
+        },
+        {
+          "text": "免息",
+          "bounds": [
+            152,
+            1221,
+            248,
+            1271
+          ]
+        },
+        {
+          "text": "白条优惠",
+          "bounds": [
+            139,
+            1293,
+            262,
+            1326
+          ]
+        },
+        {
+          "text": "贴",
+          "bounds": [
+            293,
+            1530,
+            328,
+            1565
+          ]
+        },
+        {
+          "text": "可再亨优惠",
+          "bounds": [
+            343,
+            624,
+            547,
+            663
+          ]
+        },
+        {
+          "text": "优惠O",
+          "bounds": [
+            585,
+            507,
+            749,
+            561
+          ]
+        },
+        {
+          "text": "开通立享",
+          "bounds": [
+            630,
+            624,
+            794,
+            663
+          ]
+        },
+        {
+          "text": "下单亨赠品(赠完即止)",
+          "bounds": [
+            393,
+            913,
+            855,
+            955
+          ]
+        },
+        {
+          "text": "亨国家消费貼息优惠,白条12期",
+          "bounds": [
+            393,
+            1220,
+            1020,
+            1266
+          ]
+        },
+        {
+          "text": "免息,最高省息费665.04元",
+          "bounds": [
+            376,
+            1279,
+            963,
+            1327
+          ]
+        },
+        {
+          "text": "换购购买1件可优惠換购热销商品",
+          "bounds": [
+            103,
+            1851,
+            680,
+            1887
+          ]
+        },
+        {
+          "text": "旧換新补贴|购此商品后30天内回收旧品享至高¥1000 专属补",
+          "bounds": [
+            93,
+            1465,
+            1131,
+            1513
+          ]
+        },
+        {
+          "text": "|下单返9折券实付满1元,收货后返溝1打9折券,先到先得,",
+          "bounds": [
+            82,
+            1981,
+            1113,
+            2026
+          ]
+        },
+        {
+          "text": "点击跳转活动落地页(仅app可跳转)",
+          "bounds": [
+            318,
+            2043,
+            950,
+            2083
+          ]
+        },
+        {
+          "text": "限购购买至少1件时可享受单件价¥7498,超出数量以结算价",
+          "bounds": [
+            104,
+            1658,
+            1159,
+            1698
+          ]
+        },
+        {
+          "text": "为准",
+          "bounds": [
+            198,
+            1718,
+            270,
+            1754
+          ]
+        },
+        {
+          "text": "查看更多(1) <",
+          "bounds": [
+            544,
+            2361,
+            777,
+            2397
+          ]
+        },
+        {
+          "text": "白条",
+          "bounds": [
+            1124,
+            1230,
+            1195,
+            1266
+          ]
+        },
+        {
+          "text": "返京豆京东购物返京豆,订单完成后最高可返349京。特殊",
+          "bounds": [
+            103,
+            2172,
+            1156,
+            2210
+          ]
+        },
+        {
+          "text": "渠道订单不参与购物返豆,以订单实际返豆为准。",
+          "bounds": [
+            230,
+            2230,
+            1059,
+            2269
+          ]
+        },
+        {
+          "text": "购买",
+          "bounds": [
+            1121,
+            1282,
+            1195,
+            1318
+          ]
+        },
+        {
+          "text": "X",
+          "bounds": [
+            1174,
+            510,
+            1223,
+            559
+          ]
+        }
+      ],
+      "offers": [
+        {
+          "label": "下单享赠品",
+          "type": "GIFT",
+          "kind": "GIFT",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "ITEM",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "下单即赠，赠完即止",
+          "applied": "CONDITIONAL",
+          "source_text": "下单享赠品（赠完即止）1件赠品",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            315,
+            961,
+            406
+          ],
+          "source_fragments": [
+            "1件赠品",
+            "下单享赠品（赠完即止）"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "国家贴息白条12期免息",
+          "type": "PAYMENT",
+          "kind": "PAYMENT",
+          "amount_minor": 66504,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "PLATFORM",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "使用白条支付",
+          "applied": "CONDITIONAL",
+          "source_text": "享国家消费贴息优惠，白条12期免息，最高省息费665.04元",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            419,
+            961,
+            498
+          ],
+          "source_fragments": [
+            "国家贴息",
+            "免息 白条优惠",
+            "享国家消费贴息优惠，白条12期免息，最高省息费665.04元",
+            "白条购买"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "旧换新补贴",
+          "type": "TRADE_IN",
+          "kind": "TRADE_IN",
+          "amount_minor": 100000,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "ITEM",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "购此商品后30天内回收旧品",
+          "applied": "CONDITIONAL",
+          "source_text": "购此商品后30天内回收旧品享至高¥1000专属补贴",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            515,
+            961,
+            583
+          ],
+          "source_fragments": [
+            "旧换新补贴",
+            "购此商品后30天内回收旧品享至高¥1000专属补贴"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "限购单件价",
+          "type": "DIRECT_DISCOUNT",
+          "kind": "DIRECT_DISCOUNT",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "ITEM",
+          "state": "UNKNOWN",
+          "stacking": "UNKNOWN",
+          "condition": "购买至少1件",
+          "applied": "CONDITIONAL",
+          "source_text": "购买至少1件时可享受单件价¥7498，超出数量以结算价为准",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            590,
+            961,
+            639
+          ],
+          "source_fragments": [
+            "限购",
+            "购买至少1件时可享受单件价¥7498，超出数量以结算价为准"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "换购热销商品",
+          "type": "OTHER",
+          "kind": "OTHER",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "ITEM",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "购买1件",
+          "applied": "CONDITIONAL",
+          "source_text": "购买1件可优惠换购热销商品",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            654,
+            961,
+            694
+          ],
+          "source_fragments": [
+            "换购",
+            "购买1件可优惠换购热销商品"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "下单返9折券",
+          "type": "PLATFORM_COUPON",
+          "kind": "PLATFORM_COUPON",
+          "amount_minor": null,
+          "threshold_minor": 100,
+          "percent_off": 10,
+          "scope": "PLATFORM",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "实付满1元，收货后返券，先到先得，仅app可跳转",
+          "applied": "CONDITIONAL",
+          "source_text": "实付满1元，收货后返满1打9折券，先到先得，点击跳转活动落地页（仅app可跳转）",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            709,
+            961,
+            759
+          ],
+          "source_fragments": [
+            "下单返9折券",
+            "实付满1元，收货后返满1打9折券，先到先得，点击跳转活动落地页（仅app可跳转）"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "返京豆",
+          "type": "OTHER",
+          "kind": "OTHER",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "PLATFORM",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "订单完成后返京豆，特殊渠道订单不参与",
+          "applied": "CONDITIONAL",
+          "source_text": "京东购物返京豆，订单完成后最高可返349京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。",
+          "evidence_ref": "cf79420686874995866b39ce20f9844f",
+          "evidence_bounds": [
+            38,
+            770,
+            961,
+            836
+          ],
+          "source_fragments": [
+            "返京豆",
+            "京东购物返京豆，订单完成后最高可返349京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。"
+          ],
+          "coordinate_space": "normalized_1000"
+        }
+      ]
+    },
+    {
+      "ref": "60e1ae8e94804ee28cffaad46fcf9840",
+      "width": 1280,
+      "height": 2772,
+      "records": [
+        {
+          "text": "¥8499",
+          "bounds": [
+            199,
+            1036,
+            367,
+            1084
+          ]
+        },
+        {
+          "text": "优惠前",
+          "bounds": [
+            226,
+            1189,
+            343,
+            1227
+          ]
+        },
+        {
+          "text": "¥500",
+          "bounds": [
+            133,
+            1745,
+            281,
+            1808
+          ]
+        },
+        {
+          "text": "更多优惠",
+          "bounds": [
+            45,
+            1997,
+            242,
+            2045
+          ]
+        },
+        {
+          "text": "¥500",
+          "bounds": [
+            133,
+            2336,
+            281,
+            2397
+          ]
+        },
+        {
+          "text": "7499",
+          "bounds": [
+            479,
+            658,
+            785,
+            761
+          ]
+        },
+        {
+          "text": "|ー|L",
+          "bounds": [
+            226,
+            2405,
+            301,
+            2417
+          ]
+        },
+        {
+          "text": "平台加补后",
+          "bounds": [
+            531,
+            799,
+            747,
+            840
+          ]
+        },
+        {
+          "text": "立减优惠",
+          "bounds": [
+            385,
+            1745,
+            556,
+            1787
+          ]
+        },
+        {
+          "text": "店鋪优惠<",
+          "bounds": [
+            542,
+            1189,
+            738,
+            1227
+          ]
+        },
+        {
+          "text": "无使用门槛 有效期至2026.12.16 23:59",
+          "bounds": [
+            120,
+            1816,
+            808,
+            1854
+          ]
+        },
+        {
+          "text": "¥500",
+          "bounds": [
+            575,
+            1036,
+            700,
+            1085
+          ]
+        },
+        {
+          "text": "当前券后价己计入您的消费券、红包、购物券、淘金币等权益展",
+          "bounds": [
+            44,
+            1579,
+            1184,
+            1617
+          ]
+        },
+        {
+          "text": "开已亨优惠详倩A",
+          "bounds": [
+            43,
+            1631,
+            366,
+            1669
+          ]
+        },
+        {
+          "text": "Tr厂tnイ",
+          "bounds": [
+            384,
+            2405,
+            525,
+            2418
+          ]
+        },
+        {
+          "text": "500",
+          "bounds": [
+            562,
+            1365,
+            661,
+            1399
+          ]
+        },
+        {
+          "text": "満5000元减500元家电教码消费券",
+          "bounds": [
+            311,
+            1429,
+            934,
+            1467
+          ]
+        },
+        {
+          "text": "83张共950元家电数码券待使用",
+          "bounds": [
+            72,
+            2118,
+            721,
+            2163
+          ]
+        },
+        {
+          "text": "立减优惠",
+          "bounds": [
+            384,
+            2333,
+            555,
+            2376
+          ]
+        },
+        {
+          "text": "11月27日20:00:00-12月2日23:59:59可用",
+          "bounds": [
+            74,
+            2194,
+            749,
+            2227
+          ]
+        },
+        {
+          "text": "¥500",
+          "bounds": [
+            933,
+            1036,
+            1060,
+            1084
+          ]
+        },
+        {
+          "text": "平台优惠へ",
+          "bounds": [
+            899,
+            1189,
+            1094,
+            1227
+          ]
+        },
+        {
+          "text": "以上优惠为系统根据可亨活动/优惠的预估值,查看详情惰>",
+          "bounds": [
+            35,
+            2446,
+            1060,
+            2486
+          ]
+        },
+        {
+          "text": "X",
+          "bounds": [
+            1179,
+            568,
+            1217,
+            606
+          ]
+        },
+        {
+          "text": "已亨优惠",
+          "bounds": [
+            1077,
+            2293,
+            1238,
+            2333
+          ]
+        }
+      ],
+      "offers": [
+        {
+          "label": "店铺立减优惠",
+          "type": "店铺立减",
+          "kind": "DIRECT_DISCOUNT",
+          "amount_minor": 50000,
+          "threshold_minor": 0,
+          "percent_off": null,
+          "scope": "SHOP",
+          "state": "AUTO_APPLIED",
+          "stacking": "UNKNOWN",
+          "condition": "无使用门槛，有效期至2026.12.16 23:59",
+          "applied": "APPLIED",
+          "source_text": "¥500 立减优惠 无使用门槛 有效期至2026.12.16 23:59",
+          "evidence_ref": "60e1ae8e94804ee28cffaad46fcf9840",
+          "evidence_bounds": [
+            30,
+            615,
+            965,
+            682
+          ],
+          "source_fragments": [
+            "¥500",
+            "立减优惠",
+            "无使用门槛",
+            "有效期至2026.12.16 23:59"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "家电数码消费券",
+          "type": "平台消费券",
+          "kind": "PLATFORM_COUPON",
+          "amount_minor": 50000,
+          "threshold_minor": 500000,
+          "percent_off": null,
+          "scope": "CATEGORY",
+          "state": "AUTO_APPLIED",
+          "stacking": "UNKNOWN",
+          "condition": "满5000元可用",
+          "applied": "APPLIED",
+          "source_text": "¥500 满5000元减500元家电数码消费券",
+          "evidence_ref": "60e1ae8e94804ee28cffaad46fcf9840",
+          "evidence_bounds": [
+            55,
+            480,
+            935,
+            548
+          ],
+          "source_fragments": [
+            "¥500",
+            "满5000元减500元家电数码消费券"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "待使用家电数码券",
+          "type": "平台券包",
+          "kind": "PLATFORM_COUPON",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "CATEGORY",
+          "state": "CLAIMABLE",
+          "stacking": "UNKNOWN",
+          "condition": "可用时间为11月27日20:00:00-12月2日23:59:59",
+          "applied": "UNKNOWN",
+          "source_text": "3张共950元家电数码券待使用 11月27日20:00:00-12月2日23:59:59可用",
+          "evidence_ref": "60e1ae8e94804ee28cffaad46fcf9840",
+          "evidence_bounds": [
+            30,
+            750,
+            965,
+            817
+          ],
+          "source_fragments": [
+            "3张共950元家电数码券待使用",
+            "11月27日20:00:00-12月2日23:59:59可用"
+          ],
+          "coordinate_space": "normalized_1000"
+        },
+        {
+          "label": "底部已享立减优惠",
+          "type": "立减优惠",
+          "kind": "DIRECT_DISCOUNT",
+          "amount_minor": 50000,
+          "threshold_minor": null,
+          "percent_off": null,
+          "scope": "UNKNOWN",
+          "state": "AUTO_APPLIED",
+          "stacking": "UNKNOWN",
+          "condition": "部分条款文字被截断无法完整识别",
+          "applied": "APPLIED",
+          "source_text": "¥500 立减优惠 已享优惠",
+          "evidence_ref": "60e1ae8e94804ee28cffaad46fcf9840",
+          "evidence_bounds": [
+            30,
+            830,
+            965,
+            890
+          ],
+          "source_fragments": [
+            "¥500",
+            "立减优惠",
+            "已享优惠"
+          ],
+          "coordinate_space": "normalized_1000"
+        }
+      ]
+    },
+    {
+      "ref": "bac2b1f75ebe48a496570d9e68fbef8c",
+      "width": 1280,
+      "height": 2772,
+      "records": [
+        {
+          "text": "已享受优惠",
+          "bounds": [
+            32,
+            611,
+            265,
+            663
+          ]
+        },
+        {
+          "text": "开通立享",
+          "bounds": [
+            54,
+            751,
+            240,
+            800
+          ]
+        },
+        {
+          "text": "PLUS会员",
+          "bounds": [
+            99,
+            993,
+            303,
+            1035
+          ]
+        },
+        {
+          "text": "可再亨优惠",
+          "bounds": [
+            343,
+            624,
+            547,
+            663
+          ]
+        },
+        {
+          "text": "优惠0",
+          "bounds": [
+            584,
+            505,
+            749,
+            559
+          ]
+        },
+        {
+          "text": "开通立享",
+          "bounds": [
+            630,
+            624,
+            794,
+            663
+          ]
+        },
+        {
+          "text": "PLUS额外省300元",
+          "bounds": [
+            373,
+            933,
+            790,
+            984
+          ]
+        },
+        {
+          "text": "以上仅为初步预估,不代表最终价格,点击查看规则O",
+          "bounds": [
+            170,
+            1157,
+            1111,
+            1197
+          ]
+        },
+        {
+          "text": "-此商品不可使便用京-",
+          "bounds": [
+            443,
+            1232,
+            845,
+            1275
+          ]
+        },
+        {
+          "text": "X",
+          "bounds": [
+            1174,
+            510,
+            1223,
+            559
+          ]
+        },
+        {
+          "text": "立即",
+          "bounds": [
+            1121,
+            914,
+            1191,
+            952
+          ]
+        },
+        {
+          "text": "开通",
+          "bounds": [
+            1121,
+            970,
+            1194,
+            1005
+          ]
+        }
+      ]
+    }
+  ]
+}

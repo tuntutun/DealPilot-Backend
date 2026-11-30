@@ -19,6 +19,8 @@ internal object GuidedSurface {
     fun readOnlyOfferTab(label: String, viewerTop: Int, viewerBottom: Int, controlTop: Int, controlBottom: Int): Boolean =
         label in setOf("已享受优惠", "可再享优惠", "开通立享") && viewerBottom>viewerTop &&
             controlTop>=viewerTop && controlBottom>controlTop && controlBottom<=viewerTop+(viewerBottom-viewerTop)*.15
+    fun readOnlyOfferExpansion(label: String): Boolean =
+        Regex("(?:已享优惠详情|展开优惠明细|查看全部优惠|查看更多(?:\\(\\d+\\)|（\\d+）)?)").matches(label)
     private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码|京东验证|快速验证|请(?:先)?登录|登录后继续")
     private fun words(state: JSONObject): List<String> {
         val nodes = state.optJSONArray("targets") ?: return emptyList()
@@ -328,7 +330,8 @@ internal object GuidedSurface {
             selections(expected)!=selections(current))return false
         if (!sameContent(expected, current)) {
             val search = boundSearchTarget && intent in setOf("OPEN_SEARCH", "TYPE_SEARCH", "SUBMIT_SEARCH") &&
-                (searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||
+                (SearchInputGuard.stable(expected,current,searchControl,intent) ||
+                    intent == "OPEN_SEARCH" && searchHeader(expected).let { it.isNotEmpty() && it == searchHeader(current) } ||
                     kind == "tap" && intent == "OPEN_SEARCH" && SearchEntryGuard.stable(expected,current,searchControl))
             val navigation = boundNavigationTarget && intent in setOf("OPEN_DISCOUNT_PANEL", "OPEN_CART", "OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW", "CLOSE_CART_SHEET", "CLOSE_POPUP", "RETURN_SEARCH_HOME", "SELECT_CART_ROW", "DESELECT_CART_ROW") &&
                 sameCaptureContent(expected, current)

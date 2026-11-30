@@ -19,7 +19,9 @@ internal object CartOfferEntry {
     private val notControl = Regex("无法|不能|不支持|取消|失败|请勿|无需|退款|说明|规则")
     private val protected = Regex("验证码|安全验证|提交订单|确认订单|核对订单|收银台|支付密码|请先登录|密码登录|手机号登录|滑动验证|拖动滑块|访问受限|账号异常")
     private val details = Regex("(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\\d+(?:\\.\\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?")
-    private val jdDetails = Regex("共[减減][¥￥]?\\d{1,8}(?:\\.\\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?")
+    private val jdDetails = Regex("共[减減滅]{1,2}[¥￥]?\\d{1,8}(?:\\.\\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?")
+    // Navigation landmark only: these OCR shapes never verify a quoted amount.
+    private val jdAmount = Regex("[¥￥*yYvVxX]?(?:\\d{1,8}\\.[\\dOo]{2}|\\d{3,10})")
 
     private fun rows(rows: JSONArray, width: Int, height: Int): List<Row> =
         (0 until rows.length()).mapNotNull { i ->
@@ -52,7 +54,7 @@ internal object CartOfferEntry {
         return CropDecision(Crop(bounds, box), "bounded_footer")
     }
 
-    private fun amount(name: String) = Regex("[¥￥*]?[\\d.,]+").matches(name) ||
+    private fun amount(name: String) = jdAmount.matches(name) || Regex("[¥￥*]?[\\d.,]+").matches(name) ||
         Regex("^(?:合计|台计|总计)[:：]?[¥￥]?").containsMatchIn(name)
     private fun inside(box: List<Int>, bounds: List<Int>) = box[0] >= bounds[0] && box[1] >= bounds[1] &&
         box[2] <= bounds[2] && box[3] <= bounds[3]
@@ -105,7 +107,7 @@ internal object CartOfferEntry {
                 kotlin.math.abs((b[1]+b[3]-check[1]-check[3])/2.0)<=height*.065 }) {
             // Numeric shape anchors read-only navigation; it never verifies the
             // amount. The host separately checks a decimal lost by image OCR.
-            entries.filter { (name,b) -> Regex("[¥￥*]?(?:\\d{1,8}\\.\\d{2}|\\d{3,10})").matches(name) &&
+            entries.filter { (name,b) -> jdAmount.matches(name) &&
                 b[1]>=height*.85 && b[3]<=height*.985 && b[0]>=width*.3 && b[2]<=check[0]-width*.04 &&
                 b[3]-b[1]<=height*.045 && kotlin.math.abs((b[1]+b[3]-check[1]-check[3])/2.0)<=height*.065 }
                 .singleOrNull()?.second

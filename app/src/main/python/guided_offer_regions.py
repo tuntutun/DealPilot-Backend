@@ -14,7 +14,8 @@ TRADITIONAL = str.maketrans('銀換補紅價貨優減滿選擇號規顏藍綠機
 
 def canonical(text):
     return re.sub(r'[^\w%¥]+', '', unicodedata.normalize('NFKC', str(text or '')).casefold().replace('￥', '¥')
-                  .replace('満', '满').translate(TRADITIONAL))
+                  .replace('満', '满').replace('貼', '贴').replace('亨赠', '享赠').replace('亨国家', '享国家')
+                  .replace('教码消费券', '数码消费券').translate(TRADITIONAL))
 
 
 def valid_records(records):
