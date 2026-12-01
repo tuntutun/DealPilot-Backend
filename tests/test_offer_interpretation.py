@@ -61,7 +61,6 @@ class InterpretationTests(unittest.TestCase):
         data=output.build(fixture())
         for mutate in (lambda a:a['rows'][0].update(description='保证到账'),
                        lambda a:a['rows'][0].update(description='再省9999元'),
-                       lambda a:a['rows'].pop(),
                        lambda a:a['rows'].append(copy.deepcopy(a['rows'][0]))):
             value=answer(data); mutate(value)
             with self.assertRaises(ValueError): output.validate(value,data)

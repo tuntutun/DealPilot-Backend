@@ -49,8 +49,8 @@ class OfferRegionRecoveryTests(unittest.TestCase):
         self.assertEqual((offer['amount_minor'],offer['threshold_minor'],offer['applied']), (140000,0,'APPLIED'))
         self.assertEqual(offer['checks'],[])
 
-    def test_edge_does_not_pull_status_from_other_card_or_fix_wrong_glyph(self):
-        for change in ({'bounds':[1080,1910,1242,1951]}, {'text':'已亨优惠'},
+    def test_edge_does_not_pull_status_from_other_card_or_change_negative_status(self):
+        for change in ({'bounds':[1080,1910,1242,1951]}, {'text':'未亨优惠'},
                        {'source_frame_ref':'older'}):
             with self.subTest(change=change):
                 records=[{**r,**change} if r['text']=='已享优惠' else r for r in self.data['records']]

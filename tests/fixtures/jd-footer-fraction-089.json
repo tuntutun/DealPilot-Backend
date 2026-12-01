@@ -1,0 +1,214 @@
+{
+  "cases": [
+    {
+      "event_id": 409211,
+      "ref": "0c8ebc1c4729489e95c72967b952f40a",
+      "records": [
+        {
+          "text": "全选",
+          "bounds": [
+            113,
+            2620,
+            186,
+            2655
+          ]
+        },
+        {
+          "text": "x6449.o0",
+          "bounds": [
+            672,
+            2572,
+            902,
+            2636
+          ]
+        },
+        {
+          "text": "共减¥500.00 |明组へ",
+          "bounds": [
+            583,
+            2656,
+            908,
+            2689
+          ]
+        },
+        {
+          "text": "去结算(1)",
+          "bounds": [
+            992,
+            2614,
+            1180,
+            2660
+          ]
+        }
+      ],
+      "crop_records": [
+        {
+          "text": "¥6449.o0",
+          "bounds": [
+            674,
+            2573,
+            905,
+            2638
+          ],
+          "source_frame_ref": "0c8ebc1c4729489e95c72967b952f40a",
+          "crop_ref": "c706f7e26b03b7de513d659facc81c56"
+        },
+        {
+          "text": "共减¥500.00 1明细へ",
+          "bounds": [
+            582,
+            2657,
+            907,
+            2689
+          ],
+          "source_frame_ref": "0c8ebc1c4729489e95c72967b952f40a",
+          "crop_ref": "c706f7e26b03b7de513d659facc81c56"
+        }
+      ],
+      "model": {
+        "selected_count": 1,
+        "total_minor": 644900
+      }
+    },
+    {
+      "event_id": 409244,
+      "ref": "e335d38c6aee46a2919be02ba3518ec3",
+      "records": [
+        {
+          "text": "全选",
+          "bounds": [
+            113,
+            2620,
+            186,
+            2655
+          ]
+        },
+        {
+          "text": "y6449.o0",
+          "bounds": [
+            672,
+            2572,
+            902,
+            2636
+          ]
+        },
+        {
+          "text": "共减¥500.00 1明細、",
+          "bounds": [
+            583,
+            2656,
+            906,
+            2689
+          ]
+        },
+        {
+          "text": "去结算(1)",
+          "bounds": [
+            992,
+            2614,
+            1180,
+            2660
+          ]
+        }
+      ],
+      "crop_records": [
+        {
+          "text": "¥6449.o0",
+          "bounds": [
+            674,
+            2573,
+            905,
+            2638
+          ],
+          "source_frame_ref": "e335d38c6aee46a2919be02ba3518ec3",
+          "crop_ref": "5a01789a4a0f59246ceb3a51c31423e7"
+        },
+        {
+          "text": "共减¥500.00 1明细へ",
+          "bounds": [
+            582,
+            2657,
+            907,
+            2689
+          ],
+          "source_frame_ref": "e335d38c6aee46a2919be02ba3518ec3",
+          "crop_ref": "5a01789a4a0f59246ceb3a51c31423e7"
+        }
+      ],
+      "model": {
+        "selected_count": 1,
+        "total_minor": 644900
+      }
+    },
+    {
+      "event_id": 409273,
+      "ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+      "records": [
+        {
+          "text": "全选",
+          "bounds": [
+            113,
+            2620,
+            186,
+            2655
+          ]
+        },
+        {
+          "text": "y6449.o0",
+          "bounds": [
+            672,
+            2572,
+            902,
+            2637
+          ]
+        },
+        {
+          "text": "共减¥500.00 |明细へ",
+          "bounds": [
+            583,
+            2656,
+            908,
+            2690
+          ]
+        },
+        {
+          "text": "去结算(1)",
+          "bounds": [
+            992,
+            2614,
+            1180,
+            2660
+          ]
+        }
+      ],
+      "crop_records": [
+        {
+          "text": "¥6449.o0",
+          "bounds": [
+            674,
+            2573,
+            905,
+            2638
+          ],
+          "source_frame_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+          "crop_ref": "355301121e9a2114322ef6b2ad0e5515"
+        },
+        {
+          "text": "共减¥500.00 1明细へ",
+          "bounds": [
+            582,
+            2657,
+            907,
+            2689
+          ],
+          "source_frame_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+          "crop_ref": "355301121e9a2114322ef6b2ad0e5515"
+        }
+      ],
+      "model": {
+        "selected_count": 1,
+        "total_minor": 644900
+      }
+    }
+  ]
+}

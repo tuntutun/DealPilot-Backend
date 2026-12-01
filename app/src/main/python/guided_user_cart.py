@@ -229,15 +229,27 @@ def recover_footer_total(facts, model, words, frame, read_crop):
                 continue
             # ML Kit can read a small yen glyph as y/v/x while preserving the
             # entire decimal amount. Only ignore that single prefix here, in
-            # the independently located checkout line; never repair any digit
-            # or decimal punctuation, and never accept an unpunctuated number.
+            # the independently located checkout line. Do not combine a currency
+            # alias with digit repair or invent missing decimal punctuation.
             alias=re.fullmatch(r'[yYvVxX]\s*(\d+(?:,\d{3})*\.\d{2})',text)
             numeric=alias[1] if alias else text
+            # Small fractional zeros are sometimes read as o/O (e.g. ¥6449.o0).
+            # An explicit yen sign, all-numeric integer, explicit point and one
+            # numeric fractional digit delimit this single glyph confusion.
+            # This stays local to checkout; the independent image-model total
+            # must still agree below. Never reinterpret product/discount text.
+            fraction=re.fullmatch(r'[¥￥]\s*(\d+(?:,\d{3})*)\.([0-9][oO]|[oO][0-9])',text)
+            repaired=bool(fraction and primary(row))
+            if repaired:
+                numeric=fraction[1]+'.'+re.sub('[oO]','0',fraction[2])
             match=re.fullmatch(r'(?:[¥￥]\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)|(\d+(?:,\d{3})*\.\d{1,2}))',numeric)
             # Discount-detail amounts may be split from "共减" by OCR. They
             # sit below the primary checkout line and cannot become its total.
             if match and primary(row):
                 evidence={**row,'normalized_text':numeric,'source':'checkout_ocr_currency_prefix'} if alias else row
+                if repaired:
+                    evidence={**row,'normalized_text':numeric,'source':'checkout_ocr_fraction_zero',
+                              'normalization':'fractional_o_to_zero'}
                 found.append((int(Decimal((match[1] or match[2]).replace(',',''))*100),evidence))
         attempts.append({'kind':stage,'bounds':bounds,'records':[
             {key:row[key] for key in ('text','bounds','source_frame_ref','crop_ref') if key in row}
@@ -277,7 +289,7 @@ def recover_footer_total(facts, model, words, frame, read_crop):
     facts['cart_total_minor']=expected
     facts['total_evidence']=[{'text':row['text'],'bounds':row['bounds'],'source_frame_ref':ref,
         'crop_ref':row.get('crop_ref'),'source':row.get('source','checkout_image_ocr'),
-        **{key:row[key] for key in ('normalized_text','pixel_proof') if key in row}}
+        **{key:row[key] for key in ('normalized_text','normalization','pixel_proof') if key in row}}
         for value,row in found]
     result('supported',crop_used=crop_used,checkout_bounds=box)
 

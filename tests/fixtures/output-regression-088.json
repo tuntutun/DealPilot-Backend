@@ -1,0 +1,866 @@
+{
+  "description": "Recorded 0.5.88 task: duplicated price-component summary and editorial omission, plus repeated JD reward OCR. Image files remain in the local audit only.",
+  "taobao": {
+    "platform": "TAOBAO_FAMILY",
+    "title": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+    "cart_frame_ref": "8927589d29c547629bf4b0b78e2dda67",
+    "cart_observed_at": "2026-12-01T06:36:24.003+00:00",
+    "offer_status": "partial",
+    "offer_coverage": "partial",
+    "cart": {
+      "title": null,
+      "row_bounds": null,
+      "spec": null,
+      "quantity": null,
+      "selected": null,
+      "selected_count": 1,
+      "cart_total_minor": 799900,
+      "target_total_minor": null,
+      "threshold": null,
+      "expected_quantity": 1,
+      "matching_rows": 0,
+      "spec_conflict": false,
+      "selected_sku_in_cart": false,
+      "checkout_label": "结算(1)",
+      "checkout_condition": null,
+      "total_evidence": [
+        {
+          "text": "合计:¥7999",
+          "original_text": "台计:¥7999",
+          "bounds": [
+            525,
+            2574,
+            814,
+            2623
+          ],
+          "source_frame_ref": "8927589d29c547629bf4b0b78e2dda67"
+        }
+      ],
+      "quote_scope": "user_selected_cart",
+      "user_handoff": "020e812fc32444cc80ca5506e1dfb955",
+      "basket_total_minor": 799900,
+      "selected_items": [],
+      "item_details_complete": false,
+      "isolation_required": false,
+      "selection_review_required": false,
+      "image_row_ref": "8927589d29c547629bf4b0b78e2dda67",
+      "reading_fingerprint": "50ed6fd26adf67cf195c29932f2f476e5cb838a5bc20a9be7ba3a2b2a6b5515f",
+      "threshold_promotions": {
+        "promotions": [
+          {
+            "text": "家电数數码券已凑满5000减500,下单立享优惠",
+            "kind": "THRESHOLD_COUPON",
+            "region": "footer",
+            "rule": {
+              "every": false,
+              "reduction_minor": 50000,
+              "threshold_minor": 500000,
+              "threshold_items": null
+            },
+            "status": "listed",
+            "applied_minor": null,
+            "gap": null,
+            "evidence_ref": "8927589d29c547629bf4b0b78e2dda67",
+            "evidence_bounds": [
+              29,
+              2430,
+              904,
+              2471
+            ],
+            "verification": "image_only"
+          }
+        ],
+        "discount_summary": [
+          {
+            "text": "含消费券共減10001明细へ",
+            "amount_minor": null,
+            "evidence_ref": "8927589d29c547629bf4b0b78e2dda67",
+            "evidence_bounds": [
+              308,
+              2641,
+              792,
+              2679
+            ],
+            "verification": "unconfirmed",
+            "reason": "discount_decimal_unconfirmed"
+          }
+        ],
+        "discount_total_minor": null
+      }
+    },
+    "purchase": {
+      "baseline": {
+        "id": "current_selection",
+        "label": "你勾选的待结算商品合计",
+        "status": "verified",
+        "amount_minor": 799900,
+        "price_basis": "user_selected_cart_total",
+        "evidence_ref": "8927589d29c547629bf4b0b78e2dda67",
+        "observed_at": "2026-12-01T06:36:24.003+00:00",
+        "product": null,
+        "configuration": null,
+        "quantity": null,
+        "shop": null,
+        "checkout_label": "结算(1)",
+        "checkout_condition": null,
+        "extra_spend_minor": 0,
+        "savings_minor": null,
+        "selected_count": 1,
+        "items": [],
+        "item_details_complete": false,
+        "observing": false
+      },
+      "offer_ledger": [
+        {
+          "label": "平台满5000元减500元家电数码消费券",
+          "kind": "PLATFORM_COUPON",
+          "source_text": "¥500；满5000元减500元家电数码消费券",
+          "product": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": null,
+          "scope": "PLATFORM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "1c4ce1ed32f0420fb56db238579c7f76",
+          "evidence_refs": [
+            "1c4ce1ed32f0420fb56db238579c7f76",
+            "d0e8594461004ccab73118ec0daaf282"
+          ],
+          "application": "conditional",
+          "applied": "CONDITIONAL",
+          "condition": "¥500；满5000元减500元家电数码消费券",
+          "amount_minor": 50000,
+          "threshold_minor": 500000,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:35:54.883440+00:00"
+        },
+        {
+          "label": "订单满送赠品",
+          "kind": "GIFT",
+          "source_text": "订单满送赠品；满1件，送1份赠品（赠完即止）",
+          "product": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": null,
+          "scope": "ITEM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "reward": {
+            "quantity": null,
+            "unit": null,
+            "quantity_basis": "unknown",
+            "status": "conditional",
+            "direction": "unknown",
+            "program": null,
+            "condition": "订单满送赠品；满1件，送1份赠品（赠完即止）",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "3011f416a0b24991a7f30af18b938693",
+              "6281f10901814274b0437c3f48ad8a91"
+            ]
+          },
+          "evidence_ref": "3011f416a0b24991a7f30af18b938693",
+          "evidence_refs": [
+            "3011f416a0b24991a7f30af18b938693",
+            "6281f10901814274b0437c3f48ad8a91"
+          ],
+          "application": "conditional",
+          "applied": "CONDITIONAL",
+          "condition": "订单满送赠品；满1件，送1份赠品（赠完即止）",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "gift",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:36:01.936652+00:00"
+        },
+        {
+          "label": "天猫积分",
+          "kind": "COINS",
+          "source_text": "天猫积分；购买预计可得799积分",
+          "product": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": null,
+          "scope": "PLATFORM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "reward": {
+            "quantity": 799,
+            "unit": "积分",
+            "quantity_basis": "estimated",
+            "status": "conditional",
+            "direction": "earned",
+            "program": "天猫积分",
+            "condition": "购买预计可得799积分",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "3011f416a0b24991a7f30af18b938693",
+              "6281f10901814274b0437c3f48ad8a91"
+            ]
+          },
+          "evidence_ref": "3011f416a0b24991a7f30af18b938693",
+          "evidence_refs": [
+            "3011f416a0b24991a7f30af18b938693",
+            "6281f10901814274b0437c3f48ad8a91"
+          ],
+          "application": "observed",
+          "applied": "UNKNOWN",
+          "condition": "购买预计可得799积分",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "points",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:36:01.936652+00:00"
+        },
+        {
+          "label": "无使用门槛立减优惠",
+          "kind": "DIRECT_DISCOUNT",
+          "source_text": "¥500；立减优惠；无使用门槛；有效期至2026.12.16 23:59",
+          "product": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": null,
+          "scope": "ITEM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "d0e8594461004ccab73118ec0daaf282",
+          "evidence_refs": [
+            "d0e8594461004ccab73118ec0daaf282"
+          ],
+          "application": "observed",
+          "applied": "UNKNOWN",
+          "condition": "无使用门槛",
+          "amount_minor": 50000,
+          "threshold_minor": 0,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:35:54.883440+00:00"
+        },
+        {
+          "label": "包邮",
+          "kind": "SHIPPING",
+          "source_text": "包邮；同地址下单部分地区满69包邮",
+          "product": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": null,
+          "scope": "CROSS_SHOP",
+          "state": "REGION_LIMITED",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "3011f416a0b24991a7f30af18b938693",
+          "evidence_refs": [
+            "3011f416a0b24991a7f30af18b938693",
+            "6281f10901814274b0437c3f48ad8a91"
+          ],
+          "application": "conditional",
+          "applied": "CONDITIONAL",
+          "condition": "包邮；同地址下单部分地区满69包邮",
+          "amount_minor": null,
+          "threshold_minor": 6900,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:36:01.936652+00:00"
+        },
+        {
+          "label": "平台优惠",
+          "kind": "DIRECT_DISCOUNT",
+          "source_text": "¥500；平台优惠",
+          "product": "加赠专业影像套装】Xiaomi 17 Ultra 徕卡版手机小米徕卡联合研发小米官方旗舰店",
+          "shop": null,
+          "scope": "PLATFORM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "3011f416a0b24991a7f30af18b938693",
+          "evidence_refs": [
+            "3011f416a0b24991a7f30af18b938693"
+          ],
+          "application": "observed",
+          "applied": "UNKNOWN",
+          "condition": "¥500；平台优惠",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:35:58.549935+00:00"
+        }
+      ]
+    },
+    "offer_rules": [
+      {
+        "kind": "included_benefits",
+        "source_text": "当前券后价己计入您的消费券、红包、购物券、淘金币等权益展",
+        "scope": "display_price",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "1c4ce1ed32f0420fb56db238579c7f76"
+        ],
+        "evidence_ref": "1c4ce1ed32f0420fb56db238579c7f76"
+      },
+      {
+        "kind": "price_estimate",
+        "source_text": "以上优惠为系统根据可享活动优惠的预估值,查看详情>",
+        "scope": "section",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "1c4ce1ed32f0420fb56db238579c7f76"
+        ],
+        "evidence_ref": "1c4ce1ed32f0420fb56db238579c7f76"
+      },
+      {
+        "kind": "included_benefits",
+        "source_text": "当前券后价己计入您的消费券、红包、购物券、淘金币等权益展",
+        "scope": "display_price",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "d0e8594461004ccab73118ec0daaf282"
+        ],
+        "evidence_ref": "d0e8594461004ccab73118ec0daaf282"
+      },
+      {
+        "kind": "price_estimate",
+        "source_text": "以上优惠为系统根据可亨活动/优惠的预估值,查看详情惰>",
+        "scope": "section",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "d0e8594461004ccab73118ec0daaf282"
+        ],
+        "evidence_ref": "d0e8594461004ccab73118ec0daaf282"
+      },
+      {
+        "kind": "included_benefits",
+        "source_text": "当前券后价己计入您的消费券、红包、购物券、淘金币等权益展",
+        "scope": "display_price",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "3011f416a0b24991a7f30af18b938693"
+        ],
+        "evidence_ref": "3011f416a0b24991a7f30af18b938693"
+      },
+      {
+        "kind": "price_estimate",
+        "source_text": "以上优惠为系统根据可享活动优惠的预估值,查看详情>",
+        "scope": "section",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "3011f416a0b24991a7f30af18b938693"
+        ],
+        "evidence_ref": "3011f416a0b24991a7f30af18b938693"
+      },
+      {
+        "kind": "included_benefits",
+        "source_text": "当前券后价己计入您的消费券、红包、购物券、淘金币等权益展",
+        "scope": "display_price",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "6281f10901814274b0437c3f48ad8a91"
+        ],
+        "evidence_ref": "6281f10901814274b0437c3f48ad8a91"
+      },
+      {
+        "kind": "price_estimate",
+        "source_text": "以上优惠为系统根据可享活动优惠的预估值,查看详情>",
+        "scope": "section",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "6281f10901814274b0437c3f48ad8a91"
+        ],
+        "evidence_ref": "6281f10901814274b0437c3f48ad8a91"
+      }
+    ]
+  },
+  "jd": {
+    "platform": "JD",
+    "title": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+    "cart_frame_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+    "cart_observed_at": "2026-12-01T06:41:38.150+00:00",
+    "offer_status": "partial",
+    "offer_coverage": "partial",
+    "cart": {
+      "title": null,
+      "row_bounds": null,
+      "spec": null,
+      "quantity": null,
+      "selected": null,
+      "selected_count": 1,
+      "cart_total_minor": null,
+      "target_total_minor": null,
+      "threshold": null,
+      "expected_quantity": 1,
+      "matching_rows": 0,
+      "spec_conflict": false,
+      "selected_sku_in_cart": false,
+      "checkout_label": "去结算(1)",
+      "checkout_condition": null,
+      "footer_diagnostic": {
+        "frame_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+        "reason": "footer_amount_ocr_unsupported",
+        "attempts": [
+          {
+            "kind": "full_frame_ocr",
+            "bounds": [
+              256,
+              2517,
+              992,
+              2715
+            ],
+            "records": [
+              {
+                "text": "y6449.o0",
+                "bounds": [
+                  672,
+                  2572,
+                  902,
+                  2637
+                ]
+              },
+              {
+                "text": "共减¥500.00 |明细へ",
+                "bounds": [
+                  583,
+                  2656,
+                  908,
+                  2690
+                ]
+              }
+            ],
+            "amounts_minor": [],
+            "decimal_evidence": []
+          },
+          {
+            "kind": "footer_crop_ocr",
+            "bounds": [
+              256,
+              2517,
+              992,
+              2715
+            ],
+            "records": [
+              {
+                "text": "¥6449.o0",
+                "bounds": [
+                  674,
+                  2573,
+                  905,
+                  2638
+                ],
+                "source_frame_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+                "crop_ref": "355301121e9a2114322ef6b2ad0e5515"
+              },
+              {
+                "text": "共减¥500.00 1明细へ",
+                "bounds": [
+                  582,
+                  2657,
+                  907,
+                  2689
+                ],
+                "source_frame_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+                "crop_ref": "355301121e9a2114322ef6b2ad0e5515"
+              }
+            ],
+            "amounts_minor": [],
+            "decimal_evidence": []
+          }
+        ],
+        "crop_used": true
+      },
+      "quote_scope": "user_selected_cart",
+      "user_handoff": "0a83eba3835844b0b6a258124b2bf50a",
+      "basket_total_minor": null,
+      "selected_items": [],
+      "item_details_complete": false,
+      "isolation_required": false,
+      "selection_review_required": false,
+      "image_row_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+      "reading_fingerprint": "721d3ec88f74ccb1eb4ed2e90ecfff7f1f10066c101d587c82464e37078fdca6",
+      "threshold_promotions": {
+        "promotions": [],
+        "discount_summary": [
+          {
+            "text": "共减¥500.00 |明细へ",
+            "amount_minor": 50000,
+            "evidence_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+            "evidence_bounds": [
+              583,
+              2656,
+              908,
+              2690
+            ],
+            "verification": "image_and_tree"
+          }
+        ],
+        "discount_total_minor": 50000
+      }
+    },
+    "purchase": {
+      "baseline": {
+        "id": "current_selection",
+        "label": "你勾选的待结算商品合计",
+        "status": "pending",
+        "amount_minor": null,
+        "price_basis": "user_selected_cart_total",
+        "evidence_ref": "0e176cc8a2bc4197a560c8cf81dbc131",
+        "observed_at": "2026-12-01T06:41:38.150+00:00",
+        "product": null,
+        "configuration": null,
+        "quantity": null,
+        "shop": null,
+        "checkout_label": "去结算(1)",
+        "checkout_condition": null,
+        "extra_spend_minor": 0,
+        "savings_minor": null,
+        "selected_count": 1,
+        "items": [],
+        "item_details_complete": false,
+        "observing": true
+      },
+      "offer_ledger": [
+        {
+          "label": "购物返京豆",
+          "kind": "COINS",
+          "source_text": "返京豆；京东购物返京豆，订单完成后最高可返322京豆；特殊渠道订单不参与购物返豆，以订单实际返豆为准",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "scope": "PLATFORM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "reward": {
+            "quantity": 322,
+            "unit": "京豆",
+            "quantity_basis": "up_to",
+            "status": "conditional",
+            "direction": "earned",
+            "program": "京豆",
+            "condition": "返京豆；京东购物返京豆，订单完成后最高可返322京豆；特殊渠道订单不参与购物返豆，以订单实际返豆为准",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "858945d210c0474fb3c84d3b7a34d7bd"
+            ]
+          },
+          "evidence_ref": "858945d210c0474fb3c84d3b7a34d7bd",
+          "evidence_refs": [
+            "858945d210c0474fb3c84d3b7a34d7bd"
+          ],
+          "application": "observed",
+          "applied": "UNKNOWN",
+          "condition": "返京豆；京东购物返京豆，订单完成后最高可返322京豆；特殊渠道订单不参与购物返豆，以订单实际返豆为准",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "points",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:38:23.752705+00:00"
+        },
+        {
+          "label": "国家贴息白条12期免息",
+          "kind": "PAYMENT",
+          "source_text": "国家贴息；免息 白条优惠；享国家消费贴息优惠，白条12期免息，最高省息费660.48元；白条购买",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "scope": "PLATFORM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "reward": {
+            "quantity": null,
+            "unit": null,
+            "quantity_basis": "unknown",
+            "status": "conditional",
+            "direction": "unknown",
+            "program": null,
+            "condition": "国家贴息；免息 白条优惠；享国家消费贴息优惠，白条12期免息，最高省息费660.48元；白条购买",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "464dfb0f1e354287ad3e2f05875d8580",
+              "5996a9e75c4a470187a03afca0503d7c"
+            ]
+          },
+          "evidence_ref": "5996a9e75c4a470187a03afca0503d7c",
+          "evidence_refs": [
+            "464dfb0f1e354287ad3e2f05875d8580",
+            "5996a9e75c4a470187a03afca0503d7c"
+          ],
+          "application": "conditional",
+          "applied": "CONDITIONAL",
+          "condition": "国家贴息；免息 白条优惠；享国家消费贴息优惠，白条12期免息，最高省息费660.48元；白条购买",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "financing_benefit",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:38:30.499311+00:00"
+        },
+        {
+          "label": "PLUS额外省44.74元",
+          "kind": "MEMBER",
+          "source_text": "PLUS额外省44.74元",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "scope": "MEMBER",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "038abc05bd7b4baa8cb3916854d41d93",
+          "evidence_refs": [
+            "038abc05bd7b4baa8cb3916854d41d93"
+          ],
+          "application": "observed",
+          "applied": "UNKNOWN",
+          "condition": "PLUS额外省44.74元",
+          "amount_minor": 4474,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:38:26.557969+00:00"
+        },
+        {
+          "label": "满30元返5元券",
+          "kind": "PLATFORM_COUPON",
+          "source_text": "满30元返5元券；实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "scope": "PLATFORM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "reward": {
+            "quantity": null,
+            "unit": null,
+            "quantity_basis": "unknown",
+            "status": "conditional",
+            "direction": "unknown",
+            "program": null,
+            "condition": "满30元返5元券；实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "464dfb0f1e354287ad3e2f05875d8580",
+              "5996a9e75c4a470187a03afca0503d7c",
+              "858945d210c0474fb3c84d3b7a34d7bd"
+            ]
+          },
+          "evidence_ref": "858945d210c0474fb3c84d3b7a34d7bd",
+          "evidence_refs": [
+            "464dfb0f1e354287ad3e2f05875d8580",
+            "5996a9e75c4a470187a03afca0503d7c",
+            "858945d210c0474fb3c84d3b7a34d7bd"
+          ],
+          "application": "conditional",
+          "applied": "CONDITIONAL",
+          "condition": "满30元返5元券；实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "later_reward",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:38:33.535796+00:00"
+        },
+        {
+          "label": "以旧换新券",
+          "kind": "TRADE_IN",
+          "source_text": "¥30；以旧换新券；仅限指定型号使用，旧机满100可用；2026.12.02前有效；立即领取",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "scope": "ITEM",
+          "state": "CLAIMABLE",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "5ebd297a1cd2406885739650375ecf3a",
+          "evidence_refs": [
+            "5ebd297a1cd2406885739650375ecf3a"
+          ],
+          "application": "conditional",
+          "applied": "CONDITIONAL",
+          "condition": "仅限指定型号使用，旧机满100可用，2026.12.02前有效",
+          "amount_minor": null,
+          "threshold_minor": 10000,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:38:38.245400+00:00"
+        },
+        {
+          "label": "旧换新补贴",
+          "kind": "TRADE_IN",
+          "source_text": "旧换新补贴购此商品30天内回收旧品享至高¥1000专属补贴",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "scope": "ITEM",
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_verified",
+          "evidence_ref": "5996a9e75c4a470187a03afca0503d7c",
+          "evidence_refs": [
+            "5996a9e75c4a470187a03afca0503d7c"
+          ],
+          "application": "observed",
+          "applied": "UNKNOWN",
+          "condition": "旧换新补贴购此商品30天内回收旧品享至高¥1000专属补贴",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "cash_discount",
+          "stacking": "UNKNOWN",
+          "observed_at": "2026-12-01T06:38:30.499311+00:00"
+        },
+        {
+          "label": "京豆奖励",
+          "kind": "COINS",
+          "source_text": "「返京豆京东购物返京豆,订单完成后最高可返322京豆。特殊；渠道订单不参与购物返豆,以门订单实际返豆为准。",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_observed",
+          "reward": {
+            "quantity": 322,
+            "unit": "京豆",
+            "quantity_basis": "up_to",
+            "status": "conditional",
+            "direction": "earned",
+            "program": "京豆",
+            "condition": "「返京豆京东购物返京豆,订单完成后最高可返322京豆。特殊；渠道订单不参与购物返豆,以门订单实际返豆为准。",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "464dfb0f1e354287ad3e2f05875d8580"
+            ]
+          },
+          "evidence_ref": "464dfb0f1e354287ad3e2f05875d8580",
+          "evidence_refs": [
+            "464dfb0f1e354287ad3e2f05875d8580"
+          ],
+          "application": "observed",
+          "applied": "CONDITIONAL",
+          "condition": "「返京豆京东购物返京豆,订单完成后最高可返322京豆。特殊；渠道订单不参与购物返豆,以门订单实际返豆为准。",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "points",
+          "observed_at": "2026-12-01T06:38:33.535796+00:00"
+        },
+        {
+          "label": "京豆奖励",
+          "kind": "COINS",
+          "source_text": "「返京豆京东购物返京豆,订单完成后最高可返322京豆。特殊；渠道汀单不参与购物返豆,以门订单实际返豆为准。",
+          "product": "小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】 自营  小米（MI） 17 Ultra 徕卡 2 亿像素光学变焦 第五代骁龙 8 至尊版 12+512 白色 5G手机【赠话费券】",
+          "shop": null,
+          "state": "UNKNOWN",
+          "applied_in": "detail_display",
+          "verification": "image_observed",
+          "reward": {
+            "quantity": 322,
+            "unit": "京豆",
+            "quantity_basis": "up_to",
+            "status": "conditional",
+            "direction": "earned",
+            "program": "京豆",
+            "condition": "「返京豆京东购物返京豆,订单完成后最高可返322京豆。特殊；渠道汀单不参与购物返豆,以门订单实际返豆为准。",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "5996a9e75c4a470187a03afca0503d7c"
+            ]
+          },
+          "evidence_ref": "5996a9e75c4a470187a03afca0503d7c",
+          "evidence_refs": [
+            "5996a9e75c4a470187a03afca0503d7c"
+          ],
+          "application": "observed",
+          "applied": "CONDITIONAL",
+          "condition": "「返京豆京东购物返京豆,订单完成后最高可返322京豆。特殊；渠道汀单不参与购物返豆,以门订单实际返豆为准。",
+          "amount_minor": null,
+          "threshold_minor": null,
+          "percent_off": null,
+          "benefit_type": "points",
+          "observed_at": "2026-12-01T06:38:30.499311+00:00"
+        }
+      ]
+    },
+    "offer_rules": [
+      {
+        "kind": "price_estimate",
+        "source_text": "以上仅为初步预估,不代表最终价格,点击查看规则 0",
+        "scope": "section",
+        "verification": "image_observed",
+        "evidence_refs": [
+          "858945d210c0474fb3c84d3b7a34d7bd"
+        ],
+        "evidence_ref": "858945d210c0474fb3c84d3b7a34d7bd"
+      }
+    ]
+  },
+  "model_answer": {
+    "identity": {
+      "status": "unknown",
+      "reason": "购物车未提供规格明细；详情商品与已勾选小米17 Ultra徕卡版的型号、颜色/存储等匹配及优惠资格待结算核实。"
+    },
+    "rows": [
+      {
+        "source_ids": [
+          "offer-090a473e394c0a8e"
+        ],
+        "title": "满5000减500数码消费券",
+        "description": "平台家电数码消费券，已计入当前券后展示价。",
+        "condition": "消费券面额500元，需满5000元可用；券后价预估，实际可用与账户资格待结算核实。"
+      },
+      {
+        "source_ids": [
+          "offer-ce9ab8f184f50872"
+        ],
+        "title": "订单满1件送1份赠品",
+        "description": "订单满额赠礼，赠完即止。",
+        "condition": "满1件送1份赠品，赠完即止；赠品内容、数量及资格待订单确认。"
+      },
+      {
+        "source_ids": [
+          "offer-85e8229dfdf7a0fc"
+        ],
+        "title": "预计可得799天猫积分",
+        "description": "购买该商品预计可累计的天猫积分。",
+        "condition": "购买预计可得799积分，实际到账与使用规则以天猫积分为准。"
+      },
+      {
+        "source_ids": [
+          "offer-e97d103fdfa5ef14"
+        ],
+        "title": "无门槛立减500元",
+        "description": "立减优惠，无使用门槛。",
+        "condition": "立减500元，无使用门槛；有效期至2026.12.16 23:59，是否本单已享待结算核实。"
+      },
+      {
+        "source_ids": [
+          "offer-cfba6d51b77fa76c"
+        ],
+        "title": "同地址满69元包邮",
+        "description": "部分地区同地址下单满额包邮。",
+        "condition": "同地址下单，部分地区满69元包邮；地区、重量及最终运费以结算页为准。"
+      },
+      {
+        "source_ids": [
+          "offer-c6a52eca4ab3ac8a"
+        ],
+        "title": "平台优惠500元",
+        "description": "平台优惠，已计入价格展示。",
+        "condition": "平台优惠500元；为系统预估值，与消费券、红包、购物券等权益关系待结算核实。"
+      }
+    ]
+  }
+}
