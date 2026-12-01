@@ -513,7 +513,11 @@ class GuidedFlowTests(unittest.TestCase):
         pick = self.wait('pick')
         self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
         self.assertEqual(self.bridge.submitted_query, research['data']['search_query'])
-        events = [e['kind'] for e in self.store.events(self.id)]
+        # The worker saves HUMAN_WAIT and then appends its handoff event under
+        # this condition. Wait for that transition to finish before auditing
+        # event order; a state-only poll can otherwise observe the middle.
+        with self.runtime._condition:
+            events = [e['kind'] for e in self.store.events(self.id)]
         self.assertLess(events.index('GUIDED_RESULTS_VERIFIED'), max(i for i, e in enumerate(events) if e == 'GUIDED_HANDOFF'))
         self.assertTrue(pick['context']['guided']['result_ref'])
         self.assertEqual(self.bridge.calls.count('guided_picture'), 0)
