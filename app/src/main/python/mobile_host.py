@@ -858,6 +858,7 @@ def _ground_positions(answer, schema, anchors, size):
 
 
 class MobileModelEngine:
+    supports_offer_interpretation = True
     execution_profile = 'pc_fused_v1'
     supports_web_research = True
     supports_goal_options = True
@@ -975,6 +976,8 @@ class MobileModelEngine:
         _rpc(self.bridge, 'cancel', {'task_id': task_id})
 
     def call(self, role, task_id, input_data, images=None, cancelled=None):
+        if role == 'offer_interpreter':
+            return self._interpret_offers(task_id, input_data, images, cancelled)
         if role == 'demand' and input_data.get('subtask') == 'conversation_intent':
             return self._conversation_intent(task_id, input_data, images, cancelled)
         if (role == 'demand' and input_data.get('subtask') == 'prepare_platform_search'
@@ -1007,6 +1010,53 @@ class MobileModelEngine:
         result['status'] = next((s for s in ('FAILED', 'WAITING_USER', 'PARTIAL') if s in statuses), 'SUCCESS')
         result['summary'] = left['summary'] + '；' + right['summary']
         return result
+
+    def _interpret_offers(self, task_id, input_data, images=None, cancelled=None):
+        """One additional Doubao call, independent of screenshot extraction."""
+        from offer_interpretation import SCHEMA, INSTRUCTIONS
+        from agents import EngineError, validate_shape
+        request_id = uuid.uuid4().hex
+        started = time.monotonic()
+        while not self._slots.acquire(timeout=.25):
+            if time.monotonic()-started > 30 or cancelled and cancelled():
+                raise EngineError('优惠解读等待超时或已取消')
+        try:
+            if cancelled and cancelled():
+                raise EngineError('优惠解读已取消')
+            self.pin(task_id)
+            directory = self.store.data_dir / 'tasks' / task_id
+            directory.mkdir(parents=True, exist_ok=True)
+            if len(images or []) > 8:
+                raise EngineError('优惠解读截图超过上限')
+            payload = {'role': 'offer_interpreter', 'subtask': 'explain_saved_offers',
+                'task_id': task_id, 'request_id': request_id, 'instructions': INSTRUCTIONS,
+                'input': input_data, 'schema': SCHEMA, 'web_search': False,
+                'response_mode': 'structure', 'direct_image_result': True,
+                'images': images or [],
+                'max_output_tokens': 4000, 'request_budget_ms': 30000}
+            with self._lock:
+                self._active[request_id] = {'role': 'offer_interpreter', 'task_id': task_id}
+            self.store.event(task_id, 'ROLE_START', role='offer_interpreter', step_id=request_id,
+                message='豆包正在整理优惠结论', data={'web_search': False, 'fingerprint': input_data['fingerprint'],
+                    'source_count': len(input_data['sources']), 'rule_ids': [r['id'] for r in input_data['rules']]})
+            (directory / ('input-'+request_id+'.json')).write_text(json.dumps(input_data, ensure_ascii=False))
+            response = _rpc(self.bridge, 'model', payload)
+            if cancelled and cancelled():
+                raise EngineError('优惠解读已取消')
+            answer = _first_json_object(response.get('content'))
+            validate_shape(answer, SCHEMA)
+            (directory / ('output-'+request_id+'.json')).write_text(json.dumps(answer, ensure_ascii=False))
+            self.store.event(task_id, 'ROLE_END', role='offer_interpreter', step_id=request_id,
+                status='SUCCESS', message='优惠解读完成', duration_ms=(time.monotonic()-started)*1000)
+            return {'status': 'SUCCESS', 'data': answer}
+        except Exception as error:
+            self.store.event(task_id, 'ROLE_END', role='offer_interpreter', step_id=request_id,
+                status='FAILED', message='优惠解读未完成，使用基础结果', data={'reason': type(error).__name__})
+            raise
+        finally:
+            with self._lock:
+                self._active.pop(request_id, None)
+            self._slots.release()
 
     def _conversation_intent(self, task_id, input_data, images=None, cancelled=None):
         from conversation_intent import SCHEMA, RULES
