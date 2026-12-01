@@ -601,11 +601,22 @@ def offer_action(observation, captured):
     if target.get('offer_entry_fallback') and label(target) in ENTRY - SECTION:
         return {**action, 'visual_entry': True}
     siblings = {n['id'] for n in observation['targets'] if n.get('parent_id') == target.get('parent_id')}
+    by_id = {n['id']: n for n in observation['targets']}
+    def same_offer_group(node):
+        # A carousel can wrap each benefit in several nested containers. Its
+        # text must still descend from this arrow's own sibling group; geometry
+        # below independently keeps evidence on the arrow's visible row.
+        seen = set()
+        while node and node['id'] not in seen:
+            if node['id'] in siblings:
+                return True
+            seen.add(node['id'])
+            node = by_id.get(node.get('parent_id'))
+        return False
     for node in observation['targets']:
         x1, y1, x2, y2 = node['bounds']
-        same_group = node['id'] in siblings or node.get('parent_id') in siblings
         text = label(node)
-        if (same_group and x2 <= left and top <= (y1 + y2) / 2 <= bottom
+        if (same_offer_group(node) and x2 <= left and top <= (y1 + y2) / 2 <= bottom
                 and re.search(r'\d', text) and (OFFER.search(text) or re.search(r'补后约\s*[¥￥]', text))):
             return {**action, 'visual_entry': True}
     return None
