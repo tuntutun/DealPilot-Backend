@@ -139,6 +139,15 @@ def project(context, patch, task):
         cart = readings.get('cart') or {}
         guide = context['guided'] if side == current else None
         report = context.get('platform_reports', {}).get(side)
+        # Coverage belongs to this saved observation, just like the offer text.
+        # Older reports omitted it, making the same JD capture look incomplete
+        # in the report but partially read in the live guide.
+        if (guide is not None and report is not None and guide.get('cart_frame_ref')
+                and guide.get('cart_frame_ref') == report.get('cart_frame_ref')
+                and guide.get('platform') == report.get('platform')):
+            for field in ('offer_tab_coverage', 'offer_tab_transitions'):
+                if field in guide:
+                    report[field] = copy.deepcopy(guide[field])
         offer = offer_summary(readings, guide or report or {})
         for target in (guide, report):
             if target is None:

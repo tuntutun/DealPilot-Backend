@@ -63,7 +63,13 @@ class InterpretationTests(unittest.TestCase):
                        lambda a:a['rows'][0].update(description='再省9999元'),
                        lambda a:a['rows'].append(copy.deepcopy(a['rows'][0]))):
             value=answer(data); mutate(value)
-            with self.assertRaises(ValueError): output.validate(value,data)
+            result=output.validate(value,data)
+            self.assertTrue(result['rejected_rows'])
+            self.assertEqual(result['baseline'],data['baseline'])
+            self.assertEqual(len(result['rows']),len(data['sources']))
+            self.assertEqual(len({tuple(row['source_ids']) for row in result['rows']}),len(result['rows']))
+            self.assertNotIn('保证到账',' '.join(row['description'] for row in result['rows']))
+            self.assertNotIn('9999',' '.join(row['description'] for row in result['rows']))
         valid=output.validate(answer(data),data)
         self.assertEqual(valid['baseline'],data['baseline'])
         self.assertTrue(any('特殊渠道' in s for s in valid['rows'][0]['source_conditions']))

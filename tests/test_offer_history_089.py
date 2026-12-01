@@ -9,6 +9,7 @@ import test_offer_interpretation as original
 import guided_interpretation as jobs
 import offer_interpretation as output
 import offer_fingerprint_v1 as legacy
+import offer_history
 
 
 def report():
@@ -47,7 +48,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result['baseline']['amount_minor'], 799900)
         self.assertIsNone(result['baseline']['savings_minor'])
         self.assertEqual(len(result['sources']), 7)
-        self.assertTrue(any(row['description'] == '已读取此项优惠，适用条件待核实。' for row in result['rows']))
+        self.assertEqual(result['presentation_version'], output.PRESENTATION_VERSION)
+        self.assertFalse(any('已读取此项优惠' in row['description'] for row in result['rows']))
         self.assertEqual(self.store.task['status'], 'COMPLETED')
 
     def test_legacy_pending_and_fallback_settle_without_retry(self):
@@ -108,6 +110,68 @@ class HistoryTests(unittest.TestCase):
         value['cart_frame_ref'] = 'newer-capture'
         jobs.resume(self.runtime, 't')
         self.assertEqual(len(self.queued), 1)
+
+    def current_fingerprint_old_presentation(self, state='fallback'):
+        value = report()
+        data = output.build(value)
+        old = {**data, 'state': state, 'rows': [
+            {'source_ids': [s['id']], 'title': s['title'], 'description': s['text'], 'condition': ''}
+            for s in data['sources']]}
+        old['identity'] = {'status': 'unknown', 'reason': 'historical identity'}
+        old['rules'] = [{'id': 'historical-rule', 'text': 'historical rule snapshot'}]
+        old['sources'][0]['rule_reference_value'] = {'amount_minor': 0, 'rule_id': 'historical-rule', 'label': 'old reference'}
+        digest = output.fingerprint(value)
+        self.store.task['context']['platform_reports'] = {'source': value}
+        self.store.task['result'] = {'platform_reports': {'source': copy.deepcopy(value)}}
+        self.store.task['context']['offer_interpretations'] = {'source': {
+            'fingerprint': digest, 'evidence_digest': digest, 'result': old}}
+        return old
+
+    def test_089_cached_fallback_and_ready_locally_shorten_once_without_editor(self):
+        for state in ('fallback', 'ready', 'pending'):
+            with self.subTest(state=state):
+                old = copy.deepcopy(self.current_fingerprint_old_presentation(state))
+                jobs.resume(self.runtime, 't')
+                migrated = self.store.task['context']['offer_interpretations']['source']
+                result = migrated['result']
+                self.assertEqual(result['presentation_version'], 2)
+                self.assertEqual(result['identity'], old['identity'])
+                self.assertEqual(result['rules'], old['rules'])
+                self.assertEqual(result['baseline'], old['baseline'])
+                self.assertEqual(result['membership'], '')
+                self.assertEqual(result['sources'][0]['rule_reference_value'], old['sources'][0]['rule_reference_value'])
+                self.assertFalse(any(r['description'] == old['sources'][0]['text'] for r in result['rows']))
+                before = copy.deepcopy(self.store.task)
+                for _ in range(3):
+                    jobs.resume(self.runtime, 't')
+                    jobs.project(self.store.task['context'])
+                self.assertEqual(self.store.task, before)
+                self.assertEqual(self.queued, [])
+                self.engine.call.assert_not_called()
+
+    def test_089_cache_with_new_evidence_still_calls_editor_exactly_once(self):
+        self.current_fingerprint_old_presentation()
+        self.store.task['context']['platform_reports']['source']['cart_frame_ref'] = 'new-cart'
+        jobs.resume(self.runtime, 't')
+        self.assertEqual(len(self.queued), 1)
+        self.flush()
+        for _ in range(3):
+            jobs.resume(self.runtime, 't')
+        self.assertEqual(self.queued, [])
+        self.engine.call.assert_called_once()
+
+    def test_reprojection_does_not_accept_local_fallback_as_valid_old_editor(self):
+        data = output.build(report())
+        source = copy.deepcopy(data['sources'][0])
+        source['originals'].append('previous alias')
+        old = {**copy.deepcopy(data), 'state': 'ready', 'sources': [
+            copy.deepcopy(source), {**copy.deepcopy(source), 'id': 'old-alias', 'text': 'previous alias'}],
+            'rows': [
+                {'source_ids': [source['id']], 'title': '旧优惠', 'description': '再省999999元', 'condition': ''},
+                {'source_ids': ['old-alias'], 'title': '已有优惠说明', 'description': '先确认适用条件再使用。', 'condition': ''}]}
+        result = offer_history._reproject(old, {**data, 'sources': [source]})
+        self.assertEqual(result['rows'][0]['title'], '已有优惠说明')
+        self.assertNotIn('999999', json.dumps(result['rows'], ensure_ascii=False))
 
 
 if __name__ == '__main__':

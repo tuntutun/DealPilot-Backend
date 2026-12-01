@@ -1,0 +1,593 @@
+{
+  "taobao": {
+    "input": {
+      "version": 1,
+      "platform": "TAOBAO_FAMILY",
+      "baseline": {
+        "amount_minor": 515100,
+        "savings_minor": null,
+        "evidence_ref": "70da86b33d594cada640b93d9cbebe77"
+      },
+      "identity": {
+        "status": "unknown",
+        "reason": "优惠与购物车是否为同一商品、规格仍待核实"
+      },
+      "sources": [
+        {
+          "id": "offer-d17fe4ead4313711",
+          "section": "opportunities",
+          "text": "领取政府补贴10%",
+          "title": "领取政府补贴10%",
+          "verification": "image_verified",
+          "application": "conditional",
+          "applied_in": "detail_display",
+          "reward": {},
+          "product": "12期免息】Xiaomi 17 Max手机新品新款上市小米官网手机徕卡联合研发小米官方旗舰店小米17max手机",
+          "shop": null,
+          "evidence_refs": [
+            "cc1a68067aaf4aab8111cb4be328cd76"
+          ],
+          "originals": [
+            "领取政府补贴10%"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "offer-d866d6e71eabc757",
+          "section": "opportunities",
+          "text": "领政府补贴省500",
+          "title": "领政府补贴省500",
+          "verification": "image_verified",
+          "application": "conditional",
+          "applied_in": "detail_display",
+          "reward": {},
+          "product": "12期免息】Xiaomi 17 Max手机新品新款上市小米官网手机徕卡联合研发小米官方旗舰店小米17max手机",
+          "shop": null,
+          "evidence_refs": [
+            "cc1a68067aaf4aab8111cb4be328cd76"
+          ],
+          "originals": [
+            "领政府补贴省500"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "offer-03f61f49196ec1a7",
+          "section": "rewards",
+          "text": "天猫枳积分购买预计可得515积分",
+          "title": "积分奖励",
+          "verification": "image_observed",
+          "application": "observed",
+          "applied_in": "detail_display",
+          "reward": {
+            "quantity": 515,
+            "unit": "积分",
+            "quantity_basis": "estimated",
+            "status": "conditional",
+            "direction": "earned",
+            "program": "积分",
+            "condition": "天猫枳积分购买预计可得515积分",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "a2a76617c27843e5a030f164dc3438fb"
+            ]
+          },
+          "product": "12期免息】Xiaomi 17 Max手机新品新款上市小米官网手机徕卡联合研发小米官方旗舰店小米17max手机",
+          "shop": null,
+          "evidence_refs": [
+            "a2a76617c27843e5a030f164dc3438fb"
+          ],
+          "originals": [
+            "天猫枳积分购买预计可得515积分"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "rule-aef1e4d987081d90",
+          "section": "restrictions",
+          "text": "当前券后价己计入您的消费券、红包、购物券、淘金币等权益",
+          "title": "使用限制",
+          "evidence_refs": [
+            "a2a76617c27843e5a030f164dc3438fb"
+          ],
+          "originals": [
+            "当前券后价己计入您的消费券、红包、购物券、淘金币等权益"
+          ]
+        },
+        {
+          "id": "rule-4d92618de3ee4c0e",
+          "section": "restrictions",
+          "text": "以上优惠为系统根据可享活动优惠的预估值,查看详情>",
+          "title": "使用限制",
+          "evidence_refs": [
+            "a2a76617c27843e5a030f164dc3438fb"
+          ],
+          "originals": [
+            "以上优惠为系统根据可享活动优惠的预估值,查看详情>"
+          ]
+        }
+      ],
+      "price_components": [],
+      "rules": [],
+      "coverage": "complete",
+      "additional_savings_minor": null,
+      "membership": "尚未核实会员费用和本单额外优惠，暂不能判断是否值得开通或几单回本。",
+      "detail_product": "12期免息】Xiaomi 17 Max手机新品新款上市小米官网手机徕卡联合研发小米官方旗舰店小米17max手机",
+      "cart_items": [
+        {
+          "title": "【12期兔】Xiaomi 17 Max手机",
+          "shop": null,
+          "spec": "晴空蓝、16GB+256GB",
+          "quantity": null,
+          "row_bounds": [
+            0,
+            647,
+            1280,
+            1089
+          ],
+          "details_missing": [
+            "商品数量"
+          ],
+          "row_evidence": {
+            "source": "image_and_ocr",
+            "ref": "70da86b33d594cada640b93d9cbebe77",
+            "checkbox_bounds": [
+              66,
+              766,
+              131,
+              831
+            ],
+            "title_bounds": [
+              487,
+              669,
+              1085,
+              713
+            ],
+            "quantity_bounds": [],
+            "quantity_crop_used": true
+          }
+        }
+      ],
+      "image_roles": [
+        {
+          "ref": "70da86b33d594cada640b93d9cbebe77",
+          "role": "cart"
+        },
+        {
+          "ref": "cc1a68067aaf4aab8111cb4be328cd76",
+          "role": "detail"
+        },
+        {
+          "ref": "a2a76617c27843e5a030f164dc3438fb",
+          "role": "offers"
+        }
+      ],
+      "subtask": "explain_saved_offers",
+      "fingerprint": "45bcbdbb5ed9f29937c3a9ad91ba66573d68efd8c42fd9b3401c9765d8a221a1"
+    },
+    "output": {
+      "identity": {
+        "status": "match",
+        "reason": "购物车勾选商品为【12期免息】Xiaomi 17 Max手机（晴空蓝 16GB+256GB），与详情展示的Xiaomi 17 Max手机为同一商品"
+      },
+      "rows": [
+        {
+          "source_ids": [
+            "offer-d17fe4ead4313711",
+            "offer-d866d6e71eabc757"
+          ],
+          "title": "政府补贴",
+          "description": "领取政府补贴，购买该Xiaomi 17 Max可享受对应减免",
+          "condition": "需主动领取政府补贴，补贴比例为10%，对应减免金额为500元，最终补贴后预估价格约4651元"
+        },
+        {
+          "source_ids": [
+            "offer-03f61f49196ec1a7"
+          ],
+          "title": "天猫积分奖励",
+          "description": "购买该商品预计可获得515天猫积分，可后续用于积分抵扣",
+          "condition": "为购买完成后预计可得的奖励积分，属于购后权益，不影响当前订单即时减价"
+        }
+      ]
+    }
+  },
+  "jd": {
+    "input": {
+      "version": 1,
+      "platform": "JD",
+      "baseline": {
+        "amount_minor": 406700,
+        "savings_minor": 53200,
+        "evidence_ref": "e1fb7daef67942d5832b5f88789820c5"
+      },
+      "identity": {
+        "status": "unknown",
+        "reason": "优惠与购物车是否为同一商品、规格仍待核实"
+      },
+      "sources": [
+        {
+          "id": "offer-97d8526ba878b9da",
+          "section": "rewards",
+          "text": "返京豆；京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。",
+          "title": "返京豆",
+          "verification": "image_verified",
+          "application": "observed",
+          "applied_in": "detail_display",
+          "reward": {
+            "quantity": 203,
+            "unit": "京豆",
+            "quantity_basis": "up_to",
+            "status": "conditional",
+            "direction": "earned",
+            "program": "京豆",
+            "condition": "返京豆；京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "94c87e3089c7440ab1946726ee53eca6",
+              "9ff975f220e246848fa295c03329c56b",
+              "f4d03475f8ad4c7e98340bcc1f1cfdc7"
+            ]
+          },
+          "product": "小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手   自营  小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手机 晴空蓝【赠话费券】",
+          "shop": null,
+          "evidence_refs": [
+            "9ff975f220e246848fa295c03329c56b",
+            "94c87e3089c7440ab1946726ee53eca6",
+            "f4d03475f8ad4c7e98340bcc1f1cfdc7"
+          ],
+          "originals": [
+            "返京豆；京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。"
+          ],
+          "summary_observations": [],
+          "rule_reference_value": {
+            "amount_minor": 203,
+            "rule_id": "jd.beans.redemption.20261201",
+            "label": "按页面最高数量折算，实际到账为准；按通用比例折算；不计入本单省钱，不代表可立即使用"
+          }
+        },
+        {
+          "id": "offer-c9e1fbf77cd7b87e",
+          "section": "opportunities",
+          "text": "领取国补购买立减¥532",
+          "title": "国家补贴购买立减",
+          "verification": "image_verified",
+          "application": "conditional",
+          "applied_in": "detail_display",
+          "reward": {},
+          "product": "小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手   自营  小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手机 晴空蓝【赠话费券】",
+          "shop": null,
+          "evidence_refs": [
+            "94c87e3089c7440ab1946726ee53eca6"
+          ],
+          "originals": [
+            "领取国补购买立减¥532"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "offer-4584ad8cc3274da7",
+          "section": "rewards",
+          "text": "满30元返5元券",
+          "title": "满30元返5元券",
+          "verification": "image_verified",
+          "application": "conditional",
+          "applied_in": "detail_display",
+          "reward": {
+            "quantity": null,
+            "unit": null,
+            "quantity_basis": "unknown",
+            "status": "conditional",
+            "direction": "unknown",
+            "program": null,
+            "condition": "满30元返5元券",
+            "expiry_text": null,
+            "redemption_text": null,
+            "cash_equivalent_minor": null,
+            "evidence_refs": [
+              "94c87e3089c7440ab1946726ee53eca6",
+              "f4d03475f8ad4c7e98340bcc1f1cfdc7"
+            ]
+          },
+          "product": "小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手   自营  小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手机 晴空蓝【赠话费券】",
+          "shop": null,
+          "evidence_refs": [
+            "94c87e3089c7440ab1946726ee53eca6",
+            "f4d03475f8ad4c7e98340bcc1f1cfdc7"
+          ],
+          "originals": [
+            "满30元返5元券"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "offer-756d9688a2602be5",
+          "section": "opportunities",
+          "text": "旧换新补贴；购此商品后30天内回收旧品享至高¥1000专属补贴",
+          "title": "旧换新补贴",
+          "verification": "image_verified",
+          "application": "observed",
+          "applied_in": "detail_display",
+          "reward": {},
+          "product": "小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手   自营  小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手机 晴空蓝【赠话费券】",
+          "shop": null,
+          "evidence_refs": [
+            "9ff975f220e246848fa295c03329c56b"
+          ],
+          "originals": [
+            "旧换新补贴；购此商品后30天内回收旧品享至高¥1000专属补贴"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "offer-64554fbb7f6ada7c",
+          "section": "opportunities",
+          "text": "限时立减32",
+          "title": "限时立减32",
+          "verification": "image_verified",
+          "application": "observed",
+          "applied_in": "detail_display",
+          "reward": {},
+          "product": "小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手   自营  小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手机 晴空蓝【赠话费券】",
+          "shop": null,
+          "evidence_refs": [
+            "94c87e3089c7440ab1946726ee53eca6",
+            "f4d03475f8ad4c7e98340bcc1f1cfdc7"
+          ],
+          "originals": [
+            "限时立减32"
+          ],
+          "summary_observations": []
+        },
+        {
+          "id": "rule-e02ad0e5503b8842",
+          "section": "restrictions",
+          "text": "以上仅为初步预估,不代表最终价格,点击查看规则 0",
+          "title": "使用限制",
+          "evidence_refs": [
+            "9ff975f220e246848fa295c03329c56b"
+          ],
+          "originals": [
+            "以上仅为初步预估,不代表最终价格,点击查看规则 0"
+          ]
+        }
+      ],
+      "price_components": [],
+      "rules": [
+        {
+          "id": "jd.beans.redemption.20261201",
+          "platform": "JD",
+          "topics": [
+            "京豆"
+          ],
+          "source_type": "official_help",
+          "title": "京豆使用说明",
+          "url": "https://help.jd.com/user/issue/167-4215.html",
+          "checked_at": "2026-12-01",
+          "review_until": "2026-12-31",
+          "effective_from": null,
+          "effective_to": null,
+          "scope": "平台通用说明；不证明本账号、本商品或本订单适用",
+          "text": "京豆按100:1抵扣现金金额，也可兑换权益。实物订单有品类排除，含政府补贴、政府消费券补贴商品；可用数量、比例及账号条件以结算页面为准。购后返豆与当前已有京豆分别看待。",
+          "rate_minor_per_point": 1
+        }
+      ],
+      "coverage": "partial",
+      "additional_savings_minor": null,
+      "membership": "尚未核实会员费用和本单额外优惠，暂不能判断是否值得开通或几单回本。",
+      "detail_product": "小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手   自营  小米（MI）小米17 Max 2亿像素徕卡超清主摄 8000mAh 小米金沙江电池 16GB+256GB 5G手机 晴空蓝【赠话费券】",
+      "cart_items": [
+        {
+          "title": "小米(MI)小米 17Ultra 徠卡2",
+          "shop": null,
+          "spec": "白色、16GB+512GB",
+          "quantity": null,
+          "row_bounds": [
+            0,
+            2188,
+            1280,
+            2356
+          ],
+          "details_missing": [
+            "商品数量"
+          ],
+          "row_evidence": {
+            "source": "image_and_ocr",
+            "ref": "e1fb7daef67942d5832b5f88789820c5",
+            "checkbox_bounds": [
+              155,
+              2215,
+              184,
+              2244
+            ],
+            "title_bounds": [
+              505,
+              2212,
+              1168,
+              2261
+            ],
+            "quantity_bounds": [],
+            "quantity_crop_used": true
+          }
+        }
+      ],
+      "image_roles": [
+        {
+          "ref": "e1fb7daef67942d5832b5f88789820c5",
+          "role": "cart"
+        },
+        {
+          "ref": "5efa32713def4902ab5a139a038db608",
+          "role": "detail"
+        },
+        {
+          "ref": "9ff975f220e246848fa295c03329c56b",
+          "role": "offers"
+        },
+        {
+          "ref": "151c17615d2f45e28a1829daffae006c",
+          "role": "offers"
+        },
+        {
+          "ref": "94c87e3089c7440ab1946726ee53eca6",
+          "role": "offers"
+        },
+        {
+          "ref": "f4d03475f8ad4c7e98340bcc1f1cfdc7",
+          "role": "offers"
+        }
+      ],
+      "subtask": "explain_saved_offers",
+      "fingerprint": "d0e1a715bba22c773374c5edde3d5650335f738b491fb595f52425fd6e7432a1"
+    },
+    "output": {
+      "identity": {
+        "status": "mismatch",
+        "reason": "勾选行显示为小米17 Ultra 白色 16GB+512GB，而sources中的优惠详情均对应小米17 Max 晴空蓝 16GB+256GB，商品型号与规格均不匹配。"
+      },
+      "rows": [
+        {
+          "source_ids": [
+            "offer-756d9688a2602be5"
+          ],
+          "title": "旧换新补贴",
+          "description": "购指定商品后30天内回收旧品可享至高1000元专属补贴。",
+          "condition": "购指定商品后30天内回收旧品享至高¥1000专属补贴。"
+        },
+        {
+          "source_ids": [
+            "offer-97d8526ba878b9da"
+          ],
+          "title": "返京豆",
+          "description": "订单完成后最高可返203京豆，特殊渠道订单不参与。",
+          "condition": "京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。"
+        },
+        {
+          "source_ids": [
+            "offer-4584ad8cc3274da7"
+          ],
+          "title": "满30元返5元券",
+          "description": "实付满30元收货后8天可返满30减5元券，先到先得。",
+          "condition": "实付满30元，收货后8天返满30-5元券，先到先得，仅app可跳转凑单商品页。"
+        },
+        {
+          "source_ids": [
+            "offer-c9e1fbf77cd7b87e"
+          ],
+          "title": "国家补贴购买立减",
+          "description": "领取国家补贴后购买立减532元。",
+          "condition": "领取国补购买立减¥532。"
+        },
+        {
+          "source_ids": [
+            "offer-64554fbb7f6ada7c"
+          ],
+          "title": "限时立减",
+          "description": "商品详情页标注限时立减32元。",
+          "condition": "限时立减32，具体适用门槛和有效期待核实。"
+        }
+      ]
+    }
+  },
+  "jd_capture": {
+    "platform": "JD",
+    "offer_evidence": [
+      {
+        "ref": "9ff975f220e246848fa295c03329c56b",
+        "url": "/artifacts/83ee18ab-c1c3-40cc-b3b4-a38ab3c19f4a/screen-9ff975f220e246848fa295c03329c56b.png",
+        "route": "优惠 / 可再享优惠",
+        "signature": "d484b7dce5764d36982c3c0130156495a8b94960cb685163143b4a09774bdc70",
+        "scope": "detail",
+        "tab": "可再享优惠",
+        "tab_selection_verified": true,
+        "image_signature": "70429efd4d0cab5e2a82e19786846b4689501880f7eef8cce17dd82d7d8690ac"
+      },
+      {
+        "ref": "151c17615d2f45e28a1829daffae006c",
+        "url": "/artifacts/83ee18ab-c1c3-40cc-b3b4-a38ab3c19f4a/screen-151c17615d2f45e28a1829daffae006c.png",
+        "route": "优惠 / 开通立享",
+        "signature": "425badfce558eda9aab765e66632d7041d45cc820a1e2cc2983ad207c7c33248",
+        "scope": "detail",
+        "tab": "开通立享",
+        "tab_selection_verified": true,
+        "image_signature": "c9ebbda5a79dfcb4ff5a0662f8b96e7fa0f59bc2a4f901d31d1935219798927d"
+      },
+      {
+        "ref": "94c87e3089c7440ab1946726ee53eca6",
+        "url": "/artifacts/83ee18ab-c1c3-40cc-b3b4-a38ab3c19f4a/screen-94c87e3089c7440ab1946726ee53eca6.png",
+        "route": "优惠 / 已享受优惠",
+        "signature": "03eecac0f9a48ea5d367582d7b4659e2cbade81ce86be0ba7036716c807298e7",
+        "scope": "detail",
+        "tab": "已享受优惠",
+        "tab_selection_verified": true,
+        "image_signature": "e190fb667e480eeb6add89333c36b11cc3253ebe921055b9d7ca1615415a398d"
+      },
+      {
+        "ref": "f4d03475f8ad4c7e98340bcc1f1cfdc7",
+        "url": "/artifacts/83ee18ab-c1c3-40cc-b3b4-a38ab3c19f4a/screen-f4d03475f8ad4c7e98340bcc1f1cfdc7.png",
+        "route": "优惠 / 已享受优惠",
+        "signature": "369d8265a6590b774d3c1e9f18232ddf47614376f547380cd89223d630341d28",
+        "scope": "detail",
+        "tab": "已享受优惠",
+        "tab_selection_verified": true,
+        "image_signature": "95d85fad31741a874bf2e260f31905b91b91abd32c179f6f165ae232a374df64"
+      }
+    ],
+    "offer_tab_coverage": {
+      "优惠": {
+        "expected": [
+          "已享受优惠",
+          "可再享优惠",
+          "开通立享"
+        ],
+        "visited": [
+          "可再享优惠",
+          "已享受优惠"
+        ],
+        "completed": [
+          "可再享优惠"
+        ],
+        "evidence_refs": {
+          "可再享优惠": [
+            "9ff975f220e246848fa295c03329c56b"
+          ],
+          "已享受优惠": [
+            "94c87e3089c7440ab1946726ee53eca6",
+            "f4d03475f8ad4c7e98340bcc1f1cfdc7"
+          ]
+        }
+      }
+    },
+    "offer_tab_transitions": [
+      {
+        "route": "优惠 / 可再享优惠",
+        "scope": "detail",
+        "from_tab": "可再享优惠",
+        "to_tab": "开通立享",
+        "before_ref": "9ff975f220e246848fa295c03329c56b",
+        "after_ref": "151c17615d2f45e28a1829daffae006c",
+        "section_start_bounds": [
+          55,
+          774,
+          287,
+          822
+        ],
+        "next_section_bounds": [
+          54,
+          1963,
+          240,
+          2010
+        ],
+        "surface_bounds": [
+          0,
+          453,
+          1280,
+          2720
+        ]
+      }
+    ]
+  }
+}

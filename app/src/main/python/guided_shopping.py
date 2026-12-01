@@ -1746,6 +1746,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             'offer_status': guide.get('offer_status'),
             'offer_issues': guide.get('offer_issues', []),
             'offer_evidence': guide.get('offer_evidence', []),
+            'offer_tab_coverage': copy.deepcopy(guide.get('offer_tab_coverage', {})),
+            'offer_tab_transitions': copy.deepcopy(guide.get('offer_tab_transitions', [])),
             'offer_coverage': guide.get('offer_coverage'),
             'offer_text_only': guide.get('offer_text_only', []),
             'offer_coverage_note': guide.get('offer_coverage_note'),

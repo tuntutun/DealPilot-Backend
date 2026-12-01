@@ -1,0 +1,554 @@
+{
+  "ref": "94c87e3089c7440ab1946726ee53eca6",
+  "dimensions": {
+    "width": 1280,
+    "height": 2772
+  },
+  "records": [
+    {
+      "text": "已享受优惠",
+      "bounds": [
+        57,
+        624,
+        259,
+        663
+      ]
+    },
+    {
+      "text": "国家贴息",
+      "bounds": [
+        67,
+        1510,
+        189,
+        1544
+      ]
+    },
+    {
+      "text": "可再亨优惠",
+      "bounds": [
+        55,
+        1409,
+        287,
+        1457
+      ]
+    },
+    {
+      "text": "免息",
+      "bounds": [
+        152,
+        1569,
+        250,
+        1616
+      ]
+    },
+    {
+      "text": "京东价",
+      "bounds": [
+        272,
+        1073,
+        365,
+        1103
+      ]
+    },
+    {
+      "text": "|白条优惠",
+      "bounds": [
+        123,
+        1638,
+        277,
+        1674
+      ]
+    },
+    {
+      "text": "可再享优惠",
+      "bounds": [
+        342,
+        621,
+        545,
+        663
+      ]
+    },
+    {
+      "text": "=¥4599 - 支付优惠¥500 - 限时补贴¥32",
+      "bounds": [
+        178,
+        998,
+        1076,
+        1042
+      ]
+    },
+    {
+      "text": "|贴",
+      "bounds": [
+        293,
+        1875,
+        328,
+        1911
+      ]
+    },
+    {
+      "text": "开通立享",
+      "bounds": [
+        54,
+        2599,
+        240,
+        2645
+      ]
+    },
+    {
+      "text": "开通立享",
+      "bounds": [
+        630,
+        624,
+        794,
+        663
+      ]
+    },
+    {
+      "text": "¥4067国补领后价",
+      "bounds": [
+        427,
+        787,
+        837,
+        850
+      ]
+    },
+    {
+      "text": "领取国补购买立减¥532",
+      "bounds": [
+        435,
+        874,
+        845,
+        910
+      ]
+    },
+    {
+      "text": "国家补贴东支付",
+      "bounds": [
+        477,
+        1073,
+        729,
+        1103
+      ]
+    },
+    {
+      "text": "减500",
+      "bounds": [
+        476,
+        1116,
+        556,
+        1145
+      ]
+    },
+    {
+      "text": "全部优惠(1)v",
+      "bounds": [
+        544,
+        1238,
+        776,
+        1274
+      ]
+    },
+    {
+      "text": "限时立减32",
+      "bounds": [
+        878,
+        1073,
+        1036,
+        1103
+      ]
+    },
+    {
+      "text": "享国家消费贴息优惠,白条12期",
+      "bounds": [
+        393,
+        1565,
+        1020,
+        1610
+      ]
+    },
+    {
+      "text": "免息,最高省息费43704元",
+      "bounds": [
+        393,
+        1626,
+        936,
+        1671
+      ]
+    },
+    {
+      "text": "旧换新补贴购此商品后30无内回收旧品享至高¥1000专属补",
+      "bounds": [
+        105,
+        1816,
+        1122,
+        1854
+      ]
+    },
+    {
+      "text": "查看更多(5)v",
+      "bounds": [
+        540,
+        2439,
+        780,
+        2476
+      ]
+    },
+    {
+      "text": "「满30元返5元券实付30元,收货后 8天返满30-5元券,先",
+      "bounds": [
+        82,
+        2000,
+        1131,
+        2046
+      ]
+    },
+    {
+      "text": "到先得,点击跳转凑单商品页(仅app可跳",
+      "bounds": [
+        360,
+        2062,
+        1095,
+        2103
+      ]
+    },
+    {
+      "text": "转)",
+      "bounds": [
+        360,
+        2122,
+        410,
+        2158
+      ]
+    },
+    {
+      "text": "白条",
+      "bounds": [
+        1124,
+        1575,
+        1195,
+        1611
+      ]
+    },
+    {
+      "text": "购买",
+      "bounds": [
+        1121,
+        1627,
+        1195,
+        1663
+      ]
+    },
+    {
+      "text": "|返京豆京东购物返京豆,订单完成后最高可返203京豆。特殊",
+      "bounds": [
+        86,
+        2246,
+        1173,
+        2291
+      ]
+    },
+    {
+      "text": "渠道订单不参与购物返豆,以订单实际返豆为准。",
+      "bounds": [
+        230,
+        2309,
+        1061,
+        2348
+      ]
+    }
+  ],
+  "model": [
+    {
+      "label": "国家补贴京东支付立减",
+      "type": "SUBSIDY",
+      "kind": "SUBSIDY",
+      "amount_minor": 50000,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "AUTO_APPLIED",
+      "stacking": "UNKNOWN",
+      "condition": "使用京东支付参与国家补贴",
+      "applied": "APPLIED",
+      "source_text": "支付优惠 ¥500 国家补贴京东支付减500",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        145,
+        355,
+        595,
+        418
+      ],
+      "source_fragments": [
+        "支付优惠 ¥500",
+        "国家补贴京东支付减500"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "限时立减",
+      "type": "DIRECT_DISCOUNT",
+      "kind": "DIRECT_DISCOUNT",
+      "amount_minor": 3200,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "UNKNOWN",
+      "state": "AUTO_APPLIED",
+      "stacking": "UNKNOWN",
+      "condition": null,
+      "applied": "APPLIED",
+      "source_text": "限时补贴¥32 限时立减32",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        610,
+        355,
+        865,
+        400
+      ],
+      "source_fragments": [
+        "限时补贴¥32",
+        "限时立减32"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "国家贴息白条12期免息",
+      "type": "PAYMENT",
+      "kind": "PAYMENT",
+      "amount_minor": 43704,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "使用白条购买商品",
+      "applied": "CONDITIONAL",
+      "source_text": "享国家消费贴息优惠，白条12期免息，最高省息费437.04元",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        35,
+        545,
+        960,
+        625
+      ],
+      "source_fragments": [
+        "国家贴息",
+        "免息",
+        "白条优惠",
+        "享国家消费贴息优惠，白条12期免息，最高省息费437.04元",
+        "白条购买"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "旧换新补贴",
+      "type": "TRADE_IN",
+      "kind": "TRADE_IN",
+      "amount_minor": 100000,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "ITEM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "购此商品后30天内回收旧品",
+      "applied": "CONDITIONAL",
+      "source_text": "购此商品后30天内回收旧品享至高¥1000专属补贴",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        65,
+        650,
+        930,
+        700
+      ],
+      "source_fragments": [
+        "旧换新补贴",
+        "购此商品后30天内回收旧品享至高¥1000专属补贴"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "满30元返5元券",
+      "type": "OTHER",
+      "kind": "OTHER",
+      "amount_minor": 500,
+      "threshold_minor": 3000,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "实付满30元，收货后8天返满30减5元券，先到先得",
+      "applied": "CONDITIONAL",
+      "source_text": "实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        65,
+        720,
+        930,
+        780
+      ],
+      "source_fragments": [
+        "满30元返5元券",
+        "实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "京东购物返京豆",
+      "type": "COINS",
+      "kind": "COINS",
+      "amount_minor": 203,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "AUTO_APPLIED",
+      "stacking": "UNKNOWN",
+      "condition": "订单完成后返京豆，特殊渠道订单不参与",
+      "applied": "CONDITIONAL",
+      "source_text": "京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        65,
+        810,
+        930,
+        865
+      ],
+      "source_fragments": [
+        "返京豆",
+        "京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "国家补贴购买立减",
+      "type": "SUBSIDY",
+      "kind": "SUBSIDY",
+      "amount_minor": 53200,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "AUTO_APPLIED",
+      "stacking": "UNKNOWN",
+      "condition": "领取国家补贴后购买立减",
+      "applied": "APPLIED",
+      "source_text": "领取国补购买立减¥532",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        337,
+        315,
+        662,
+        333
+      ],
+      "source_fragments": [
+        "领取国补购买立减¥532"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "国家贴息白条12期免息",
+      "type": "PAYMENT",
+      "kind": "PAYMENT",
+      "amount_minor": 43704,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "使用白条购买商品",
+      "applied": "CONDITIONAL",
+      "source_text": "享国家消费贴息优惠，白条12期免息，最高省息费437.04元",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        295,
+        561,
+        798,
+        605
+      ],
+      "source_fragments": [
+        "国家贴息",
+        "免息",
+        "白条优惠",
+        "享国家消费贴息优惠，白条12期免息，最高省息费437.04元",
+        "白条购买"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "旧换新补贴",
+      "type": "TRADE_IN",
+      "kind": "TRADE_IN",
+      "amount_minor": 100000,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "ITEM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "购此商品后30天内回收旧品",
+      "applied": "CONDITIONAL",
+      "source_text": "购此商品后30天内回收旧品享至高¥1000专属补贴",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        211,
+        653,
+        870,
+        691
+      ],
+      "source_fragments": [
+        "旧换新补贴",
+        "购此商品后30天内回收旧品享至高¥1000专属补贴"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "满30元返5元券",
+      "type": "OTHER",
+      "kind": "OTHER",
+      "amount_minor": 500,
+      "threshold_minor": 3000,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "CLAIMABLE",
+      "stacking": "UNKNOWN",
+      "condition": "实付满30元，收货后8天返满30减5元券，先到先得",
+      "applied": "CONDITIONAL",
+      "source_text": "实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        262,
+        723,
+        850,
+        779
+      ],
+      "source_fragments": [
+        "满30元返5元券",
+        "实付满30元，收货后8天返满30-5元券，先到先得，点击跳转凑单商品页（仅app可跳转）"
+      ],
+      "coordinate_space": "normalized_1000"
+    },
+    {
+      "label": "京东购物返京豆",
+      "type": "COINS",
+      "kind": "COINS",
+      "amount_minor": null,
+      "threshold_minor": null,
+      "percent_off": null,
+      "scope": "PLATFORM",
+      "state": "AUTO_APPLIED",
+      "stacking": "UNKNOWN",
+      "condition": "订单完成后返京豆，特殊渠道订单不参与",
+      "applied": "CONDITIONAL",
+      "source_text": "京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。",
+      "evidence_ref": "94c87e3089c7440ab1946726ee53eca6",
+      "evidence_bounds": [
+        175,
+        812,
+        907,
+        849
+      ],
+      "source_fragments": [
+        "返京豆",
+        "京东购物返京豆，订单完成后最高可返203京豆。特殊渠道订单不参与购物返豆，以订单实际返豆为准。"
+      ],
+      "coordinate_space": "normalized_1000"
+    }
+  ]
+}

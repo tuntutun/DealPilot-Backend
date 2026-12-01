@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import re
 
 import offer_fingerprint_v1 as legacy
 import offer_interpretation as output
@@ -43,30 +44,49 @@ def _reproject(result, data):
                                   if r.get('source_ids') == [old_source['id']]), None)
                 if not candidate:
                     continue
+                description = str(candidate.get('description') or '').strip()
+                if (output.compact(description) == output.compact(old_source.get('text'))
+                        or re.fullmatch(r'已(?:读取|观测到)(?:此项|该项)?优惠[，,；;。\s]*(?:适用条件待核实[。]?)?', description)):
+                    # Earlier ready results could contain full-source fallback
+                    # rows or empty report boilerplate. Rebuild those locally.
+                    continue
                 candidate = {k: candidate.get(k, '') for k in ('title', 'description', 'condition')}
                 candidate['source_ids'] = [source['id']]
                 try:
-                    row = output.validate({'identity': identity, 'rows': [candidate]},
-                                          {**data, 'sources': [source]})['rows'][0]
-                    break
+                    checked = output.validate({'identity': identity, 'rows': [candidate]},
+                                              {**data, 'sources': [source]})['rows'][0]
+                    if checked.get('editorial_status') == 'accepted':
+                        row = checked
+                        break
                 except (ValueError, TypeError, KeyError):
                     continue
         rows.append(row or output.fallback({**data, 'sources': [source]})['rows'][0])
     return {**data, 'identity': identity, 'rows': rows,
+            'presentation_version': output.PRESENTATION_VERSION,
             'state': 'ready' if result.get('state') == 'ready' else 'fallback',
             'editorial_status': 'locally_migrated'}
 
 
 def migrate(saved, report):
     """Return (entry, changed), leaving provably new evidence eligible to run."""
-    if not saved or saved.get('evidence_digest'):
+    if not saved:
         return saved, False
+    result = saved.get('result') or {}
+    if saved.get('evidence_digest'):
+        if result.get('presentation_version', 1) >= output.PRESENTATION_VERSION:
+            return saved, False
+        digest = output.fingerprint(report)
+        if saved.get('evidence_digest') != digest or saved.get('fingerprint') != digest:
+            # New evidence is handled by the normal scheduler. Presentation
+            # migration must never certify an explanation of another capture.
+            return saved, False
+        return {**saved, 'result': _reproject(result, output.build(report))}, True
     digest = output.fingerprint(report)
     if saved.get('fingerprint') == digest:
-        return {**saved, 'evidence_digest': digest}, True
+        return {**saved, 'evidence_digest': digest,
+                'result': _reproject(result, output.build(report))}, True
     template = legacy.build(report)
     old_digest = legacy.fingerprint(report)
-    result = saved.get('result') or {}
     if saved.get('fingerprint') == old_digest:
         return {**saved, 'fingerprint': digest, 'evidence_digest': digest,
                 'legacy_fingerprint': old_digest,

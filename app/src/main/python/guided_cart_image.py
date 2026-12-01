@@ -1,6 +1,8 @@
 """Locate opaque cart rows using image geometry and independent OCR evidence."""
 import re
 import copy
+from functools import lru_cache
+from pathlib import Path
 
 import guided_pages as pages
 from guided_offer_regions import local_records, valid_records, fragment_matches
@@ -133,11 +135,15 @@ def _geometry(model, words, frame, title, allow_other_rows=False, unique_sku=Tru
     return (next(iter(unique.values())),None) if len(unique)==1 else (None,'row_geometry_ambiguous' if unique else 'row_geometry_unsupported')
 
 
-def _checkbox(frame, rect):
-    """Find a unique ring/fill in the row gutter, excluding the shop header."""
+@lru_cache(maxsize=8)
+def _gutter_boxes(path, modified, size, width, height):
+    """Cache pixel candidates for this immutable image, not across captures."""
     from PIL import Image
-    w=frame['width']; left,top,right,bottom=0,rect[1],int(w*.15),rect[3]
-    with Image.open(frame['screenshot_path']) as im:
+    frame={'screenshot_path':path,'width':width,'height':height}
+    left,top,right,bottom=0,int(height*.1),int(width*.15),int(height*.87)
+    rect=[left,top,right,bottom]
+    with Image.open(path) as im:
+        if im.size!=(width,height):return ()
         im=im.convert('RGB').crop((left,top,right,bottom))
         pixels=im.load(); kinds={}
         for y in range(im.height):
@@ -162,7 +168,55 @@ def _checkbox(frame, rect):
         if inside(box,rect) and checkbox_state(frame,box) is not None: candidates.append(box)
     # The tick's grey anti-aliasing inside an orange fill is part of that checkbox.
     candidates=[c for c in candidates if not any(o!=c and inside(c,o) for o in candidates)]
-    return candidates[0] if len(candidates)==1 else None
+    return tuple((tuple(box),checkbox_state(frame,box)) for box in candidates)
+
+
+def _checkbox(frame, rect):
+    """Find a checkbox in the control column, excluding logos in product art.
+
+    Repeated empty rings independently locate the page's checkbox column. A
+    coloured patch outside that column is not a selected checkbox merely because
+    its colour resembles one. Ambiguous row candidates remain unresolved.
+    """
+    path=Path(frame['screenshot_path']);stat=path.stat()
+    candidates=_gutter_boxes(str(path),stat.st_mtime_ns,stat.st_size,frame['width'],frame['height'])
+    rings=[box for box,selected in candidates if selected is False]
+    columns={}
+    for anchor in rings:
+        center=(anchor[0]+anchor[2])/2
+        aligned=[box for box in rings if abs((box[0]+box[2])/2-center)<=min(box[2]-box[0],anchor[2]-anchor[0])*.35]
+        if len(aligned)>=2:columns[tuple(sorted(aligned))]=aligned
+    support=max((len(group) for group in columns.values()),default=0)
+    strongest=[group for group in columns.values() if len(group)==support]
+    # Repeated decoration can form another equally plausible column. Neither
+    # column may authorize a solid fill unless its support is uniquely highest.
+    column=strongest[0] if len(strongest)==1 else None
+    if column:
+        center=sum((box[0]+box[2])/2 for box in column)/len(column)
+        radius=min(box[2]-box[0] for box in column)*.4
+        candidates=[(box,selected) for box,selected in candidates
+                    if selected is False or abs((box[0]+box[2])/2-center)<=radius]
+    else:
+        # With no unique column (including a fully selected page), require the
+        # white two-stroke check mark, not colour alone.
+        from PIL import Image
+        with Image.open(path) as picture:
+            def tick(box):
+                icon=picture.convert('RGB').crop(box).resize((32,32))
+                white={(x,y) for x in range(5,27) for y in range(5,27)
+                       if (x-15.5)**2+(y-15.5)**2<=11.5**2 and min(icon.getpixel((x,y)))>225}
+                if len(white)<12:return False
+                xs,ys=zip(*white);left,right,top,bottom=min(xs),max(xs),min(ys),max(ys)
+                if right-left<6 or bottom-top<4:return False
+                bend=(left+(right-left)*.35,bottom)
+                segments=[((left,top+(bottom-top)*.45),bend),(bend,(right,top))]
+                strokes=[(round(a[0]+(b[0]-a[0])*i/10),round(a[1]+(b[1]-a[1])*i/10))
+                         for a,b in segments for i in range(11)]
+                return sum(any((x+dx,y+dy) in white for dx in range(-1,2) for dy in range(-1,2))
+                           for x,y in strokes)>=len(strokes)*.8
+            candidates=[(box,selected) for box,selected in candidates if selected is False or tick(box)]
+    boxes=[list(box) for box,_ in candidates if inside(list(box),rect)]
+    return boxes[0] if len(boxes)==1 else None
 
 
 def _stepper_quantities(records, frame, rect):

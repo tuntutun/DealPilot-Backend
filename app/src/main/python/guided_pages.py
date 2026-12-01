@@ -924,18 +924,33 @@ def cart_title_key(value):
 CART_TITLE_OCR_RATIO = .85
 
 
+def _cart_model_key(value):
+    # Removing spaces must not turn "Max 2亿像素" into model "Max2".
+    # Marketing measurements are not product generations; actual model digits
+    # (17/18, X90/X80, Pro2/Pro3) remain part of the conflict check.
+    text=unicodedata.normalize('NFKC',str(value or '')).casefold()
+    text=re.sub(r'\d+(?:\.\d+)?\s*(?:(?:亿|万)?\s*像素|英寸|寸|mah|毫安时?|hz|赫兹|尼特|nit)', '', text)
+    return cart_title_key(text)
+
+
 def cart_name_matches(known, visible):
     """Match a meaningful visible fragment; cart titles need not repeat the full detail title."""
     # A quantity merged by OCR is not part of the product model.
-    visible = re.sub(r'(?:\s+[xX]|×)\s*\d+(?:件)?\s*$', '', str(visible or ''))
+    visible = str(visible or '')
+    # X90/X80 can be a model suffix, not an OCR-merged quantity. Only strip an
+    # ambiguous ASCII multiplier when the known model has no such X generation.
+    has_x_model=bool(re.search(r'[a-z]*x\d+',_cart_model_key(known)))
+    quantity_pattern=r'×\s*\d+(?:件)?\s*$' if has_x_model else r'(?:\s+[xX]|×)\s*\d+(?:件)?\s*$'
+    visible = re.sub(quantity_pattern, '', visible)
     left, right = cart_title_key(known), cart_title_key(visible)
     if not left or not right:
         return False
     # Similar model names (e.g. iPhone 17 vs 18) must not match by brand alone.
     pattern = r'([a-z]{2,}|小米|华为|荣耀|红米)(\d+)'
-    known_models = re.findall(pattern, left)
+    model_left,model_right=_cart_model_key(known),_cart_model_key(visible)
+    known_models = re.findall(pattern, model_left)
     complete = set()
-    for token in re.finditer(pattern, right):
+    for token in re.finditer(pattern, model_right):
         brand, number = token.groups()
         expected = {n for b, n in known_models if b == brand}
         if not expected or number in expected:
@@ -945,7 +960,7 @@ def cart_name_matches(known, visible):
         # Require the whole visible title to be a prefix and a prior COMPLETE
         # occurrence; a lone 小米1 or a different full model still conflicts.
         clipped = (CART_IDENTITY.get('truncated_repeated_model') == 'known_title_prefix_with_prior_complete_model'
-                   and token.end() == len(right) and left.startswith(right)
+                   and token.end() == len(model_right) and model_left.startswith(model_right)
                    and any(n.startswith(number) and (brand, n) in complete for n in expected))
         if not clipped:
             return False
