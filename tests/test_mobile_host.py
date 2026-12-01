@@ -231,6 +231,20 @@ class ModelAdapterTests(unittest.TestCase):
         self.store.close()
         self.temp.cleanup()
 
+    def test_offer_interpreter_is_one_separate_doubao_request_without_search_or_navigation(self):
+        from offer_interpretation import build
+        data = build({'platform':'JD','purchase':{'baseline':{}}})
+        data['fingerprint'] = 'fixture'
+        self.responses.append({'identity':{'status':'unknown','reason':'未读到商品'},'rows':[]})
+        result = self.engine.call('offer_interpreter', self.task['id'], data)
+        self.assertEqual(len(self.requests), 1)
+        request = self.requests[0]
+        self.assertEqual(request['role'], 'offer_interpreter')
+        self.assertFalse(request['web_search'])
+        self.assertTrue(request['direct_image_result'])
+        self.assertEqual(request['response_mode'], 'structure')
+        self.assertEqual(result['data']['rows'], [])
+
     def test_cart_reviewer_gets_original_png_and_produces_pc_compatible_replay_records(self):
         from replay_role import prepare_replay
         directory = self.store.data_dir / 'tasks' / self.task['id']

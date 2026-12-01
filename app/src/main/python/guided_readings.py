@@ -194,11 +194,15 @@ def project(context, patch, task):
                 base = manual.setdefault('base_instructions', manual['instructions'])
                 manual['instructions'] = base + '\n' + guide['background_note']
                 patch['manual_request'] = manual
+        import guided_interpretation
+        guided_interpretation.project(context)
         result = patch.get('result', task.get('result'))
         if result and report:
             updated = {**result, 'platform_reports': copy.deepcopy(context['platform_reports'])}
             if side == current:
-                updated['summary'] = '\n'.join(filter(None, [report['strategy']['summary'], offer.get('note'), report.get('cart_offer_note')]))
+                updated['summary'] = '\n'.join(filter(None, [report['strategy']['summary'],
+                    '优惠已保留，详见优惠解读。' if context.get('offer_interpretation_enabled') else offer.get('note'),
+                    None if context.get('offer_interpretation_enabled') else report.get('cart_offer_note')]))
                 updated['quote_status']='verified' if report['purchase']['baseline']['status']=='verified' else 'incomplete'
             patch['result'] = updated
 
@@ -254,11 +258,17 @@ class HandoffReadings:
             return super()._save(task_id, context, generation, **patch)
         with self._condition:
             task = self.store.get_task(task_id)
-            saved = (task.get('context') or {}).get('guided_readings')
+            latest = task.get('context') or {}
+            if latest.get('offer_interpretations'):
+                context['offer_interpretations'] = copy.deepcopy(latest['offer_interpretations'])
+            saved = latest.get('guided_readings')
             if saved:
                 context['guided_readings'] = saved
                 project(context, patch, task)
-            return super()._save(task_id, context, generation, **patch)
+            result = super()._save(task_id, context, generation, **patch)
+            import guided_interpretation
+            guided_interpretation.resume(self, task_id)
+            return result
 
     def _preference_after_cart(self, task_id, side):
         """A finished side whose cart rows were still being read records its choice now."""
@@ -305,6 +315,8 @@ class HandoffReadings:
             task = self.store.get_task(task_id)
             if not task or task.get('archived_at') or task['status'] in {'CANCELLED', 'PAUSED'}:
                 return
+            import guided_interpretation
+            guided_interpretation.resume(self, task_id)
             if not hasattr(self, '_reading_jobs'):
                 self._reading_jobs = set()
             for side, readings in task['context'].get('guided_readings', {}).items():
@@ -518,6 +530,8 @@ class HandoffReadings:
         finally:
             with self._condition:
                 self._reading_jobs.discard(key)
+                import guided_interpretation
+                guided_interpretation.resume(self, task_id)
                 task=self.store.get_task(task_id) or {}
                 epoch=(task.get('context') or {}).get('guided',{}).get('reading_epoch')
                 if epoch != reading.get('reading_epoch'):

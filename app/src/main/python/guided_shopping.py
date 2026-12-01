@@ -1732,6 +1732,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide.update(
             step='result', message=note, result_actions={'id': uuid.uuid4().hex, 'buttons': buttons(choices)}
         )
+        context['offer_interpretation_enabled'] = getattr(self.engine, 'supports_offer_interpretation', False) is True
         reports = context.setdefault('platform_reports', {})
         reports[side] = {
             'platform': guide['platform'],
