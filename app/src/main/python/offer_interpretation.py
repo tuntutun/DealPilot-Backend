@@ -244,13 +244,20 @@ def build(report):
 
 
 def fingerprint(report):
-    data = build(report)
-    # A corpus update must not rewrite historical conclusions or trigger calls
-    # just because an old task is opened. Keep the rule snapshot in the result.
-    data.pop('rules', None)
-    for source in data['sources']:
-        source.pop('rule_reference_value', None)
-    # Role output, polling and re-entering the result never invalidate this key.
+    """Hash saved facts, independently of grouping, wording and retrieved rules."""
+    purchase = report.get('purchase') or {}
+    baseline = copy.deepcopy(purchase.get('baseline') or {})
+    baseline.pop('observing', None)
+    data = {'format': 2, 'platform': report.get('platform'), 'baseline': baseline,
+            'cart_frame_ref': report.get('cart_frame_ref'),
+            'cart': {k: (report.get('cart') or {}).get(k) for k in (
+                'selected_items', 'threshold_promotions', 'cart_total_minor',
+                'basket_total_minor', 'target_total_minor', 'selected_count',
+                'quote_scope', 'checkout_condition', 'checkout_label')},
+            'detail_product': (report.get('detail_facts') or {}).get('title') or report.get('title'),
+            'offers': purchase.get('offer_ledger') or report.get('offers') or [],
+            'offer_rules': report.get('offer_rules') or purchase.get('offer_rules') or [],
+            'coverage': report.get('offer_coverage') or report.get('offer_status')}
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 

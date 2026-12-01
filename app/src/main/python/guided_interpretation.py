@@ -3,6 +3,7 @@ import copy
 import re
 
 import offer_interpretation as output
+import offer_history
 
 
 def _event(runtime, task_id, kind, **fields):
@@ -18,6 +19,9 @@ def project(context):
     for side, report in context.get('platform_reports', {}).items():
         try:
             saved = context.get('offer_interpretations', {}).get(side)
+            saved, migrated = offer_history.migrate(saved, report)
+            if migrated:
+                context['offer_interpretations'][side] = saved
             if saved and saved.get('fingerprint') == output.fingerprint(report):
                 report['interpretation'] = copy.deepcopy(saved['result'])
             elif context.get('offer_interpretation_enabled'):
@@ -48,6 +52,11 @@ def _resume(runtime, task_id):
         if not hasattr(runtime, '_interpretation_jobs'):
             runtime._interpretation_jobs = set()
         for side, report in context.get('platform_reports', {}).items():
+            saved = context.get('offer_interpretations', {}).get(side)
+            saved, migrated = offer_history.migrate(saved, report)
+            if migrated:
+                context['offer_interpretations'][side] = saved
+                publish(runtime, task_id, context)
             # A finished source report can be explained while the user starts
             # the target platform. It does not depend on the whole task ending.
             if (report.get('quote_pending') and task.get('status') != 'COMPLETED'
@@ -65,7 +74,8 @@ def _resume(runtime, task_id):
                     publish(runtime, task_id, context)
                 continue
             data = output.build(report)
-            context['offer_interpretations'][side] = {'fingerprint': key[2], 'result': output.fallback(data)}
+            context['offer_interpretations'][side] = {
+                'fingerprint': key[2], 'evidence_digest': key[2], 'result': output.fallback(data)}
             publish(runtime, task_id, context)
             runtime._interpretation_jobs.add(key)
             try:
