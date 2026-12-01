@@ -195,13 +195,19 @@ def recover_footer_total(facts, model, words, frame, read_crop):
         facts['footer_diagnostic']={'frame_ref':ref,'reason':reason,'attempts':attempts,**extra}
     expected=model.get('total_minor')
     count=facts.get('selected_count')
-    if ('cart_total_minor' in facts.get('footer_conflicts',[]) or
+    if (set(facts.get('footer_conflicts',[])) & {'cart_total_minor','selected_count'} or
             type(expected) is not int or expected<0 or type(count) is not int or count<=0 or
             type(model.get('selected_count')) is not int or model['selected_count']!=count):
         return result('footer_candidate_unconfirmed')
     w,h=frame['width'],frame['height']
     records=valid_records(words)
-    checkout=[r for r in footer.checkout_records(records,h) if footer.checkout_count(r['text'])==count]
+    checkout=[r for r in footer.checkout_records(records,h)
+              if r.get('source_frame_ref',ref)==ref]
+    # The current native footer or a local caption crop may already prove the
+    # count. OCR "结算()" still locates its button: do not require that same
+    # caption to prove the count twice before independently reading the price.
+    if any(footer.checkout_count(r['text']) not in {None,count} for r in checkout):
+        return result('footer_count_conflict')
     boxes={tuple(r['bounds']) for r in checkout}
     if len(boxes)!=1:
         return result('checkout_geometry_unconfirmed')
@@ -375,6 +381,27 @@ def _model_rows(runtime, task_id, platform, frame, words, facts, rows, current):
             model['visible_items'] = [model.copy()]
         if not rows:
             rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop, partial_details=True)
+        selected=[row for row in rows if row.get('selected') is True]
+        # A pixel candidate must not silently replace the model's independently
+        # read selected item. Keep the separately verified basket amount, but
+        # withhold item attribution when the two observations disagree.
+        conflict=(type(facts.get('selected_count')) is int and len(selected)>facts['selected_count'])
+        if (model.get('selected_target_only') is True and model.get('selected_count')==1
+                and facts.get('selected_count')==1 and model.get('product_title') and selected):
+            conflict=conflict or any(not pages.cart_name_matches(model['product_title'],row.get('title'))
+                                     for row in selected)
+            def spec_key(value):
+                value=re.sub(r'(?<=\d)\s*g(?:b)?\b','',str(value or '').casefold())
+                return re.sub(r'[\W_]+','',value)
+            expected_specs=[spec_key(item.get('value')) for item in model.get('configuration',[])
+                            if item.get('value')]
+            conflict=conflict or any(row.get('spec') and expected_specs and
+                not all(value in spec_key(row['spec']) for value in expected_specs) for row in selected)
+        if conflict:
+            facts['item_selection_conflict']={'reason':'model_and_local_selection_disagree',
+                'frame_ref':frame['observation_id']}
+            facts.update(title=None,spec=None,quantity=None,shop=None)
+            rows=[{**row,'selected':None} if row.get('selected') is True else row for row in rows]
         if facts.get('cart_total_minor') is None and frame['observation_id'] in answer.get('evidence_refs',[]):
             recover_footer_total(facts,model,words,frame,runtime.text_reader.read_crop)
     return rows
@@ -394,7 +421,8 @@ def _complete(facts, rows, words, frame, unchanged, previous, user_handoff, fing
     facts.update(quote_scope=POLICY['quote_scope'], user_handoff=user_handoff,
                  basket_total_minor=facts.get('cart_total_minor'), target_total_minor=None,
                  selected_items=items, item_details_complete=complete, isolation_required=False,
-                 selection_review_required=False, image_row_ref=frame['observation_id'], reading_fingerprint=fingerprint)
+                 selection_review_required=bool(facts.get('item_selection_conflict')),
+                 image_row_ref=frame['observation_id'], reading_fingerprint=fingerprint)
     if len(items) == 1 and count == 1:
         facts.update({key: items[0].get(key) for key in ('title','spec','quantity','shop')})
     # Threshold reductions are recorded beside the footer total, never subtracted from it.

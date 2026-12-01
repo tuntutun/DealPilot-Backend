@@ -145,6 +145,34 @@ def fragment_matches(fragment, records):
     return False
 
 
+def wrapped_return_card(row, records):
+    """Recover a future-coupon paragraph using its independently read card text.
+
+    Only the exact return-coupon badge anchors this fallback. All numbers must
+    agree in order and the paragraph must occupy contiguous wrapped lines. The
+    returned proof is OCR text, never the model's corrected or omitted terms.
+    """
+    fragments=row.get('source_fragments') or []
+    if len(fragments)!=2 or not all(isinstance(s,str) for s in fragments):return None
+    badge=fragments[0].strip()
+    if not re.fullmatch(r'满\s*\d+(?:\.\d{1,2})?元返\s*\d+(?:\.\d{1,2})?元券',badge):return None
+    local=sorted(local_records(row.get('evidence_bounds'),records),key=lambda r:(r['bounds'][1],r['bounds'][0]))
+    if not 1<=len(local)<=6 or canonical(badge) not in canonical(local[0]['text']):return None
+    for before,after in zip(local,local[1:]):
+        a,b=before['bounds'],after['bounds'];height=max(a[3]-a[1],b[3]-b[1])
+        if not (0<=b[1]-a[3]<=height and min(a[2],b[2])-max(a[0],b[0])>=min(a[2]-a[0],b[2]-b[0])*.65):return None
+    observed=''.join(r['text'].strip() for r in local)
+    expected=''.join(fragments)
+    if re.findall(r'\d+(?:\.\d+)?',expected)!=re.findall(r'\d+(?:\.\d+)?',observed):return None
+    if SequenceMatcher(None,canonical(expected),canonical(observed)).ratio()<.92:return None
+    # A truncated or extra negative/status phrase cannot silently change the
+    # meaning. A dropped 满 in the OCR is retained as read, never synthesized.
+    if any(canonical(expected).count(word)!=canonical(observed).count(word)
+           for word in ('不','未','已','仅','限','会员','入会','无门槛')):return None
+    return {'bounds':row['evidence_bounds'],'records':local,
+            'binding':'ocr_wrapped_return_card','proof_text':observed}
+
+
 def resolve(row, records):
     records=[r for r in records if r.get('source_frame_ref',row.get('evidence_ref'))==row.get('evidence_ref')]
     fragments=row.get('source_fragments')
@@ -160,6 +188,8 @@ def resolve(row, records):
     edge = clipped_card_region(row, records)
     if edge and all(fragment_matches(s,edge['records']) for s in fragments):
         return edge
+    wrapped=wrapped_return_card(row,records)
+    if wrapped:return wrapped
     matches=[]
     candidates=regions(records)
     # A complete reward line can be rebound without a guessed coordinate scale.
