@@ -4,7 +4,7 @@
     "frontend": {
       "directory": "DealPilot-BaXianAPP-Frontend",
       "repository": "https://github.com/tuntutun/DealPilot-BaXianAPP-Frontend.git",
-      "commit": "b6786288210d110519d15469d981d0cdc73e9a14"
+      "commit": "2fa154eaba2ce98ff5d7c3ff16f4de0098e9978a"
     },
     "algorithm": {
       "directory": "DealPilot-BaXianAPP-Algorithm",
