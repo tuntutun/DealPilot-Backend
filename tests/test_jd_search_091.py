@@ -57,6 +57,28 @@ class ReopenTests(unittest.TestCase):
         self.assertNotIn('TYPE_SEARCH', self.bridge.operations)
         self.assertEqual(sum(e['kind'] == 'GUIDED_SEARCH_REOPEN' for e in self.store.events(self.id)), 1)
 
+    def test_typed_search_waits_for_the_grey_search_button(self):
+        # JD keeps "搜索 按钮" grey for a moment after the text lands (0.5.91).
+        bridge, reads = self.bridge, {'typed': 0}
+        original = bridge.state
+
+        def state():
+            if bridge.page == 'input':
+                typed = 'TYPE_SEARCH' in bridge.operations
+                reads['typed'] += typed
+                bridge.views['input'] = [
+                    flow.node('back', '返回', 12),
+                    flow.node('field', bridge.query if typed else '', 70, editable=True, focused=True,
+                              className='android.widget.EditText'),
+                    flow.node('submit', '搜索 按钮', 130, clickable=typed and reads['typed'] > 2,
+                              className='android.view.ViewGroup')]
+            return original()
+        bridge.state = state
+        self.task('JD')
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:4], ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.assertGreater(reads['typed'], 2)
+
 
 if __name__ == '__main__':
     unittest.main()

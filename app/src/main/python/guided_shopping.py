@@ -985,6 +985,16 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             if kind == 'SEARCH_INPUT' and (guide.get('global_entry') or scope == 'GLOBAL'):
                 assessment['search_scope'] = 'GLOBAL'
             proposal = search.operation(observation, assessment, query, context)
+            for _wait in range(3):
+                # JD greys its search button until the typed text lands (0.5.91): re-read
+                # for up to 1.5 s instead of stopping before submit.
+                controls = search.jd_search_input(observation)
+                if proposal or not controls or controls['submit_live'] or 'TYPE_SEARCH' not in guide['dispatches']:
+                    break
+                self._pause(task_id, .5)
+                observation = self._guide_read(task_id, context, generation)
+                proposal = search.operation(observation, {**search.assess(observation), 'search_scope': assessment.get('search_scope')},
+                                            query, context)
             if not proposal and kind == 'SEARCH_RESULTS':
                 proposal = pages.tap(pages.search_caption(observation), 'OPEN_SEARCH', '站内搜索栏')
             intent = (proposal or {}).get('native_intent')
