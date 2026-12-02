@@ -395,7 +395,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
                     (window.id in taskOverlay.removedWindowIds || window.root?.packageName?.toString() == packageName)
             }
-            if (!pending) return true
+            if (!pending && taskOverlay.controlsDetached) return true
         } while (android.os.SystemClock.elapsedRealtime() < deadline)
         return false
     }
