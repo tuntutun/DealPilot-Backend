@@ -115,7 +115,7 @@ class OverlayControlsDeviceTest {
 
     @Test fun hintDetailsAndSecondarySheetActionRespondToRealTouches() {
         reset("HUMAN_WAIT", "pick", listOf("detail" to "查看优惠", "read_offers" to "读取已打开的优惠"))
-        tap(tagged("handoff-details"))
+        openDetails()
         tap(button("读取已打开的优惠"))
         assertEvents(Event("choice", fixture.taskId, "read_offers", fixture.invitation))
     }
@@ -136,10 +136,10 @@ class OverlayControlsDeviceTest {
 
     @Test fun sheetCloseAndStopConfirmationButtonsRespondWithoutStoppingEarly() {
         reset("HUMAN_WAIT", "pick", listOf("detail" to "查看优惠"))
-        tap(tagged("handoff-details"))
+        openDetails()
         tap(button("×"))
         assertNull(main { fixture.manager.views.flatMap(::descendants).filterIsInstance<Button>().firstOrNull { it.text.toString() == "终止任务" } })
-        tap(tagged("handoff-details"))
+        openDetails()
         tap(button("终止任务"))
         assertEvents()
         tap(button("暂不终止"))
@@ -154,7 +154,7 @@ class OverlayControlsDeviceTest {
             reset(status,stage)
             expand()
             assertFalse(main { fixture.manager.views.flatMap(::descendants).any { it.tag=="command:retry" } })
-            assertEquals(3,main { fixture.manager.views.count { it.tag?.toString()?.startsWith("command:")==true } })
+            assertEquals(3,main { (tagged("panel-controls") as ViewGroup).childCount })
             assertEvents()
         }
         reset("RUNNING","search");expand()
@@ -168,25 +168,25 @@ class OverlayControlsDeviceTest {
             val previous=fixture.retryToken
             tap(commandZone("retry","label"),afterUp={fixture.rebind(newTask)})
             assertNotEquals(previous,fixture.retryToken);assertEvents()
-            expand();tap(commandZone("retry","icon"))
+            tap(commandZone("retry","icon"))
             assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
         }
     }
 
-    @Test fun errorPrimaryRetryUsesTheSameBoundCurrentStepCommand(){
+    @Test fun errorRetryUsesTheBoundCurrentStepCommand(){
         reset("ERROR","read_offers")
-        tap(tagged("handoff-primary"))
+        tap(tagged("command:retry"))
         assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
     }
 
-    @Test fun failedOfferAndCartHandoffButtonsUseTheSameProtocolAsTheRetryOrb(){
+    @Test fun failedOfferAndCartHandoffButtonsUseTheSameBoundRetryProtocol(){
         for((stage,choice,label)in listOf(Triple("offers_wait","picture_offers","重试查优惠"),
             Triple("cart_review","reread_cart","重新读取购物车"))){
             for(inSheet in listOf(false,true)){
                 reset("HUMAN_WAIT",stage,listOf(choice to label,"finish" to "保留已有结果"))
                 main { fixture.markRetryChoice(choice) }
-                if(inSheet){tap(tagged("handoff-details"));tap(button(label))}
-                else tap(tagged("handoff-primary"))
+                if(inSheet){openDetails();tap(button(label))}
+                else tap(tagged("command:retry"))
                 assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
             }
         }
@@ -196,11 +196,62 @@ class OverlayControlsDeviceTest {
         reset("HUMAN_WAIT","offers_wait",listOf("picture_offers" to "重试查优惠"))
         main { fixture.markRetryChoice("picture_offers") }
         val oldInvitation=fixture.invitation
-        tap(tagged("handoff-primary"),afterUp={fixture.markRetryChoice("picture_offers")})
+        tap(tagged("command:retry"),afterUp={fixture.markRetryChoice("picture_offers")})
         assertEquals(oldInvitation,fixture.invitation)
         assertEvents()
-        tap(tagged("handoff-primary"))
+        tap(tagged("command:retry"))
         assertEvents(Event("retry",fixture.taskId,fixture.retryToken))
+    }
+
+    @Test fun fixedPanelKeepsItsSizeAcrossStatesAndManagementIsAlwaysReachable() {
+        var baseline:Pair<Int,Int>?=null
+        for ((state,stage) in listOf("RUNNING" to "search","HUMAN_WAIT" to "pick","PAUSED" to "pick","ERROR" to "read_offers")) {
+            reset(state,stage,if(state=="HUMAN_WAIT")listOf("detail" to "查看优惠")else emptyList())
+            val size=main{tagged("task-panel").let{it.width to it.height}}
+            if(baseline==null)baseline=size else assertEquals(baseline,size)
+            assertEquals((148*instrumentation.targetContext.resources.displayMetrics.density).toInt(),size.second)
+            assertEquals(3,main{(tagged("panel-controls") as ViewGroup).childCount})
+        }
+    }
+
+    @Test fun takeoverPausesAndWaitsForAcknowledgementThenResumePreservesManualCartHandoff() {
+        reset("HUMAN_WAIT","cart_select",listOf("confirm_cart" to "已勾选，开始核价"))
+        val originalInvitation=fixture.invitation
+        tap(tagged("command:takeover"))
+        assertEvents(Event("control",fixture.taskId,"pause"))
+        assertFalse(main{tagged("command:state").isEnabled})
+        main{fixture.setState("PAUSED")}
+        assertEquals("由你操作",main{(tagged("panel-title")as TextView).text.toString()})
+        assertTrue(main{tagged("command:state").isEnabled})
+        tap(tagged("command:state"))
+        assertEvents(Event("control",fixture.taskId,"pause"),Event("control",fixture.taskId,"resume"))
+        main{fixture.setState("HUMAN_WAIT")}
+        assertEquals(originalInvitation,fixture.invitation)
+        tap(tagged("handoff-primary"))
+        assertEvents(Event("control",fixture.taskId,"pause"),Event("control",fixture.taskId,"resume"),Event("choice",fixture.taskId,"confirm_cart",originalInvitation))
+    }
+
+    @Test fun resumeQueuedBeforeAStatusUpdateCannotResumeAnAlreadyRunningTask() {
+        reset("PAUSED","read_offers")
+        tap(tagged("command:state"),afterUp={fixture.setState("RUNNING")})
+        assertEvents()
+    }
+
+    @Test fun screenshotSuppressionRemovesPanelMenuAndEditorAndCannotReviveFinishedTask() {
+        reset("RUNNING","search");expand()
+        assertEquals(2,main{fixture.manager.views.size})
+        main{fixture.overlay!!.suppress()}
+        assertTrue(main{fixture.manager.views.isEmpty()&&fixture.overlay!!.controlsDetached})
+        main{fixture.overlay!!.restore(true)}
+        awaitReady(tagged("command:edit"))
+        tap(tagged("command:edit"))
+        assertTrue(main{fixture.overlay!!.inputActive})
+        main{fixture.overlay!!.suppress();fixture.overlay!!.suppress()}
+        assertTrue(main{fixture.manager.views.isEmpty()&&fixture.overlay!!.controlsDetached})
+        main{fixture.overlay!!.restore(true)}
+        assertTrue(main{fixture.manager.views.isEmpty()})
+        main{fixture.setState("COMPLETED");fixture.overlay!!.restore(true)}
+        assertTrue(main{fixture.manager.views.isEmpty()&&fixture.overlay!!.controlsDetached})
     }
 
     @Test fun touchHarnessExposesTheOldPressedStateBugInsteadOfBypassingIt() {
@@ -233,13 +284,15 @@ class OverlayControlsDeviceTest {
     private fun reset(state: String, stage: String, choices: List<Pair<String, String>> = emptyList()) {
         main { fixture.reset(state, stage, choices) }
         instrumentation.waitForIdleSync()
-        awaitReady(tagged("orb-icon"))
+        awaitReady(tagged("task-panel"))
     }
 
     private fun expand() {
-        tap(tagged("orb-icon"))
-        awaitReady(tagged("command:state"))
+        tap(tagged("command:more"))
+        awaitReady(tagged("command:home"))
     }
+
+    private fun openDetails() { expand(); tap(tagged("command:details")) }
 
     private fun commandZone(name: String, zone: String): View = main {
         tagged("command:$name").findViewWithTag<View>(zone)
@@ -348,6 +401,8 @@ class OverlayControlsDeviceTest {
             retryToken="failure-${UUID.randomUUID()}"
             updateStatus()
         }
+
+        fun setState(state:String) { currentState=state; updateStatus() }
 
         private fun updateStatus() {
             val state = currentState; val stage = currentStage; val choices = currentChoices

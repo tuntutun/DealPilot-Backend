@@ -15,6 +15,23 @@ internal data class OverlayGuidance(
     val canResume: Boolean,
     val manualInstruction: String
 ) {
+    /** Short card copy; the full current instruction remains available in step details. */
+    val panelInstruction: String get() = when {
+        title == "选择你要买的商品" -> "选商品并进入详情，再点「查优惠」。"
+        title == "请准备本次核价商品" || instruction.contains("自行加购") -> "选规格并加购，购物车只勾选本次商品。"
+        instruction.contains("在购物车只勾选") -> "只勾选本次商品，确认规格和底部合计。"
+        title == "正在查看商品优惠" -> "无需操作，读完后请你选规格并加购。"
+        title == "正在查找商品" -> "无需操作，找到后请你选择商品。"
+        else -> instruction
+    }
+
+    val manualPanelInstruction: String get() = when {
+        manualInstruction.startsWith("打开当前平台的购物车") -> "勾选本次商品，等底部合计显示后交回 DP。"
+        manualInstruction.startsWith("打开本次商品的优惠详情") -> "打开本次商品优惠详情，再交回 DP。"
+        manualInstruction.startsWith("关闭当前优惠页面") -> "关闭优惠页，回到商品详情再交回 DP。"
+        else -> manualInstruction
+    }
+
     /** A compact failure still says what the user can do, without the diagnostic history. */
     val compactFailure: String get() = when {
         !failed -> ""
