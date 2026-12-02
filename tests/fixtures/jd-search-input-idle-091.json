@@ -1,0 +1,334 @@
+{
+ "source": "0.5.91 GUIDED_SEARCH_SURFACE 2e1267a070f448499ae791f1ef2f3321",
+ "package": "com.jingdong.app.mall",
+ "controls": [
+  {
+   "id": "n0",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    44,
+    117,
+    143,
+    219
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n1",
+   "parent_id": "n0",
+   "text": "返回",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    83,
+    117,
+    105,
+    219
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n2",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.EditText",
+   "bounds": [
+    143,
+    145,
+    1036,
+    200
+   ],
+   "clickable": true,
+   "editable": true
+  },
+  {
+   "id": "n3",
+   "parent_id": null,
+   "text": "小米手环11",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    143,
+    147,
+    334,
+    199
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n4",
+   "parent_id": null,
+   "text": "智能模式, 已关闭, 开关",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    68,
+    244,
+    327,
+    321
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n5",
+   "parent_id": null,
+   "text": "拍照购",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    767,
+    255,
+    822,
+    310
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n6",
+   "parent_id": null,
+   "text": "搜索 按钮",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    855,
+    244,
+    1012,
+    321
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n8",
+   "parent_id": null,
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/b2",
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    44,
+    352,
+    1080,
+    668
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n9",
+   "parent_id": "n8",
+   "text": "搜索历史",
+   "resource_id": "com.jd.lib.search.feature:id/a2g",
+   "class": "android.widget.TextView",
+   "bounds": [
+    44,
+    391,
+    220,
+    449
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n10",
+   "parent_id": "n8",
+   "text": "删除",
+   "resource_id": "com.jd.lib.search.feature:id/fl",
+   "class": "android.widget.ImageView",
+   "bounds": [
+    984,
+    391,
+    1058,
+    457
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n11",
+   "parent_id": "n8",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/se",
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    44,
+    477,
+    240,
+    556
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n12",
+   "parent_id": "n11",
+   "text": "小米手环",
+   "resource_id": "com.jd.lib.search.feature:id/a2m",
+   "class": "android.widget.Button",
+   "bounds": [
+    44,
+    491,
+    240,
+    542
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n13",
+   "parent_id": "n8",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/se",
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    257,
+    477,
+    492,
+    556
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n14",
+   "parent_id": "n13",
+   "text": "小米17ultra",
+   "resource_id": "com.jd.lib.search.feature:id/a2m",
+   "class": "android.widget.Button",
+   "bounds": [
+    257,
+    491,
+    492,
+    542
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n15",
+   "parent_id": "n8",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/se",
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    509,
+    477,
+    858,
+    556
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n16",
+   "parent_id": "n15",
+   "text": "小米17ultra顶配版",
+   "resource_id": "com.jd.lib.search.feature:id/a2m",
+   "class": "android.widget.Button",
+   "bounds": [
+    509,
+    491,
+    858,
+    542
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n17",
+   "parent_id": "n8",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/se",
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    44,
+    578,
+    970,
+    657
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n18",
+   "parent_id": "n17",
+   "text": "小米18Pro手机新品上市小米徕卡双两亿超清影像小米官方旗舰店官网小米澎湃OS小米18pro",
+   "resource_id": "com.jd.lib.search.feature:id/a2m",
+   "class": "android.widget.Button",
+   "bounds": [
+    44,
+    592,
+    970,
+    643
+   ],
+   "clickable": false,
+   "editable": false
+  }
+ ],
+ "windows": [
+  {
+   "id": 530,
+   "type": 3,
+   "layer": 3,
+   "package": "com.miui.home",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 2272,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 548,
+   "type": 3,
+   "layer": 2,
+   "package": "com.android.systemui",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 90
+   }
+  },
+  {
+   "id": 539,
+   "type": 2,
+   "layer": 1,
+   "package": "com.sohu.inputmethod.sogou.xiaomi",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 1411,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 601,
+   "type": 1,
+   "layer": 0,
+   "package": "com.jingdong.app.mall",
+   "active": true,
+   "focused": true,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 2340
+   }
+  }
+ ]
+}

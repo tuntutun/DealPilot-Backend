@@ -1,0 +1,62 @@
+"""0.5.91 real run (2026-12-02, 小米手环): JD's search bar, idle input page and results page."""
+import unittest
+
+from test_search_cart_079 import observation
+import guided_pages as pages
+import guided_search as search
+
+QUERY = '小米手环'
+
+
+class JdSearchPagesTests(unittest.TestCase):
+    def test_results_page_with_caption_and_rows_is_results_for_that_query(self):
+        page = observation('jd-results-091.json')
+        assessment = search.assess(page)
+        self.assertEqual(pages.page(page), 'SEARCH_RESULTS')
+        self.assertEqual(pages.result_query(page, assessment), QUERY)
+
+    def test_idle_input_page_types_first_and_waits_for_a_live_search_button(self):
+        page = observation('jd-search-input-idle-091.json')
+        self.assertEqual(pages.page(page), 'SEARCH_INPUT')
+        assessment = {**search.assess(page), 'search_scope': 'GLOBAL'}
+        typed = search.operation(page, assessment, QUERY, {})
+        self.assertEqual((typed['native_intent'], typed['target_id']), ('TYPE_SEARCH', 'n2'))
+        # Typed, but the button is still not clickable: no tap on a dead control.
+        filled = observation('jd-search-input-idle-091.json', n2=QUERY)
+        self.assertIsNone(search.operation(filled, {**search.assess(filled), 'search_scope': 'GLOBAL'}, QUERY, {}))
+
+    def test_home_bar_is_tapped_on_its_blank_part_not_a_hot_word(self):
+        page = observation('jd-home-chips-091.json')
+        action = search.operation(page, search.assess(page), QUERY, {'runtime': {}})
+        self.assertEqual(action['native_intent'], 'OPEN_SEARCH')
+        # Hot words end at x=559 ("徕卡影像"), 拍照购 starts at 763.
+        self.assertTrue(559 < action['x'] < 763, action)
+
+
+
+import time
+import test_guided_shopping as flow
+
+
+class ReopenTests(unittest.TestCase):
+    setUp = flow.GuidedFlowTests.setUp
+    tearDown = flow.GuidedFlowTests.tearDown
+    semantic_reader = flow.GuidedFlowTests.semantic_reader
+    task = flow.GuidedFlowTests.task
+    confirm_review = flow.GuidedFlowTests.confirm_review
+    choose = flow.GuidedFlowTests.choose
+    wait = flow.GuidedFlowTests.wait
+
+    def test_a_search_bar_tap_that_left_home_unchanged_is_sent_once_more(self):
+        self.bridge.routes[('home', 'OPEN_SEARCH')] = 'home'
+        self.task()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and self.store.get_task(self.id)['status'] != 'ERROR':
+            time.sleep(.02)
+        self.assertEqual(self.bridge.operations.count('OPEN_SEARCH'), 2)
+        self.assertNotIn('TYPE_SEARCH', self.bridge.operations)
+        self.assertEqual(sum(e['kind'] == 'GUIDED_SEARCH_REOPEN' for e in self.store.events(self.id)), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

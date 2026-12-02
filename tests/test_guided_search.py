@@ -35,7 +35,8 @@ class SearchChromeTests(unittest.TestCase):
         action=search.operation(o,search.assess(o),'2026新款华为手机',{'runtime':{}})
         self.assertEqual(action['native_intent'],'OPEN_SEARCH')
         self.assertEqual(action['target_id'],'n98')
-        self.assertEqual((action['x'],action['y']),(640,368))
+        # Blank part of the bar between 扫啊扫 (ends 164) and 拍照购 (starts 956), not a hot word.
+        self.assertEqual((action['x'],action['y']),(560,368))
 
     def test_custom_home_entry_and_generic_accessibility_class(self):
         for generic in (False, True):

@@ -1,0 +1,935 @@
+{
+ "source": "0.5.91 GUIDED_SEARCH_SURFACE 9ab038a8ad844106b38781ade6e7f248",
+ "package": "com.jingdong.app.mall",
+ "controls": [
+  {
+   "id": "n0",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "androidx.recyclerview.widget.RecyclerView",
+   "bounds": [
+    0,
+    0,
+    1080,
+    2340
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n1",
+   "parent_id": "n0",
+   "text": "",
+   "resource_id": null,
+   "class": "androidx.recyclerview.widget.RecyclerView",
+   "bounds": [
+    0,
+    322,
+    942,
+    431
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n2",
+   "parent_id": "n1",
+   "text": "推荐",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    0,
+    322,
+    146,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n3",
+   "parent_id": "n1",
+   "text": "国家补贴",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    146,
+    322,
+    365,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n4",
+   "parent_id": "n1",
+   "text": "手机",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    365,
+    322,
+    491,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n5",
+   "parent_id": "n1",
+   "text": "电脑办公",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    491,
+    322,
+    703,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n6",
+   "parent_id": "n1",
+   "text": "二手",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    703,
+    322,
+    829,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n7",
+   "parent_id": "n1",
+   "text": "数码",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    829,
+    322,
+    942,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n8",
+   "parent_id": "n0",
+   "text": "分类",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    942,
+    322,
+    1080,
+    431
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n9",
+   "parent_id": "n0",
+   "text": "",
+   "resource_id": null,
+   "class": "androidx.recyclerview.widget.RecyclerView",
+   "bounds": [
+    0,
+    431,
+    1080,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n10",
+   "parent_id": "n9",
+   "text": "秒杀",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    0,
+    431,
+    190,
+    594
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n11",
+   "parent_id": "n10",
+   "text": "秒杀",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    60,
+    540,
+    130,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n12",
+   "parent_id": "n9",
+   "text": "超级补贴",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    190,
+    431,
+    380,
+    594
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n13",
+   "parent_id": "n12",
+   "text": "超级补贴",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    215,
+    540,
+    355,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n14",
+   "parent_id": "n9",
+   "text": "9.9包邮",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    380,
+    431,
+    570,
+    594
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n15",
+   "parent_id": "n14",
+   "text": "9.9包邮",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    417,
+    540,
+    534,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n16",
+   "parent_id": "n9",
+   "text": "直播",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    570,
+    431,
+    760,
+    594
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n17",
+   "parent_id": "n16",
+   "text": "直播",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    630,
+    540,
+    700,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n18",
+   "parent_id": "n9",
+   "text": "外卖",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    760,
+    431,
+    950,
+    594
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n19",
+   "parent_id": "n18",
+   "text": "外卖",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    820,
+    540,
+    890,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n20",
+   "parent_id": "n9",
+   "text": "手机数码",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    950,
+    431,
+    1080,
+    594
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n21",
+   "parent_id": "n20",
+   "text": "手机数码",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    975,
+    540,
+    1080,
+    594
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n22",
+   "parent_id": "n0",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    0,
+    639,
+    1080,
+    806
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n44",
+   "parent_id": "n25",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    33,
+    1927,
+    1047,
+    2274
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n45",
+   "parent_id": "n44",
+   "text": "华强2026新款无线蓝牙耳机入耳式新人好物Pro2ios安卓通用高音质超长续航无感佩戴无损音质无线 顶配-长续航高音质 【盒装带充电线】 人民币0.01 新人到手价 ¥19.90 ",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    33,
+    1927,
+    1047,
+    2274
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n46",
+   "parent_id": "n44",
+   "text": "华强2026新款无线蓝牙耳机入耳式新人好物Pro2ios安卓通用高音质超长续航无感佩戴无损音质无线 顶配-长续航高音质 【盒装带充电线】",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    413,
+    1941,
+    1024,
+    1998
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n47",
+   "parent_id": "n44",
+   "text": "新人红包8.82元",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    427,
+    2093,
+    654,
+    2135
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n48",
+   "parent_id": "n44",
+   "text": "08:00:13",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    660,
+    2093,
+    795,
+    2135
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n49",
+   "parent_id": "n44",
+   "text": "抢字按钮",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    895,
+    2130,
+    1024,
+    2251
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n50",
+   "parent_id": null,
+   "text": "资质与规则",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    1043,
+    1986,
+    1080,
+    2130
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n51",
+   "parent_id": null,
+   "text": "",
+   "resource_id": "com.jingdong.app.mall:id/bjf",
+   "class": "android.widget.HorizontalScrollView",
+   "bounds": [
+    0,
+    90,
+    741,
+    217
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n52",
+   "parent_id": "n51",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    17,
+    90,
+    167,
+    217
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n53",
+   "parent_id": "n52",
+   "text": "特价",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    17,
+    90,
+    167,
+    217
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n54",
+   "parent_id": "n51",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    167,
+    90,
+    317,
+    217
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n55",
+   "parent_id": "n54",
+   "text": "首页 首页, 已选中",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    167,
+    90,
+    317,
+    217
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n56",
+   "parent_id": "n51",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    317,
+    90,
+    562,
+    217
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n57",
+   "parent_id": "n56",
+   "text": "秒送",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    317,
+    90,
+    467,
+    217
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n58",
+   "parent_id": "n51",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    562,
+    90,
+    712,
+    217
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n59",
+   "parent_id": "n58",
+   "text": "新品",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    562,
+    90,
+    712,
+    217
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n60",
+   "parent_id": null,
+   "text": "大牌清仓",
+   "resource_id": null,
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    832,
+    0,
+    1080,
+    190
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n61",
+   "parent_id": null,
+   "text": "搜索栏",
+   "resource_id": "com.jingdong.app.mall:id/bjg",
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    0,
+    218,
+    1080,
+    322
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n62",
+   "parent_id": "n61",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    23,
+    218,
+    1057,
+    322
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n63",
+   "parent_id": "n62",
+   "text": "扫啊扫",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    29,
+    218,
+    133,
+    322
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n64",
+   "parent_id": "n62",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    138,
+    218,
+    559,
+    322
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n65",
+   "parent_id": "n64",
+   "text": "小米手机17ultra",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    138,
+    243,
+    417,
+    296
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n66",
+   "parent_id": "n64",
+   "text": "徕卡影像",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    435,
+    249,
+    551,
+    289
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n67",
+   "parent_id": "n62",
+   "text": "拍照购",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    763,
+    218,
+    867,
+    322
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n68",
+   "parent_id": "n62",
+   "text": "搜索",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    873,
+    230,
+    1046,
+    311
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n69",
+   "parent_id": "n68",
+   "text": "搜索",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    919,
+    244,
+    999,
+    297
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n70",
+   "parent_id": null,
+   "text": "东东AI入口",
+   "resource_id": null,
+   "class": "android.widget.ImageView",
+   "bounds": [
+    0,
+    2153,
+    100,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n71",
+   "parent_id": null,
+   "text": "首页",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    144,
+    2153,
+    320,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n72",
+   "parent_id": null,
+   "text": "逛",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    320,
+    2153,
+    496,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n73",
+   "parent_id": null,
+   "text": "消息",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    496,
+    2153,
+    672,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n74",
+   "parent_id": null,
+   "text": "购物车",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    672,
+    2153,
+    848,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n75",
+   "parent_id": null,
+   "text": "我的",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    848,
+    2153,
+    1024,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n76",
+   "parent_id": null,
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    0,
+    0,
+    1080,
+    2340
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n77",
+   "parent_id": "n76",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    118,
+    448,
+    958,
+    575
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n78",
+   "parent_id": "n76",
+   "text": "",
+   "resource_id": null,
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    112,
+    592,
+    964,
+    1680
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n79",
+   "parent_id": "n76",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.View",
+   "bounds": [
+    118,
+    592,
+    970,
+    1680
+   ],
+   "clickable": true,
+   "editable": false
+  }
+ ],
+ "windows": [
+  {
+   "id": 530,
+   "type": 3,
+   "layer": 2,
+   "package": "com.miui.home",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 2272,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 548,
+   "type": 3,
+   "layer": 1,
+   "package": "com.android.systemui",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 90
+   }
+  },
+  {
+   "id": 577,
+   "type": 1,
+   "layer": 0,
+   "package": "com.jingdong.app.mall",
+   "active": true,
+   "focused": true,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 2340
+   }
+  }
+ ]
+}

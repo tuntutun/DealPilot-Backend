@@ -930,6 +930,17 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             kind = pages.page(observation)
             self.store.event(task_id, 'GUIDED_SEARCH_SURFACE', message='读取站内搜索页面与控件',
                              data={**search.diagnostic(observation, assessment, scope), 'page': kind})
+            if (kind == 'HOME' and 'OPEN_SEARCH' in guide['dispatches'] and not guide.get('search_reopened')
+                    and not {'TYPE_SEARCH', 'SUBMIT_SEARCH'} & set(guide['dispatches'])):
+                # The search-bar tap was taken but the shop stayed on its home page
+                # (0.5.91 JD: tapped while the feed was still loading). Opening search
+                # again is harmless; nothing has been typed.
+                guide['search_reopened'] = True
+                guide['dispatches'].remove('OPEN_SEARCH')
+                guide.setdefault('search_attempts', {}).pop('OPEN_SEARCH', None)
+                guide['search_retry_id'] = uuid.uuid4().hex
+                self.store.event(task_id, 'GUIDED_SEARCH_REOPEN', message='搜索栏点击后仍在首页，再点一次',
+                                 data={'source': observation['observation_id']})
             close = search.blocking_popup(observation)
             if close and 'SUBMIT_SEARCH' not in guide['dispatches']:
                 observation = self._close_search_popup(task_id, context, generation, observation, close)
