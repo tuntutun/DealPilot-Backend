@@ -95,81 +95,12 @@ def region_proof(row, records):
     local = [r['text'] for r in bound['records']]
     if len({a['value'] for line in local for a in parse_amounts(line) if a['role'] == 'DISCOUNT'}) > 1:
         return None
-    text = bound.get('proof_text') or '；'.join(dict.fromkeys(fragments))
+    text = '；'.join(dict.fromkeys(fragments))
     # Different monetary claims in adjacent offers cannot support one combined offer.
     amounts = parse_amounts(text)
     if len({a['value'] for a in amounts if a['role'] == 'DISCOUNT'}) > 1:
         return None
     return text
-
-
-def price_breakdown_relation(row, records, ref, dimensions):
-    """Bind a displayed reduction to a nearby, arithmetically valid price equation.
-
-    This proves a display relationship only. It never verifies the cart total,
-    eligibility, or membership, and never subtracts anything from that total.
-    """
-    rows=reward_image_records(records,ref,dimensions)
-    if not rows:return {}
-    text=str(row.get('source_text') or row.get('text') or '')
-    minor=row.get('amount_minor')
-    if minor is not None and (type(minor) is not int or minor<=0):return {}
-    money=r'(\d+(?:\.\d{1,2})?)'
-    matches=[]
-    exact=[r for r in rows if canonical(r['text'])==canonical(text)]
-    box=row.get('evidence_bounds')
-    if box:
-        exact=[r for r in exact if r in regions.local_records(box,[r])]
-    if len(exact)!=1:return {}
-    anchor=exact[0]
-    for equation in rows:
-        line=equation['text'].strip()
-        if not re.match(r'^=\s*[¥￥]',line):continue
-        parts=re.split(r'\s*[-−]\s*',line)
-        if not 2<=len(parts)<=5:continue
-        base=re.fullmatch(r'=\s*[¥￥]\s*'+money,parts[0])
-        reductions=[re.fullmatch(r'([^\d¥￥]{2,16})[¥￥]\s*'+money,p) for p in parts[1:]]
-        if not base or not all(reductions):continue
-        values=[int(Decimal(m[2])*100) for m in reductions]
-        total=sum(values);price=int(Decimal(base[1])*100)-total
-        if price<0:continue
-        a=equation['bounds'];height=a[3]-a[1]
-        above=[r for r in rows if 0<=a[1]-r['bounds'][3]<=height*6
-               and min(a[2],r['bounds'][2])>max(a[0],r['bounds'][0])]
-        prices=[r for r in above if re.fullmatch(r'[¥￥]\s*'+money+r'\s*(?:国补领后价|券后价|到手价|优惠后价)',r['text'])
-                and int(Decimal(re.search(money,r['text'])[1])*100)==price]
-        summaries=[r for r in above if re.fullmatch(r'(?:领取国补购买立减|已享受优惠|共减|已优惠)\s*[¥￥]?\s*'+money,r['text'])
-                   and int(Decimal(re.search(money,r['text'])[1])*100)==total]
-        if len(prices)!=1 or len(summaries)!=1:continue
-        # The summary or a named part must be explicitly present in this offer.
-        # Equal amounts on an unrelated coupon are not a relationship.
-        relation=None
-        if anchor==equation:
-            relation='price_component_summary'
-        elif minor==total and anchor==summaries[0]:
-            relation='price_component_summary'
-        elif type(minor) is int:
-            # A separate caption immediately below the formula can spell the
-            # same component as 限时补贴 / 限时立减. Require its non-generic name,
-            # exact amount, and its own nearby OCR record, never amount alone.
-            def stem(value):
-                value=re.sub(r'\d+(?:\.\d+)?|[¥￥]', '', value)
-                return canonical(re.sub(r'优惠|补贴|立减|直减|抵扣|减|元', '', value))
-            caption=stem(text)
-            nearby=[r for r in [anchor] if canonical(r['text'])==canonical(text)
-                    and 0<=r['bounds'][1]-a[3]<=height*3
-                    and a[0]<=r['bounds'][0]<r['bounds'][2]<=a[2]]
-            if (len(caption)>=2 and len(nearby)==1
-                    and len(re.findall(money,text))==1
-                    and Decimal(re.search(money,text)[1])*100==minor
-                    and sum(minor==value and stem(part)==caption for part,value in zip(parts[1:],values))==1):
-                relation='price_component'
-        if relation:
-            matches.append({'relation':relation,'is_additional_discount':False,
-                'price_breakdown_evidence':{'evidence_ref':ref,'equation':line,'bounds':a,
-                    'display_price_minor':price,'reduction_total_minor':total,
-                    'component_amounts_minor':values,'summary':summaries[0]['text']}})
-    return matches[0] if len(matches)==1 else {}
 
 
 def display_price(row, records, ref, dimensions=None):
@@ -359,8 +290,7 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
                 structured['state'] = 'MEMBER_ONLY' if re.search(r'入会|会员', proof) else 'UNKNOWN'
         if bound:
             structured.update(evidence_bounds=bound['bounds'], evidence_binding=bound['binding'],
-                              source_fragments=([r['text'] for r in bound['records']] if bound.get('proof_text')
-                                                else [s for s in row['source_fragments'] if canonical(s)]))
+                              source_fragments=[s for s in row['source_fragments'] if canonical(s)])
         # A verified fragment does not verify a separate model-written condition.
         # Keep the complete supported text as the condition when necessary.
         condition=str(structured.get('condition') or '')
@@ -372,7 +302,6 @@ def read_offers(native, records, model, ref, dimensions=None, *, allow_observed_
             codes=[code for code in codes if code!='AMOUNT_FROM_TEXT']
         structured.update(text=proof, application=application, checks=codes,
                           verification='image_verified', evidence_ref=ref)
-        structured.update(price_breakdown_relation(structured, records, ref, dimensions))
         accepted.setdefault(canonical(proof), structured)
         if not codes:
             supported_sources.add(canonical(raw))
