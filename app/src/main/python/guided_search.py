@@ -59,18 +59,65 @@ def jd_search_input(observation):
         return None
     top = [n for n in observation.get('targets', []) if nav.top(n, observation) and n.get('enabled', True)]
     fields = [n for n in top if n.get('editable')]
-    submits = [n for n in top if not n.get('editable') and n.get('clickable')
-               and re.fullmatch(r'搜索(?:按钮)?', _label(n))]
+    # 0.5.91: before anything is typed the "搜索 按钮" control is not clickable; the
+    # page is still the input page. It can be tapped only once it is clickable.
+    labelled = [n for n in top if not n.get('editable') and re.fullmatch(r'搜索(?:按钮)?', _label(n))]
+    live = [n for n in labelled if n.get('clickable')]
+    submits = live or labelled
     backs = [n for n in top if re.fullmatch(r'返回(?:上一页|按钮)?', _label(n))]
     if len(fields) != 1 or len(submits) != 1 or not backs:
         return None
-    return {'field': fields[0], 'submit': submits[0]}
+    return {'field': fields[0], 'submit': submits[0], 'submit_live': bool(live)}
+
+
+def jd_search_results(observation):
+    """JD's 2026-12 results page: a "<词> 搜索栏内容 <词>" caption over product rows.
+
+    0.5.91 read it as UNKNOWN (its sort bar is not in the tree), so a submitted
+    search stopped with "搜索已提交，但尚未读到对应结果".
+    """
+    if observation.get('package') != 'com.jingdong.app.mall' or not nav.usable(observation):
+        return None
+    nodes = observation.get('targets', [])
+    if any(n.get('editable') and nav.top(n, observation) for n in nodes):
+        return None
+    # "删除搜索栏内容" is the clear button beside the caption, not a caption.
+    captions = [n for n in nodes if nav.top(n, observation)
+                and re.match(r'\s*[^\s].*?\s*搜索栏内容', n.get('text') or '')
+                and not (n.get('text') or '').strip().startswith('删除')]
+    rows = sum(1 for n in nodes if _label(n) in {'加购物车', '加入购物车'} or re.search(r'[¥￥]\s*\d|\d+(?:\.\d+)?元', n.get('text') or ''))
+    if len(captions) != 1 or rows < 2:
+        return None
+    query = captions[0]['text'].split('搜索栏内容')[0].strip()
+    return {'caption': captions[0], 'query': query} if query else None
+
+
+def jd_entry_point(observation, entry):
+    """Tap the blank part of JD's home search bar, not a hot-word chip inside it.
+
+    0.5.91: the bar's centre landed on a recommended word ("徕卡影像") and the page
+    stayed on home; taps on the blank part between the words and 拍照购 opened input.
+    """
+    l, t, r, b = entry['bounds']
+    inside = [n for n in observation.get('targets', []) if n is not entry and n['bounds'][0] >= l
+              and n['bounds'][2] <= r and n['bounds'][1] >= t and n['bounds'][3] <= b]
+    right_end = min([n['bounds'][0] for n in inside if re.fullmatch(r'拍照购|搜索(?:按钮)?', _label(n))
+                     and n['bounds'][0] > (l + r) / 2] + [r])
+    left_end = max([n['bounds'][2] for n in inside if n['bounds'][2] <= right_end] + [l])
+    if right_end - left_end >= 40:
+        return ((left_end + right_end) // 2, (t + b) // 2)
+    return tuple(entry['center'])
 
 
 def assess(observation):
     base = nav.assess(observation) or {}
     if base.get('page_type') not in {None, 'UNKNOWN', 'HOME'} or base.get('overlays'):
         return base
+    found = jd_search_results(observation) if base.get('page_type') != 'HOME' else None
+    if found:
+        return {**base, 'page_type': 'SEARCH_RESULTS', 'platform': 'JD', 'page_loaded': True, 'overlays': [],
+                'search_query': found['query'], 'search_scope': base.get('search_scope') or 'UNKNOWN',
+                'evidence_source': 'android_accessibility'}
     controls = jd_search_input(observation) if base.get('page_type') != 'HOME' else None
     if controls:
         field = controls['field']
@@ -95,13 +142,15 @@ def operation(observation, assessment, query, context):
             return {'type': 'type_text', 'native_intent': 'TYPE_SEARCH', 'target_id': field['id'],
                     'target_text': field.get('text') or '搜索框', 'text': query,
                     'x': field['center'][0], 'y': field['center'][1]}
+        if not controls['submit_live']:
+            return None
         point = unobscured_point(observation, submit['bounds'], submit['center'])
         return point and {'type': 'tap', 'native_intent': 'SUBMIT_SEARCH', 'target_id': submit['id'],
                           'target_text': submit.get('text') or '搜索', 'x': point[0], 'y': point[1]}
     if assessment.get('page_type') == 'HOME':
         entry = jd_home_entry(observation)
         if entry:
-            point = unobscured_point(observation, entry['bounds'], entry['center'])
+            point = unobscured_point(observation, entry['bounds'], jd_entry_point(observation, entry))
             if point:
                 return {'type': 'tap', 'native_intent': 'OPEN_SEARCH', 'target_id': entry['id'],
                         'target_text': entry.get('text') or '站内搜索栏', 'x': point[0], 'y': point[1]}

@@ -1,0 +1,455 @@
+{
+ "source": "0.5.91 GUIDED_SEARCH_SURFACE 7eaffda11ebd47f59c826fa5f7ae55eb",
+ "package": "com.jingdong.app.mall",
+ "controls": [
+  {
+   "id": "n1",
+   "parent_id": null,
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/p8",
+   "class": "android.widget.RelativeLayout",
+   "bounds": [
+    948,
+    1890,
+    1080,
+    2022
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n2",
+   "parent_id": "n1",
+   "text": "打开我的购物车",
+   "resource_id": "com.jd.lib.search.feature:id/qa",
+   "class": "android.widget.Button",
+   "bounds": [
+    948,
+    1890,
+    1058,
+    2000
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n3",
+   "parent_id": null,
+   "text": "浏览记录",
+   "resource_id": "com.jd.lib.search.feature:id/q2",
+   "class": "android.widget.ImageView",
+   "bounds": [
+    948,
+    2022,
+    1058,
+    2132
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n4",
+   "parent_id": null,
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/cm",
+   "class": "androidx.drawerlayout.widget.DrawerLayout",
+   "bounds": [
+    0,
+    0,
+    1080,
+    2296
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n5",
+   "parent_id": "n4",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/sz",
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    0,
+    0,
+    1080,
+    2296
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n6",
+   "parent_id": "n5",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/q5",
+   "class": "android.widget.FrameLayout",
+   "bounds": [
+    0,
+    0,
+    1080,
+    225
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n7",
+   "parent_id": "n6",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    44,
+    130,
+    99,
+    185
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n8",
+   "parent_id": "n7",
+   "text": "返回",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    44,
+    130,
+    99,
+    185
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n9",
+   "parent_id": "n6",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    149,
+    125,
+    839,
+    191
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n10",
+   "parent_id": "n9",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    149,
+    125,
+    376,
+    191
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n11",
+   "parent_id": "n10",
+   "text": "小米手环 搜索栏内容 小米手环",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    171,
+    137,
+    304,
+    180
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n12",
+   "parent_id": "n10",
+   "text": "删除搜索栏内容",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    304,
+    125,
+    359,
+    191
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n13",
+   "parent_id": "n6",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    855,
+    133,
+    910,
+    183
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n14",
+   "parent_id": "n13",
+   "text": "拍照购",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    855,
+    133,
+    910,
+    183
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n15",
+   "parent_id": "n6",
+   "text": "显示模式, 列表",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    948,
+    103,
+    1036,
+    213
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n16",
+   "parent_id": "n5",
+   "text": "",
+   "resource_id": "com.jd.lib.search.feature:id/p7",
+   "class": "androidx.recyclerview.widget.RecyclerView",
+   "bounds": [
+    0,
+    533,
+    1080,
+    2296
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n17",
+   "parent_id": "n16",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    0,
+    534,
+    1080,
+    927
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n18",
+   "parent_id": "n17",
+   "text": "广告小米REDMI智能手环4 21天至长续航 多维健康监测 送女友礼物运动模式｜3千+人加购｜200+人已买150.18元,新人到手价,原价159元明日达,已售1000+95%好评",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    28,
+    534,
+    1080,
+    925
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n21",
+   "parent_id": "n17",
+   "text": "加购物车",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    944,
+    642,
+    1080,
+    780
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n38",
+   "parent_id": "n36",
+   "text": "3",
+   "resource_id": null,
+   "class": "android.widget.TextView",
+   "bounds": [
+    325,
+    1986,
+    382,
+    2040
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n39",
+   "parent_id": "n36",
+   "text": "智能手环榜·第2名",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    430,
+    1836,
+    837,
+    1890
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n40",
+   "parent_id": "n36",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    430,
+    2081,
+    1054,
+    2144
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n41",
+   "parent_id": "n36",
+   "text": "逛过的店小米京东自营旗舰店",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    430,
+    2081,
+    1054,
+    2144
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n42",
+   "parent_id": "n36",
+   "text": "加购物车",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    944,
+    1919,
+    1080,
+    2057
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n43",
+   "parent_id": "n16",
+   "text": "",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    0,
+    2147,
+    1080,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  },
+  {
+   "id": "n44",
+   "parent_id": "n43",
+   "text": "自营,REDMI手环4 银色 运动手环红米手环4银色清爽百搭142.18元,新人到手价,原价159元明日达,已售9000+9万+人种草",
+   "resource_id": null,
+   "class": "android.view.ViewGroup",
+   "bounds": [
+    28,
+    2147,
+    1080,
+    2296
+   ],
+   "clickable": false,
+   "editable": false
+  },
+  {
+   "id": "n45",
+   "parent_id": "n43",
+   "text": "加购物车",
+   "resource_id": null,
+   "class": "android.widget.Button",
+   "bounds": [
+    944,
+    2255,
+    1080,
+    2296
+   ],
+   "clickable": true,
+   "editable": false
+  }
+ ],
+ "windows": [
+  {
+   "id": 530,
+   "type": 3,
+   "layer": 2,
+   "package": "com.miui.home",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 2272,
+    "right": 1080,
+    "bottom": 2340
+   }
+  },
+  {
+   "id": 548,
+   "type": 3,
+   "layer": 1,
+   "package": "com.android.systemui",
+   "active": false,
+   "focused": false,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 90
+   }
+  },
+  {
+   "id": 587,
+   "type": 1,
+   "layer": 0,
+   "package": "com.jingdong.app.mall",
+   "active": true,
+   "focused": true,
+   "bounds": {
+    "left": 0,
+    "top": 0,
+    "right": 1080,
+    "bottom": 2340
+   }
+  }
+ ]
+}
