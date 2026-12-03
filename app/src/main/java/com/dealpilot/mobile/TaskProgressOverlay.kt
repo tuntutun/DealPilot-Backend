@@ -1,8 +1,6 @@
 package com.dealpilot.mobile
 
 import android.accessibilityservice.AccessibilityService
-import android.animation.ValueAnimator
-import android.view.animation.DecelerateInterpolator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
@@ -12,7 +10,9 @@ import android.graphics.drawable.RippleDrawable
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -23,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.min
 
 /** Fixed-size task controls. All actions remain bound to the current server task and handoff. */
@@ -46,8 +47,6 @@ internal class TaskProgressOverlay(
     private var mainBox = OverlayOrbLayout.Box(0, 0, 0, 0)
     private var positionReady = false
     private var menuOpen = false
-    private var folded = false
-    private var entryMotion: String? = null
     private var sheet: String? = null
     private var manual = false
     private var pending: String? = null
@@ -79,7 +78,6 @@ internal class TaskProgressOverlay(
         .put("viewAttached", windows.values.any { it.view.isAttachedToWindow })
         .put("windowCount", windows.values.count { it.attached }).put("inputActive", inputActive)
         .put("menuOpen", menuOpen).put("inputPending", messageRequest != null)
-        .put("folded", folded)
 
     fun update(status: JSONObject, foregroundAllowed: Boolean) {
         val next = OverlayProgress.from(status)
@@ -91,7 +89,7 @@ internal class TaskProgressOverlay(
         val resized = viewportSize != size
         val changed = next != progress || resized
         if (changedTask) {
-            finishEditor(clearDraft = false); closeMenu(); sheet = null; positionReady = false; manual = false; folded = false; entryMotion = null
+            finishEditor(clearDraft = false); closeMenu(); sheet = null; positionReady = false; manual = false
         }
         if (checkpoint) {
             // A takeover's pause acknowledgement is a status change, not a new step.
@@ -147,14 +145,16 @@ internal class TaskProgressOverlay(
     }
 
     private fun positionPanel(resized: Boolean) {
-        val insets = manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
-            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        val width = (viewportSize.first - insets.left - insets.right - dp(24)).coerceAtLeast(dp(120))
-        mainBox = OverlayOrbLayout.Box(insets.left + dp(12), insets.top + dp(8), width, dp(148))
+        val top = manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+        val bottom = manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+        val width = (viewportSize.first - dp(24)).coerceAtLeast(dp(120))
+        val height = dp(148)
+        val minY = top + dp(8)
+        val maxY = (viewportSize.second - bottom - height - dp(8)).coerceAtLeast(minY)
+        mainBox = OverlayOrbLayout.Box(dp(12), (if (positionReady) mainBox.y else minY).coerceIn(minY,maxY), width,height)
         positionReady = true
-        if (resized) { closeMenu(); remove("panel"); remove("bookmark"); remove("sheet"); remove("editor") }
+        if (resized) { closeMenu(); remove("panel"); remove("sheet"); remove("editor") }
     }
-
     private fun sync() {
         if (!visibility.visible || progress == null) { removeAll(); return }
         if (windows.isEmpty()) render()
@@ -166,11 +166,6 @@ internal class TaskProgressOverlay(
     private fun render() {
         val value = progress ?: return
         if (value.guidance == null || !visibility.visible) return
-        if (folded && !editorOpen) {
-            remove("panel"); closeMenu(); remove("sheet"); renderBookmark()
-            return
-        }
-        remove("bookmark")
         renderPanel()
         if (menuOpen) renderMenu() else remove("menu")
         if (sheet == null) remove("sheet")
@@ -190,7 +185,6 @@ internal class TaskProgressOverlay(
     }
     private fun remove(key: String) {
         val window = windows.remove(key) ?: return
-        window.view.animate().cancel();window.view.alpha=1f;window.view.translationX=0f
         if (window.attached) {
             window.view.createAccessibilityNodeInfo()?.windowId?.takeIf { it >= 0 }?.let { removedIds.add(it); removedWindowId = it }
             runCatching { manager.removeViewImmediate(window.view) }; window.attached = false
@@ -226,24 +220,17 @@ internal class TaskProgressOverlay(
         }
         val header = LinearLayout(service).apply {
             tag="panel-header"; gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),0,dp(14),0)
-            contentDescription="DP · 当前步骤详情";isClickable=true;isFocusable=true
-            background=RippleDrawable(ColorStateList.valueOf(0x14785546),null,GradientDrawable().apply{setColor(0xFFFFFFFF.toInt())})
+            contentDescription="当前步骤详情，拖动可移动指引";isClickable=true;isFocusable=true
             setOnClickListener { if(progress?.taskId==value.taskId&&!editorOpen){sheet="guidance";closeMenu();render();sync()} }
         }
-        header.addView(OverlayBrandIconView(service, if(manual) "hand" else ui.icon, INK).apply{tag="panel-brand"},LinearLayout.LayoutParams(dp(27),dp(27)).apply{rightMargin=dp(9)})
+        header.addView(OverlayPanelIconView(service, if(manual) "hand" else ui.icon, ACCENT),LinearLayout.LayoutParams(dp(20),dp(20)).apply{rightMargin=dp(10)})
         header.addView(text(when { pendingControl=="pause" -> "正在暂停"; manual -> "由你操作"; else -> g.title },15f,INK).apply {
             tag="panel-title";maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         },LinearLayout.LayoutParams(0,-2,1f))
-        val foldButton=android.widget.FrameLayout(service).apply {
-            tag="panel-fold";isClickable=true;isFocusable=true;isEnabled=!editorOpen
-            contentDescription="向左收起指引，任务保持当前状态"
-            background=RippleDrawable(ColorStateList.valueOf(0x14785546),null,GradientDrawable().apply{setColor(0xFFFFFFFF.toInt())})
-            addView(OverlayPanelIconView(service,"fold",MUTED),android.widget.FrameLayout.LayoutParams(dp(19),dp(19),Gravity.CENTER))
-            setOnClickListener{setFolded(true,value.taskId)}
-        }
-        header.addView(foldButton,LinearLayout.LayoutParams(dp(44),dp(44)).apply{leftMargin=dp(2)})
+        header.addView(OverlayPanelIconView(service,"grip",DISABLED),LinearLayout.LayoutParams(dp(18),dp(18)).apply{leftMargin=dp(8)})
         panel.addView(header,LinearLayout.LayoutParams(-1,dp(44)))
+        attachDrag(header)
         val body=LinearLayout(service).apply {tag="panel-body";gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),0,dp(14),0)}
         val description=when {
             feedback.isNotBlank()->feedback
@@ -287,7 +274,6 @@ internal class TaskProgressOverlay(
         actions.addView(command("more","more","更多",!editorOpen){if(progress?.taskId==value.taskId){if(menuOpen)closeMenu()else openMenu()}},LinearLayout.LayoutParams(0,-1,1f))
         panel.addView(actions,LinearLayout.LayoutParams(-1,0,1f))
         makeWindow("panel",panel,mainBox).signature=signature
-        animateEntry("panel",panel)
     }
     private fun primaryLabel(choice:Pair<String,String>)=when(choice.first){
         "detail"->"查优惠";"confirm_cart"->"开始核价";else->choice.second
@@ -300,56 +286,21 @@ internal class TaskProgressOverlay(
         addView(text(label,12.5f,if(enabled)MUTED else DISABLED).apply{tag="label";maxLines=1;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(7)})
         setOnClickListener{action()}
     }
-    /** Folding changes only presentation. No pause, resume or workflow callback is sent. */
-    private fun setFolded(value:Boolean, expectedTask:String) {
-        if(progress?.taskId!=expectedTask || editorOpen || folded==value)return
-        folded=value;entryMotion=if(value)"bookmark" else "panel"
-        closeMenu();sheet=null;render();sync()
-    }
-    private fun renderBookmark() {
-        val value=progress?:return
-        val ui=OverlayUiState.from(value,taskStatus)
-        val label=ui.bookmarkLabel(manual,pendingControl=="pause",feedback.isNotBlank())
-        val signature=listOf(value.taskId,ui.icon,label,mainBox).joinToString("|")
-        if(windows["bookmark"]?.signature==signature)return
-        remove("bookmark")
-        val mark=LinearLayout(service).apply {
-            tag="task-bookmark";gravity=Gravity.CENTER_VERTICAL;isClickable=true;isFocusable=true
-            setPadding(dp(8),0,dp(13),0);elevation=dp(3).toFloat()
-            contentDescription="DP · 展开任务指引：$label"
-            background=RippleDrawable(ColorStateList.valueOf(0x14785546),GradientDrawable().apply{
-                setColor(0xFFFFFFFF.toInt());setStroke(dp(1),LINE)
-                cornerRadii=floatArrayOf(0f,0f,dp(13).toFloat(),dp(13).toFloat(),dp(13).toFloat(),dp(13).toFloat(),0f,0f)
-            },null)
-            addView(OverlayBrandIconView(service,if(manual)"hand" else ui.icon,INK).apply{tag="bookmark-brand"},LinearLayout.LayoutParams(dp(26),dp(26)))
-            addView(text(label,12f,INK).apply {
-                tag="bookmark-label";maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
-                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(5)})
-            setOnClickListener{setFolded(false,value.taskId)}
-        }
-        mark.measure(View.MeasureSpec.makeMeasureSpec(mainBox.width,View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec(dp(48),View.MeasureSpec.EXACTLY))
-        val box=OverlayOrbLayout.Box((mainBox.x-dp(12)).coerceAtLeast(0),mainBox.y,
-            mark.measuredWidth.coerceIn(dp(48),mainBox.width),dp(48))
-        makeWindow("bookmark",mark,box).signature=signature
-        animateEntry("bookmark",mark)
-    }
-    private fun animateEntry(key:String, view:View) {
-        if(entryMotion!=key)return
-        entryMotion=null
-        if(!ValueAnimator.areAnimatorsEnabled() || service.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled==true)return
-        // No exit window survives the fold: screenshots can always detach every actual surface.
-        view.alpha=.55f;view.translationX=-dp(if(key=="bookmark")28 else 18).toFloat()
-        view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v:View) {
-                v.removeOnAttachStateChangeListener(this)
-                if(visibility.visible)v.animate().alpha(1f).translationX(0f).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
-                else {v.alpha=1f;v.translationX=0f}
+    private fun attachDrag(header:View) {
+        var startY=0;var touchY=0f;var moving=false
+        val slop=ViewConfiguration.get(service).scaledTouchSlop
+        header.setOnTouchListener {view,event->
+            when(event.actionMasked){
+                MotionEvent.ACTION_DOWN->{startY=mainBox.y;touchY=event.rawY;moving=false;view.isPressed=true;true}
+                MotionEvent.ACTION_MOVE->{
+                    if(abs(event.rawY-touchY)>slop){moving=true;view.isPressed=false;closeMenu();sheet=null;remove("sheet")}
+                    if(moving){mainBox=mainBox.copy(y=startY+(event.rawY-touchY).toInt());positionPanel(false);windows["panel"]?.let{move(it,mainBox.x,mainBox.y)}};true
+                }
+                MotionEvent.ACTION_UP->{view.isPressed=false;if(!moving)view.performClick();true}
+                MotionEvent.ACTION_CANCEL->{view.isPressed=false;true}
+                else->false
             }
-            override fun onViewDetachedFromWindow(v:View) = Unit
-        })
+        }
     }
     private fun takeOver(expectedTask:String) {
         val value=progress?:return

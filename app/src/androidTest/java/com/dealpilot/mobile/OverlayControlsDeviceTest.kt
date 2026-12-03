@@ -237,57 +237,6 @@ class OverlayControlsDeviceTest {
         assertEvents()
     }
 
-    @Test fun foldedDpIconAndLabelReopenThePanelWithoutAnyTaskCommand() {
-        for(zone in listOf("bookmark-brand","bookmark-label")) {
-            reset("RUNNING","search")
-            val fullWidth=main{tagged("task-panel").width}
-            tap(tagged("panel-fold"))
-            awaitReady(tagged("task-bookmark"))
-            assertEvents()
-            assertTrue(main{fixture.manager.views.size==1 && tagged("task-bookmark").width<fullWidth})
-            assertFalse(main{fixture.manager.views.flatMap(::descendants).any{it.tag=="task-panel"}})
-            tap(tagged(zone))
-            awaitReady(tagged("task-panel"))
-            assertEvents()
-            assertEquals(fullWidth,main{tagged("task-panel").width})
-        }
-    }
-
-    @Test fun foldedStateSurvivesTaskUpdatesAndReflectsPausedStatus() {
-        reset("RUNNING","search")
-        tap(tagged("panel-fold"))
-        main{fixture.setState("PAUSED")}
-        awaitReady(tagged("task-bookmark"))
-        assertEquals("已暂停",main{(tagged("bookmark-label")as TextView).text.toString()})
-        assertTrue(main{fixture.manager.views.size==1})
-        assertEvents()
-        tap(tagged("task-bookmark"))
-        tap(tagged("command:state"))
-        assertEvents(Event("control",fixture.taskId,"resume"))
-    }
-
-    @Test fun foldedWindowIsDetachedForCaptureAndNeverRestoredAfterCompletion() {
-        reset("RUNNING","read_offers")
-        tap(tagged("panel-fold"));awaitReady(tagged("task-bookmark"))
-        main{fixture.overlay!!.suppress()}
-        assertTrue(main{fixture.manager.views.isEmpty() && fixture.overlay!!.controlsDetached})
-        main{fixture.overlay!!.restore(true)}
-        awaitReady(tagged("task-bookmark"))
-        assertTrue(main{fixture.manager.views.size==1})
-        main{fixture.overlay!!.suppress();fixture.setState("COMPLETED");fixture.overlay!!.restore(true)}
-        assertTrue(main{fixture.manager.views.isEmpty() && fixture.overlay!!.controlsDetached})
-        assertEvents()
-    }
-
-    @Test fun cancelledOrStaleFoldTapCannotChangeReplacementTaskPresentation() {
-        reset("RUNNING","search")
-        tap(tagged("panel-fold"),cancel=true)
-        assertFalse(main{fixture.overlay!!.diagnostics().getBoolean("folded")})
-        tap(tagged("panel-fold"),afterUp={fixture.rebind(true)})
-        assertFalse(main{fixture.overlay!!.diagnostics().getBoolean("folded")})
-        assertEvents()
-    }
-
     @Test fun screenshotSuppressionRemovesPanelMenuAndEditorAndCannotReviveFinishedTask() {
         reset("RUNNING","search");expand()
         assertEquals(2,main{fixture.manager.views.size})
