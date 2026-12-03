@@ -11,6 +11,24 @@ internal data class OverlayUiState(
     val notice: Boolean,
     val busy: Boolean
 ) {
+    /** Short visible state for the folded DP entry; never relies on its icon alone. */
+    fun bookmarkLabel(manual: Boolean = false, pausing: Boolean = false, feedback: Boolean = false): String = when {
+        pausing -> "正在暂停"
+        feedback -> "操作未完成"
+        manual -> "由你接手"
+        pauseAction == "resume" -> "已暂停"
+        icon == "retry" -> "本步未完成"
+        busy && label.contains("搜索") || busy && label.contains("查找") -> "搜索中"
+        busy && label.contains("优惠") -> "读优惠中"
+        busy && label.contains("购物车") -> "核价中"
+        busy && label.contains("理解") -> "理解中"
+        busy && label.contains("结果") -> "整理结果"
+        busy -> "进行中"
+        label.contains("选择") && label.contains("商品") -> "等你选品"
+        icon == "bag" -> "等你选规格"
+        icon == "select" -> "等你勾选"
+        else -> "等你确认"
+    }
     companion object {
         private fun stepIcon(step: String?, title: String?): String = when {
             title?.contains("整理") == true || title?.contains("结果") == true -> "document"
