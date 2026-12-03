@@ -48,4 +48,13 @@ class OverlayUiStateTest {
         for(status in listOf("RUNNING","QUEUED","PAUSED"))assertFalse(state(status,"read_offers","stale-capability").canRetry)
         assertFalse(state("HUMAN_WAIT","cart_reading","stale-capability").canRetry)
     }
+    @Test fun foldedLabelDistinguishesWorkPauseAndHumanSelection(){
+        assertEquals("搜索中",state("RUNNING","search").bookmarkLabel())
+        assertEquals("读优惠中",state("RUNNING","read_offers").bookmarkLabel())
+        assertEquals("等你选品",state("HUMAN_WAIT","pick").bookmarkLabel())
+        assertEquals("已暂停",state("PAUSED","offers_wait").bookmarkLabel())
+        assertEquals("本步未完成",state("ERROR","read_offers").bookmarkLabel())
+        assertEquals("由你接手",state("PAUSED","offers_wait").bookmarkLabel(manual=true))
+        assertEquals("正在暂停",state("RUNNING","read_offers").bookmarkLabel(manual=true,pausing=true))
+    }
 }
