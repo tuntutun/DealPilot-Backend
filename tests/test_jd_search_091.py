@@ -25,6 +25,21 @@ class JdSearchPagesTests(unittest.TestCase):
         filled = observation('jd-search-input-idle-091.json', n2=QUERY)
         self.assertIsNone(search.operation(filled, {**search.assess(filled), 'search_scope': 'GLOBAL'}, QUERY, {}))
 
+    def test_recorded_search_label_submits_through_clickable_parent(self):
+        page = observation('jd-search-parent-20261204.json')
+        page.update(width=1280, height=2772)
+        query = '小米18 Pro 新品手机'
+        assessment = {**search.assess(page), 'search_scope': 'GLOBAL'}
+        action = search.operation(page, assessment, query, {})
+        self.assertEqual((action['native_intent'], action['target_id']), ('SUBMIT_SEARCH', 'n5'))
+        self.assertIsNone(search.operation(page, {**assessment, 'search_scope': 'SHOP'}, query, {}))
+        parent = next(n for n in page['targets'] if n['id'] == 'n5')
+        parent['enabled'] = False
+        self.assertIsNone(search.operation(page, assessment, query, {}))
+        parent['enabled'] = True
+        parent['clickable'] = False
+        self.assertIsNone(search.operation(page, assessment, query, {}))
+
     def test_home_bar_is_tapped_on_its_blank_part_not_a_hot_word(self):
         page = observation('jd-home-chips-091.json')
         action = search.operation(page, search.assess(page), QUERY, {'runtime': {}})

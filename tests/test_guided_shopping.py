@@ -1260,16 +1260,16 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations.count('OPEN_CART'),1)
 
 
-    def test_offer_close_failure_keeps_the_user_at_a_return_handoff(self):
+    def test_offer_close_failure_proceeds_without_return_confirmation(self):
         self.bridge.routes['panel', 'CLOSE_OFFER_VIEW'] = 'panel'
         self.task('JD', 'https://item.jd.com/123456.html')
-        blocked = self.wait('detail_return')
-        self.assertNotIn('add_selected', [b['id'] for b in blocked['manual_request']['buttons']])
+        handoff = self.wait('add')
+        self.assertNotIn('detail_ready', [b['id'] for b in handoff['manual_request']['buttons']])
         self.assertEqual(self.bridge.operations.count('CLOSE_OFFER_VIEW'), 1)
-        self.bridge.page = 'detail'
-        self.choose(blocked, 'detail_ready')
-        self.wait('add')
         self.assertEqual(self.bridge.operations.count('OPEN_DISCOUNT_PANEL'), 1)
+        self.assertFalse(any(e['kind'] == 'GUIDED_HANDOFF' and
+                             e.get('data', {}).get('step') == 'detail_return'
+                             for e in self.store.events(self.id)))
 
     def test_partial_cart_title_and_missing_spec_use_the_saved_selection(self):
         invite = self.selected_panel(after='cart')

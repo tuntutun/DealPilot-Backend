@@ -209,6 +209,17 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         # 0.5.34 used the same invitation for incomplete searches and real results.
         # On explicit resume, retire only the former; keep all previously sent actions.
         invitation = task.get('manual_request') or {}
+        if guide['step'] in {'detail_return', 'detail_ready'}:
+            stage = 'add' if AGENT_ADDS_TO_CART else 'cart_select'
+            choices = ['add_selected', 'finish'] if AGENT_ADDS_TO_CART else ['confirm_cart', 'finish']
+            hint = ('请选择购买规格和数量后交接。' if AGENT_ADDS_TO_CART else
+                    '请自行选择规格和数量、加入购物车并勾选商品，再点「已选好，开始核价」。')
+            guide.update(step=stage, message=hint, cart_selection_owner='user')
+            manual = {**invitation, 'id': uuid.uuid4().hex, 'type': 'guided_shop',
+                      'platform': guide['platform'], 'title': '请继续加购并勾选商品',
+                      'instructions': hint, 'base_instructions': hint, 'buttons': buttons(choices)}
+            self.store.update_task(task['id'], {'context': task['context'], 'manual_request': manual})
+            return
         if ((AGENT_ADDS_TO_CART or guide.get('selected_add_handoff'))
                 and guide['step'] == 'add' and invitation and not guide.get('selection_attempts')
                 and not (guide.get('add_evidence') or {}).get('dispatch')):
@@ -258,8 +269,6 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             return
         if step in {'cart_review', 'cart_reading', 'reread_cart'}:
             stage, choices = 'cart_review', ['reread_cart', 'finish']
-        elif step in {'detail_return', 'detail_ready'}:
-            stage, choices = 'detail_return', ['detail_ready', 'finish']
         elif step in {'read_cart', 'open_cart', 'refresh', 'picture_cart', 'cart_wait', 'cart_follow'}:
             stage, choices = 'cart_wait', ['picture_cart' if cart_open_attempted(guide) else 'open_cart', 'finish']
         elif step in {'read_offers', 'picture_offers', 'offers_wait'}:
@@ -1218,10 +1227,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             # Returning to the product does not prove the offer drawer opened.
             # A rejected tap used to fall through straight to the cart handoff.
             return self._offer_wait(task_id, context, generation, message)
-        if not scan.restore('PRODUCT_DETAIL'):
-            self._guide_wait(task_id, context, generation, 'detail_return', '优惠已保存，请回到商品',
-                             message + '。请关闭当前优惠页面，回到本次商品后继续选规格。后台会继续识别已存图片。',
-                             ['detail_ready', 'finish'])
+        # Closing the viewer is best effort; it must not add a user confirmation.
+        scan.restore('PRODUCT_DETAIL')
         return self._guide_add(task_id, context, generation, message)
 
     def _offer_wait(self, task_id, context, generation, reason):
@@ -1939,9 +1946,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         if step == 'detail_ready':
             scan = OfferScan(self, task_id, context, generation)
             scan.package, scan.observation = observation['package'], observation
-            if not scan.restore('PRODUCT_DETAIL'):
-                return self._guide_wait(task_id, context, generation, 'detail_return', '请回到本次商品',
-                                        '当前尚未回到本次商品或规格面板。请关闭优惠页面后继续。', ['detail_ready', 'finish'])
+            # Compatibility for a return invitation saved by an older version.
+            scan.restore('PRODUCT_DETAIL')
             return self._guide_add(task_id, context, generation, '优惠证据已保留。')
         if step == 'add_selected':
             return self._add_selected(task_id, context, generation, observation)
