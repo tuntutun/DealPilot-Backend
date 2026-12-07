@@ -46,6 +46,7 @@ internal class TaskProgressOverlay(
     private var viewportSize = 0 to 0
     private var mainBox = OverlayOrbLayout.Box(0, 0, 0, 0)
     private var positionReady = false
+    private var folded = false
     private var menuOpen = false
     private var sheet: String? = null
     private var manual = false
@@ -77,7 +78,7 @@ internal class TaskProgressOverlay(
         .put("removedWindowIds", JSONArray(removedIds.toList()))
         .put("viewAttached", windows.values.any { it.view.isAttachedToWindow })
         .put("windowCount", windows.values.count { it.attached }).put("inputActive", inputActive)
-        .put("menuOpen", menuOpen).put("inputPending", messageRequest != null)
+        .put("menuOpen", menuOpen).put("folded", folded).put("inputPending", messageRequest != null)
 
     fun update(status: JSONObject, foregroundAllowed: Boolean) {
         val next = OverlayProgress.from(status)
@@ -89,7 +90,7 @@ internal class TaskProgressOverlay(
         val resized = viewportSize != size
         val changed = next != progress || resized
         if (changedTask) {
-            finishEditor(clearDraft = false); closeMenu(); sheet = null; positionReady = false; manual = false
+            finishEditor(clearDraft = false); closeMenu(); sheet = null; positionReady = false; manual = false; folded = false
         }
         if (checkpoint) {
             // A takeover's pause acknowledgement is a status change, not a new step.
@@ -111,7 +112,7 @@ internal class TaskProgressOverlay(
     fun retryFailed(taskId: String, token: String) { if (acceptsRetryReply(taskId, token)) choiceFailed(taskId) }
     fun suppress() { visibility.suppress(); sync() }
     fun restore(foregroundAllowed: Boolean) { if (!foregroundAllowed && editorOpen) finishEditor(false); visibility.update(progress?.taskId, foregroundAllowed); visibility.restore(); sync() }
-    fun close() { visibility.update(null, false); finishEditor(clearDraft = false); menuOpen = false; sheet = null; removeAll(); windows.clear(); drafts.clear(); progress = null }
+    fun close() { visibility.update(null, false); finishEditor(clearDraft = false); menuOpen = false; folded = false; sheet = null; removeAll(); windows.clear(); drafts.clear(); progress = null }
     fun choiceFailed(taskId: String? = null) {
         if (taskId != null && taskId != progress?.taskId) return
         pending = null; pendingControl = null
@@ -147,11 +148,12 @@ internal class TaskProgressOverlay(
     private fun positionPanel(resized: Boolean) {
         val top = manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
         val bottom = manager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
-        val width = (viewportSize.first - dp(24)).coerceAtLeast(dp(120))
-        val height = dp(148)
+        val width = min(dp(328), viewportSize.first - dp(32)).coerceAtLeast(dp(120))
+        // Stable across task states; accommodate the user's larger system type without squeezing it.
+        val height = dp(116) + ((textScale() - 1f) * dp(54)).toInt()
         val minY = top + dp(8)
         val maxY = (viewportSize.second - bottom - height - dp(8)).coerceAtLeast(minY)
-        mainBox = OverlayOrbLayout.Box(dp(12), (if (positionReady) mainBox.y else minY).coerceIn(minY,maxY), width,height)
+        mainBox = OverlayOrbLayout.Box((viewportSize.first - width) / 2, (if (positionReady) mainBox.y else minY).coerceIn(minY,maxY), width,height)
         positionReady = true
         if (resized) { closeMenu(); remove("panel"); remove("sheet"); remove("editor") }
     }
@@ -166,6 +168,12 @@ internal class TaskProgressOverlay(
     private fun render() {
         val value = progress ?: return
         if (value.guidance == null || !visibility.visible) return
+        if (folded) {
+            remove("panel"); remove("menu"); remove("sheet")
+            renderBookmark()
+            return
+        }
+        remove("bookmark")
         renderPanel()
         if (menuOpen) renderMenu() else remove("menu")
         if (sheet == null) remove("sheet")
@@ -215,23 +223,21 @@ internal class TaskProgressOverlay(
         if (windows["panel"]?.signature == signature) return
         remove("panel")
         val panel = LinearLayout(service).apply {
-            tag="task-panel"; orientation=LinearLayout.VERTICAL; setPadding(dp(1),dp(1),dp(1),dp(1))
-            background=surface(0xFFFFFFFF.toInt(),16); clipToOutline=true; elevation=dp(4).toFloat()
+            tag="task-panel"; orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(8),dp(12),dp(8))
+            background=panelSurface(); clipToOutline=true; elevation=dp(3).toFloat()
         }
         val header = LinearLayout(service).apply {
-            tag="panel-header"; gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),0,dp(14),0)
+            tag="panel-header"; gravity=Gravity.CENTER_VERTICAL
             contentDescription="当前步骤详情，拖动可移动指引";isClickable=true;isFocusable=true
             setOnClickListener { if(progress?.taskId==value.taskId&&!editorOpen){sheet="guidance";closeMenu();render();sync()} }
         }
-        header.addView(OverlayPanelIconView(service, if(manual) "hand" else ui.icon, ACCENT),LinearLayout.LayoutParams(dp(20),dp(20)).apply{rightMargin=dp(10)})
         header.addView(text(when { pendingControl=="pause" -> "正在暂停"; manual -> "由你操作"; else -> g.title },15f,INK).apply {
             tag="panel-title";maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
             typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         },LinearLayout.LayoutParams(0,-2,1f))
-        header.addView(OverlayPanelIconView(service,"grip",DISABLED),LinearLayout.LayoutParams(dp(18),dp(18)).apply{leftMargin=dp(8)})
-        panel.addView(header,LinearLayout.LayoutParams(-1,dp(44)))
+        panel.addView(header,LinearLayout.LayoutParams(-1,(dp(22)*textScale()).toInt()))
         attachDrag(header)
-        val body=LinearLayout(service).apply {tag="panel-body";gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),0,dp(14),0)}
+        val body=LinearLayout(service).apply {tag="panel-body";gravity=Gravity.TOP}
         val description=when {
             feedback.isNotBlank()->feedback
             pendingControl=="pause"->"暂停后由你操作，当前步骤会保留。"
@@ -239,51 +245,78 @@ internal class TaskProgressOverlay(
             ui.canRetry->g.compactFailure.ifBlank {"这一步未完成，可重试或人工接管。"}
             else->g.panelInstruction
         }
-        body.addView(text(description,13f,MUTED).apply {
+        body.addView(text(description,12f,MUTED).apply {
+            setLineSpacing(dp(1).toFloat(),1f)
             tag="panel-instruction";maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
             contentDescription=if(manual)g.manualInstruction else g.instruction
             setOnClickListener{if(progress?.taskId==value.taskId&&!editorOpen){sheet="guidance";closeMenu();render();sync()}}
         },LinearLayout.LayoutParams(0,-2,1f))
-        if(first!=null)body.addView(button(primaryLabel(first),primary=true) {
-            sendChoice(value.taskId,value.invitation,first.first,value.retryToken)
-        }.apply{tag="handoff-primary";isEnabled=!waiting&&!editorOpen;textSize=12f;maxLines=2;setPadding(dp(6),0,dp(6),0)},
-            LinearLayout.LayoutParams(dp(88),dp(44)).apply{leftMargin=dp(10)})
-        panel.addView(body,LinearLayout.LayoutParams(-1,dp(54)))
-        panel.addView(View(service).apply{setBackgroundColor(LINE)},LinearLayout.LayoutParams(-1,dp(1)))
+        panel.addView(body,LinearLayout.LayoutParams(-1,(dp(32)*textScale()).toInt()))
         val actions=LinearLayout(service).apply{tag="panel-controls";gravity=Gravity.CENTER_VERTICAL}
+        actions.addView(command("home","home","返回 DP",!editorOpen,iconOnly=true){openDP(value.taskId)},
+            LinearLayout.LayoutParams(dp(44),dp(44)))
+        if(!manual&&!ui.canRetry&&ui.pauseAction!=null) {
+            actions.addView(command("state",if(ui.pauseAction=="resume")"play" else "pause",
+                if(waiting)"请稍候" else ui.pauseLabel,!waiting&&!editorOpen,iconOnly=true){
+                control(ui.pauseAction,value.taskId)
+            },LinearLayout.LayoutParams(dp(44),dp(44)))
+        }
+        actions.addView(command("more","more","更多",!editorOpen,iconOnly=true){
+            if(progress?.taskId==value.taskId){if(menuOpen)closeMenu()else openMenu()}
+        },LinearLayout.LayoutParams(dp(44),dp(44)))
+        val stepParams=LinearLayout.LayoutParams(0,dp(44),1f).apply{leftMargin=dp(8)}
         when {
             manual -> {
                 val canHandBack=taskStatus in setOf("PAUSED","ERROR") || ui.canRetry
-                actions.addView(command("state", "play", if(waiting)"请稍候" else "交回 DP", !waiting&&!editorOpen&&canHandBack) {
+                actions.addView(command("state","play",if(waiting)"请稍候" else "交回 DP",
+                    !waiting&&!editorOpen&&canHandBack,primary=true){
                     if(progress?.taskId!=value.taskId)return@command
                     if(ui.canRetry)retry(value.taskId,value.retryToken) else if(taskStatus=="PAUSED")control("resume",value.taskId) else openDP(value.taskId)
-                },LinearLayout.LayoutParams(0,-1,1f))
-                actions.addView(command("edit","edit","修改要求",!waiting&&!editorOpen){openEditor(value.taskId)},LinearLayout.LayoutParams(0,-1,1f))
+                },stepParams)
             }
-            ui.canRetry -> {
-                actions.addView(command("retry","retry",if(waiting)"重试中" else "重试这步",!waiting&&!editorOpen){retry(value.taskId,value.retryToken)},LinearLayout.LayoutParams(0,-1,1f))
-                actions.addView(command("takeover","hand","人工接管",!waiting&&!editorOpen){takeOver(value.taskId)},LinearLayout.LayoutParams(0,-1,1f))
-            }
-            else -> {
-                actions.addView(command("state",when(ui.pauseAction){"resume"->"play";"pause"->"pause";else->"home"},if(waiting)"请稍候" else if(ui.pauseAction==null)"返回 DP" else ui.pauseLabel,!waiting&&!editorOpen){
-                    if(ui.pauseAction!=null)control(ui.pauseAction,value.taskId) else openDP(value.taskId)
-                },LinearLayout.LayoutParams(0,-1,1f))
-                actions.addView(command("takeover","hand","人工接管",!waiting&&!editorOpen){takeOver(value.taskId)},LinearLayout.LayoutParams(0,-1,1f))
-            }
+            ui.canRetry -> actions.addView(command("retry","retry",if(waiting)"重试中" else "重试这步",
+                !waiting&&!editorOpen,primary=true){retry(value.taskId,value.retryToken)},stepParams)
+            first!=null -> actions.addView(button(primaryLabel(first),primary=true) {
+                sendChoice(value.taskId,value.invitation,first.first,value.retryToken)
+            }.apply{tag="handoff-primary";isEnabled=!waiting&&!editorOpen;textSize=12f;maxLines=2;setPadding(dp(6),0,dp(6),0)},stepParams)
+            else -> actions.addView(command("takeover","hand","人工接管",!waiting&&!editorOpen){takeOver(value.taskId)},stepParams)
         }
-        actions.addView(command("more","more","更多",!editorOpen){if(progress?.taskId==value.taskId){if(menuOpen)closeMenu()else openMenu()}},LinearLayout.LayoutParams(0,-1,1f))
         panel.addView(actions,LinearLayout.LayoutParams(-1,0,1f))
         makeWindow("panel",panel,mainBox).signature=signature
     }
-    private fun primaryLabel(choice:Pair<String,String>)=when(choice.first){
-        "detail"->"查优惠";"confirm_cart"->"开始核价";else->choice.second
+    private fun foldPanel(expectedTask:String) {
+        if(progress?.taskId!=expectedTask||editorOpen)return
+        // This is only a local presentation change. The current step keeps running.
+        folded=true;closeMenu();sheet=null;render();sync()
     }
-    private fun command(name:String,icon:String,label:String,enabled:Boolean,action:()->Unit)=LinearLayout(service).apply {
+    private fun renderBookmark() {
+        val value=progress?:return
+        val signature=listOf(value.taskId,mainBox).joinToString("|")
+        if(windows["bookmark"]?.signature==signature)return
+        remove("bookmark")
+        val bookmark=LinearLayout(service).apply {
+            tag="task-bookmark";orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+            isClickable=true;isFocusable=true;contentDescription="展开 DP 当前任务指引"
+            background=RippleDrawable(ColorStateList.valueOf(0x14000000),panelSurface(),null)
+            addView(OverlayPanelIconView(service,"dp",INK),LinearLayout.LayoutParams(dp(28),dp(28)))
+            addView(OverlayPanelIconView(service,"expand",MUTED),LinearLayout.LayoutParams(dp(14),dp(14)).apply{topMargin=dp(4)})
+            setOnClickListener {
+                if(progress?.taskId==value.taskId){folded=false;render();sync()}
+            }
+        }
+        makeWindow("bookmark",bookmark,OverlayOrbLayout.Box(-dp(4),mainBox.y,dp(48),dp(68))).signature=signature
+    }
+    private fun primaryLabel(choice:Pair<String,String>)=when(choice.first){
+        "detail"->"查优惠";"detail_ready"->"继续选规格";"confirm_cart"->"开始核价";else->choice.second
+    }
+    private fun command(name:String,icon:String,label:String,enabled:Boolean,iconOnly:Boolean=false,primary:Boolean=false,action:()->Unit)=LinearLayout(service).apply {
         tag="command:$name";gravity=Gravity.CENTER;isClickable=true;isFocusable=true;isEnabled=enabled
-        contentDescription=label;minimumHeight=dp(44)
-        background=RippleDrawable(ColorStateList.valueOf(0x14785546),null,GradientDrawable().apply{setColor(0xFFFFFFFF.toInt())})
-        addView(OverlayPanelIconView(service,icon,if(enabled)MUTED else DISABLED).apply{tag="icon"},LinearLayout.LayoutParams(dp(17),dp(17)))
-        addView(text(label,12.5f,if(enabled)MUTED else DISABLED).apply{tag="label";maxLines=1;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(7)})
+        contentDescription=label;tooltipText=label;minimumHeight=dp(44)
+        val color=if(!enabled)DISABLED else if(primary)0xFFFFFFFF.toInt() else MUTED
+        background=RippleDrawable(ColorStateList.valueOf(if(primary)0x30FFFFFF else 0x14000000),
+            if(primary)surface(ACCENT,12)else null,GradientDrawable().apply{setColor(0xFFFFFFFF.toInt());cornerRadius=dp(12).toFloat()})
+        addView(OverlayPanelIconView(service,icon,color).apply{tag="icon"},LinearLayout.LayoutParams(dp(18),dp(18)))
+        if(!iconOnly)addView(text(label,12f,color).apply{tag="label";maxLines=1;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(5)})
         setOnClickListener{action()}
     }
     private fun attachDrag(header:View) {
@@ -317,14 +350,15 @@ internal class TaskProgressOverlay(
         if(windows["menu"]?.signature==signature)return
         remove("menu")
         val body=LinearLayout(service).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(6),dp(6),dp(6),dp(6));background=surface(0xFFFFFFFF.toInt(),14);elevation=dp(3).toFloat()}
-        body.addView(command("home","home","返回 DP",true){openDP(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
-        if(!manual)body.addView(command("edit","edit","修改要求",messageRequest==null){openEditor(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
+        if(!manual)body.addView(command("takeover","hand","人工接管",pending==null&&pendingControl==null){takeOver(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
+        body.addView(command("edit","edit","修改要求",messageRequest==null){openEditor(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(command("details","document","当前步骤详情",true){if(progress?.taskId==value.taskId){closeMenu();sheet="guidance";render();sync()}},LinearLayout.LayoutParams(-1,dp(44)))
+        body.addView(command("fold","fold","向左收起",true){foldPanel(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(command("stop","stop","结束任务",pendingControl!="cancel"){if(progress?.taskId==value.taskId){closeMenu();sheet="stop";render();sync()}},LinearLayout.LayoutParams(-1,dp(44)))
-        val width=dp(172);val height=measureHeight(body,width,dp(220))
+        val width=dp(172);val height=measureHeight(body,width,dp(280))
         val below=mainBox.y+mainBox.height+dp(6)
         val y=if(below+height<viewportSize.second-dp(24))below else (mainBox.y-height-dp(6)).coerceAtLeast(dp(24))
-        makeWindow("menu",body,OverlayOrbLayout.Box(viewportSize.first-width-dp(12),y,width,height)).signature=signature
+        makeWindow("menu",body,OverlayOrbLayout.Box(mainBox.x+mainBox.width-width,y,width,height)).signature=signature
     }
     private fun retry(expectedTask: String, expectedToken: String) {
         val value=progress?:return
@@ -453,7 +487,7 @@ internal class TaskProgressOverlay(
         remove("editor")
     }
     private fun measureHeight(view:View,width:Int,limit:Int):Int{view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST));return view.measuredHeight.coerceAtMost(limit)}
-    private fun text(value:String,size:Float,color:Int)=TextView(service).apply{text=value;textSize=size;setTextColor(color);setLineSpacing(dp(3).toFloat(),1f);typeface=Typeface.create("sans-serif",Typeface.NORMAL)}
+    private fun text(value:String,size:Float,color:Int)=TextView(service).apply{text=value;textSize=size;setTextColor(color);includeFontPadding=false;setLineSpacing(dp(3).toFloat(),1f);typeface=Typeface.create("sans-serif",Typeface.NORMAL)}
     private fun button(label:String,primary:Boolean=false,action:()->Unit)=Button(service).apply{
         text=label;textSize=13f;isAllCaps=false;minimumHeight=dp(44);minHeight=dp(44);minimumWidth=0;minWidth=0;setPadding(dp(12),dp(7),dp(12),dp(7))
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(if(primary)0xFFDDDDDD.toInt()else DISABLED,if(primary)0xFFFFFFFF.toInt()else INK)))
@@ -461,7 +495,11 @@ internal class TaskProgressOverlay(
         setOnClickListener{action()}
     }
     private fun surface(color:Int,radius:Int)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),LINE)}
+    private fun panelSurface()=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFFF2F2F2.toInt(),0xFFFFFFFF.toInt())).apply{
+        cornerRadius=dp(18).toFloat();setStroke(dp(1),LINE)
+    }
+    private fun textScale()=service.resources.configuration.fontScale.coerceAtLeast(1f)
     private fun density()=service.resources.displayMetrics.density
     private fun dp(value:Int)=(value*density()).toInt()
-    companion object{private const val INK=0xFF2C2825.toInt();private const val MUTED=0xFF716B65.toInt();private const val DISABLED=0xFFA49D96.toInt();private const val ACCENT=0xFF785546.toInt();private const val LINE=0xFFDDDAD6.toInt()}
+    companion object{private const val INK=0xFF202020.toInt();private const val MUTED=0xFF646464.toInt();private const val DISABLED=0xFF9C9C9C.toInt();private const val ACCENT=0xFF202020.toInt();private const val LINE=0xFFDEDEDE.toInt()}
 }
