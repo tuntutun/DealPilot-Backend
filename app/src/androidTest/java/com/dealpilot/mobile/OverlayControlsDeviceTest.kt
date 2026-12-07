@@ -49,8 +49,8 @@ class OverlayControlsDeviceTest {
         if (::scenario.isInitialized) scenario.close()
     }
 
-    @Test fun pauseCommandRespondsToBothItsIconAndItsLabel() {
-        for (zone in listOf("icon", "label")) {
+    @Test fun pauseCommandRespondsToItsIconAndFullHitArea() {
+        for (zone in listOf("icon", "hit-area")) {
             reset("RUNNING", "search")
             expand()
             tap(commandZone("state", zone))
@@ -58,8 +58,8 @@ class OverlayControlsDeviceTest {
         }
     }
 
-    @Test fun pausedCommandRespondsWithResumeForIconAndLabel() {
-        for (zone in listOf("icon", "label")) {
+    @Test fun pausedCommandRespondsWithResumeForIconAndFullHitArea() {
+        for (zone in listOf("icon", "hit-area")) {
             reset("PAUSED", "pick")
             expand()
             tap(commandZone("state", zone))
@@ -67,8 +67,8 @@ class OverlayControlsDeviceTest {
         }
     }
 
-    @Test fun homeCommandRespondsToBothItsIconAndItsLabel() {
-        for (zone in listOf("icon", "label")) {
+    @Test fun homeCommandRespondsToItsIconAndFullHitArea() {
+        for (zone in listOf("icon", "hit-area")) {
             reset("RUNNING", "search")
             expand()
             tap(commandZone("home", zone))
@@ -154,11 +154,11 @@ class OverlayControlsDeviceTest {
             reset(status,stage)
             expand()
             assertFalse(main { fixture.manager.views.flatMap(::descendants).any { it.tag=="command:retry" } })
-            assertEquals(3,main { (tagged("panel-controls") as ViewGroup).childCount })
+            assertEquals(4,main { (tagged("panel-controls") as ViewGroup).childCount })
             assertEvents()
         }
         reset("RUNNING","search");expand()
-        tap(commandZone("state", "label"), cancel = true)
+        tap(commandZone("state", "hit-area"), cancel = true)
         assertEvents()
     }
 
@@ -209,14 +209,19 @@ class OverlayControlsDeviceTest {
             reset(state,stage,if(state=="HUMAN_WAIT")listOf("detail" to "查看优惠")else emptyList())
             val size=main{tagged("task-panel").let{it.width to it.height}}
             if(baseline==null)baseline=size else assertEquals(baseline,size)
-            assertEquals((148*instrumentation.targetContext.resources.displayMetrics.density).toInt(),size.second)
-            assertEquals(3,main{(tagged("panel-controls") as ViewGroup).childCount})
+            val density=instrumentation.targetContext.resources.displayMetrics.density
+            val fontScale=instrumentation.targetContext.resources.configuration.fontScale.coerceAtLeast(1f)
+            assertEquals((116*density).toInt()+((fontScale-1f)*(54*density).toInt()).toInt(),size.second)
+            assertTrue(size.first<=(328*density).toInt())
+            assertEquals("Home must be the first bottom control","command:home",main{(tagged("panel-controls") as ViewGroup).getChildAt(0).tag})
+            assertEquals(if(state=="ERROR")3 else 4,main{(tagged("panel-controls") as ViewGroup).childCount})
         }
     }
 
     @Test fun takeoverPausesAndWaitsForAcknowledgementThenResumePreservesManualCartHandoff() {
         reset("HUMAN_WAIT","cart_select",listOf("confirm_cart" to "已勾选，开始核价"))
         val originalInvitation=fixture.invitation
+        expand()
         tap(tagged("command:takeover"))
         assertEvents(Event("control",fixture.taskId,"pause"))
         assertFalse(main{tagged("command:state").isEnabled})
@@ -254,6 +259,24 @@ class OverlayControlsDeviceTest {
         assertTrue(main{fixture.manager.views.isEmpty()&&fixture.overlay!!.controlsDetached})
     }
 
+    @Test fun foldingPreservesTheStepAndCaptureSuppressesItsBookmark() {
+        reset("HUMAN_WAIT","pick",listOf("detail" to "查看优惠"))
+        val invitation=fixture.invitation
+        expand();tap(tagged("command:fold"))
+        awaitReady(tagged("task-bookmark"))
+        assertEvents()
+        assertEquals(1,main{fixture.manager.views.size})
+        main{fixture.overlay!!.suppress()}
+        assertTrue(main{fixture.manager.views.isEmpty()&&fixture.overlay!!.controlsDetached})
+        main{fixture.overlay!!.restore(true)}
+        tap(tagged("task-bookmark"))
+        awaitReady(tagged("task-panel"))
+        assertEvents()
+        assertEquals(invitation,fixture.invitation)
+        tap(tagged("handoff-primary"))
+        assertEvents(Event("choice",fixture.taskId,"detail",invitation))
+    }
+
     @Test fun touchHarnessExposesTheOldPressedStateBugInsteadOfBypassingIt() {
         val probe = main {
             fixture.overlay?.close()
@@ -289,13 +312,13 @@ class OverlayControlsDeviceTest {
 
     private fun expand() {
         tap(tagged("command:more"))
-        awaitReady(tagged("command:home"))
+        awaitReady(tagged("command:details"))
     }
 
     private fun openDetails() { expand(); tap(tagged("command:details")) }
 
     private fun commandZone(name: String, zone: String): View = main {
-        tagged("command:$name").findViewWithTag<View>(zone)
+        if(zone=="hit-area")tagged("command:$name")else tagged("command:$name").findViewWithTag<View>(zone)
             ?: throw AssertionError("Missing $name command $zone")
     }.also(::awaitReady)
 

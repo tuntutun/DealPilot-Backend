@@ -17,6 +17,16 @@ internal class OverlayPanelIconView(context: Context, private val icon: String, 
         fun line(x:Float,y:Float,x2:Float,y2:Float)=canvas.drawLine(x,y,x2,y2,pen)
         fun path(vararg points:Float){val p=Path();p.moveTo(points[0],points[1]);for(i in 2 until points.size step 2)p.lineTo(points[i],points[i+1]);canvas.drawPath(p,pen)}
         when(icon){
+            "dp"->{
+                canvas.save();canvas.scale(.75f,.75f)
+                val mark=Path();mark.moveTo(14f,5f);mark.lineTo(14f,19f)
+                mark.arcTo(RectF(4f,14f,14f,24f),0f,270f);mark.lineTo(14f,14f)
+                mark.moveTo(18f,27f);mark.lineTo(18f,13f)
+                mark.arcTo(RectF(18f,8f,28f,18f),180f,270f);mark.lineTo(18f,18f)
+                canvas.drawPath(mark,pen);canvas.restore()
+            }
+            "fold"->path(15f,6f,9f,12f,15f,18f)
+            "expand"->path(9f,6f,15f,12f,9f,18f)
             "pause"->{line(8f,5f,8f,19f);line(16f,5f,16f,19f)}
             "play"->path(8f,5f,19f,12f,8f,19f,8f,5f)
             "more"->{for(x in listOf(5f,12f,19f))canvas.drawCircle(x,12f,.8f,pen)}
