@@ -1022,13 +1022,17 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.fail_dispatch['ADD_SELECTED_SKU']={'ok':False,'sent':False,'error':'capture_window_obscured'}
         self.choose(invite,'add_selected')
         task=self.wait('add_selected','ERROR')
-        context=task['context']; guide=context['guided']
-        original=guide['selected_add_handoff']
-        guide.update(step='blocked',resume_step='read_cart')
-        self.store.update_task(self.id,{'context':context,'status':'PAUSED','manual_request':{
-            'id':'legacy-blocked','type':'guided_shop','buttons':[{'id':'recover','label':'恢复'}]}})
-        self.bridge.fail_dispatch.clear()
-        self.runtime.control(self.id,{'action':'resume'})
+        # Install the legacy fixture atomically with respect to background
+        # reading projection, just as production task controls do.
+        with self.runtime._condition:
+            task=self.store.get_task(self.id)
+            context=task['context']; guide=context['guided']
+            original=guide['selected_add_handoff']
+            guide.update(step='blocked',resume_step='read_cart')
+            self.store.update_task(self.id,{'context':context,'status':'PAUSED','manual_request':{
+                'id':'legacy-blocked','type':'guided_shop','buttons':[{'id':'recover','label':'恢复'}]}})
+            self.bridge.fail_dispatch.clear()
+            self.runtime.control(self.id,{'action':'resume'})
         task=self.wait('result','COMPLETED')
         self.assertEqual(task['context']['guided']['selected_add_handoff'],original)
         self.assertEqual(self.bridge.operations.count('ADD_SELECTED_SKU'),2)

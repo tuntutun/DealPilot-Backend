@@ -83,6 +83,10 @@ class OfferScan:
         self.entry_result = None
         self.opened_surface = False
         self.needs_manual_recovery = False
+        # Per-run telemetry only: an old receipt or a model inspection is not
+        # evidence that this scan opened the viewer.
+        self.entry_actions = []
+        self.entry_mode = None
 
     def complete_route(self, route):
         if route not in self.expansion_gaps:
@@ -142,7 +146,48 @@ class OfferScan:
         if self.product_changed(observation):
             return False
         prefix = '' if self.scope == 'detail' else self.scope + ':'
-        return self.runtime._guide_action(*self.args, observation, action, key=prefix + key)
+        previous = self.guide.get('last_offer_action')
+        accepted = self.runtime._guide_action(*self.args, observation, action, key=prefix + key)
+        intent = (action or {}).get('native_intent')
+        origin = ('native' if intent == 'OPEN_DISCOUNT_PANEL' else
+                  'visual' if intent == 'BROWSE_OFFER_READONLY' and
+                  (action.get('readonly_offer') or {}).get('purpose') == 'OPEN_OFFERS' else None)
+        if origin:
+            receipt = self.guide.get('last_offer_action') or {}
+            bound = (receipt is not previous and receipt.get('key') == prefix + key
+                     and receipt.get('source') == observation.get('observation_id')
+                     and receipt.get('intent') == intent)
+            self.entry_actions.append({'origin': origin, 'key': prefix + key,
+                'source': observation.get('observation_id'),
+                'confirmed': bool(bound and accepted is True and receipt.get('accepted') is True
+                                  and receipt.get('sent') is True)})
+        return accepted
+
+    def note_entry_surface(self, observation):
+        """Attribute an observed viewer without changing its existing page proof."""
+        if self.entry_mode is not None:
+            return
+        if not self.entry_actions:
+            self.entry_mode = 'already_open'
+            return
+        entry = self.entry_actions[-1]
+        fresh = bool(observation.get('observation_id') and entry['source']
+                     and observation['observation_id'] != entry['source'])
+        self.entry_mode = ('native_action_verified' if entry['origin'] == 'native'
+                           and entry['confirmed'] and fresh else 'unknown')
+
+    def note_visual_entry_verified(self, entry, observation):
+        # Only called after the existing semantic transition verifier succeeds.
+        # Expansion/tab actions and mere inspections never count as opening.
+        if entry['action']['readonly_offer']['purpose'] != 'OPEN_OFFERS':
+            return
+        receipt_key = entry.get('receipt_key', entry['key'])
+        confirmed = any(action['origin'] == 'visual' and action['key'] == receipt_key
+                        and action['source'] == entry['frame_ref'] and action['confirmed']
+                        and observation.get('observation_id')
+                        and observation['observation_id'] != action['source']
+                        for action in self.entry_actions)
+        self.entry_mode = 'visual_action_verified' if confirmed else 'unknown'
 
     def after(self, predicate, waits=None):
         observation = self.runtime._guide_after(*self.args, lambda o: o['package'] != self.package or predicate(o), waits)
@@ -301,6 +346,7 @@ class OfferScan:
     def save(self, observation, frame, route, signature, force=False):
         if self.product_changed(observation):
             return
+        self.note_entry_surface(observation)
         self.opened_surface = True
         evidence = self.guide.setdefault('offer_evidence', [])
         if any(e['route'] == route and e.get('scope', 'detail') == self.scope
@@ -396,6 +442,7 @@ class OfferScan:
                     self.save(observation,frame,'优惠操作后待核',viewport(observation,frame),force=True)
                 self.issues.append('只读操作后的语义目的未证实，已保存画面待核')
                 return observation
+            self.note_visual_entry_verified(entry, observation)
             # A newly opened familiar viewer retains its established multi-tab
             # tour. This is allowed once, only after the generic open is proven.
             if (allow_legacy and entry['action']['readonly_offer']['purpose']=='OPEN_OFFERS'
@@ -802,6 +849,9 @@ class OfferScan:
         return observation
 
     def run(self, observation, frame):
+        self.entry_actions = []
+        self.entry_mode = None
+        self.guide.pop('offer_entry_mode', None)
         self.package = observation['package']
         self.guide.pop('offer_entry_absent', None)
         prior_receipt=self.guide.get('last_offer_action')
@@ -810,6 +860,8 @@ class OfferScan:
         current = observation
         name = surface_name(observation) if observation['package'] == self.package else None
         self.opened_surface = bool(name) and not self.product_changed(observation)
+        if self.opened_surface:
+            self.note_entry_surface(observation)
         if name and (observation.get('offer_surface') or pages.page(observation)=='OFFER_PANEL') and not self.product_changed(observation):
             current = self.browse(observation, name, frame)
         receipt=self.guide.get('last_offer_action') or {}
@@ -851,13 +903,16 @@ class OfferScan:
         if not count and not self.guide.get('offer_text_only'):
             self.guide['offer_status'] = 'unopened'
         self.needs_manual_recovery = not self.opened_surface or not count or self.identity_conflict
+        entry_mode = (self.entry_mode or 'unknown') if self.opened_surface and not self.identity_conflict else 'unopened'
+        self.guide['offer_entry_mode'] = entry_mode
         self.guide['offer_scan_result'] = {
             'opened': self.opened_surface, 'frames': count,
             'needs_manual_recovery': self.needs_manual_recovery,
             'entry_result': self.entry_result,
         }
         self.runtime.store.event(self.args[0], 'GUIDED_OFFER_COVERAGE', message=coverage,
-                                 data={'frames': count, 'coverage': self.guide['offer_coverage'], 'tabs':self.tab_coverage})
+                                 data={'frames': count, 'coverage': self.guide['offer_coverage'],
+                                       'tabs':self.tab_coverage, 'entry_mode': entry_mode})
         return coverage
 
     def restore(self, kind):
