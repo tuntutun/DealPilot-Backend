@@ -249,14 +249,19 @@ def build(report):
     observed_at = base.get('observed_at') or report.get('cart_observed_at') or next(
         (r.get('observed_at') for r in rows if r.get('observed_at')), None)
     rules = retrieve(report.get('platform'), ' '.join(s['text'] for s in sources), observed_at) if observed_at else []
-    bean_rule = next((r for r in rules if r.get('rate_minor_per_point') is not None), None)
+    point_rules = {
+        (r.get('point_unit') or (r.get('topics') or [None])[0]): r
+        for r in rules
+        if r.get('rate_minor_per_point') is not None
+    }
     for source in sources:
         reward = source.get('reward') or {}
         quantity = reward.get('quantity')
-        if (bean_rule and reward.get('unit') == '京豆' and type(quantity) is int and quantity >= 0
+        point_rule = point_rules.get(reward.get('unit'))
+        if (point_rule and type(quantity) is int and quantity >= 0
                 and source.get('verification') == 'image_verified'):
             source['rule_reference_value'] = {
-                'amount_minor': quantity * bean_rule['rate_minor_per_point'], 'rule_id': bean_rule['id'],
+                'amount_minor': quantity * point_rule['rate_minor_per_point'], 'rule_id': point_rule['id'],
                 'label': ('按页面最高数量折算，实际到账为准；' if reward.get('quantity_basis') == 'up_to' else '') +
                          '按通用比例折算；不计入本单省钱，不代表可立即使用',
             }

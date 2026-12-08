@@ -851,13 +851,17 @@ class OfferScan:
         if not count and not self.guide.get('offer_text_only'):
             self.guide['offer_status'] = 'unopened'
         self.needs_manual_recovery = not self.opened_surface or not count or self.identity_conflict
+        entry_mode = ('visual_fallback' if self.semantic.state.get('inspections')
+                      else ('native_rule' if self.opened_surface else 'manual_surface'))
+        self.guide['offer_entry_mode'] = entry_mode
         self.guide['offer_scan_result'] = {
             'opened': self.opened_surface, 'frames': count,
             'needs_manual_recovery': self.needs_manual_recovery,
             'entry_result': self.entry_result,
         }
         self.runtime.store.event(self.args[0], 'GUIDED_OFFER_COVERAGE', message=coverage,
-                                 data={'frames': count, 'coverage': self.guide['offer_coverage'], 'tabs':self.tab_coverage})
+                                 data={'frames': count, 'coverage': self.guide['offer_coverage'],
+                                       'tabs': self.tab_coverage, 'entry_mode': entry_mode})
         return coverage
 
     def restore(self, kind):

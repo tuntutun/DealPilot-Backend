@@ -84,6 +84,51 @@ class InterpretationTests(unittest.TestCase):
         self.assertIsNone(rule['effective_to'])
         self.assertIn('政府补贴',rule['text'])
 
+    def test_expanded_jd_and_taobao_rules_stay_platform_and_date_scoped(self):
+        # Historical replay on 2026-12-01 must not import rules reviewed on 2026-12-08.
+        self.assertEqual(retrieve('TAOBAO_FAMILY', '淘金币 88VIP 官方立减', '2026-12-01'), [])
+        self.assertEqual(retrieve('JD', '国补 PLUS会员 跨店满减', '2026-12-01'), [])
+        # On 2026-12-08, JD and Taobao topics retrieve their respective reviewed rules cleanly.
+        tb_ids = {r['id'] for r in retrieve('TAOBAO_FAMILY', '淘金币 88VIP 国家补贴 官方立减', '2026-12-08')}
+        self.assertEqual(tb_ids, {
+            'taobao.coins.redemption.20261208',
+            'taobao.88vip.evaluation.20261208',
+            'taobao.gov_subsidy.exclusion.20261208',
+            'taobao.promo_stacking.boundary.20261208',
+        })
+        jd_ids = {r['id'] for r in retrieve('JD', '京豆 国补 PLUS会员 跨店满减', '2026-12-08')}
+        self.assertEqual(jd_ids, {
+            'jd.beans.redemption.20261201',
+            'jd.gov_subsidy.exclusion.20261208',
+            'jd.plus_membership.evaluation.20261208',
+            'jd.coupon_stacking.boundary.20261208',
+        })
+        # No cross-platform leakage between 淘金币 and 京豆 or 88VIP and PLUS.
+        self.assertEqual(retrieve('JD', '淘金币 88VIP', '2026-12-08'), [])
+        self.assertEqual(retrieve('TAOBAO_FAMILY', '京豆 PLUS会员', '2026-12-08'), [])
+
+    def test_taobao_coins_bind_advisory_reference_value_without_changing_baseline(self):
+        report = {
+            'platform': 'TAOBAO_FAMILY', 'cart_frame_ref': 'tb-cart-1', 'cart_observed_at': '2026-12-08T10:00:00Z',
+            'purchase': {
+                'baseline': {'status': 'verified', 'amount_minor': 714900, 'observed_at': '2026-12-08T10:00:00Z'},
+                'offer_ledger': [{
+                    'label': '淘金币', 'text': '可抵扣最高500淘金币', 'verification': 'image_verified',
+                    'benefit_type': 'points',
+                    'reward': {'unit': '淘金币', 'quantity': 500, 'quantity_basis': 'up_to', 'direction': 'redeem'},
+                    'evidence_refs': ['tb-offer-1'],
+                }],
+            },
+        }
+        data = output.build(report)
+        self.assertEqual(data['baseline']['amount_minor'], 714900)
+        self.assertIsNone(data['additional_savings_minor'])
+        self.assertEqual(len(data['sources']), 1)
+        ref = data['sources'][0]['rule_reference_value']
+        self.assertEqual(ref['amount_minor'], 500)
+        self.assertEqual(ref['rule_id'], 'taobao.coins.redemption.20261208')
+        self.assertIn('不计入本单省钱', ref['label'])
+
     def test_fingerprint_does_not_depend_on_its_own_output(self):
         report=fixture(); digest=output.fingerprint(report)
         report['interpretation']=output.fallback(output.build(report))
