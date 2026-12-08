@@ -196,6 +196,36 @@ class SemanticOfferTests(unittest.TestCase):
         third=self.frame('third','blue');view=self.observed(third,control())
         self.assertIsNone(self.browser.reserve(view,third));self.assertEqual(len(self.browser.state['attempts']),2)
 
+    def test_missing_entry_two_inspections_include_verification_and_survive_recreation(self):
+        self.browser.limit_inspections(2)
+        first=self.frame();view=self.observed(first,control('OPEN_OFFERS'),page_kind='PRODUCT_DETAIL',offer_regions=[])
+        request=self.runtime.engine.call.call_args.args[2]
+        self.assertEqual(request['remaining_actions'],1)
+        entry=self.browser.reserve(view,first);self.assertIsNotNone(entry)
+        self.assertTrue(self.dispatch(entry))
+        second=self.frame('opened','red')
+        self.runtime.engine.call.return_value=answer('opened',control(),verification={
+            'before_ref':'f1','purpose':'OPEN_OFFERS','result':'ACHIEVED','reason':'优惠面板已打开'})
+        after=self.browser.inspect(second,second,{'frame':first,'digest':entry['digest'],'action':entry['action']})
+        self.assertTrue(self.browser.verify(entry,first,after,second))
+        self.assertEqual(self.runtime.engine.call.call_args.args[2]['remaining_actions'],0)
+        recreated=SemanticOfferBrowse(self.runtime,'task',self.context,2)
+        self.assertIsNone(recreated.reserve(after,second))
+        third=self.frame('third','blue')
+        self.assertEqual(recreated.inspect(third,third)['semantic_offer']['reason'],'inspection_limit')
+        self.assertEqual(self.runtime.engine.call.call_count,2)
+        self.assertEqual(len(recreated.state['attempts']),1)
+
+    def test_missing_entry_failed_inspection_consumes_budget_without_authorizing(self):
+        self.browser.limit_inspections(2)
+        first=self.frame();self.runtime.engine.call.side_effect=RuntimeError('unavailable')
+        view=self.browser.inspect(first,first)
+        self.assertIsNone(self.browser.reserve(view,first))
+        second=self.frame('second','red');self.browser.inspect(second,second)
+        third=self.frame('third','blue');self.browser.inspect(third,third)
+        self.assertEqual(self.runtime.engine.call.call_count,2)
+        self.assertEqual(self.browser.state['attempts'],[])
+
     def test_unknown_receipt_and_explicit_rejection_stop_without_replay(self):
         frame=self.frame();view=self.observed(frame,control());entry=self.browser.reserve(view,frame)
         self.assertFalse(self.browser.receipt(entry,False));self.assertEqual(entry['state'],'unknown')
@@ -265,6 +295,31 @@ class SemanticOfferTests(unittest.TestCase):
         self.assertEqual(scan.action.call_count,1)
         self.assertTrue(complete(result['semantic_offer']));self.assertFalse(scan.issues)
         self.assertEqual([e['ref'] for e in self.context['guided']['offer_evidence']],['f1','after'])
+
+    def test_missing_rule_entry_opens_only_after_bound_proposal_and_fresh_postcheck(self):
+        first=self.frame();after=self.frame('opened','red')
+        self.runtime.engine.call.side_effect=[
+            answer('f1',control('OPEN_OFFERS','展开'),page_kind='PRODUCT_DETAIL',offer_regions=[]),
+            answer('opened',verification={'before_ref':'f1','purpose':'OPEN_OFFERS',
+                'result':'ACHIEVED','reason':'已打开优惠面板'})]
+        scan=OfferScan(self.runtime,'task',self.context,1)
+        scan.capture=Mock(side_effect=[(first,first),(after,after)])
+        scan.read=Mock(return_value=after)
+        def dispatch(view,action,key):
+            self.context['guided']['last_offer_action']={'key':key,'sent':True,'accepted':True}
+            return True
+        scan.action=Mock(side_effect=dispatch)
+        with patch('guided_offer_scan.pages.page',return_value='PRODUCT_DETAIL'):
+            scan.run(first,first)
+        self.assertEqual(self.runtime.engine.call.call_count,2)
+        self.assertEqual(scan.action.call_count,1)
+        self.assertEqual(scan.action.call_args.args[1]['native_intent'],'BROWSE_OFFER_READONLY')
+        self.assertTrue(all(call.kwargs.get('readonly_offer') for call in scan.capture.call_args_list))
+        self.assertEqual(self.context['guided']['offer_scan_result'],
+            {'opened':True,'frames':1,'needs_manual_recovery':False,'entry_result':'entry_not_found'})
+        self.assertEqual(scan.semantic.state['attempts'][0]['state'],'verified')
+        self.assertEqual(scan.semantic.state['inspection_limit'],2)
+        self.assertNotIn('offer_entry_absent',self.context['guided'])
 
     def test_cart_without_a_found_entry_records_a_gap_and_calls_no_model(self):
         first=self.frame();guide=self.context['guided'];guide.update(cart_ref='cart',cart_capture_binding={'saved':'proof'},

@@ -62,7 +62,14 @@ def jd_search_input(observation):
     # 0.5.91: before anything is typed the "搜索 按钮" control is not clickable; the
     # page is still the input page. It can be tapped only once it is clickable.
     labelled = [n for n in top if not n.get('editable') and re.fullmatch(r'搜索(?:按钮)?', _label(n))]
-    live = [n for n in labelled if n.get('clickable')]
+    # The visible label may be a non-clickable child of the search button.
+    # Resolve the same bounded clickable ancestor used by native navigation.
+    live = {}
+    for label in labelled:
+        target = nav._clickable(label, observation)
+        if target and target.get('enabled', True) and nav.top(target, observation):
+            live[target['id']] = target
+    live = list(live.values())
     submits = live or labelled
     backs = [n for n in top if re.fullmatch(r'返回(?:上一页|按钮)?', _label(n))]
     if len(fields) != 1 or len(submits) != 1 or not backs:

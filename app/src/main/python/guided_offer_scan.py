@@ -50,10 +50,10 @@ def viewport(observation, frame):
 # viewer by model cost 14.4 s in the 0.5.71 run and changed no quote; an entry the
 # rules miss is recorded as 待核 instead.
 USE_MODEL_IN_CART = False
-# A product page whose current tree and picture show no offer entry is recorded as
-# such. 0.5.72: the model fallback cost 26.9 s (Taobao, page had no entry) and
-# 19.4 s (JD, entry now matched by rule) and changed no quote.
-USE_MODEL_FOR_MISSING_ENTRY = False
+# Missing native/OCR captions get one bounded read-only image proposal and its
+# fresh-image verification. No purchase/claim control is authorized by this flag.
+USE_MODEL_FOR_MISSING_ENTRY = True
+MISSING_ENTRY_INSPECTIONS = 2
 
 
 class OfferScan:
@@ -224,7 +224,11 @@ class OfferScan:
             if not action and frame:
                 words = self.runtime._frame_words(frame)
                 if pages.breakdown([r.get('text', '') for r in words]):
-                    return {**observation, 'visual_breakdown': True}, frame
+                    # A manually opened WebView can leave the native detail tree
+                    # unchanged. Bind its actual modal/close bounds before run()
+                    # decides whether this frame enters browse/save. A name alone
+                    # previously skipped both browsing and semantic recovery.
+                    return viewer.bind(observation, frame, words), frame
                 action = pages.offer_text_action(observation, words)
                 jd_ocr_entry = bool(action and observation['package']=='com.jingdong.app.mall')
                 if jd_ocr_entry and (not frame.get('observation_id')
@@ -416,7 +420,8 @@ class OfferScan:
 
     def semantic_close(self,current,kind):
         """Optional explicit close, with the same budget and fresh-image proof."""
-        if self.semantic.state['stopped'] or len(self.semantic.state['attempts'])>=2:return False
+        if (self.semantic.state['stopped'] or len(self.semantic.state['attempts'])>=2
+                or not self.semantic.can_inspect()):return False
         current,frame=self.capture(current,'semantic-close',readonly_offer=True)
         if not frame:return False
         current=self.semantic.inspect(current,frame,purposes=['CLOSE_VIEW'])
@@ -827,6 +832,8 @@ class OfferScan:
                 self.issues.append('页面未显示优惠入口')
             self.guide['offer_entry_absent'] = True
         elif current['package']==self.package and not self.product_changed(current) and not name:
+            if self.entry_result == 'entry_not_found':
+                self.semantic.limit_inspections(MISSING_ENTRY_INSPECTIONS)
             current=self.semantic_flow(current,frame if current is observation else None,
                                        allow_legacy=not bool(name))
         self.observation = current

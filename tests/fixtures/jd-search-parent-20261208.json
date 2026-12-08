@@ -1,0 +1,951 @@
+{
+  "source": "0.5.96 actual search observation 8569343560df419f87782d27179b64f1, 2026-12-08; controls and windows preserved",
+  "observation_id": "8569343560df419f87782d27179b64f1",
+  "package": "com.jingdong.app.mall",
+  "width": 1280,
+  "height": 2772,
+  "windows": [
+    {
+      "id": 5892,
+      "type": 3,
+      "layer": 4,
+      "package": "com.android.systemui",
+      "active": false,
+      "focused": false,
+      "bounds": {
+        "left": 0,
+        "top": 1018,
+        "right": 157,
+        "bottom": 1312
+      }
+    },
+    {
+      "id": 2370,
+      "type": 3,
+      "layer": 3,
+      "package": "com.miui.home",
+      "active": false,
+      "focused": false,
+      "bounds": {
+        "left": 0,
+        "top": 2693,
+        "right": 1280,
+        "bottom": 2772
+      }
+    },
+    {
+      "id": 2380,
+      "type": 3,
+      "layer": 2,
+      "package": "com.android.systemui",
+      "active": false,
+      "focused": false,
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 152
+      }
+    },
+    {
+      "id": 2375,
+      "type": 2,
+      "layer": 1,
+      "package": "com.sohu.inputmethod.sogou.xiaomi",
+      "active": false,
+      "focused": false,
+      "bounds": {
+        "left": 0,
+        "top": 1672,
+        "right": 1280,
+        "bottom": 2772
+      }
+    },
+    {
+      "id": 5930,
+      "type": 1,
+      "layer": 0,
+      "package": "com.jingdong.app.mall",
+      "active": true,
+      "focused": true,
+      "bounds": {
+        "left": 0,
+        "top": 0,
+        "right": 1280,
+        "bottom": 2772
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "n0",
+      "parent_id": null,
+      "text": "返回",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        43,
+        185,
+        160,
+        315
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n1",
+      "parent_id": null,
+      "text": "小米18 Pro",
+      "resource_id": null,
+      "class": "android.widget.EditText",
+      "bounds": [
+        160,
+        218,
+        1122,
+        283
+      ],
+      "clickable": true,
+      "editable": true
+    },
+    {
+      "id": "n2",
+      "parent_id": null,
+      "text": "删除",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        1122,
+        185,
+        1239,
+        315
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n3",
+      "parent_id": null,
+      "text": "AI搜索, 已关闭, 开关",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        73,
+        345,
+        379,
+        436
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n4",
+      "parent_id": null,
+      "text": "拍照购",
+      "resource_id": null,
+      "class": "android.widget.ImageView",
+      "bounds": [
+        889,
+        357,
+        954,
+        422
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n5",
+      "parent_id": null,
+      "text": "",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        1021,
+        344,
+        1206,
+        435
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n6",
+      "parent_id": "n5",
+      "text": "搜索",
+      "resource_id": null,
+      "class": "android.widget.TextView",
+      "bounds": [
+        1021,
+        362,
+        1206,
+        418
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n7",
+      "parent_id": null,
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/bu",
+      "class": "android.widget.RelativeLayout",
+      "bounds": [
+        52,
+        491,
+        1280,
+        757
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n8",
+      "parent_id": "n7",
+      "text": "搜索历史",
+      "resource_id": "com.jd.lib.search.feature:id/ah7",
+      "class": "android.widget.TextView",
+      "bounds": [
+        52,
+        537,
+        232,
+        598
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n9",
+      "parent_id": "n7",
+      "text": "历史识图",
+      "resource_id": "com.jd.lib.search.feature:id/ah6",
+      "class": "android.widget.TextView",
+      "bounds": [
+        287,
+        537,
+        467,
+        598
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n10",
+      "parent_id": "n7",
+      "text": "删除",
+      "resource_id": "com.jd.lib.search.feature:id/jh",
+      "class": "android.widget.ImageView",
+      "bounds": [
+        1166,
+        537,
+        1254,
+        615
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n11",
+      "parent_id": "n7",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/a3s",
+      "class": "android.widget.FrameLayout",
+      "bounds": [
+        52,
+        631,
+        359,
+        744
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n12",
+      "parent_id": "n11",
+      "text": "小米17手机",
+      "resource_id": "com.jd.lib.search.feature:id/ahd",
+      "class": "android.widget.Button",
+      "bounds": [
+        52,
+        657,
+        359,
+        718
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n13",
+      "parent_id": "n7",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/gf",
+      "class": "android.widget.FrameLayout",
+      "bounds": [
+        379,
+        631,
+        470,
+        722
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n14",
+      "parent_id": "n13",
+      "text": "展开显示更多搜索历史",
+      "resource_id": "com.jd.lib.search.feature:id/k5",
+      "class": "android.widget.ImageView",
+      "bounds": [
+        408,
+        660,
+        441,
+        693
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n15",
+      "parent_id": null,
+      "text": "搜索发现",
+      "resource_id": "com.jd.lib.search.feature:id/aeu",
+      "class": "android.widget.TextView",
+      "bounds": [
+        52,
+        796,
+        232,
+        857
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n16",
+      "parent_id": null,
+      "text": "折叠",
+      "resource_id": "com.jd.lib.search.feature:id/mm",
+      "class": "android.widget.ImageView",
+      "bounds": [
+        1156,
+        796,
+        1280,
+        874
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n17",
+      "parent_id": null,
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/a46",
+      "class": "android.widget.GridView",
+      "bounds": [
+        33,
+        883,
+        1247,
+        1247
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n18",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        53,
+        883,
+        620,
+        974
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n19",
+      "parent_id": "n18",
+      "text": "小米18pro",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        53,
+        898,
+        262,
+        959
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n20",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        660,
+        883,
+        1227,
+        974
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n21",
+      "parent_id": "n20",
+      "text": "苹果iphone18pro",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        660,
+        898,
+        1012,
+        959
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n22",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        53,
+        974,
+        620,
+        1065
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n23",
+      "parent_id": "n22",
+      "text": "小米冰箱508lpro",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        53,
+        989,
+        401,
+        1050
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n24",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        660,
+        974,
+        1227,
+        1065
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n25",
+      "parent_id": "n24",
+      "text": "兰蔻口红",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        660,
+        989,
+        840,
+        1050
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n26",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        53,
+        1065,
+        620,
+        1156
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n27",
+      "parent_id": "n26",
+      "text": "笔记本电脑",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        53,
+        1080,
+        278,
+        1141
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n28",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        660,
+        1065,
+        1227,
+        1156
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n29",
+      "parent_id": "n28",
+      "text": "华为电脑",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        660,
+        1080,
+        840,
+        1141
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n30",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        53,
+        1156,
+        620,
+        1247
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n31",
+      "parent_id": "n30",
+      "text": "华为Mate60P低至1565",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        53,
+        1171,
+        535,
+        1232
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n32",
+      "parent_id": "n17",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/rv",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        660,
+        1156,
+        1227,
+        1247
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n33",
+      "parent_id": "n32",
+      "text": "macbook air m5",
+      "resource_id": "com.jd.lib.search.feature:id/aal",
+      "class": "android.widget.TextView",
+      "bounds": [
+        660,
+        1171,
+        995,
+        1232
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n34",
+      "parent_id": null,
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/a24",
+      "class": "androidx.recyclerview.widget.RecyclerView",
+      "bounds": [
+        52,
+        1299,
+        1228,
+        1386
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n35",
+      "parent_id": "n34",
+      "text": "今日热搜",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        52,
+        1299,
+        319,
+        1386
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n36",
+      "parent_id": "n35",
+      "text": "今日热搜",
+      "resource_id": "com.jd.lib.search.feature:id/a8t",
+      "class": "android.widget.TextView",
+      "bounds": [
+        52,
+        1299,
+        260,
+        1369
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n37",
+      "parent_id": "n34",
+      "text": "时髦穿搭",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        319,
+        1299,
+        586,
+        1386
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n38",
+      "parent_id": "n37",
+      "text": "时髦穿搭",
+      "resource_id": "com.jd.lib.search.feature:id/a8t",
+      "class": "android.widget.TextView",
+      "bounds": [
+        319,
+        1299,
+        527,
+        1369
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n39",
+      "parent_id": "n34",
+      "text": "数码极客",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        586,
+        1299,
+        853,
+        1386
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n40",
+      "parent_id": "n39",
+      "text": "数码极客",
+      "resource_id": "com.jd.lib.search.feature:id/a8t",
+      "class": "android.widget.TextView",
+      "bounds": [
+        586,
+        1299,
+        794,
+        1369
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n41",
+      "parent_id": "n34",
+      "text": "热门手机",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        853,
+        1299,
+        1120,
+        1386
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n42",
+      "parent_id": "n41",
+      "text": "热门手机",
+      "resource_id": "com.jd.lib.search.feature:id/a8t",
+      "class": "android.widget.TextView",
+      "bounds": [
+        853,
+        1299,
+        1061,
+        1369
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n43",
+      "parent_id": "n34",
+      "text": "文具用品",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        1120,
+        1299,
+        1228,
+        1386
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n44",
+      "parent_id": "n43",
+      "text": "文具用品",
+      "resource_id": "com.jd.lib.search.feature:id/a8t",
+      "class": "android.widget.TextView",
+      "bounds": [
+        1120,
+        1299,
+        1228,
+        1369
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n45",
+      "parent_id": null,
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/ajs",
+      "class": "androidx.viewpager.widget.ViewPager",
+      "bounds": [
+        52,
+        1419,
+        1228,
+        2720
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n46",
+      "parent_id": "n45",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/a1x",
+      "class": "androidx.recyclerview.widget.RecyclerView",
+      "bounds": [
+        52,
+        1419,
+        1228,
+        2720
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n47",
+      "parent_id": "n46",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/m4",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        52,
+        1419,
+        1228,
+        1571
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n48",
+      "parent_id": "n47",
+      "text": "1,国家补贴至高省15%,热度622.2万,按钮",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        52,
+        1432,
+        1228,
+        1558
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n49",
+      "parent_id": "n48",
+      "text": "国家补贴至高省15%",
+      "resource_id": null,
+      "class": "android.widget.TextView",
+      "bounds": [
+        172,
+        1465,
+        582,
+        1526
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n50",
+      "parent_id": "n48",
+      "text": "热度622.2万",
+      "resource_id": null,
+      "class": "android.widget.TextView",
+      "bounds": [
+        967,
+        1469,
+        1189,
+        1521
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n51",
+      "parent_id": "n46",
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/m4",
+      "class": "android.widget.LinearLayout",
+      "bounds": [
+        52,
+        1571,
+        1228,
+        1723
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n52",
+      "parent_id": "n51",
+      "text": "2,冬日通勤，靴子要暖要稳,热度559.8万,按钮",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        52,
+        1584,
+        1228,
+        1710
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n53",
+      "parent_id": "n52",
+      "text": "冬日通勤，靴子要暖要稳",
+      "resource_id": null,
+      "class": "android.widget.TextView",
+      "bounds": [
+        172,
+        1617,
+        678,
+        1678
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n54",
+      "parent_id": "n52",
+      "text": "热度559.8万",
+      "resource_id": null,
+      "class": "android.widget.TextView",
+      "bounds": [
+        967,
+        1621,
+        1189,
+        1673
+      ],
+      "clickable": false,
+      "editable": false
+    },
+    {
+      "id": "n55",
+      "parent_id": null,
+      "text": "京言AI",
+      "resource_id": "com.jd.lib.search.feature:id/b1",
+      "class": "android.widget.Button",
+      "bounds": [
+        861,
+        1542,
+        1069,
+        1646
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n56",
+      "parent_id": null,
+      "text": "按住 说你要找的商品",
+      "resource_id": "com.jd.lib.search.feature:id/akp",
+      "class": "android.widget.Button",
+      "bounds": [
+        1072,
+        1542,
+        1280,
+        1646
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n57",
+      "parent_id": null,
+      "text": "",
+      "resource_id": "com.jd.lib.search.feature:id/by",
+      "class": "android.widget.FrameLayout",
+      "bounds": [
+        792,
+        1516,
+        1280,
+        1672
+      ],
+      "clickable": true,
+      "editable": false
+    }
+  ]
+}
