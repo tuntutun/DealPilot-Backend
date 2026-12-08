@@ -25,6 +25,35 @@ class JdSearchPagesTests(unittest.TestCase):
         filled = observation('jd-search-input-idle-091.json', n2=QUERY)
         self.assertIsNone(search.operation(filled, {**search.assess(filled), 'search_scope': 'GLOBAL'}, QUERY, {}))
 
+    def test_recorded_search_label_submits_through_clickable_parent(self):
+        page = observation('jd-search-parent-20261204.json')
+        page.update(width=1280, height=2772)
+        query = '小米18 Pro 新品手机'
+        assessment = {**search.assess(page), 'search_scope': 'GLOBAL'}
+        action = search.operation(page, assessment, query, {})
+        self.assertEqual((action['native_intent'], action['target_id']), ('SUBMIT_SEARCH', 'n5'))
+        self.assertIsNone(search.operation(page, {**assessment, 'search_scope': 'SHOP'}, query, {}))
+        parent = next(n for n in page['targets'] if n['id'] == 'n5')
+        parent['enabled'] = False
+        self.assertIsNone(search.operation(page, assessment, query, {}))
+        parent['enabled'] = True
+        parent['clickable'] = False
+        self.assertIsNone(search.operation(page, assessment, query, {}))
+
+    def test_current_recorded_parent_submits_without_tapping_suggestions(self):
+        page = observation('jd-search-parent-20261208.json')
+        page.update(width=1280, height=2772)
+        query = '小米18 Pro'
+        assessment = {**search.assess(page), 'search_scope': 'GLOBAL'}
+        action = search.operation(page, assessment, query, {})
+        self.assertEqual((action['native_intent'], action['target_id'], action['x'], action['y']),
+                         ('SUBMIT_SEARCH', 'n5', 1113, 389))
+        self.assertIsNone(search.operation(page, {**assessment, 'search_scope': 'UNKNOWN'}, query, {}))
+        # A page wrapper is not a search button, even when it contains the label.
+        parent = next(n for n in page['targets'] if n['id'] == 'n5')
+        parent['bounds'] = [0, 0, 1280, 2772]
+        self.assertIsNone(search.operation(page, assessment, query, {}))
+
     def test_home_bar_is_tapped_on_its_blank_part_not_a_hot_word(self):
         page = observation('jd-home-chips-091.json')
         action = search.operation(page, search.assess(page), QUERY, {'runtime': {}})
@@ -56,6 +85,33 @@ class ReopenTests(unittest.TestCase):
         self.assertEqual(self.bridge.operations.count('OPEN_SEARCH'), 2)
         self.assertNotIn('TYPE_SEARCH', self.bridge.operations)
         self.assertEqual(sum(e['kind'] == 'GUIDED_SEARCH_REOPEN' for e in self.store.events(self.id)), 1)
+
+    def test_actual_parent_button_reaches_results_once_without_extra_model_or_polling(self):
+        import copy
+        import json
+        from pathlib import Path
+        from unittest.mock import Mock
+        fixture = json.loads((Path(__file__).parent / 'fixtures' / 'jd-search-parent-native-096.json').read_text())
+        self.demand.return_value['data']['search_query'] = '小米18 Pro'
+        bridge, original = self.bridge, self.bridge.state
+        def state():
+            if bridge.page == 'input':
+                bridge.views['input'] = copy.deepcopy(fixture['before']['targets'])
+                field = next(n for n in bridge.views['input'] if n['ref'] == 'n1')
+                field.update(text=bridge.query, value=bridge.query)
+                bridge.metadata['input'] = {'width': 1280, 'height': 2772}
+            return original()
+        bridge.state = state
+        self.runtime._pause = Mock()
+        self.task('JD')
+        self.wait('pick')
+        self.assertEqual(bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.assertEqual(bridge.submitted_query, '小米18 Pro')
+        submit = next(e for e in self.store.events(self.id)
+                      if e['kind'] == 'GUIDED_ACTION' and e['data']['intent'] == 'SUBMIT_SEARCH')
+        self.assertEqual(submit['data']['target_id'], 'n5')
+        self.runtime._pause.assert_not_called()
+        self.assertEqual([call.args[0] for call in self.engine.call.call_args_list], ['demand'])
 
     def test_typed_search_waits_for_the_grey_search_button(self):
         # JD keeps "搜索 按钮" grey for a moment after the text lands (0.5.91).

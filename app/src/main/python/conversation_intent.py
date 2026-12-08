@@ -172,6 +172,10 @@ def demand_decision(decision, policy, text):
     return decision
 
 
+class ComparisonNotReady(ValueError):
+    """An expected platform handoff prerequisite, not an execution failure."""
+
+
 class ConversationRuntime:
     def conversation_message(self, task_id, payload):
         text = payload.get('text','')
@@ -291,6 +295,18 @@ class ConversationRuntime:
                     decision['reply']='已恢复原任务，请先完成当前需要你确认的步骤。'
                 else:
                     decision['reply']='已恢复刚才的任务，保留原需求和已有结果，从中断处继续。'
+            if intent=='continue_comparison':
+                # The model proposes an intent; the existing handoff owns admission.
+                # Do not publish a success reply before that handoff accepts it.
+                try:
+                    self._conversation_continue_comparison(task_id)
+                except ComparisonNotReady as refusal:
+                    intent='answer'
+                    pending['previous_status']=resume_status
+                    pending['previous_manual']=resume_manual
+                    decision['reply']='暂未开始另一平台。'+str(refusal).rstrip('。')+'。'
+                else:
+                    decision['reply']='已接收继续比价请求，将从另一平台的搜索开始。'
             turn=next(t for t in conversation['turns'] if t['id']==pending['turn_id'])
             if intent=='new_task' and not pending.get('initial'):
                 decision['reply']=decision['reply'].rstrip()+'\n旧任务的执行已结束，之前的结果与截图已保留。'
@@ -316,8 +332,7 @@ class ConversationRuntime:
                 self.control(task_id,{'action':'resume'})
                 return True
             if intent=='continue_comparison':
-                self.store.update_task(task_id,{'conversation':conversation,'manual_request':pending.get('previous_manual')})
-                self._conversation_continue_comparison(task_id)
+                self.store.update_task(task_id,{'conversation':conversation})
                 return True
             if intent in {'answer','clarify'}:
                 status='HUMAN_WAIT' if intent=='clarify' else pending.get('previous_status','PAUSED')

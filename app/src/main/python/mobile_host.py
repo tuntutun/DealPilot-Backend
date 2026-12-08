@@ -1087,7 +1087,8 @@ class MobileModelEngine:
             if not found['reply'].strip() or len(found['resolved_request'])>20000 or len(found['reply'])>10000:
                 raise EngineError('意图理解输出不完整')
             answer={'status':'SUCCESS','summary':found['reply'],'data':found,'evidence_refs':[], 'missing_fields':[], 'conflicts':[]}
-            self.store.event(task_id,'ROLE_END',role='demand',step_id=request_id,status='SUCCESS',message=found['reply'],
+            self.store.event(task_id,'ROLE_END',role='demand',step_id=request_id,status='SUCCESS',
+                message='已理解你的消息，正在核对当前任务状态。',
                 data={'subtask':'conversation_intent','web_search':False,'intent':found['intent']})
             return answer
         finally:

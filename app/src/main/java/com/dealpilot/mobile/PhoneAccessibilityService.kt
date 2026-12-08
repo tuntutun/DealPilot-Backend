@@ -30,6 +30,11 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** Reuse only the root already read for this read-only search snapshot. */
+internal fun snapshotWindowPackage(windowId: Int, currentWindowId: Int?, searchObservation: Boolean,
+                                   current: () -> String?, fresh: () -> String?): String? =
+    if (searchObservation && currentWindowId == windowId) current() else fresh()
+
 class PhoneAccessibilityService : AccessibilityService() {
     companion object {
         /** Keep the progress card hidden this long after the last capture or gesture. */
@@ -229,11 +234,16 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var lastGuidedReadonly = false
     private val readonlyOfferSession = ReadonlyOfferSession()
     private val maxNodes = 600
-    private fun nodes(root: AccessibilityNodeInfo?): List<Node> {
+    private fun nodes(root: AccessibilityNodeInfo?, diagnostics: JSONObject? = null): List<Node> {
         if (root == null) return emptyList()
         val result = mutableListOf<Node>()
+        var visited = 0
+        var childReads = 0
+        var childReadMs = 0L
+        var longestChildReadMs = 0L
         fun visit(node: AccessibilityNodeInfo, depth: Int, parent: String?) {
             if (depth > 40 || result.size >= maxNodes) return
+            if (diagnostics != null) visited++
             val rect = Rect().also { node.getBoundsInScreen(it) }
             val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).distinct().joinToString(" ").take(300)
             var nextParent = parent
@@ -254,9 +264,22 @@ class PhoneAccessibilityService : AccessibilityService() {
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
                 result += Node(json, node); nextParent = ref
             }
-            for (index in 0 until node.childCount) node.getChild(index)?.let { visit(it, depth + 1, nextParent) }
+            for (index in 0 until node.childCount) {
+                val started = if (diagnostics != null) android.os.SystemClock.elapsedRealtime() else 0L
+                val child = node.getChild(index)
+                if (diagnostics != null) {
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - started
+                    childReads++
+                    childReadMs += elapsed
+                    longestChildReadMs = maxOf(longestChildReadMs, elapsed)
+                }
+                child?.let { visit(it, depth + 1, nextParent) }
+            }
         }
         visit(root, 0, null)
+        diagnostics?.put("visited_nodes", visited)?.put("emitted_nodes", result.size)
+            ?.put("child_reads", childReads)?.put("child_read_ms", childReadMs)
+            ?.put("longest_child_read_ms", longestChildReadMs)
         return result
     }
     private fun guidedPackages(platform: String) = when (platform) {
@@ -291,30 +314,47 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (!awaitControlsHidden(refreshCache = !searchObservation)) return overlayHiddenFailure()
             if (taskOverlay.inputActive) return overlayInputFailure()
             val hiddenAt = android.os.SystemClock.elapsedRealtime()
-            val result = guidedState(platform)
+            val nativeRead = if (searchObservation) JSONObject() else null
+            val result = guidedState(platform, snapshot(shops, diagnostics = nativeRead))
             return result.put("capture_diagnostics", JSONObject()
+                .put("native_read", nativeRead)
                 .put("overlay_wait_ms", hiddenAt - started)
                 .put("search_event_cache", searchObservation)
                 .put("native_read_ms", android.os.SystemClock.elapsedRealtime() - hiddenAt))
         }
         finally { restoreControls() }
     }
-    private fun snapshot(packages: Set<String>? = null, suppliedRoot: AccessibilityNodeInfo? = null, live: List<Node>? = null): JSONObject {
-        val visible = windows
-        val root = suppliedRoot ?: applicationRoot(visible)
-        val include = packages == null || (screenReady() && root?.packageName?.toString() in packages)
-        val targets = JSONArray(if (include) (live ?: nodes(root)).map { it.json } else emptyList())
-        val metrics = android.util.DisplayMetrics().also {
-            (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
+    private fun snapshot(packages: Set<String>? = null, suppliedRoot: AccessibilityNodeInfo? = null,
+                         live: List<Node>? = null, diagnostics: JSONObject? = null): JSONObject {
+        fun <T> measure(name: String, read: () -> T): T {
+            if (diagnostics == null) return read()
+            val started = android.os.SystemClock.elapsedRealtime()
+            return read().also { diagnostics.put(name, android.os.SystemClock.elapsedRealtime() - started) }
         }
-        val allWindows = JSONArray(visible.map { window ->
+        val visible = measure("windows_ms") { windows }
+        val root = measure("root_ms") { suppliedRoot ?: applicationRoot(visible) }
+        val include = packages == null || (screenReady() && root?.packageName?.toString() in packages)
+        val targets = measure("nodes_ms") {
+            JSONArray(if (include) (live ?: nodes(root, diagnostics)).map { it.json } else emptyList())
+        }
+        val metrics = measure("display_ms") { android.util.DisplayMetrics().also {
+            (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
+        } }
+        var reusedRoot = 0
+        val allWindows = measure("window_metadata_ms") { JSONArray(visible.map { window ->
             val box = Rect().also { window.getBoundsInScreen(it) }
             JSONObject().put("id", window.id).put("type", window.type).put("layer", window.layer)
-                .put("package", window.root?.packageName?.toString())
+                // Only read-only search observations reuse their just-read root.
+                // Other windows remain fresh; pre-dispatch verification is unchanged.
+                .put("package", snapshotWindowPackage(window.id, root?.windowId,
+                    searchObservation = diagnostics != null && suppliedRoot == null,
+                    current = { reusedRoot++; root?.packageName?.toString() },
+                    fresh = { window.root?.packageName?.toString() }))
                 .put("active", window.isActive).put("focused", window.isFocused)
                 .put("bounds", JSONObject().put("left", box.left).put("top", box.top).put("right", box.right).put("bottom", box.bottom))
-        })
-        return JSONObject().put("protocol", 1).put("observerEpoch", epoch).put("stateVersion", revision)
+        }) }
+        diagnostics?.put("window_count", visible.size)?.put("reused_window_roots", reusedRoot)
+        return measure("page_facts_ms") { JSONObject().put("protocol", 1).put("observerEpoch", epoch).put("stateVersion", revision)
             .put("packageName", root?.packageName?.toString().orEmpty()).put("windowId", root?.windowId ?: -1)
             .put("width", metrics.widthPixels).put("height", metrics.heightPixels)
             .put("targets", targets).put("windows", allWindows).put("screenReady", screenReady())
@@ -352,6 +392,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     }
                 }
             }
+        }
     }
     suspend fun state(windowOnly: Boolean = false): JSONObject {
         if (taskOverlay.inputActive) return overlayInputFailure()

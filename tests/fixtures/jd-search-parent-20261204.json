@@ -1,0 +1,117 @@
+{
+  "observation_id": "32a3b72840524ea18ff8474548199c2b",
+  "package": "com.jingdong.app.mall",
+  "page": "SEARCH_INPUT",
+  "scope": "UNKNOWN",
+  "input_allowed": true,
+  "target_count": 58,
+  "truncated": false,
+  "windows": [],
+  "controls": [
+    {
+      "id": "n0",
+      "parent_id": null,
+      "text": "返回",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        43,
+        185,
+        160,
+        315
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n1",
+      "parent_id": null,
+      "text": "小米18 Pro 新品手机",
+      "resource_id": null,
+      "class": "android.widget.EditText",
+      "bounds": [
+        160,
+        218,
+        1122,
+        283
+      ],
+      "clickable": true,
+      "editable": true
+    },
+    {
+      "id": "n2",
+      "parent_id": null,
+      "text": "删除",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        1122,
+        185,
+        1239,
+        315
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n3",
+      "parent_id": null,
+      "text": "AI搜索, 已关闭, 开关",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        73,
+        345,
+        379,
+        436
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n4",
+      "parent_id": null,
+      "text": "拍照购",
+      "resource_id": null,
+      "class": "android.widget.ImageView",
+      "bounds": [
+        889,
+        357,
+        954,
+        422
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n5",
+      "parent_id": null,
+      "text": "",
+      "resource_id": null,
+      "class": "android.view.ViewGroup",
+      "bounds": [
+        1021,
+        344,
+        1206,
+        435
+      ],
+      "clickable": true,
+      "editable": false
+    },
+    {
+      "id": "n6",
+      "parent_id": "n5",
+      "text": "搜索",
+      "resource_id": null,
+      "class": "android.widget.TextView",
+      "bounds": [
+        1021,
+        362,
+        1206,
+        418
+      ],
+      "clickable": false,
+      "editable": false
+    }
+  ]
+}

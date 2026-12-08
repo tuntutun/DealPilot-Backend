@@ -170,7 +170,7 @@ def needs_web_search(text, temporal, has_link):
 # reads the cart the user selected. The agent-add path stays for old handoffs.
 AGENT_ADDS_TO_CART = False
 
-from conversation_intent import ConversationRuntime
+from conversation_intent import ComparisonNotReady, ConversationRuntime
 
 class GuidedShopping(ConversationRuntime, HandoffReadings):
     def _guide_current(self, task_id, generation):
@@ -369,10 +369,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             guide = context.get('guided') or {}
             if (not platform_result_saved(context) or comparison_finished(context)
                     or (context.get('runtime') or {}).get('side') != 'SOURCE'):
-                raise ValueError('先完成当前平台核价，才能继续比较另一平台')
+                raise ComparisonNotReady('先完成当前平台核价，才能继续比较另一平台')
             invitation = guide.get('result_actions') or {}
             if 'compare' not in {b['id'] for b in invitation.get('buttons', [])}:
-                raise ValueError('当前没有可继续的另一平台，请先确认当前任务')
+                raise ComparisonNotReady('当前没有可继续的另一平台，请先确认当前任务')
             task = self.store.update_task(task_id, {'status': 'COMPLETED', 'manual_request': None})
             return self._guide_control(task, {'action': 'guided_step', 'choice': 'compare',
                 'handoff_id': invitation['id'], 'actor': 'user'})

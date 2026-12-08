@@ -80,10 +80,17 @@ class MissingEntryTests(unittest.TestCase):
             scan.run(obs, frame)
         return scan, guide
 
-    def test_page_without_entry_is_recorded_without_a_model_call(self):
+    def test_page_without_rule_entry_gets_a_bounded_image_fallback(self):
+        scan, guide = self.run_scan({'observation_id': 'o', 'screenshot_url': 'x'})
+        scan.semantic_flow.assert_called_once()
+        self.assertEqual(scan.semantic.state['inspection_limit'], 2)
+        self.assertNotIn('offer_entry_absent', guide)
+        self.assertTrue(scan.needs_manual_recovery)
+
+    @patch.object(scan_module, 'USE_MODEL_FOR_MISSING_ENTRY', False)
+    def test_disabled_fallback_records_the_rule_gap_without_a_model(self):
         scan, guide = self.run_scan({'observation_id': 'o', 'screenshot_url': 'x'})
         scan.semantic_flow.assert_not_called()
-        self.assertIn('页面未显示优惠入口', guide['offer_coverage_note'])
         self.assertTrue(guide['offer_entry_absent'])
 
     def test_unpictured_page_still_gets_the_fallback(self):

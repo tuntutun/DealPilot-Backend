@@ -97,6 +97,106 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(t['result']['amount'],299);self.demand.assert_not_called()
         self.assertIn('原任务已暂停',t['conversation']['messages'][-1]['content'])
 
+    def test_early_comparison_request_preserves_handoff_without_error_or_diagnosis(self):
+        self.setup_intent();self.create();before=self.ready()
+        fixtures.GuidedFlowTests.choose(self,before,'confirm_search')
+        pick=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
+        operations=list(self.bridge.operations)
+        self.runtime._diagnose_async=Mock()
+        self.intent.return_value['data'].update(intent='continue_comparison',resolved_request='',
+                                               reply='现在为您开启京东比价。')
+        self.runtime.conversation_message(self.id,{'text':'继续比较京东','request_id':'compare-too-early'})
+        refused=self.until(lambda t:t['status']=='PAUSED' and not t['conversation']['pending'])
+        self.assertEqual(refused['manual_request'],pick['manual_request'])
+        self.assertEqual(refused['context']['guided']['step'],'pick')
+        self.assertEqual(refused['side'],'SOURCE')
+        self.assertEqual(refused['result'],pick['result'])
+        self.assertEqual(self.bridge.operations,operations)
+        self.assertIsNone(refused['error'])
+        self.assertEqual(refused['conversation']['decision']['intent'],'answer')
+        self.assertIn('暂未开始另一平台',refused['conversation']['messages'][-1]['content'])
+        self.assertIn('先完成当前平台核价',refused['conversation']['messages'][-1]['content'])
+        self.assertNotIn('现在为您开启',str(refused['conversation']))
+        self.assertNotIn('ERROR',[e['kind'] for e in self.store.events(self.id)])
+        self.runtime._diagnose_async.assert_not_called()
+        # Refusal cannot finish the source. The original explicit finish/compare still works.
+        self.runtime.control(self.id,{'action':'resume'})
+        restored=self.until(lambda t:t['status']=='HUMAN_WAIT')
+        self.assertEqual(restored['manual_request']['id'],pick['manual_request']['id'])
+        fixtures.GuidedFlowTests.choose(self,restored,'finish')
+        done=self.until(lambda t:t['status']=='COMPLETED')
+        self.assertEqual(set(done['context']['platform_reports']),{'source'})
+        self.bridge.platform=fixtures.JD
+        fixtures.GuidedFlowTests.choose(self,done,'compare')
+        target=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['side']=='TARGET')
+        self.assertEqual(target['context']['guided']['step'],'pick')
+
+    def test_comparison_reply_follows_actual_handoff_acceptance(self):
+        self.setup_intent();self.create();before=self.ready()
+        fixtures.GuidedFlowTests.choose(self,before,'confirm_search')
+        pick=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
+        fixtures.GuidedFlowTests.choose(self,pick,'finish')
+        done=self.until(lambda t:t['status']=='COMPLETED')
+        original=self.runtime._conversation_continue_comparison
+        seen=[]
+        def accept(task_id):
+            seen.append(copy.deepcopy(self.store.get_task(task_id)['conversation']))
+            return original(task_id)
+        self.runtime._conversation_continue_comparison=accept
+        self.intent.return_value['data'].update(intent='continue_comparison',resolved_request='',
+                                               reply='京东已经打开并搜到商品。')
+        self.bridge.platform=fixtures.JD
+        self.runtime.conversation_message(self.id,{'text':'继续比较京东','request_id':'compare-ready'})
+        target=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['side']=='TARGET')
+        self.assertEqual(len(seen),1)
+        self.assertIsNotNone(seen[0]['pending'])
+        self.assertNotIn('已接收继续比价请求',str(seen[0]['messages']))
+        self.assertNotIn('京东已经打开',str(target['conversation']))
+        self.assertEqual(target['conversation']['decision']['intent'],'continue_comparison')
+        self.assertIn('已接收继续比价请求',target['conversation']['messages'][-1]['content'])
+        expected=copy.deepcopy(done['context']['platform_reports']['source'])
+        expected['purchase']['baseline']['observing']=False
+        self.assertEqual(target['context']['platform_reports']['source'],expected)
+
+    def test_accepted_comparison_keeps_a_subsequent_execution_failure(self):
+        self.setup_intent();self.create();before=self.ready()
+        fixtures.GuidedFlowTests.choose(self,before,'confirm_search')
+        self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
+        fixtures.GuidedFlowTests.choose(self,self.store.get_task(self.id),'finish')
+        self.until(lambda t:t['status']=='COMPLETED')
+        self.runtime._guide_search=Mock(side_effect=RuntimeError('测试：目标平台无法打开'))
+        self.runtime._diagnose_async=Mock()
+        self.intent.return_value['data'].update(intent='continue_comparison',resolved_request='',
+                                               reply='京东已打开，搜索完成。')
+        self.runtime.conversation_message(self.id,{'text':'继续比较京东','request_id':'compare-then-fail'})
+        failed=self.until(lambda t:t['status']=='ERROR')
+        self.assertEqual(failed['side'],'TARGET')
+        self.assertEqual(failed['error'],'测试：目标平台无法打开')
+        self.assertEqual(failed['context']['guided']['step'],'search')
+        self.assertIsNone(failed['conversation']['pending'])
+        self.assertEqual(failed['conversation']['messages'][-1]['content'],
+                         '已接收继续比价请求，将从另一平台的搜索开始。')
+        self.assertNotIn('京东已打开',str(failed['conversation']))
+        self.assertEqual(self.runtime._guide_search.call_count,1)
+
+    def test_missing_comparison_invitation_is_a_normal_refusal(self):
+        self.setup_intent();self.create();before=self.ready()
+        fixtures.GuidedFlowTests.choose(self,before,'confirm_search')
+        pick=self.until(lambda t:t['status']=='HUMAN_WAIT' and t['context']['guided']['step']=='pick')
+        fixtures.GuidedFlowTests.choose(self,pick,'finish')
+        done=self.until(lambda t:t['status']=='COMPLETED')
+        context=copy.deepcopy(done['context']);context['guided']['result_actions']['buttons']=[]
+        self.store.update_task(self.id,{'context':context})
+        operations=list(self.bridge.operations);self.runtime._diagnose_async=Mock()
+        self.intent.return_value['data'].update(intent='continue_comparison',resolved_request='',reply='马上打开京东。')
+        self.runtime.conversation_message(self.id,{'text':'继续比较京东','request_id':'compare-no-action'})
+        refused=self.until(lambda t:t['status']=='COMPLETED' and not t['conversation']['pending'])
+        self.assertEqual(refused['result'],done['result'])
+        self.assertEqual(refused['side'],'SOURCE')
+        self.assertIn('当前没有可继续的另一平台',refused['conversation']['messages'][-1]['content'])
+        self.assertEqual(self.bridge.operations,operations)
+        self.assertIsNone(refused['error']);self.runtime._diagnose_async.assert_not_called()
+
     def test_modify_resets_quotes_requires_confirmation_and_deduplicates_request(self):
         self.setup_intent();self.create();self.ready()
         old=self.store.get_task(self.id);ctx=old['context'];ctx['platform_reports']={'source':{'platform':'JD','amount':299}}
@@ -259,6 +359,17 @@ class IntentTransportTests(unittest.TestCase):
         self.assertEqual(sent['response_mode'],'structure');self.assertEqual(result['data'],answer)
         self.assertTrue(sent['direct_image_result']);self.assertEqual(len(sent['images']),1)
         self.assertEqual(sent['input']['clarification_policy'],{'asked_rounds':1,'max_rounds':1})
+
+    def test_intent_role_event_does_not_publish_unaccepted_model_action(self):
+        answer={'intent':'continue_comparison','reply':'现在为您开启京东比价。','resolved_request':'',
+                'quantity':1,'source_platform':'AUTO','product_url':'','cancel_authorization':'not_requested'}
+        self.responses.append(answer)
+        result=self.engine.call('demand',self.task['id'],{'subtask':'conversation_intent',
+            'history':[],'latest_message':'继续京东比价','current_task':{},'observed_result':{},'initial':False})
+        self.assertEqual(result['data'],answer)
+        event=next(e for e in self.store.events(self.task['id']) if e['kind']=='ROLE_END')
+        self.assertEqual(event['message'],'已理解你的消息，正在核对当前任务状态。')
+        self.assertNotIn('开启京东',event['message'])
 
 class WorkbenchPauseTests(unittest.TestCase):
     setUp=fixtures.GuidedFlowTests.setUp

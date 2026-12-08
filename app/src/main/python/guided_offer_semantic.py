@@ -196,6 +196,14 @@ class SemanticOfferBrowse:
     def persist(self):
         self.runtime._save(*self.args)
 
+    def limit_inspections(self,limit):
+        # The limit belongs to the user handoff, not this transient scan object.
+        self.state['inspection_limit']=min(self.state.get('inspection_limit',6),limit)
+        self.persist()
+
+    def can_inspect(self):
+        return len(self.state['inspections']) < self.state.get('inspection_limit',6)
+
     def inspect(self,observation,frame,previous=None,coverage=None,purposes=None):
         invalid={'valid':False,'frame_ref':(frame or {}).get('observation_id'),'reason':'frame_unbound'}
         if (not re.fullmatch(r'[a-f0-9]{32}',self.command) or not frame or frame.get('observation_id')!=observation.get('observation_id')
@@ -213,7 +221,7 @@ class SemanticOfferBrowse:
         if previous and digest==previous.get('digest'):
             self.state['stopped']=True;self.persist();self.event('unchanged_image',frame)
             return {**observation,'semantic_offer':{**invalid,'reason':'unchanged_image'}}
-        if len(cache)>=6:
+        if not self.can_inspect():
             self.event('inspection_limit',frame)
             return {**observation,'semantic_offer':{**invalid,'reason':'inspection_limit'}}
         records=self.runtime._frame_words(frame)
@@ -223,7 +231,8 @@ class SemanticOfferBrowse:
             'image_roles':[{'ref':ref,'role':'current_offer_page','coordinates_apply':True}],
             'ocr_records':records,'native_controls':[{'text':pages.label(n),'bounds':n.get('bounds'),
                 'clickable':bool(n.get('clickable')),'class':n.get('class')} for n in observation.get('targets',[])],
-            'allowed_purposes':list(purposes or PURPOSES),'remaining_actions':max(0,2-len(self.state['attempts']))}
+            'allowed_purposes':list(purposes or PURPOSES),'remaining_actions':max(0,min(
+                2-len(self.state['attempts']),self.state.get('inspection_limit',6)-len(cache)-1))}
         if coverage:
             request['prior_coverage']=copy.deepcopy(coverage)
             request['coverage_rule']='已有截图和栏目浏览记录只用于避免重复切换；当前图发现折叠/裁切/未知仍须保留，不能被旧complete覆盖。'
@@ -262,7 +271,7 @@ class SemanticOfferBrowse:
     def reserve(self,observation,frame):
         # Every sent action reserves capacity for its own new-image postcheck,
         # including a final close after a familiar viewer's separate end audit.
-        if len(self.state['inspections'])>=6:return None
+        if not self.can_inspect():return None
         action=self.proposal(observation,frame)
         if not action:return None
         key=hashlib.sha256(repr(action['readonly_offer']).encode()).hexdigest()[:20]

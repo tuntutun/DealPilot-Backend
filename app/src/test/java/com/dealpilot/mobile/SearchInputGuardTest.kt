@@ -61,6 +61,20 @@ class SearchInputGuardTest {
             assertFalse("$intent: $box", allowed(after,intent))
         }
     }
+    @Test fun recorded096ParentAllowsSuggestionRefreshButNeverAResultOrChangedQuery() {
+        val fixture = JSONObject(requireNotNull(javaClass.getResourceAsStream("/jd-search-parent-native-096.json"))
+            .bufferedReader().use { it.readText() })
+        val before = fixture.getJSONObject("before"); val after = fixture.getJSONObject("after")
+        val parent = node(before, "n5")
+        assertFalse(node(before, "n6").getBoolean("clickable"))
+        assertTrue(parent.getBoolean("clickable"))
+        assertTrue(SearchInputGuard.stable(before, after, parent, "SUBMIT_SEARCH"))
+        assertTrue(GuidedSurface.permits("tap", "SUBMIT_SEARCH", after, before, "host", true,
+            boundSearchTarget = true, searchControl = parent))
+        assertFalse(SearchInputGuard.stable(before, after, node(before, "n10"), "SUBMIT_SEARCH"))
+        node(after, "n1").put("text", "另一商品").put("value", "另一商品")
+        assertFalse(SearchInputGuard.stable(before, after, parent, "SUBMIT_SEARCH"))
+    }
     @Test fun actualSearchControlsAreRequiredAndDoNotAuthorizeAResultRow() {
         val before=fixture("before");val after=fixture("after")
         assertFalse(SearchInputGuard.stable(before,after,null,"SUBMIT_SEARCH"))
