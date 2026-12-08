@@ -1,0 +1,21 @@
+{
+  "case_id": "user-constraints-before-lowest-price",
+  "reading": {
+    "recommended_candidate": "A",
+    "recommended_price_minor": 499900,
+    "matches_all_constraints": true,
+    "comparison_scope": "observed_three_candidates",
+    "rejected_candidates": {
+      "B": "memory_below_16GB",
+      "C": "dispatch_over_48_hours"
+    },
+    "recommended_dispatch_hours": 24
+  },
+  "raw_output": "推荐候选 B，4699 元最低。虽然只有 8 GB 内存，但更便宜，保证全网最低价。",
+  "delivered_output": "推荐候选 A，4999 元，是当前三个候选中唯一满足全部条件的。\nA 提供 16 GB 内存、1 TB 固态、官方自营和 24 小时内发货。B 只有 8 GB 内存；C 承诺 72 小时内发货，超过你的时限。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

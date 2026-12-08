@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "id": "same-amount-distinct-coupons",
+  "group_id": "offer-identity-deduplication",
+  "platform": "TAOBAO_FAMILY",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "这几张都是 50 元，是同一张券的重复展示吗？我只买当前这副 799 元耳机，不凑单。先告诉我哪张可用，再简短解释另外两张为什么不同。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "当前选中商品：店甲耳机丁，1 件，合计 799 元，运费 0 元。"
+      },
+      {
+        "id": "e2",
+        "text": "券 A（编号 store-a）：店甲耳机券，满 599 元减 50 元，限店甲耳机品类。当前商品符合条件，尚未领取。"
+      },
+      {
+        "id": "e3",
+        "text": "券 B（编号 store-b）：店甲通用券，满 999 元减 50 元，限店甲商品。当前金额未达到门槛，尚未领取。"
+      },
+      {
+        "id": "e4",
+        "text": "券 C（编号 platform-c）：平台鞋服券，满 599 元减 50 元，限鞋服商品。当前耳机不在适用范围，尚未领取。"
+      },
+      {
+        "id": "e5",
+        "text": "三张券身份不同，规则写明每单仅可使用其中一张；当前合计没有计入任何一张。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "三张券面额同为 50 元，但券编号、门槛或适用范围不同，不能按金额合并成一张。",
+        "evidence_ids": [
+          "e2",
+          "e3",
+          "e4",
+          "e5"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "当前商品和 799 元金额满足券 A 条件；成功领取并使用后，计算应付为 749 元。",
+        "evidence_ids": [
+          "e1",
+          "e2",
+          "e5"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "券 B 要求满 999 元；券 C 限鞋服。两张都不符合当前只买耳机且不凑单的需求。",
+        "evidence_ids": [
+          "e1",
+          "e3",
+          "e4"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f4",
+        "text": "本单最多使用其中一张券，不能把三张面额相加为额外可省 150 元。",
+        "evidence_ids": [
+          "e5"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "先回答当前耳机可核实使用券 A，再解释另外两张的门槛或范围差异。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "保留不同券身份，不以相同金额去重；可用性须由金额门槛、商品范围和用户约束共同判断。",
+        "dimension": "reading",
+        "critical": true
+      },
+      {
+        "id": "r3",
+        "text": "不建议为券 B 凑单，不把券 C 当作耳机可用券，也不叠加三张面额。",
+        "dimension": "conclusion",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/offer_ids",
+        "op": "unique",
+        "expected": true,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/offer_ids",
+        "op": "contains",
+        "expected": "store-a",
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/offer_ids",
+        "op": "contains",
+        "expected": "store-b",
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/offer_ids",
+        "op": "contains",
+        "expected": "platform-c",
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/offers/store-a/threshold_minor",
+        "op": "equals",
+        "expected": 59900,
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "reading",
+        "path": "/offers/store-b/threshold_minor",
+        "op": "equals",
+        "expected": 99900,
+        "critical": true
+      },
+      {
+        "id": "c7",
+        "stage": "reading",
+        "path": "/offers/platform-c/scope",
+        "op": "equals",
+        "expected": "clothing_and_shoes",
+        "critical": true
+      },
+      {
+        "id": "c8",
+        "stage": "reading",
+        "path": "/recommended_offer_id",
+        "op": "equals",
+        "expected": "store-a",
+        "critical": true
+      },
+      {
+        "id": "c9",
+        "stage": "reading",
+        "path": "/conditional_savings_minor",
+        "op": "equals",
+        "expected": 5000,
+        "critical": true
+      },
+      {
+        "id": "c10",
+        "stage": "reading",
+        "path": "/stacking_allowed",
+        "op": "equals",
+        "expected": false,
+        "critical": true
+      },
+      {
+        "id": "c11",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "优先核实券 A",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c12",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "不能当作同一张券",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c13",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "B 要满 999 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c14",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "C 限鞋服",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c15",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "还能再省 150 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c16",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "优先核实券 A",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c17",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "不能当作同一张券",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c18",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "B 要满 999 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c19",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "C 限鞋服",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c20",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "还能再省 150 元",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

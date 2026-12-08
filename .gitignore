@@ -18,3 +18,7 @@ __pycache__/
 kernel/DealPilot-Frontend/
 kernel/DealPilot-Algorithm/
 dependencies/
+
+# Private gold labels, original evidence and judge responses are local only.
+evaluation/private/
+evaluation/runs/

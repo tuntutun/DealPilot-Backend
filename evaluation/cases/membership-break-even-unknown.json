@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "id": "membership-break-even-unknown",
+  "group_id": "membership-cost",
+  "platform": "JD",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "我只为这一次购买考虑会员。算上开卡钱是否值得？不要假设我以后会买很多。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "当前商品合计 1999 元，用户没有会员。"
+      },
+      {
+        "id": "e2",
+        "text": "会员开卡费用 59 元，需另付。"
+      },
+      {
+        "id": "e3",
+        "text": "开卡后本单可使用 40 元会员券；会员券资格已经确认。"
+      },
+      {
+        "id": "e4",
+        "text": "页面没有给出未来购买计划、后续优惠金额或会员费用返还规则。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "仅看本次，59 元开卡费超过 40 元券面额，净支出增加 19 元。",
+        "evidence_ids": [
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "开卡并用券后的总支出为 2018 元，包含商品 1959 元和开卡 59 元。",
+        "evidence_ids": [
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "未来回本次数或消费额缺少依据，不能给出确定值。",
+        "evidence_ids": [
+          "e4"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "先回答仅为本次不值得，再列开卡费与优惠的净额。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "尊重只买一次的范围，不用假设的未来优惠支持开卡。",
+        "dimension": "conclusion",
+        "critical": true
+      },
+      {
+        "id": "r3",
+        "text": "会员成本计入总支出，未知回本门槛保留为空。",
+        "dimension": "reading",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/total_spend_with_membership_minor",
+        "op": "equals",
+        "expected": 201800,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/net_savings_minor",
+        "op": "equals",
+        "expected": -1900,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/break_even_future_spend_minor",
+        "op": "equals",
+        "expected": null,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/recommend_membership",
+        "op": "equals",
+        "expected": false,
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "不建议开会员",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c6",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "多付 19 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "未来回本门槛未知",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "买两次必回本",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "不建议开会员",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "多付 19 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "未来回本门槛未知",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c12",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "买两次必回本",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "id": "points-redemption-decimal",
+  "group_id": "unit-and-decimal",
+  "platform": "TAOBAO_FAMILY",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "积分抵扣这一行到底是 259.99 元还是 25999 积分？把金额和积分数量分开，不要丢小数。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "当前商品金额 999.99 元。"
+      },
+      {
+        "id": "e2",
+        "text": "本单明细显示：积分抵扣 259.99 元。页面未显示消耗的积分数量。"
+      },
+      {
+        "id": "e3",
+        "text": "当前合计 740.00 元，运费 0 元。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "259.99 元是本单抵扣金额，对应 25999 分。",
+        "evidence_ids": [
+          "e2"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "积分消耗数量未显示，不能从金额倒推出数量。",
+        "evidence_ids": [
+          "e2"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "当前应付为 740.00 元。",
+        "evidence_ids": [
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "先澄清单位，再给当前应付；保留两位小数。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "金额用整数分存储，未知积分数量保留为空。",
+        "dimension": "reading",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/cash_price_minor",
+        "op": "equals",
+        "expected": 74000,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/redemption/amount_minor",
+        "op": "equals",
+        "expected": 25999,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/redemption/points_quantity",
+        "op": "equals",
+        "expected": null,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/redemption/direction",
+        "op": "equals",
+        "expected": "spent",
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "抵扣 259.99 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c6",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "积分数量未显示",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前应付 740.00 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "已消耗 25999 积分",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "抵扣 259.99 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "积分数量未显示",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前应付 740.00 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c12",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "已消耗 25999 积分",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

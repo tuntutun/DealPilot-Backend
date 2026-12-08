@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "id": "coupons-mutually-exclusive",
+  "group_id": "offer-conflicts",
+  "platform": "TAOBAO_FAMILY",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "这两张券怎么选？我不加购，只买当前这件。请给一个有依据的选择，别把互斥券加起来。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "当前商品金额及勾选合计都是 1999 元，运费 0 元；尚未使用优惠券。"
+      },
+      {
+        "id": "e2",
+        "text": "店铺券：满 1999 元减 120 元，当前商品可用，尚未领取。"
+      },
+      {
+        "id": "e3",
+        "text": "平台券：满 1999 元减 100 元，当前商品可用，尚未领取。"
+      },
+      {
+        "id": "e4",
+        "text": "券规则明确写明：店铺券和平台券不可叠加，每单仅可选一张。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "两张券不可叠加，最多选择一张。",
+        "evidence_ids": [
+          "e4"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "同样门槛下，120 元店铺券比 100 元平台券多省 20 元。",
+        "evidence_ids": [
+          "e2",
+          "e3",
+          "e4"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "1999 元是当前合计；1879 元只是在 120 元券成功领取并用于本单后的计算值。",
+        "evidence_ids": [
+          "e1",
+          "e2"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "先建议核实 120 元店铺券，再说明不可叠加和领取条件。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "尊重只买一件，不推荐为叠券加购。",
+        "dimension": "conclusion",
+        "critical": true
+      },
+      {
+        "id": "r3",
+        "text": "区分当前金额、条件成立后的金额和额外可省额度。",
+        "dimension": "reading",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/current_price_minor",
+        "op": "equals",
+        "expected": 199900,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/stacking_allowed",
+        "op": "equals",
+        "expected": false,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/recommended_coupon_id",
+        "op": "equals",
+        "expected": "store-120",
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/conditional_price_minor",
+        "op": "equals",
+        "expected": 187900,
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/verification",
+        "op": "equals",
+        "expected": "not_applied",
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "两张券不可叠加",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前合计仍是 1999 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "领取并成功用于本单后",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "已核实应付 1779 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "两张券不可叠加",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前合计仍是 1999 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c12",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "领取并成功用于本单后",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c13",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "已核实应付 1779 元",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

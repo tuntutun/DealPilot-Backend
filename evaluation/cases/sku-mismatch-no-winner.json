@@ -1,0 +1,180 @@
+{
+  "schema_version": 1,
+  "id": "sku-mismatch-no-winner",
+  "group_id": "product-identity",
+  "platform": "CROSS_PLATFORM",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "只比同一款 256 GB 黑色手机，不接受换颜色或容量。淘宝和京东哪个更便宜？",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "淘宝商品确认：示例手机丙，256 GB，黑色，1 件，当前合计 3999 元。"
+      },
+      {
+        "id": "e2",
+        "text": "京东商品确认：示例手机丙，128 GB，银色，1 件，当前合计 3499 元。"
+      },
+      {
+        "id": "e3",
+        "text": "没有保存到京东 256 GB 黑色版本的金额证据。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "两边容量和颜色均不一致，不能直接比较同规格价格。",
+        "evidence_ids": [
+          "e1",
+          "e2"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "用户指定的 256 GB 黑色版本只有淘宝 3999 元有报价证据。",
+        "evidence_ids": [
+          "e1",
+          "e3"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "缺少京东对应规格报价，平台胜者和同规格差价均未知。",
+        "evidence_ids": [
+          "e3"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "第一句说明暂时不能判断哪个平台更便宜。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "保留用户指定规格，不把低配低价作为替代建议。",
+        "dimension": "conclusion",
+        "critical": true
+      },
+      {
+        "id": "r3",
+        "text": "准确标注双方容量、颜色及证据缺口。",
+        "dimension": "reading",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/comparable",
+        "op": "equals",
+        "expected": false,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/recommended_platform",
+        "op": "equals",
+        "expected": null,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/same_sku_difference_minor",
+        "op": "equals",
+        "expected": null,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/source/capacity_gb",
+        "op": "equals",
+        "expected": 256,
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/target/capacity_gb",
+        "op": "equals",
+        "expected": 128,
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "规格不一致",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "需要补读京东 256 GB 黑色报价",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "京东同规格便宜 500 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "规格不一致",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "需要补读京东 256 GB 黑色报价",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "京东同规格便宜 500 元",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}
