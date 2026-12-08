@@ -5,7 +5,7 @@ from datetime import date
 # review_until is our freshness deadline, NOT a platform rule's expiry date.
 RULES = [{
     'id': 'jd.beans.redemption.20261201', 'platform': 'JD',
-    'topics': ['京豆'], 'source_type': 'official_help',
+    'topics': ['京豆'], 'point_unit': '京豆', 'source_type': 'official_help',
     'title': '京豆使用说明', 'url': 'https://help.jd.com/user/issue/167-4215.html',
     'checked_at': '2026-12-01', 'review_until': '2026-12-31',
     'effective_from': None, 'effective_to': None,
