@@ -93,6 +93,58 @@ class InterpretationTests(unittest.TestCase):
         report['cart_frame_ref']='different'
         self.assertNotEqual(output.fingerprint(report),digest)
 
+    def test_point_reference_uses_exact_platform_and_explicit_unit(self):
+        report = fixture()
+        report['purchase']['offer_ledger'] = [{
+            'label': '测试积分', 'text': '购后预计返40测试积分',
+            'verification': 'image_verified', 'benefit_type': 'points',
+            'reward': {'unit': '测试积分', 'quantity': 40, 'direction': 'earn'},
+            'evidence_refs': ['test-offer'],
+        }]
+        # Synthetic rules exercise the adapter; no new platform rate is published.
+        rules = [
+            {'id': 'test-jd', 'platform': 'JD', 'point_unit': '测试积分', 'rate_minor_per_point': 3},
+            {'id': 'test-tb', 'platform': 'TAOBAO_FAMILY', 'point_unit': '测试积分', 'rate_minor_per_point': 9},
+            {'id': 'test-other-unit', 'platform': 'JD', 'point_unit': '另一积分', 'rate_minor_per_point': 7},
+        ]
+        with patch.object(output, 'retrieve', return_value=rules):
+            data = output.build(report)
+        reference = data['sources'][0]['rule_reference_value']
+        self.assertEqual(reference['amount_minor'], 120)
+        self.assertEqual(reference['rule_id'], 'test-jd')
+        self.assertEqual(data['baseline']['amount_minor'], 699800)
+        self.assertIsNone(data['additional_savings_minor'])
+
+    def test_missing_ambiguous_or_invalid_point_rule_does_not_invent_value(self):
+        rule = {'id': 'test-jd', 'platform': 'JD', 'point_unit': '京豆', 'rate_minor_per_point': 1}
+        variants = [[], [{**rule, 'platform': 'TAOBAO_FAMILY'}],
+                    [{**rule, 'point_unit': '淘金币'}],
+                    [{k: v for k, v in rule.items() if k != 'point_unit'}],
+                    [{**rule, 'rate_minor_per_point': True}],
+                    [{**rule, 'rate_minor_per_point': -1}],
+                    [rule, {**rule, 'id': 'conflicting-rule', 'rate_minor_per_point': 2}]]
+        for rules in variants:
+            with self.subTest(rules=rules), patch.object(output, 'retrieve', return_value=rules):
+                beans = [s for s in output.build(fixture())['sources']
+                         if s.get('reward', {}).get('unit') == '京豆']
+                self.assertEqual(len(beans), 1)
+                self.assertNotIn('rule_reference_value', beans[0])
+
+    def test_taobao_points_have_no_reference_rate_until_a_rule_is_verified(self):
+        report = fixture()
+        report['platform'] = 'TAOBAO_FAMILY'
+        report['purchase']['offer_ledger'] = [{
+            'label': '淘金币', 'text': '预计返500淘金币', 'verification': 'image_verified',
+            'benefit_type': 'points', 'reward': {'unit': '淘金币', 'quantity': 500, 'direction': 'earn'},
+            'evidence_refs': ['test-offer'],
+        }]
+        report['cart_observed_at'] = '2026-12-08T10:00:00Z'
+        report['purchase']['baseline']['observed_at'] = '2026-12-08T10:00:00Z'
+        data = output.build(report)
+        self.assertEqual(data['rules'], [])
+        self.assertNotIn('rule_reference_value', data['sources'][0])
+        self.assertEqual(data['baseline']['amount_minor'], 699800)
+
 
 class MemoryStore:
     def __init__(self,path,report):

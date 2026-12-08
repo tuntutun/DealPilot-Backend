@@ -238,27 +238,43 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (root == null) return emptyList()
         val result = mutableListOf<Node>()
         var visited = 0
+        var maxDepthSeen = 0
+        var nodeLimitHit = false
+        var depthLimitHit = false
         var childReads = 0
+        var nullChildReads = 0
         var childReadMs = 0L
         var longestChildReadMs = 0L
         fun visit(node: AccessibilityNodeInfo, depth: Int, parent: String?) {
-            if (depth > 40 || result.size >= maxNodes) return
-            if (diagnostics != null) visited++
+            // Report only the existing limits; diagnostics never change traversal.
+            if (depth > 40) {
+                if (diagnostics != null) depthLimitHit = true
+                return
+            }
+            if (result.size >= maxNodes) {
+                if (diagnostics != null) nodeLimitHit = true
+                return
+            }
+            if (diagnostics != null) {
+                visited++
+                maxDepthSeen = maxOf(maxDepthSeen, depth)
+            }
             val rect = Rect().also { node.getBoundsInScreen(it) }
             val text = listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).distinct().joinToString(" ").take(300)
             var nextParent = parent
             if (node.isVisibleToUser && rect.width() > 0 && rect.height() > 0 &&
                 (text.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable || node.viewIdResourceName != null)) {
                 val ref = "n${result.size}"
+                val actions = if (node.isScrollable) node.actionList else emptyList()
                 val json = JSONObject().put("ref", ref).put("text", text).put("resourceId", node.viewIdResourceName)
                     .put("className", node.className?.toString()).put("parentRef", parent)
                     .put("clickable", node.isClickable).put("editable", node.isEditable).put("focused", node.isFocused)
                     .put("scrollable", node.isScrollable)
-                    .put("verticalScroll", node.isScrollable && (node.actionList.none {
+                    .put("verticalScroll", node.isScrollable && (actions.none {
                         it.id == android.R.id.accessibilityActionScrollLeft || it.id == android.R.id.accessibilityActionScrollRight
-                    } || node.actionList.any { it.id == android.R.id.accessibilityActionScrollDown || it.id == android.R.id.accessibilityActionScrollUp }))
-                    .put("scrollForward", node.isScrollable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id == android.R.id.accessibilityActionScrollDown })
-                    .put("scrollBackward", node.isScrollable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || it.id == android.R.id.accessibilityActionScrollUp })
+                    } || actions.any { it.id == android.R.id.accessibilityActionScrollDown || it.id == android.R.id.accessibilityActionScrollUp }))
+                    .put("scrollForward", node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || it.id == android.R.id.accessibilityActionScrollDown })
+                    .put("scrollBackward", node.isScrollable && actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || it.id == android.R.id.accessibilityActionScrollUp })
                     .put("selected", node.isSelected).put("checked", if (node.isCheckable) node.isChecked else JSONObject.NULL)
                     .put("value", node.text?.toString()).put("enabled", node.isEnabled)
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
@@ -270,6 +286,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (diagnostics != null) {
                     val elapsed = android.os.SystemClock.elapsedRealtime() - started
                     childReads++
+                    if (child == null) nullChildReads++
                     childReadMs += elapsed
                     longestChildReadMs = maxOf(longestChildReadMs, elapsed)
                 }
@@ -278,7 +295,10 @@ class PhoneAccessibilityService : AccessibilityService() {
         }
         visit(root, 0, null)
         diagnostics?.put("visited_nodes", visited)?.put("emitted_nodes", result.size)
-            ?.put("child_reads", childReads)?.put("child_read_ms", childReadMs)
+            ?.put("max_depth_seen", maxDepthSeen)
+            ?.put("node_limit", maxNodes)?.put("depth_limit", 40)
+            ?.put("node_limit_hit", nodeLimitHit)?.put("depth_limit_hit", depthLimitHit)
+            ?.put("child_reads", childReads)?.put("null_child_reads", nullChildReads)?.put("child_read_ms", childReadMs)
             ?.put("longest_child_read_ms", longestChildReadMs)
         return result
     }
@@ -306,12 +326,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     suspend fun readGuidedState(platform: String, searchObservation: Boolean = false): JSONObject {
         if (taskOverlay.inputActive) return overlayInputFailure()
         val started = android.os.SystemClock.elapsedRealtime()
+        val hadAttachedOverlay = !taskOverlay.controlsDetached
         hideControls()
         try {
             // Android invalidates its accessibility cache from window/content events.
             // A read-only search observation can use it; dispatch still clears the
             // cache and rebinds the exact control against a full fresh page below.
-            if (!awaitControlsHidden(refreshCache = !searchObservation)) return overlayHiddenFailure()
+            if (!awaitControlsHidden(refreshCache = !searchObservation, initialDelay = hadAttachedOverlay))
+                return overlayHiddenFailure()
             if (taskOverlay.inputActive) return overlayInputFailure()
             val hiddenAt = android.os.SystemClock.elapsedRealtime()
             val nativeRead = if (searchObservation) JSONObject() else null
@@ -427,10 +449,12 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     /** Window removal and accessibility-cache invalidation are asynchronous on some phones.
      * Wait for our removed window to disappear; never exempt overlays from input guards. */
-    private suspend fun awaitControlsHidden(refreshCache: Boolean = true): Boolean {
+    private suspend fun awaitControlsHidden(refreshCache: Boolean = true, initialDelay: Boolean = true): Boolean {
         val deadline = android.os.SystemClock.elapsedRealtime() + 900
+        var shouldWait = initialDelay
         do {
-            delay(80)
+            if (shouldWait) delay(80)
+            shouldWait = true
             if (refreshCache && android.os.Build.VERSION.SDK_INT >= 33) clearCache()
             val pending = windows.any { window ->
                 window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
