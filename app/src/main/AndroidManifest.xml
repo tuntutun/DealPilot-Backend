@@ -10,7 +10,8 @@
         <package android:name="com.tmall.wireless" />
         <package android:name="com.jingdong.app.mall" />
     </queries>
-    <application android:name=".MobileApplication" android:label="DealPilot 手机测试版" android:icon="@drawable/ic_dealpilot"
+    <application android:name=".MobileApplication" android:label="DealPilot 手机测试版" android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:allowBackup="false" android:fullBackupContent="false" android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
