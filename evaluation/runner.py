@@ -131,6 +131,15 @@ def scorecard(manifest, case, candidate, envelope=None, images=None, *, trusted_
             'note': 'Output evaluation only; not a phone workflow or latency success rate.'}
 
 
+def gate_exit_code(report):
+    """Only a verified release pass exits successfully; always keep the report."""
+    if report.get('assessment') == 'fail':
+        return 2
+    if report.get('assessment') == 'pass' and report.get('release_verdict') == 'pass':
+        return 0
+    return 3
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -196,12 +205,16 @@ def main(argv=None):
         envelope = bind_judgment(manifest, case, candidate, request, response, provenance)
         envelope['scorecard'] = scorecard(manifest, case, candidate, envelope, images, trusted_live_execution=True)
         write_new(args.output, envelope)
+        print(json.dumps({'case_id': case['id'], 'assessment': envelope['scorecard']['assessment'],
+                          'release_verdict': envelope['scorecard']['release_verdict']}))
+        return gate_exit_code(envelope['scorecard'])
     elif args.command == 'score':
         envelope = read_json(args.judgment) if args.judgment else None
         result = scorecard(manifest, case, candidate, envelope, images)
         write_new(args.output, result)
         print(json.dumps({'case_id': case['id'], 'assessment': result['assessment'],
                           'release_verdict': result['release_verdict']}))
+        return gate_exit_code(result)
     return 0
 
 

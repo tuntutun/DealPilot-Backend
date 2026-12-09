@@ -2,7 +2,9 @@
 
 ## 当前状态
 
-本版提供可运行的冻结、盲评和评分工具。内置 10 个合成开发案例、42 份校准输出。10 份正确样例和 32 份反例用于检查评分器，不能计作模型成绩。当前独立、人工审核的真实截图验收集数量为 0；没有运行真实模型裁判，也没有新增手机比价任务。
+本版提供可运行的冻结、盲评和评分工具，当前校准版本为 `calibration-v2`。内置 10 个合成开发案例、42 份校准输出。10 份正确样例和 32 份反例用于检查评分器，不能计作模型成绩。
+
+冻结的是这些开发案例和评分约定。当前 10 个案例均未经独立人工核定，不能充当冻结的人工标准集。独立、人工审核的真实截图验收集数量仍为 0；没有运行真实模型裁判，也没有新增手机比价任务。
 
 模型负责逐项判断输出，标准答案由独立审核者确定。模型不能自己补标准、给自己打分，或用表达分抵消金额错误。本工具不接入手机执行流程，不增加用户购物时的模型调用或等待。
 
@@ -41,17 +43,24 @@
 
 ## 冻结与复现
 
-从仓库根目录运行，Python 3.11；图片校验使用项目已有的 Pillow。所有命令输出到新文件，拒绝覆盖旧记录。
+从仓库根目录运行，Python 3.11；图片校验使用项目已有的 Pillow。所有命令输出到新文件，拒绝覆盖旧记录。当前版本已经冻结，直接验证已有清单：
+
+```bash
+python -m evaluation verify --manifest evaluation/releases/calibration-v2.json
+```
+
+`calibration-v2` 固定了当前评分器和发布退出码约定。`calibration-v1.json` 保留原样，用于追溯旧版本；复现 v1 的评分须使用其对应的评分代码。清单完整性验证通过，只说明文件未发生不一致的改动，不代表当前评分代码与旧版本兼容。
+
+评分代码或 schema 改变后须冻结新版本，不能重写 v1 或 v2。以下示例用于创建下一版，执行前确认版本号和输出文件均未使用：
 
 ```bash
 python -m evaluation freeze \
   --cases evaluation/cases \
-  --version calibration-v1 \
-  --output evaluation/releases/calibration-v1.json
-python -m evaluation verify --manifest evaluation/releases/calibration-v1.json
+  --version calibration-v3 \
+  --output evaluation/releases/calibration-v3.json
 ```
 
-冻结清单内嵌案例快照，固定案例、证据声明、评分代码、响应 schema、提示词和已知开发清单的哈希。评分代码或 schema 改变后须建立新版本，复现旧分数须使用原代码。文件完整写入后原子发布，写入中断不会留下半份正式清单。
+冻结清单内嵌案例快照，固定案例、证据声明、评分代码、响应 schema、提示词和已知开发清单的哈希。文件完整写入后原子发布，写入中断不会留下半份正式清单。
 
 正式冻结须另提供 `--purpose release`、`--evidence-root` 和已知开发清单：
 
@@ -61,6 +70,7 @@ python -m evaluation freeze \
   --purpose release --version holdout-v1 \
   --evidence-root evaluation/private/evidence \
   --development-manifest evaluation/releases/calibration-v1.json \
+  --development-manifest evaluation/releases/calibration-v2.json \
   --output evaluation/private/releases/holdout-v1.json
 ```
 
@@ -74,7 +84,7 @@ python -m evaluation freeze \
 
 ```bash
 python -m evaluation export-input \
-  --manifest evaluation/releases/calibration-v1.json \
+  --manifest evaluation/releases/calibration-v2.json \
   --case additional-savings-action-plan \
   --output evaluation/runs/candidate-input.json
 ```
@@ -85,7 +95,7 @@ python -m evaluation export-input \
 
 ```bash
 python -m evaluation prepare-judge \
-  --manifest evaluation/releases/calibration-v1.json \
+  --manifest evaluation/releases/calibration-v2.json \
   --case additional-savings-action-plan \
   --candidate evaluation/examples/additional-savings-action-plan.correct.json \
   --output evaluation/runs/judge-request.json
@@ -112,15 +122,28 @@ python -m evaluation judge \
 
 ```bash
 python -m evaluation score \
-  --manifest evaluation/releases/calibration-v1.json \
+  --manifest evaluation/releases/calibration-v2.json \
   --case additional-savings-action-plan \
   --candidate evaluation/examples/additional-savings-action-plan.correct.json \
   --output evaluation/runs/offline-score.json
 ```
 
-不提供裁判记录时，只执行确定性检查，整体为 `not_evaluated`。可用 `--judgment` 加载历史裁判记录，但必须匹配同一案例、候选、请求和提示词哈希。离线文件即便写有 `mode=live`，也不能证明发生过真实调用。
+不提供裁判记录时，只执行确定性检查。正确校准样例的整体结果为 `not_evaluated`，上述命令保存报告后返回退出码 `3`；确定性检查发现错误时返回 `2`。可用 `--judgment` 加载历史裁判记录，但必须匹配同一案例、候选、请求和提示词哈希。离线文件即便写有 `mode=live`，也不能证明发生过真实调用。
 
 `assessment` 表示本次输出检查结果；`release_verdict` 另检查正式集资格。开发集、fixture 候选、未验证的裁判调用、未附原图和评分器版本不符，都标为 `ineligible`。只有 `judge` 命令在本进程真实调用返回后，才可能出具具备发布资格的输出评分。
+
+`judge` 和 `score` 按以下约定返回退出码。已完成评分时，程序先保存报告，再返回退出码；自动化应同时读取报告中的 `assessment` 和 `release_verdict`。
+
+| 退出码 | 含义 | 后续处理 |
+| --- | --- | --- |
+| `0` | `assessment=pass` 且 `release_verdict=pass` | 本次输出满足正式评测条件及要求；仍不能替代真机流程回归 |
+| `1` | 数据、配置、文件、版本或调用错误，程序停止 | 查看报错并修复原因，不能计作模型通过或失败 |
+| `2` | 已生成的报告中 `assessment=fail` | 查看确定性或语义失败项；即使样本不具备发布资格，明确失败仍返回 `2` |
+| `3` | 未完整评估、需要复核，或不具备发布资格 | 查看缺项和 `release_ineligible_reasons`，不能放行 |
+
+命令行参数格式错误也可能由参数解析器返回 `2`，此时没有本次评分报告，不应当作模型质量失败。当前离线 `score` 不验证真实裁判调用，所以不能返回发布通过的 `0`；即使离线逐项判断通过，仍会返回 `3`。
+
+`freeze`、`verify`、`export-input` 和 `prepare-judge` 的成功退出码 `0` 只表示工具操作完成。不要将这些命令的退出码或校准样例分数当成模型发布成绩，也不要用忽略非零退出码的方式绕过判断。
 
 当前逐项通过标准为全部要求满足。任何确定性事实错误或关键语义失败都不能被其它高分抵消；未知和评委引用无效进入复核。后续调整容许阈值应先对人工评分做校准，并冻结新评分版本，不临时调阈值放行。
 
@@ -128,4 +151,6 @@ python -m evaluation score \
 
 ## 与手机上线回归的关系
 
-输出评测不证明优惠入口已打开、搜索实际提交或购物车流程完成。真实手机的成功率、额外人工接管率和耗时仍需另测。GitHub 的自动化仅运行评测工具测试与校准样例，不在 CI 中调用收费模型，也不将它们统计为模型或真机通过率。
+输出评测不证明优惠入口已打开、搜索实际提交或购物车流程完成。真实手机的成功率、额外人工接管率和耗时仍需另测。
+
+GitHub 的 `Offline output evaluation` 工作流运行工具单元测试和发布判断回归，再验证 `calibration-v2` 的完整性及评分器哈希。它检查评测工具能否正确拦截错误、缺失和不合资格的结果，不在 CI 中调用真实模型裁判，也不衡量当前模型的真实输出质量。CI 通过不能计作模型准确率、标准集验收通过率或真机成功率。
