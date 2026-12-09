@@ -49,7 +49,7 @@ class MobileService : Service() {
         val open = PendingIntent.getActivity(this, 0, MainActivity.taskIntent(this, taskId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val pause = PendingIntent.getService(this, 1, Intent(this, MobileService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val progress = PendingIntent.getService(this, 2, Intent(this, MobileService::class.java).setAction("show_progress"), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return Notification.Builder(this, "mobile-task").setSmallIcon(android.R.drawable.ic_menu_view)
+        return Notification.Builder(this, "mobile-task").setSmallIcon(R.drawable.ic_dealpilot_notification)
             .setContentTitle("DealPilot · 购物助手")
             .setContentText(if (taskId == null) "购物助手已就绪 · 点击返回" else "点击查看当前比价 · 可随时暂停")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
