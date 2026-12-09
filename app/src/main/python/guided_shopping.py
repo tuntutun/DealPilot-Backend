@@ -97,7 +97,7 @@ def compare_query(guide):
 SEARCH_NOT_RUN = '尚未完成火山 web_search'
 # Stops whose cause the workflow already states with its saved evidence.
 KNOWN_STOP = re.compile(r'搜索「.*」中断|弹窗挡住了搜索栏|需求未完成，尚未开始站内搜索|尚未形成可输入的商品搜索词|'
-                        r'未返回匹配商品|当前在其他应用|页面反复跳转')
+                        r'未返回匹配商品|当前在其他应用|页面反复跳转|未核实商品直链已打开目标详情')
 
 
 def cart_open_attempted(guide):
@@ -651,6 +651,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             guide['last_offer_action'] = {'key':logical_key,'intent':intent,'source':observation['observation_id'],
                 'sent':result.get('sent'),'accepted':result.get('ok') is True,'error':result.get('error')}
             self._save(task_id,context,generation)
+        if intent == 'open_link':
+            guide['last_link_action'] = {'sent': result.get('sent'), 'accepted': result.get('ok') is True,
+                                         'error': result.get('error')}
+            self._save(task_id, context, generation)
         if intent == 'OPEN_CART':
             guide['cart_navigation'] = {'key': key, 'sent': result.get('sent'), 'accepted': result.get('ok'), 'error': result.get('error'), 'detail': result.get('detail')}
             self._save(task_id, context, generation)
@@ -883,10 +887,13 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                     and picture_key(frame) != guide.get('link_origin'))
 
         if guide.get('url'):
-            if 'open_link' not in guide['dispatches']:
+            receipt = guide.get('last_link_action') or {}
+            rejected = receipt.get('accepted') is False and receipt.get('sent') is False
+            if 'open_link' not in guide['dispatches'] or rejected:
                 guide['link_origin'] = picture_key(observation)
                 self._guide_action(task_id, context, generation, observation, {
-                    'type': 'open_link', 'url': guide['url'], 'target_text': '打开用户提供的商品链接'})
+                    'type': 'open_link', 'url': guide['url'], 'target_text': '打开用户提供的商品链接'},
+                    key=('open_link:retry:' + uuid.uuid4().hex) if rejected else 'open_link')
             if not changed_to_detail(observation):
                 observation = self._guide_after(task_id, context, generation, changed_to_detail)
             if not changed_to_detail(observation) or not guide.get('link_origin'):

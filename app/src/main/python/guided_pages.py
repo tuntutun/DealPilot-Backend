@@ -1250,8 +1250,14 @@ def supplement_cart(facts, model, words, title, quantity):
 def cart_note(facts):
     if facts.get('quote_scope') == 'user_selected_cart':
         count, total = facts.get('selected_count'), facts.get('basket_total_minor')
+        items = facts.get('selected_items') or []
+        quantities = [item.get('quantity') for item in items]
+        quantity = (sum(quantities) if count and len(items) == count and
+                    all(type(q) is int and q > 0 for q in quantities) else None)
+        selection = ('已选 %s 款商品' % len(items)) if quantity is not None else '勾选商品件数待核'
+        selection += ('，共 %s 件' % quantity) if quantity is not None else ''
         return ('你选择的待结算商品：%s，购物车合计 %s。' % (
-            ('已选 %s 件' % count) if count is not None else '件数待核',
+            selection,
             (yuan(total) + ' 元') if total is not None else '待核')) + threshold_note(facts)
     parts = [
         facts.get('title') or '目标商品行待核',
