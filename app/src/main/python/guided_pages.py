@@ -676,6 +676,83 @@ def _jd_offer_text_action(observation, records):
     return next(iter(found.values())) if len(found)==1 else None
 
 
+def _jd_compact_offer_text_action(observation, records):
+    """Bind JD's captionless benefit strip to its own native row, not pixels.
+
+    Some detail trees expose the clickable strip but omit its chevron. A
+    same-row OCR chevron and two independently matching passive benefit labels
+    identify this narrow case. The large product container is never a target.
+    """
+    if observation.get('package') != 'com.jingdong.app.mall' or page(observation) != 'PRODUCT_DETAIL':
+        return None
+    from guided_offer_regions import valid_records
+    w,h=observation['width'],observation['height']
+    if w<=0 or h<=0:
+        return None
+    nodes=observation.get('targets',[])
+    words=valid_records(records)
+    def box(n):
+        b=n.get('bounds')
+        return (isinstance(b,list) and len(b)==4 and all(type(v) is int for v in b)
+                and 0<=b[0]<b[2]<=w and 0<=b[1]<b[3]<=h)
+    def inside(a,b):
+        return b[0]<=a[0]<a[2]<=b[2] and b[1]<=a[1]<a[3]<=b[3]
+    def compact(text):
+        return re.sub(r'\s+','',text)
+    # These are descriptions of passive benefits, not claim/purchase commands.
+    amount=r'\d+(?:\.\d+)?'
+    passive=re.compile(r'(?:满'+amount+r'(?:已)?减'+amount+r'元?|白条减'+amount+r'元|下单返'+amount+r'折券)')
+    interactive=re.compile(r'EditText|CheckBox|RadioButton|Switch|SeekBar|NumberPicker')
+    def selectable(n):
+        return any(source.get('editable') or source.get('checkable') or source.get('selected')
+                   or source.get('checked') is not None for source in (n,n.get('native_target') or {}))
+    found=[]
+    for row in nodes:
+        if (not box(row) or label(row) or not row.get('clickable')
+                or not _visible_offer_entry(row,observation)
+                or row.get('class')!='android.view.ViewGroup' or selectable(row)):
+            continue
+        l,t,r,b=area=row['bounds']
+        if not (l<=w*.1 and r>=w*.9 and r-l>=w*.8 and 0<b-t<=h*.06 and h*.2<t<b<h*.8):
+            continue
+        local=[n for n in nodes if n is not row and box(n) and inside(n['bounds'],area)]
+        # Same-sized duplicate rows, active labels, or controls inside the strip
+        # make a parent ACTION_CLICK ambiguous. Empty nested layouts are allowed.
+        if any(n['bounds']==area or selectable(n)
+               or interactive.search(str(n.get('class','')))
+               or (label(n) and (n.get('clickable') or not passive.fullmatch(compact(label(n)))))
+               or (n.get('clickable') and not str(n.get('class','')).endswith(('Layout','ViewGroup')))
+               for n in local):
+            continue
+        arrows=[x for x in words if re.fullmatch(r'[>〉》＞›»]',x['text'].strip()) and box(x)
+                and inside(x['bounds'],area) and x['bounds'][0]>=w*.85
+                and x['bounds'][2]-x['bounds'][0]<=w*.04 and x['bounds'][3]-x['bounds'][1]<=h*.03]
+        if len(arrows)!=1:
+            continue
+        arrow=arrows[0]['bounds']
+        terms=[n for n in local if label(n) and not n.get('clickable')
+               and passive.fullmatch(compact(label(n))) and n['bounds'][2]<arrow[0]
+               and min(n['bounds'][3],arrow[3])>max(n['bounds'][1],arrow[1])]
+        supported=[]
+        for term in terms:
+            if any(box(x) and inside(x['bounds'],area) and x['bounds'][2]<arrow[0]
+                   and min(x['bounds'][3],term['bounds'][3])>max(x['bounds'][1],term['bounds'][1])
+                   and compact(label(term)) in compact(x['text']) for x in words):
+                supported.append(label(term))
+        if len(set(supported))<2:
+            continue
+        # The strip must be between a current displayed price and the adjacent
+        # product title; a delivery, specification, or unrelated card is excluded.
+        price=any(box(n) and 0<=t-n['bounds'][3]<=h*.13
+                  and n['bounds'][0]<w*.3 and re.search(r'[¥￥]\s*\d',label(n)) for n in nodes)
+        title=any(box(n) and 0<=n['bounds'][1]-b<=h*.04 and n['bounds'][2]-n['bounds'][0]>=w*.6
+                  and 20<=len(label(n))<=180 and not re.search(r'[¥￥]|领取|开通|购买|加入购物车|^已选',label(n))
+                  for n in nodes)
+        if price and title:
+            found.append(tap(row,'OPEN_DISCOUNT_PANEL','查看优惠明细'))
+    return found[0] if len(found)==1 else None
+
+
 def offer_text_action(observation, records):
     # Match an exact navigational caption to one small live clickable node.
     # A word inside a large picture or an adjacent claim button is insufficient.
@@ -698,7 +775,7 @@ def offer_text_action(observation, records):
                 candidates[n['id']] = tap(n, 'OPEN_DISCOUNT_PANEL', name)
     if candidates:
         return next(iter(candidates.values())) if len(candidates) == 1 else None
-    return _jd_offer_text_action(observation, records)
+    return _jd_offer_text_action(observation, records) or _jd_compact_offer_text_action(observation, records)
 
 
 def same_control(before, action, after, rebound):

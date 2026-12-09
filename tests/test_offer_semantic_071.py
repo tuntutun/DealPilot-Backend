@@ -97,7 +97,9 @@ class SemanticOfferTests(unittest.TestCase):
         frame['targets'].append(copy.deepcopy(frame['targets'][0]))
         self.assertIsNone(self.browser.proposal({**view,'targets':frame['targets']},frame))
         frame['targets']=[];self.runtime._frame_words.return_value.append({'text':'›','bounds':BOX[:]})
-        self.assertEqual(self.browser.proposal({**view,'targets':[]},frame)['readonly_offer']['label'],'›')
+        for glyph in ('›','》'):
+            self.runtime._frame_words.return_value[-1]['text']=glyph
+            self.assertEqual(self.browser.proposal({**view,'targets':[]},frame)['readonly_offer']['label'],glyph)
         self.runtime._frame_words.return_value[-1]['bounds']=[800,400,810,440]
         self.assertIsNone(self.browser.proposal({**view,'targets':[]},frame))
 
@@ -142,6 +144,100 @@ class SemanticOfferTests(unittest.TestCase):
         scoped=self.browser.inspect(frame,frame,purposes=['OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION'])
         self.assertIsNone(scoped['semantic_offer']['proposal'])
         self.assertEqual(self.runtime.engine.call.call_count,1)
+
+    def test_detail_and_cart_requests_only_offer_opening_and_keep_target_proof(self):
+        for kind in ('PRODUCT_DETAIL','CART'):
+            with self.subTest(kind=kind):
+                frame=self.frame(kind)
+                self.runtime.engine.call.return_value=answer(kind,control('OPEN_OFFERS'),page_kind=kind)
+                with patch('guided_offer_semantic.pages.page',return_value=kind):
+                    view=self.browser.inspect(frame,frame,purposes=['OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION'])
+                request=self.runtime.engine.call.call_args.args[2]
+                self.assertEqual(request['allowed_purposes'],['OPEN_OFFERS'])
+                self.assertEqual(request['target_grounding_rules'],{
+                    'bounds_source':'copy_actual_same_frame_ocr_or_native_control_bounds',
+                    'coordinate_space':'normalized_1000','allow_enlarged_or_guessed_bounds':False,
+                    'empty_label_allowed_for':'unlabelled_native_ImageView_only',
+                    'ocr_label':'copy_exact_record_text_including_arrow_glyph',
+                    'context_text':'copy_exact_local_ocr_record_text'})
+                self.assertEqual(self.browser.proposal(view,frame)['readonly_offer']['purpose'],'OPEN_OFFERS')
+                bad=copy.deepcopy(view);bad['semantic_offer']['proposal']['context_text']='另一商品优惠'
+                self.assertIsNone(self.browser.proposal(bad,frame))
+
+    def test_detail_expansion_is_rejected_with_reason_for_new_and_legacy_cached_answers(self):
+        for cached in (False,True):
+            with self.subTest(cached=cached):
+                frame=self.frame('cached' if cached else 'new')
+                reply=answer(frame['observation_id'],control(),page_kind='PRODUCT_DETAIL')
+                if cached:
+                    self.browser.state['inspections'][frame['observation_id']]=normalize(reply,frame)
+                self.runtime.engine.call.return_value=reply
+                before=self.runtime.engine.call.call_count
+                with patch('guided_offer_semantic.pages.page',return_value='PRODUCT_DETAIL'):
+                    view=self.browser.inspect(frame,frame,purposes=['OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION'])
+                data=view['semantic_offer']
+                self.assertIsNone(data['proposal'])
+                self.assertEqual(data['proposal_rejection']['purpose'],'EXPAND_DETAILS')
+                self.assertEqual(data['proposal_rejection']['allowed_purposes'],['OPEN_OFFERS'])
+                self.assertIsNone(self.browser.reserve(view,frame))
+                self.assertEqual(self.runtime.engine.call.call_count-before,0 if cached else 1)
+                self.assertTrue(any(call.kwargs.get('data',{}).get('reason')=='proposal_rejected'
+                                    for call in self.runtime.store.event.call_args_list))
+
+    def test_unknown_page_is_inspected_but_returned_page_still_limits_actions(self):
+        frame=self.frame('unknown-detail')
+        view=self.observed(frame,control(),page_kind='PRODUCT_DETAIL')
+        self.assertIn('EXPAND_DETAILS',self.runtime.engine.call.call_args.args[2]['allowed_purposes'])
+        self.assertIsNone(view['semantic_offer']['proposal'])
+        self.assertEqual(view['semantic_offer']['proposal_rejection']['page_kind'],'PRODUCT_DETAIL')
+        panel=self.frame('unknown-panel','red');view=self.observed(panel,control())
+        self.assertEqual(self.browser.proposal(view,panel)['readonly_offer']['purpose'],'EXPAND_DETAILS')
+
+    def test_known_panel_has_panel_actions_and_explicit_close_can_inspect_opaque_viewer(self):
+        frame=self.frame('panel')
+        self.runtime.engine.call.return_value=answer('panel',control())
+        with patch('guided_offer_semantic.pages.page',return_value='OFFER_PANEL'):
+            view=self.browser.inspect(frame,frame,purposes=['OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION'])
+        self.assertEqual(self.runtime.engine.call.call_args.args[2]['allowed_purposes'],['EXPAND_DETAILS','SWITCH_SECTION'])
+        self.assertIsNotNone(self.browser.proposal(view,frame))
+        close=self.frame('close','red')
+        self.runtime.engine.call.return_value=answer('close',control('CLOSE_VIEW','关闭'))
+        self.runtime._frame_words.return_value[1]['text']='关闭'
+        with patch('guided_offer_semantic.pages.page',return_value='PRODUCT_DETAIL'):
+            view=self.browser.inspect(close,close,purposes=['CLOSE_VIEW'])
+        self.assertEqual(self.runtime.engine.call.call_args.args[2]['allowed_purposes'],['CLOSE_VIEW'])
+        self.assertEqual(self.browser.proposal(view,close)['readonly_offer']['purpose'],'CLOSE_VIEW')
+
+    def test_open_verification_can_find_panel_over_unchanged_native_detail_tree(self):
+        purposes=['OPEN_OFFERS','EXPAND_DETAILS','SWITCH_SECTION']
+        first=self.frame('detail');self.runtime.engine.call.return_value=answer('detail',control('OPEN_OFFERS'),page_kind='PRODUCT_DETAIL')
+        with patch('guided_offer_semantic.pages.page',return_value='PRODUCT_DETAIL'):
+            before=self.browser.inspect(first,first,purposes=purposes)
+        entry=self.browser.reserve(before,first);self.assertTrue(self.dispatch(entry))
+        second=self.frame('opened','red')
+        self.runtime.engine.call.return_value=answer('opened',control(),verification={
+            'before_ref':'detail','purpose':'OPEN_OFFERS','result':'ACHIEVED','reason':'优惠面板已打开'})
+        previous={'frame':first,'digest':entry['digest'],'action':entry['action']}
+        with patch('guided_offer_semantic.pages.page',return_value='PRODUCT_DETAIL'):
+            after=self.browser.inspect(second,second,previous=previous,purposes=purposes)
+        self.assertEqual(self.runtime.engine.call.call_args.args[2]['allowed_purposes'],purposes)
+        self.assertIsNone(self.browser.reserve(after,second))  # Sent is not yet verified.
+        self.assertTrue(self.browser.verify(entry,first,after,second))
+        next_entry=self.browser.reserve(after,second)
+        self.assertEqual(next_entry['action']['readonly_offer']['purpose'],'EXPAND_DETAILS')
+
+    def test_scoped_fresh_inspection_never_releases_sent_or_unknown_attempt(self):
+        first=self.frame('first');view=self.observed(first,control('OPEN_OFFERS'),page_kind='PRODUCT_DETAIL')
+        entry=self.browser.reserve(view,first)
+        for state in ('sent','unknown'):
+            with self.subTest(state=state):
+                entry['state']=state
+                frame=self.frame(state,'red')
+                self.runtime.engine.call.return_value=answer(state,control('OPEN_OFFERS'),page_kind='PRODUCT_DETAIL')
+                with patch('guided_offer_semantic.pages.page',return_value='PRODUCT_DETAIL'):
+                    current=self.browser.inspect(frame,frame,purposes=['OPEN_OFFERS'])
+                self.assertIsNone(self.browser.reserve(current,frame))
+                self.assertEqual(len(self.browser.state['attempts']),1)
 
     def test_final_close_has_reserved_capacity_for_its_fifth_image_postcheck(self):
         self.browser.state['inspections'].update({str(i):{} for i in range(4)})

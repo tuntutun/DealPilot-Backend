@@ -12,9 +12,11 @@ import guided_pages as pages
 
 PURPOSES = {'OPEN_OFFERS':'OFFER_VIEW_VISIBLE', 'EXPAND_DETAILS':'MORE_OFFER_DETAILS_VISIBLE',
             'SWITCH_SECTION':'REQUESTED_SECTION_SELECTED', 'CLOSE_VIEW':'OFFER_VIEW_CLOSED'}
+PAGE_PURPOSES = {'PRODUCT_DETAIL':('OPEN_OFFERS',), 'CART':('OPEN_OFFERS',),
+                 'OFFER_PANEL':('EXPAND_DETAILS','SWITCH_SECTION','CLOSE_VIEW')}
 UNSAFE = re.compile(r'支付|付款|结算|下单|购买|加购|加入购物|放入购物|领取|领券|兑换|认证|登录|注册|开通|订阅|勾选|全选|删除|移除|取消|换购|checkout|payment|buy\s*now|claim|subscribe', re.I)
 OFFER = re.compile(r'优惠|立减|满\s*\d|折扣|返.{0,12}(?:京豆|积分)|补贴|红包|券|折|权益|discount|offer', re.I)
-ARROW = re.compile(r'^[>〉＞›»→∨﹀⌄vVへ^⌃∧↓]$')
+ARROW = re.compile(r'^[>〉》＞›»→∨﹀⌄vVへ^⌃∧↓]$')
 
 
 def inside(box, area):
@@ -204,6 +206,30 @@ class SemanticOfferBrowse:
     def can_inspect(self):
         return len(self.state['inspections']) < self.state.get('inspection_limit',6)
 
+    def allowed_purposes(self,observation,purposes,previous):
+        requested=list(PURPOSES if purposes is None else purposes)
+        # A dispatched transition may leave the background native tree visible.
+        # Explicit close also inspects an opaque viewer over that background.
+        # In both cases the returned current image must establish the page kind.
+        if previous or requested==['CLOSE_VIEW']:
+            return requested
+        permitted=PAGE_PURPOSES.get(page_kind(observation),PURPOSES)
+        return [purpose for purpose in requested if purpose in permitted]
+
+    def filter_proposal(self,data,frame,allowed,observed_page):
+        proposal=data.get('proposal') or {}
+        purpose=proposal.get('purpose')
+        permitted=[item for item in allowed if item in PAGE_PURPOSES.get(data.get('page_kind'),())]
+        if proposal and purpose not in permitted:
+            rejection={'reason':'purpose_not_allowed_on_page','purpose':purpose,
+                       'page_kind':data.get('page_kind'),'observed_page_kind':observed_page,
+                       'allowed_purposes':permitted}
+            data['proposal']=None
+            data['proposal_rejection']=rejection
+            self.event('proposal_rejected',frame,**{k:v for k,v in rejection.items() if k!='reason'},
+                       rejection_reason=rejection['reason'])
+        return data
+
     def inspect(self,observation,frame,previous=None,coverage=None,purposes=None):
         invalid={'valid':False,'frame_ref':(frame or {}).get('observation_id'),'reason':'frame_unbound'}
         if (not re.fullmatch(r'[a-f0-9]{32}',self.command) or not frame or frame.get('observation_id')!=observation.get('observation_id')
@@ -214,9 +240,10 @@ class SemanticOfferBrowse:
         digest=image_signature(frame)
         if not digest:return {**observation,'semantic_offer':{**invalid,'reason':'image_unavailable'}}
         ref=frame['observation_id'];cache=self.state['inspections']
+        observed_page=page_kind(observation)
+        allowed=self.allowed_purposes(observation,purposes,previous)
         if ref in cache:
-            data=copy.deepcopy(cache[ref])
-            if purposes and (data.get('proposal') or {}).get('purpose') not in purposes:data['proposal']=None
+            data=self.filter_proposal(copy.deepcopy(cache[ref]),frame,allowed,observed_page)
             return {**observation,'semantic_offer':data}
         if previous and digest==previous.get('digest'):
             self.state['stopped']=True;self.persist();self.event('unchanged_image',frame)
@@ -231,7 +258,14 @@ class SemanticOfferBrowse:
             'image_roles':[{'ref':ref,'role':'current_offer_page','coordinates_apply':True}],
             'ocr_records':records,'native_controls':[{'text':pages.label(n),'bounds':n.get('bounds'),
                 'clickable':bool(n.get('clickable')),'class':n.get('class')} for n in observation.get('targets',[])],
-            'allowed_purposes':list(purposes or PURPOSES),'remaining_actions':max(0,min(
+            'target_grounding_rules':{
+                'bounds_source':'copy_actual_same_frame_ocr_or_native_control_bounds',
+                'coordinate_space':'normalized_1000',
+                'allow_enlarged_or_guessed_bounds':False,
+                'empty_label_allowed_for':'unlabelled_native_ImageView_only',
+                'ocr_label':'copy_exact_record_text_including_arrow_glyph',
+                'context_text':'copy_exact_local_ocr_record_text'},
+            'allowed_purposes':allowed,'remaining_actions':max(0,min(
                 2-len(self.state['attempts']),self.state.get('inspection_limit',6)-len(cache)-1))}
         if coverage:
             request['prior_coverage']=copy.deepcopy(coverage)
@@ -254,7 +288,7 @@ class SemanticOfferBrowse:
             completed.extend(name for name in group.get('completed',[]) if name in group.get('visited',[])
                              and group.get('evidence_refs',{}).get(name))
         data['completed_sections']=sorted(set(completed))
-        if purposes and (data.get('proposal') or {}).get('purpose') not in purposes:data['proposal']=None
+        data=self.filter_proposal(data,frame,allowed,observed_page)
         data.update(image_digest=digest)
         cache[ref]=copy.deepcopy(data);self.persist();self.event('inspected' if data.get('valid') else data['reason'],frame)
         return {**observation,'semantic_offer':data}

@@ -102,8 +102,16 @@ class OfferScan:
         # search word is not a product title, and a hidden title remains unknown.
         query = self.guide.get('query', '') if pages.page(observation) == 'PRODUCT_DETAIL' and not surface_name(observation) else ''
         title = pages.detail_title(observation, query)
-        if page_kind(observation)=='PRODUCT_DETAIL':
-            title = (observation.get('semantic_offer') or {}).get('product_title') or title
+        # Keep the same live title source used to bind the detail page. The
+        # image navigator transcribes badges/OCR and must not replace an
+        # available native title merely because it also proposes an entry.
+        # This is deliberately local to read-only offers, not fuzzy matching
+        # shared with claiming, selecting a SKU, or adding to the cart.
+        semantic = observation.get('semantic_offer') or {}
+        if (not title and page_kind(observation)=='PRODUCT_DETAIL'
+                and semantic.get('valid') is True
+                and semantic.get('frame_ref') == observation.get('observation_id')):
+            title = semantic.get('product_title')
         if title and any(anchor and not pages.matches_title(anchor, title)
                          for anchor in (self.guide.get('title'), expected)):
             self.identity_conflict = True
@@ -416,7 +424,23 @@ class OfferScan:
             if semantic_complete(data):return observation
             entry=self.semantic.reserve(observation,frame)
             if not entry:
-                self.issues.append('仍有未展开、裁切或边界不明的优惠内容，需要手动展开后继续读取')
+                reason = (observation.get('semantic_offer') or {}).get('proposal_rejection')
+                states = {a.get('state') for a in self.semantic.state['attempts']}
+                if states.intersection({'pending', 'sent', 'unknown', 'unconfirmed'}):
+                    self.issues.append('此前优惠点击的结果尚未核实，未重复点击，请确认页面后继续读取')
+                elif 'rejected' in states:
+                    self.issues.append('优惠点击未发送，当前页面或控件校验未通过，请手动展开后继续读取')
+                elif not self.semantic.can_inspect() or len(self.semantic.state['attempts']) >= 2:
+                    self.issues.append('本次自动浏览次数已用完，已保留截图，请手动展开后继续读取')
+                elif data.get('image_digest') and any(a.get('digest') == data['image_digest']
+                        for a in self.semantic.state['attempts']):
+                    self.issues.append('当前画面已处理，未重复点击，请手动展开后继续读取')
+                elif reason:
+                    self.issues.append('已识别优惠区域，但建议动作与当前页面不符，未发送点击，请手动展开后继续读取')
+                elif data.get('proposal'):
+                    self.issues.append('已识别优惠入口，但未能核实当前按钮位置，未发送点击，请手动展开后继续读取')
+                else:
+                    self.issues.append('未找到可核实的优惠展开入口，请手动展开后继续读取')
                 return observation
             before=frame
             entry['receipt_key']=('' if self.scope=='detail' else self.scope+':')+entry['key']
