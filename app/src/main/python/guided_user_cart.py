@@ -309,7 +309,7 @@ def read(runtime, task_id, guide, frame, current, model=True):
     this read held the phone on the cart for 10-12 s per attempt.
     """
     from guided_offer_regions import valid_records
-    words = valid_records(runtime._frame_words(frame))
+    words = footer.split_amount_caption(valid_records(runtime._frame_words(frame)), frame['height'])
     pending = calculation_pending(frame,words)
     facts=footer_facts(frame.get('targets',[]),frame['height'])
     independent=footer_facts(words,frame['height'])
