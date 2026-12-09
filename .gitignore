@@ -22,3 +22,7 @@ dependencies/
 # Private gold labels, original evidence and judge responses are local only.
 evaluation/private/
 evaluation/runs/
+
+# Original trace bundles remain private even when exported into this checkout.
+trace-*.zip
+traces/

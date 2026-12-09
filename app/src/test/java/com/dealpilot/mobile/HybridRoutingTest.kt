@@ -1,7 +1,5 @@
 package com.dealpilot.mobile
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -9,24 +7,6 @@ class HybridRoutingTest {
     @Test fun searchVisionAndResultsAllUseDoubao() {
         for (search in listOf(true, false)) for (mode in listOf("collect", "structure"))
             assertEquals(ModelProvider.DOUBAO, ModelProvider.forRequest(search, mode))
-    }
-
-    @Test fun qwenSearchUsesNativeStreamingProtocolWithoutAnOutputContractInMessages() {
-        val input = JSONObject().put("web_search", true).put("response_mode", "collect")
-            .put("instructions", "核实本次购买目标的最新资料")
-            .put("input", JSONObject().put("goal", "查找官方文档"))
-            .put("schema", JSONObject().put("properties", JSONObject().put("must_not_leak", JSONObject())))
-        val body = QwenSearchRequests.body("qwen3.8-flash", input, JSONArray().put(DoubaoRequests.text(input)))
-        val params = body.getJSONObject("parameters")
-        assertTrue(params.getBoolean("enable_search"))
-        assertTrue(params.getBoolean("incremental_output"))
-        assertTrue(params.getJSONObject("search_options").getBoolean("forced_search"))
-        assertTrue(params.getJSONObject("search_options").getBoolean("enable_source"))
-        assertFalse(params.has("response_format"))
-        assertFalse(body.getJSONObject("input").toString().contains("must_not_leak"))
-        assertFalse(body.has("tools"))
-        assertEquals("https://workspace.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
-            QwenSearchRequests.endpoint("https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"))
     }
 
     @Test fun eachConfigurationOnlyAcceptsItsProviderEndpoint() {

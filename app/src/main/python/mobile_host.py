@@ -2176,6 +2176,8 @@ def _prune_old_evidence(store, days=EVIDENCE_RETENTION_DAYS, now=None, runtime=N
             if not task or task['status'] not in ('COMPLETED', 'CANCELLED', 'ERROR'):
                 continue
             task_id, context = task['id'], task.get('context') or {}
+            if (task.get('evidence_retention') or {}).get('retained') is True:
+                continue
             if runtime is not None and (
                     task_id in {getattr(runtime, '_active_task_id', None), getattr(runtime, '_running_task_id', None)}
                     or task_id in getattr(runtime, '_queue', ()) or task_id in getattr(runtime, '_archiving', ())

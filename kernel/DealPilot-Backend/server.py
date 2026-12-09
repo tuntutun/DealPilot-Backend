@@ -560,6 +560,15 @@ class _Handler(BaseHTTPRequestHandler):
             from role_metrics import summarize
             specs = runtime.role_specs(task['id'])
             self._json(200, summarize(self._all_task_events(task['id']), specs))
+        elif len(segments) == 4 and segments[3] == "trace":
+            from trace_bundle import export_trace
+            try:
+                body = export_trace(store, task['id'], runtime, getattr(self.server, 'deployment', None))
+            except (ValueError, OSError) as error:
+                raise RequestError(409, 'trace_unavailable', str(error))
+            self._send(200, body, "application/zip", {
+                "Content-Disposition": 'attachment; filename="trace-%s.zip"' % task['id'],
+                "Cache-Control": "no-store"})
         elif segments[3] == "export":
             body = json.dumps({"task": task, "events": self._all_task_events(task["id"])},
                               ensure_ascii=False, allow_nan=False, indent=2).encode("utf-8")
@@ -601,6 +610,13 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(request_id, str) or not re.fullmatch(r'[a-f0-9]{32}', request_id):
                 raise RequestError(400, 'invalid_request_id')
             self._json(202, runtime.replay(task_id, request_id))
+        elif len(segments) == 4 and segments[:2] == ["api", "tasks"] and segments[3] == "evidence-retention":
+            from trace_bundle import set_retained
+            task = self._task(segments[2])
+            body = self._body()
+            if set(body) != {'retained'} or type(body['retained']) is not bool:
+                raise RequestError(400, 'invalid_evidence_retention')
+            self._json(200, set_retained(store, task['id'], body['retained']))
         elif path == "/api/tasks/archive-ended":
             self._body(optional=True)
             self._json(200, runtime.archive_ended())
