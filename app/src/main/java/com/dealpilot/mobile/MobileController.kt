@@ -11,7 +11,7 @@ import java.net.URL
 
 class MobileController(private val context: Context) {
     val vault = SecretVault(context)
-    // The legacy qwen_search store remains untouched; active requests share Doubao.
+    // Vision, structured output and web research share the saved Doubao configuration.
     val bridge = NativeBridge(context, vault)
     val token = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     @Volatile var url: String? = null

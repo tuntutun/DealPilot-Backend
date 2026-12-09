@@ -1583,11 +1583,6 @@ class MobileModelEngine:
             self._slots.release()
 
 
-# Compatibility for replay fixtures and earlier imports; live runtime uses the
-# provider-neutral engine name and records each transport's actual provider.
-QwenEngine = MobileModelEngine
-
-
 def seed_pc_search_profiles(visual_profiles, bundle_text, serial='android-local'):
     """Import verified PC markers under the local device key; matching stays strict."""
     import base64

@@ -100,8 +100,7 @@ class HybridEvidenceTests(unittest.TestCase):
         with mock.patch('mobile_host._rpc', side_effect=RuntimeError('豆包 HTTP 401')):
             with self.assertRaises(RuntimeError) as caught:
                 self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote'})
-        self.assertIn('模型请求失败：豆包 HTTP 401', str(caught.exception))
-        self.assertNotIn('千问请求失败', str(caught.exception))
+        self.assertTrue(str(caught.exception).startswith('模型请求失败：豆包 HTTP 401'))
 
     def test_search_is_one_bounded_call(self):
         budgets = []
@@ -117,7 +116,7 @@ class HybridEvidenceTests(unittest.TestCase):
         self.assertNotIn('ROLE_TRANSPORT_RETRY', [e['kind'] for e in self.store.events(self.task['id'])])
 
     def test_one_slow_web_search_is_retried_once_with_a_fresh_window(self):
-        # 0.5.53 on 2026-11-25: the first Qwen search timed out at 20 s and failed the
+        # 0.5.53 on 2026-11-25: the first web search timed out at 20 s and failed the
         # demand step; the user's manual retry then finished in 13 s.
         clock = [100.0]
         calls = []

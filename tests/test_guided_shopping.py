@@ -523,10 +523,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.assertEqual(self.bridge.calls.count('guided_picture'), 0)
 
     def test_research_failure_never_opens_shopping_or_hands_off(self):
-        self.demand.side_effect = RuntimeError('千问 HTTP 503')
+        self.demand.side_effect = RuntimeError('豆包 HTTP 503')
         self.task(text='耳机', confirm=False)
         task = self.wait('demand', 'ERROR')
-        self.assertIn('千问 HTTP 503', task['error'])
+        self.assertIn('豆包 HTTP 503', task['error'])
         self.assertIsNone(task['manual_request'])
         self.assertEqual(self.bridge.operations, [])
 

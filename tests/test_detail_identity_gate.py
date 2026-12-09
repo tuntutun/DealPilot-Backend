@@ -72,7 +72,7 @@ class DetailIdentityGateTests(unittest.TestCase):
     def test_existing_0524_detail_task_can_resume_on_updated_scope(self):
         import tempfile
         from store import Store
-        from mobile_host import QwenEngine
+        from mobile_host import MobileModelEngine
         from experiments import digest
         class Bridge:
             def request(self, method, payload):
@@ -82,7 +82,7 @@ class DetailIdentityGateTests(unittest.TestCase):
             store = Store(Path(directory) / 'data', Path(directory) / 'library')
             self.addCleanup(store.close)
             manifest = json.loads((root / 'kernel/manifest.json').read_text())
-            engine = QwenEngine(store, root / 'kernel/DealPilot-Algorithm', manifest, Bridge())
+            engine = MobileModelEngine(store, root / 'kernel/DealPilot-Algorithm', manifest, Bridge())
             task = store.create_task({'text': 'MacBook', 'quantity': 1})
             engine.pin(task['id'])
             saved_path = engine._pins.path(task['id'])
