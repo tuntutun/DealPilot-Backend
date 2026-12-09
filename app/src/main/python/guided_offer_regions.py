@@ -2,9 +2,11 @@
 
 No upstream code is copied. Numbers and eligibility words are never fuzzy-matched.
 """
+import json
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from pathlib import Path
 
 
 # ML Kit's Chinese model often returns traditional glyphs for simplified screen text
@@ -67,6 +69,52 @@ def regions(records):
     return result
 
 
+# Glyph-confusable characters for OCR comparison (2026-12-09). "observed" pairs come
+# from DealPilot's own ML Kit logs (坏/环, 枳/积, 朴/补, 亨/享 ...); "glyph" pairs are
+# characters whose rendered shapes are nearly identical. Only one-for-one swaps of
+# these pairs are tolerated, and never on a critical character below.
+_CONFUSABLE_DATA = json.loads(Path(__file__).with_name('ocr_confusables.json').read_text())
+CONFUSABLE = {}
+for _pair in _CONFUSABLE_DATA['observed'] + _CONFUSABLE_DATA['glyph']:
+    CONFUSABLE.setdefault(_pair[0], set()).add(_pair[1])
+    CONFUSABLE.setdefault(_pair[1], set()).add(_pair[0])
+# Characters that tell variants or eligibility apart: digits/letters (checked by
+# isascii), colours, sizes, quantities and negation. These must match exactly.
+CRITICAL = set('不未已可无非有黑白红橙黄绿青蓝紫灰银金粉棕褐大中小单双男女长短左右上下新旧正反'
+               '一二三四五六七八九十百千万亿')
+
+
+def _confusable(x, y):
+    return (x not in CRITICAL and y not in CRITICAL and not x.isascii() and not y.isascii()
+            and y in CONFUSABLE.get(x, ()))
+
+
+def confusable_find(a, b):
+    """Position of canonical text a inside b with only glyph-confusable swaps, else None.
+
+    At most one swap per six characters; insertions, deletions and any other
+    difference fail. An exact occurrence is not reported here (callers test it first).
+    """
+    n = len(a)
+    if n < 2:
+        return None
+    limit = max(1, n // 6)
+    for start in range(len(b) - n + 1):
+        swaps = 0
+        for x, y in zip(a, b[start:start + n]):
+            if x == y:
+                continue
+            if not _confusable(x, y):
+                break
+            swaps += 1
+            if swaps > limit:
+                break
+        else:
+            if swaps and not (start and b[start - 1] in '不未'):
+                return start
+    return None
+
+
 def texts_match(fragment, text):
     # Known ML Kit glyph errors in non-cash reward text only. Every number and
     # qualification marker still has to agree; no general fuzzy money matching.
@@ -86,6 +134,8 @@ def texts_match(fragment, text):
     if any(n not in observed for n in numbers) or any(prefix+a in b for prefix in ('不','未')):
         return False
     if a and a in b:
+        return True
+    if a and confusable_find(a, b) is not None:
         return True
     # OCR spelling tolerance is restricted to coupon names. Preserve every digit
     # and condition marker; "不可用" must never agree with "可用".
