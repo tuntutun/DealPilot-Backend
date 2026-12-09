@@ -226,6 +226,27 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(self.intent.call_count,1)
         self.assertEqual(child['conversation']['turns'][-1]['previous_result']['result']['amount'],299)
 
+    def test_parent_cancellation_precedes_publishing_the_replacement(self):
+        self.setup_intent();parent=self.create();self.ready()
+        self.intent.return_value['data'].update(intent='new_task',resolved_request='咖啡机')
+        update=self.store.update_task
+        published=[]
+        def record_publication(task_id,changes):
+            updated=update(task_id,changes)
+            linked=(changes.get('conversation') or {}).get('active_task_id')
+            if task_id==parent and linked and linked!=parent:
+                # Store readers do not acquire the runtime condition. Capture
+                # exactly the state visible when the new link is published,
+                # without relying on scheduler timing or a longer polling wait.
+                published.append((self.runtime._flag(parent)['cancelled'].is_set(),
+                                  parent in self.runtime._queue))
+            return updated
+        self.store.update_task=record_publication
+        self.runtime.conversation_message(parent,{'text':'另外看看咖啡机','request_id':'publication-order'})
+        task=self.until(lambda t:t['conversation']['active_task_id']!=parent)
+        self.until(lambda t:t['status']=='HUMAN_WAIT',task['conversation']['active_task_id'])
+        self.assertEqual(published,[(True,False)])
+
     def test_new_task_does_not_relabel_completed_previous_result(self):
         self.setup_intent();self.create();self.ready()
         self.store.update_task(self.id,{'status':'COMPLETED','manual_request':None,'result':{'amount':299}})

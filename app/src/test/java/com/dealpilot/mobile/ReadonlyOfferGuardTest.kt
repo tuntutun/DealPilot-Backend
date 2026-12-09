@@ -46,6 +46,16 @@ class ReadonlyOfferGuardTest {
         assertNotNull(proof(state().put("packageName","another.market"),observations,other))
     }
 
+    @Test fun chineseDoubleChevronStillRequiresExactLocalOcrAndContext() {
+        val b=listOf(800,820,820,850)
+        val a=request(label="》",b=b,text="优惠规则")
+        val r=JSONArray().put(row("优惠规则",listOf(680,815,770,850))).put(row("》",b))
+        assertNotNull(proof(r=r,a=a))
+        assertNull(proof(r=JSONArray().put(r.getJSONObject(0)),a=a))
+        assertNull(proof(r=r,a=request(label="》",b=listOf(750,800,850,880),text="优惠规则")))
+        assertNull(proof(r=r.put(row("》",listOf(600,820,620,850))),a=a))
+    }
+
     @Test fun parseRequiresExactCurrentFrameHandoffPurposeEffectAndCenter() {
         for((key,value) in listOf("frame_ref" to "old","handoff_id" to "bad","purpose" to "CLAIM_COUPON",
             "expected_change" to "CLAIMED","label" to "查看详情并立即购买","context_text" to "")) {

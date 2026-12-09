@@ -1,0 +1,1137 @@
+{
+  "image_dimensions": {
+    "width": 1280,
+    "height": 2772
+  },
+  "native_controls": [
+    {
+      "text": "",
+      "bounds": [
+        0,
+        0,
+        1280,
+        2720
+      ],
+      "clickable": false,
+      "class": "androidx.drawerlayout.widget.DrawerLayout"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        0,
+        1280,
+        2524
+      ],
+      "clickable": false,
+      "class": "androidx.viewpager.widget.ViewPager"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        0,
+        1280,
+        2524
+      ],
+      "clickable": false,
+      "class": "androidx.recyclerview.widget.RecyclerView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        0,
+        1280,
+        1800
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        0,
+        1280,
+        1605
+      ],
+      "clickable": false,
+      "class": "androidx.viewpager.widget.ViewPager"
+    },
+    {
+      "text": "商品图片1",
+      "bounds": [
+        0,
+        0,
+        1280,
+        1280
+      ],
+      "clickable": true,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        974,
+        1019,
+        1241,
+        1117
+      ],
+      "clickable": true,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "1",
+      "bounds": [
+        1098,
+        1189,
+        1163,
+        1254
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "9",
+      "bounds": [
+        1186,
+        1192,
+        1204,
+        1254
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        1280,
+        1280,
+        1488
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "¥6499，到手价",
+      "bounds": [
+        52,
+        1316,
+        721,
+        1381
+      ],
+      "clickable": false,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "¥6499",
+      "bounds": [
+        52,
+        1316,
+        253,
+        1381
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "到手价",
+      "bounds": [
+        286,
+        1327,
+        403,
+        1363
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        52,
+        1401,
+        721,
+        1452
+      ],
+      "clickable": false,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "¥6999",
+      "bounds": [
+        52,
+        1402,
+        196,
+        1452
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "已售5000+",
+      "bounds": [
+        199,
+        1401,
+        458,
+        1452
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "库存紧张",
+      "bounds": [
+        461,
+        1401,
+        708,
+        1452
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        966,
+        1339,
+        1267,
+        1428
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "图片",
+      "bounds": [
+        979,
+        1339,
+        1254,
+        1381
+      ],
+      "clickable": false,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "又好又便宜",
+      "bounds": [
+        1019,
+        1391,
+        1214,
+        1428
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        1475,
+        1280,
+        1592
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        1475,
+        1280,
+        1592
+      ],
+      "clickable": false,
+      "class": "androidx.recyclerview.widget.RecyclerView"
+    },
+    {
+      "text": "官方标配",
+      "bounds": [
+        85,
+        1488,
+        293,
+        1572
+      ],
+      "clickable": true,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "以旧换新",
+      "bounds": [
+        495,
+        1488,
+        675,
+        1572
+      ],
+      "clickable": true,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        1592,
+        1280,
+        1703
+      ],
+      "clickable": true,
+      "class": "android.view.ViewGroup"
+    },
+    {
+      "text": "",
+      "bounds": [
+        52,
+        1605,
+        1150,
+        1690
+      ],
+      "clickable": false,
+      "class": "android.widget.HorizontalScrollView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        52,
+        1605,
+        1150,
+        1690
+      ],
+      "clickable": true,
+      "class": "android.widget.LinearLayout"
+    },
+    {
+      "text": "",
+      "bounds": [
+        52,
+        1605,
+        1065,
+        1690
+      ],
+      "clickable": true,
+      "class": "android.widget.LinearLayout"
+    },
+    {
+      "text": "满5000已减500",
+      "bounds": [
+        72,
+        1605,
+        416,
+        1690
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "白条减20元",
+      "bounds": [
+        479,
+        1605,
+        720,
+        1690
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "下单返9折券",
+      "bounds": [
+        783,
+        1605,
+        1042,
+        1690
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        1703,
+        1280,
+        1881
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "小米Xiaomi 18 Pro 妙享背屏 2nm第六代骁龙8 &至尊 徕卡双2亿 防窥屏 星河蓝      小米Xiaomi 18 Pro 妙享背屏 2nm第六代骁龙8 &至尊 徕卡双2亿 防窥屏 星河蓝 12GB+512GB",
+      "bounds": [
+        52,
+        1723,
+        1228,
+        1861
+      ],
+      "clickable": true,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        1881,
+        1280,
+        2011
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "",
+      "bounds": [
+        52,
+        1888,
+        1280,
+        1973
+      ],
+      "clickable": false,
+      "class": "android.widget.HorizontalScrollView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        52,
+        1888,
+        407,
+        1973
+      ],
+      "clickable": true,
+      "class": "android.view.ViewGroup"
+    },
+    {
+      "text": "24小时热度飙升",
+      "bounds": [
+        78,
+        1904,
+        381,
+        1960
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        433,
+        1888,
+        860,
+        1973
+      ],
+      "clickable": true,
+      "class": "android.view.ViewGroup"
+    },
+    {
+      "text": "近3天2000+人浏览",
+      "bounds": [
+        459,
+        1904,
+        834,
+        1960
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        886,
+        1888,
+        1280,
+        1973
+      ],
+      "clickable": true,
+      "class": "android.view.ViewGroup"
+    },
+    {
+      "text": "店铺月销超10万件",
+      "bounds": [
+        912,
+        1904,
+        1257,
+        1960
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        2037,
+        1280,
+        2173
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "已选：星河蓝，12GB+512GB，1件",
+      "bounds": [
+        137,
+        2073,
+        1163,
+        2134
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        2174,
+        1280,
+        2400
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "示例配送地点",
+      "bounds": [
+        137,
+        2213,
+        1150,
+        2274
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "约41分钟 京东秒送  约41分钟",
+      "bounds": [
+        137,
+        2300,
+        1228,
+        2361
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        2401,
+        1280,
+        2524
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "",
+      "bounds": [
+        0,
+        2401,
+        1280,
+        2524
+      ],
+      "clickable": true,
+      "class": "android.view.ViewGroup"
+    },
+    {
+      "text": "满￥499免运费￥9",
+      "bounds": [
+        137,
+        2440,
+        492,
+        2496
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "返回",
+      "bounds": [
+        0,
+        0,
+        130,
+        315
+      ],
+      "clickable": true,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "收藏",
+      "bounds": [
+        955,
+        0,
+        1033,
+        315
+      ],
+      "clickable": true,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "分享",
+      "bounds": [
+        1055,
+        0,
+        1133,
+        315
+      ],
+      "clickable": true,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "更多",
+      "bounds": [
+        1155,
+        0,
+        1233,
+        315
+      ],
+      "clickable": true,
+      "class": "android.widget.ImageView"
+    },
+    {
+      "text": "5+",
+      "bounds": [
+        1214,
+        188,
+        1267,
+        231
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        169,
+        188,
+        441,
+        279
+      ],
+      "clickable": false,
+      "class": "android.widget.HorizontalScrollView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        169,
+        188,
+        305,
+        279
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "商品",
+      "bounds": [
+        169,
+        188,
+        305,
+        279
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        305,
+        188,
+        441,
+        279
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "测评",
+      "bounds": [
+        305,
+        188,
+        441,
+        279
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        26,
+        2525,
+        124,
+        2687
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "店铺",
+      "bounds": [
+        42,
+        2623,
+        106,
+        2667
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        163,
+        2525,
+        261,
+        2687
+      ],
+      "clickable": true,
+      "class": "android.widget.LinearLayout"
+    },
+    {
+      "text": "客服",
+      "bounds": [
+        180,
+        2623,
+        244,
+        2667
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        300,
+        2525,
+        398,
+        2687
+      ],
+      "clickable": true,
+      "class": "android.widget.RelativeLayout"
+    },
+    {
+      "text": "购物车",
+      "bounds": [
+        301,
+        2623,
+        397,
+        2667
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "",
+      "bounds": [
+        437,
+        2541,
+        845,
+        2671
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "加入购物车",
+      "bounds": [
+        508,
+        2541,
+        774,
+        2671
+      ],
+      "clickable": false,
+      "class": "android.widget.Button"
+    },
+    {
+      "text": "",
+      "bounds": [
+        845,
+        2541,
+        1254,
+        2671
+      ],
+      "clickable": true,
+      "class": "android.widget.FrameLayout"
+    },
+    {
+      "text": "券后价¥6499",
+      "bounds": [
+        898,
+        2559,
+        1200,
+        2604
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    },
+    {
+      "text": "立即购买",
+      "bounds": [
+        971,
+        2614,
+        1127,
+        2653
+      ],
+      "clickable": false,
+      "class": "android.widget.TextView"
+    }
+  ],
+  "ocr_records": [
+    {
+      "text": "15:52 D",
+      "bounds": [
+        126,
+        62,
+        285,
+        105
+      ]
+    },
+    {
+      "text": "D",
+      "bounds": [
+        56,
+        676,
+        107,
+        727
+      ]
+    },
+    {
+      "text": "商品一專至30分钟送达",
+      "bounds": [
+        198,
+        184,
+        956,
+        252
+      ]
+    },
+    {
+      "text": "XIaomI 18 Pro",
+      "bounds": [
+        70,
+        300,
+        642,
+        378
+      ]
+    },
+    {
+      "text": "Xlaomı",
+      "bounds": [
+        235,
+        967,
+        303,
+        979
+      ]
+    },
+    {
+      "text": "LE",
+      "bounds": [
+        312,
+        680,
+        323,
+        689
+      ]
+    },
+    {
+      "text": "¥6499到手价",
+      "bounds": [
+        54,
+        1316,
+        404,
+        1374
+      ]
+    },
+    {
+      "text": "品小米之家 O官方だ令0n",
+      "bounds": [
+        420,
+        59,
+        1246,
+        106
+      ]
+    },
+    {
+      "text": "|拆封后不支持7天无理由退货",
+      "bounds": [
+        197,
+        1162,
+        514,
+        1186
+      ]
+    },
+    {
+      "text": "官方标配",
+      "bounds": [
+        89,
+        1503,
+        289,
+        1555
+      ]
+    },
+    {
+      "text": "¥も999 |已售5000+ |库存紧张",
+      "bounds": [
+        36,
+        1406,
+        697,
+        1447
+      ]
+    },
+    {
+      "text": "|小米1裸卡联合研发(er",
+      "bounds": [
+        452,
+        388,
+        696,
+        419
+      ]
+    },
+    {
+      "text": "8示例配送地点",
+      "bounds": [
+        51,
+        2219,
+        406,
+        2262
+      ]
+    },
+    {
+      "text": "以旧換新",
+      "bounds": [
+        500,
+        1508,
+        673,
+        1550
+      ]
+    },
+    {
+      "text": "新一代妙亨背屏",
+      "bounds": [
+        760,
+        494,
+        1158,
+        546
+      ]
+    },
+    {
+      "text": "24小时热度飙升 近3天2000+人浏览",
+      "bounds": [
+        80,
+        1912,
+        830,
+        1951
+      ]
+    },
+    {
+      "text": "京东秒送约41分钟",
+      "bounds": [
+        152,
+        2314,
+        464,
+        2351
+      ]
+    },
+    {
+      "text": "店鋪 客服 购物车",
+      "bounds": [
+        43,
+        2626,
+        393,
+        2659
+      ]
+    },
+    {
+      "text": "四已选:星河蓝,12GB+512GB, 1件",
+      "bounds": [
+        40,
+        2080,
+        831,
+        2129
+      ]
+    },
+    {
+      "text": "E满¥499 免运费¥9",
+      "bounds": [
+        43,
+        2444,
+        500,
+        2490
+      ]
+    },
+    {
+      "text": "徠卡双2亿",
+      "bounds": [
+        863,
+        648,
+        1048,
+        686
+      ]
+    },
+    {
+      "text": "超溃影像系统",
+      "bounds": [
+        833,
+        696,
+        1078,
+        734
+      ]
+    },
+    {
+      "text": "满5000己減500 白条减20元 下单返9折券",
+      "bounds": [
+        55,
+        1624,
+        1039,
+        1671
+      ]
+    },
+    {
+      "text": "加入购物车",
+      "bounds": [
+        514,
+        2581,
+        768,
+        2629
+      ]
+    },
+    {
+      "text": "2nm第六代",
+      "bounds": [
+        837,
+        782,
+        1091,
+        832
+      ]
+    },
+    {
+      "text": "骁龙 8至尊版",
+      "bounds": [
+        835,
+        837,
+        1094,
+        876
+      ]
+    },
+    {
+      "text": "SALE",
+      "bounds": [
+        788,
+        1402,
+        888,
+        1459
+      ]
+    },
+    {
+      "text": "智能防窥屏",
+      "bounds": [
+        859,
+        956,
+        1062,
+        995
+      ]
+    },
+    {
+      "text": "A使用说明",
+      "bounds": [
+        1008,
+        1046,
+        1212,
+        1088
+      ]
+    },
+    {
+      "text": "自营,秒送小米Xiaonmi 18Pro妙享背屏 2nm第六代",
+      "bounds": [
+        46,
+        1730,
+        1224,
+        1785
+      ]
+    },
+    {
+      "text": "骁龙8°至尊 徠卡双2亿防窥屏星河蓝",
+      "bounds": [
+        34,
+        1797,
+        947,
+        1855
+      ]
+    },
+    {
+      "text": "1 9",
+      "bounds": [
+        1125,
+        1209,
+        1202,
+        1234
+      ]
+    },
+    {
+      "text": "I2.12",
+      "bounds": [
+        1055,
+        1331,
+        1170,
+        1383
+      ]
+    },
+    {
+      "text": "又好又便使宜",
+      "bounds": [
+        1022,
+        1392,
+        1212,
+        1428
+      ]
+    },
+    {
+      "text": "》",
+      "bounds": [
+        1183,
+        1635,
+        1195,
+        1660
+      ]
+    },
+    {
+      "text": "5+",
+      "bounds": [
+        1224,
+        198,
+        1258,
+        222
+      ]
+    },
+    {
+      "text": "店鋪月销超10万件",
+      "bounds": [
+        914,
+        1912,
+        1255,
+        1951
+      ]
+    },
+    {
+      "text": "券后价¥6499",
+      "bounds": [
+        913,
+        2558,
+        1185,
+        2603
+      ]
+    },
+    {
+      "text": "立即购买",
+      "bounds": [
+        973,
+        2616,
+        1124,
+        2652
+      ]
+    }
+  ],
+  "provenance": {
+    "source": "2026-12-09 JD compact offer detail, saved read-only model request",
+    "redaction": "Delivery address text replaced; original geometry, all 70 native controls, and all OCR rows retained.",
+    "native_ids": "Source omitted ids and parent links. Tests synthesize ids by recorded index; no parent relationships are inferred.",
+    "execution": "No recorded successful click; tests simulate dispatch receipts and subsequent pages."
+  }
+}

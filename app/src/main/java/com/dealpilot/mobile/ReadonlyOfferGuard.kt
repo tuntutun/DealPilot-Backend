@@ -20,7 +20,7 @@ internal object ReadonlyOfferGuard {
     private val read=Regex("查看|详情|明细|规则|说明|优惠|折扣|全部|更多|展开|details|offers?|discount|more|expand|rules?",RegexOption.IGNORE_CASE)
     private val expand=Regex("展开|全部|更多|详情|明细|more|expand|details",RegexOption.IGNORE_CASE)
     private val unsafe=Regex("领取|领券|领红包|收下|拆红包|开通|认证|购买|加购|购物车|下单|订单|支付|付款|结算|勾选|全选|选择规格|切换规格|修改规格|数量|使用优惠|使用券|立即使用|去使用|兑换|订阅|删除|移除|清空|换购|以旧换新|claim|redeem|checkout|payment|buy|subscribe|add.to.cart",RegexOption.IGNORE_CASE)
-    private val arrows=setOf(">","〉","＞","›","»","→","∨","﹀","⌄","v","V","へ","^","⌃","∧","↓")
+    private val arrows=setOf(">","〉","》","＞","›","»","→","∨","﹀","⌄","v","V","へ","^","⌃","∧","↓")
     private val closes=setOf("关闭","关闭面板","关闭弹窗","关闭优惠","×","✕","✖","X","x","Close","close")
     // Only whitespace is ignored. Numeric punctuation and every eligibility word survive.
     private fun text(value:String)=value.replace(Regex("\\s+"),"")

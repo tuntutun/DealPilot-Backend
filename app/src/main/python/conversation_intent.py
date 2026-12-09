@@ -387,12 +387,14 @@ class ConversationRuntime:
                 conversation['active_task_id']=new['id']
                 conversation['decision']['task_id']=new['id']
                 turn['task_id']=new['id']
+                # Store readers do not acquire _condition: cancel old callbacks
+                # and dequeue the parent before publishing its replacement link.
+                self._invalidate(task_id)
+                self._queue=[queued for queued in self._queue if queued!=task_id]
                 # Both records expose the handoff; future conversation changes live on the new task.
                 self.store.update_task(task_id,{'status':'COMPLETED' if pending.get('previous_status')=='COMPLETED' else 'CANCELLED',
                     'manual_request':None,'conversation':conversation})
                 self.store.update_task(new['id'],{'context':fresh_context(),'conversation':conversation})
-                self._invalidate(task_id)
-                self._queue=[queued for queued in self._queue if queued!=task_id]
                 if self._active_task_id==task_id:
                     self._active_task_id=None
                     self._owner('NONE',task_id)
