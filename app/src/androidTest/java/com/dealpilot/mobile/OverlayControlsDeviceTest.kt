@@ -262,7 +262,7 @@ class OverlayControlsDeviceTest {
     @Test fun foldingPreservesTheStepAndCaptureSuppressesItsBookmark() {
         reset("HUMAN_WAIT","pick",listOf("detail" to "查看优惠"))
         val invitation=fixture.invitation
-        expand();tap(tagged("command:fold"))
+        tap(tagged("command:fold"))
         awaitReady(tagged("task-bookmark"))
         assertEvents()
         assertEquals(1,main{fixture.manager.views.size})

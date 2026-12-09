@@ -153,7 +153,8 @@ internal class TaskProgressOverlay(
         val height = dp(116) + ((textScale() - 1f) * dp(54)).toInt()
         val minY = top + dp(8)
         val maxY = (viewportSize.second - bottom - height - dp(8)).coerceAtLeast(minY)
-        mainBox = OverlayOrbLayout.Box((viewportSize.first - width) / 2, (if (positionReady) mainBox.y else minY).coerceIn(minY,maxY), width,height)
+        mainBox = OverlayPanelPlacement.clamp(if(positionReady) mainBox.x else (viewportSize.first-width)/2,
+            if(positionReady) mainBox.y else minY,width,height,viewportSize.first,dp(8),minY,maxY)
         positionReady = true
         if (resized) { closeMenu(); remove("panel"); remove("sheet"); remove("editor") }
     }
@@ -249,6 +250,7 @@ internal class TaskProgressOverlay(
             setLineSpacing(dp(1).toFloat(),1f)
             tag="panel-instruction";maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
             contentDescription=if(manual)g.manualInstruction else g.instruction
+            attachDrag(this)
             setOnClickListener{if(progress?.taskId==value.taskId&&!editorOpen){sheet="guidance";closeMenu();render();sync()}}
         },LinearLayout.LayoutParams(0,-2,1f))
         panel.addView(body,LinearLayout.LayoutParams(-1,(dp(32)*textScale()).toInt()))
@@ -261,6 +263,8 @@ internal class TaskProgressOverlay(
                 control(ui.pauseAction,value.taskId)
             },LinearLayout.LayoutParams(dp(44),dp(44)))
         }
+        actions.addView(command("fold","fold","向左收起",!editorOpen,iconOnly=true){foldPanel(value.taskId)},
+            LinearLayout.LayoutParams(dp(44),dp(44)))
         actions.addView(command("more","more","更多",!editorOpen,iconOnly=true){
             if(progress?.taskId==value.taskId){if(menuOpen)closeMenu()else openMenu()}
         },LinearLayout.LayoutParams(dp(44),dp(44)))
@@ -304,8 +308,10 @@ internal class TaskProgressOverlay(
                 if(progress?.taskId==value.taskId){folded=false;render();sync()}
             }
         }
-        makeWindow("bookmark",bookmark,OverlayOrbLayout.Box(-dp(4),mainBox.y,dp(48),dp(68))).signature=signature
+        attachDrag(bookmark,edgeOnly=true)
+        makeWindow("bookmark",bookmark,bookmarkBox()).signature=signature
     }
+    private fun bookmarkBox()=OverlayPanelPlacement.bookmark(mainBox,-dp(4),dp(48),dp(68))
     private fun primaryLabel(choice:Pair<String,String>)=when(choice.first){
         "detail"->"查优惠";"detail_ready"->"继续选规格";"confirm_cart"->"开始核价";else->choice.second
     }
@@ -319,19 +325,24 @@ internal class TaskProgressOverlay(
         if(!iconOnly)addView(text(label,12f,color).apply{tag="label";maxLines=1;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(5)})
         setOnClickListener{action()}
     }
-    private fun attachDrag(header:View) {
-        var startY=0;var touchY=0f;var moving=false
+    private fun attachDrag(handle:View,edgeOnly:Boolean=false) {
+        var startX=0;var startY=0;var touchX=0f;var touchY=0f;var moving=false
         val slop=ViewConfiguration.get(service).scaledTouchSlop
-        header.setOnTouchListener {view,event->
+        handle.setOnTouchListener {view,event->
             when(event.actionMasked){
-                MotionEvent.ACTION_DOWN->{startY=mainBox.y;touchY=event.rawY;moving=false;view.isPressed=true;true}
+                MotionEvent.ACTION_DOWN->{startX=mainBox.x;startY=mainBox.y;touchX=event.rawX;touchY=event.rawY;moving=false;view.isPressed=true;true}
                 MotionEvent.ACTION_MOVE->{
-                    if(abs(event.rawY-touchY)>slop){moving=true;view.isPressed=false;closeMenu();sheet=null;remove("sheet")}
-                    if(moving){mainBox=mainBox.copy(y=startY+(event.rawY-touchY).toInt());positionPanel(false);windows["panel"]?.let{move(it,mainBox.x,mainBox.y)}};true
+                    val dx=if(edgeOnly)0 else (event.rawX-touchX).toInt();val dy=(event.rawY-touchY).toInt()
+                    if(abs(dx)>slop||abs(dy)>slop){moving=true;view.isPressed=false;closeMenu();sheet=null;remove("sheet")}
+                    if(moving){
+                        mainBox=mainBox.copy(x=startX+dx,y=startY+dy);positionPanel(false)
+                        if(edgeOnly){val box=bookmarkBox();windows["bookmark"]?.let{move(it,box.x,box.y)}}
+                        else windows["panel"]?.let{move(it,mainBox.x,mainBox.y)}
+                    };true
                 }
                 MotionEvent.ACTION_UP->{view.isPressed=false;if(!moving)view.performClick();true}
-                MotionEvent.ACTION_CANCEL->{view.isPressed=false;true}
-                else->false
+                MotionEvent.ACTION_CANCEL->{view.isPressed=false;moving=false;true}
+                else->true
             }
         }
     }
@@ -353,7 +364,6 @@ internal class TaskProgressOverlay(
         if(!manual)body.addView(command("takeover","hand","人工接管",pending==null&&pendingControl==null){takeOver(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(command("edit","edit","修改要求",messageRequest==null){openEditor(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(command("details","document","当前步骤详情",true){if(progress?.taskId==value.taskId){closeMenu();sheet="guidance";render();sync()}},LinearLayout.LayoutParams(-1,dp(44)))
-        body.addView(command("fold","fold","向左收起",true){foldPanel(value.taskId)},LinearLayout.LayoutParams(-1,dp(44)))
         body.addView(command("stop","stop","结束任务",pendingControl!="cancel"){if(progress?.taskId==value.taskId){closeMenu();sheet="stop";render();sync()}},LinearLayout.LayoutParams(-1,dp(44)))
         val width=dp(172);val height=measureHeight(body,width,dp(280))
         val below=mainBox.y+mainBox.height+dp(6)
