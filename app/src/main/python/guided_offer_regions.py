@@ -78,7 +78,10 @@ def texts_match(fragment, text):
         return (str(value).replace('超級级立减', '超级立减').replace('超級立减', '超级立减')
                 .replace('新品札金', '新品礼金').replace('店鋪优惠', '店铺优惠')
                 .replace('已亨优惠', '已享优惠').replace('立滅优惠', '立减优惠')
-                .replace('无便用门槛', '无使用门槛'))
+                .replace('无便用门槛', '无使用门槛')
+                # 0.5.102 Taobao cart: "小米手坏11NFC版黑色" for 小米手环 dropped the
+                # chosen spec, so the other platform searched only "小米手环".
+                .replace('手坏', '手环'))
     fragment, text = glyphs(fragment), glyphs(text)
     a,b = canonical(fragment), canonical(text)
     numbers = re.findall(r'\d+(?:\.\d+)?', str(fragment))
