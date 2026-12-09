@@ -40,6 +40,14 @@ class SearchTermTests(unittest.TestCase):
         self.assertEqual(answer['data']['product_goal'], '小米18 Pro')
         self.assertEqual(answer['evidence_refs'], [])
 
+    def test_purchase_history_is_sent_only_when_the_request_points_back_to_it(self):
+        # 0.5.100: "小米手环" became "小米手环11 NFC版 银色" from history.
+        reply = {'content': '{"product_goal":"小米手环","search_query":"小米手环","source_platform":"UNKNOWN"}'}
+        _, sent = self.ask('小米手环', False, reply)
+        self.assertNotIn('以往购买（仅在需求含糊时参考）', sent[0]['input'])
+        _, sent = self.ask('上次买的那款手机再买一台', False, reply)
+        self.assertEqual(sent[0]['input']['以往购买（仅在需求含糊时参考）'], [['小米18 Pro；黑色 16GB+512GB']])
+
     def test_missing_product_is_only_an_explicit_true(self):
         answer, _ = self.ask('小米18 Pro', False, {'content': '{"product_goal":"小米18 Pro","search_query":"小米18 Pro","source_platform":"UNKNOWN"}'})
         self.assertFalse(answer['data']['missing_product'])

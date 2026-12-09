@@ -1,4 +1,5 @@
 """0.5.91 real run (2026-12-02, 小米手环): JD's search bar, idle input page and results page."""
+import re
 import unittest
 
 from test_search_cart_079 import observation
@@ -15,15 +16,17 @@ class JdSearchPagesTests(unittest.TestCase):
         self.assertEqual(pages.page(page), 'SEARCH_RESULTS')
         self.assertEqual(pages.result_query(page, assessment), QUERY)
 
-    def test_idle_input_page_types_first_and_waits_for_a_live_search_button(self):
+    def test_idle_input_page_types_first_then_taps_the_search_button(self):
         page = observation('jd-search-input-idle-091.json')
         self.assertEqual(pages.page(page), 'SEARCH_INPUT')
         assessment = {**search.assess(page), 'search_scope': 'GLOBAL'}
         typed = search.operation(page, assessment, QUERY, {})
         self.assertEqual((typed['native_intent'], typed['target_id']), ('TYPE_SEARCH', 'n2'))
-        # Typed, but the button is still not clickable: no tap on a dead control.
+        # 0.5.100: the button can stay clickable=false after typing; a coordinate
+        # tap on it still submits, as a finger would.
         filled = observation('jd-search-input-idle-091.json', n2=QUERY)
-        self.assertIsNone(search.operation(filled, {**search.assess(filled), 'search_scope': 'GLOBAL'}, QUERY, {}))
+        action = search.operation(filled, {**search.assess(filled), 'search_scope': 'GLOBAL'}, QUERY, {})
+        self.assertEqual((action['native_intent'], action['target_id']), ('SUBMIT_SEARCH', 'n6'))
 
     def test_recorded_search_label_submits_through_clickable_parent(self):
         page = observation('jd-search-parent-20261204.json')
@@ -38,7 +41,9 @@ class JdSearchPagesTests(unittest.TestCase):
         self.assertIsNone(search.operation(page, assessment, query, {}))
         parent['enabled'] = True
         parent['clickable'] = False
-        self.assertIsNone(search.operation(page, assessment, query, {}))
+        # No clickable ancestor at all: tap the visible label itself (0.5.100).
+        action = search.operation(page, assessment, query, {})
+        self.assertEqual((action['native_intent'], action['target_id']), ('SUBMIT_SEARCH', 'n6'))
 
     def test_current_recorded_parent_submits_without_tapping_suggestions(self):
         page = observation('jd-search-parent-20261208.json')
@@ -49,10 +54,13 @@ class JdSearchPagesTests(unittest.TestCase):
         self.assertEqual((action['native_intent'], action['target_id'], action['x'], action['y']),
                          ('SUBMIT_SEARCH', 'n5', 1113, 389))
         self.assertIsNone(search.operation(page, {**assessment, 'search_scope': 'UNKNOWN'}, query, {}))
-        # A page wrapper is not a search button, even when it contains the label.
+        # A page wrapper is not a search button, even when it contains the label:
+        # the tap goes to the label, never the wrapper's centre.
         parent = next(n for n in page['targets'] if n['id'] == 'n5')
         parent['bounds'] = [0, 0, 1280, 2772]
-        self.assertIsNone(search.operation(page, assessment, query, {}))
+        action = search.operation(page, assessment, query, {})
+        self.assertEqual(action['target_id'], 'n6')
+        self.assertTrue(1021 <= action['x'] <= 1206 and 362 <= action['y'] <= 418, action)
 
     def test_home_bar_is_tapped_on_its_blank_part_not_a_hot_word(self):
         page = observation('jd-home-chips-091.json')
@@ -113,28 +121,57 @@ class ReopenTests(unittest.TestCase):
         self.runtime._pause.assert_not_called()
         self.assertEqual([call.args[0] for call in self.engine.call.call_args_list], ['demand'])
 
-    def test_typed_search_waits_for_the_grey_search_button(self):
-        # JD keeps "搜索 按钮" grey for a moment after the text lands (0.5.91).
-        bridge, reads = self.bridge, {'typed': 0}
+    def test_typed_search_taps_a_search_button_that_never_turns_clickable(self):
+        # 0.5.100: after typing, JD's "搜索 按钮" stayed clickable=false; the
+        # coordinate tap still submits, so it must not wait for the flag.
+        from unittest.mock import Mock
+        bridge = self.bridge
         original = bridge.state
 
         def state():
             if bridge.page == 'input':
                 typed = 'TYPE_SEARCH' in bridge.operations
-                reads['typed'] += typed
                 bridge.views['input'] = [
                     flow.node('back', '返回', 12),
                     flow.node('field', bridge.query if typed else '', 70, editable=True, focused=True,
                               className='android.widget.EditText'),
-                    flow.node('submit', '搜索 按钮', 130, clickable=typed and reads['typed'] > 2,
+                    flow.node('submit', '搜索 按钮', 130, clickable=False,
                               className='android.view.ViewGroup')]
             return original()
         bridge.state = state
+        self.runtime._pause = Mock()
         self.task('JD')
         self.wait('pick')
         self.assertEqual(self.bridge.operations[:4], ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
-        self.assertGreater(reads['typed'], 2)
+        self.runtime._pause.assert_not_called()
 
+    def test_a_home_frame_without_the_search_bar_is_read_again(self):
+        # 0.5.100 event 10821: a JD home frame read mid-transition had the tabs and
+        # channels but no search bar; the step stopped instead of reading again.
+        import json
+        from pathlib import Path
+        from unittest.mock import Mock
+        state = json.loads((Path(__file__).parent / 'fixtures' / 'jd-home-045.json').read_text())
+        # The bar itself is missing; its separate 搜索 label is still drawn.
+        bar = [n for n in state['targets'] if re.search('搜索栏|拍照购', n.get('text') or '')]
+        partial = [n for n in state['targets'] if n not in bar]
+        bridge, reads = self.bridge, {'home': 0}
+        bridge.metadata['home'] = {k: state[k] for k in ('width', 'height', 'selectedSkuAdd')}
+        original = bridge.state
+
+        def state_():
+            if bridge.page == 'home' and not bridge.operations[1:]:
+                # Count only the reads the search step itself makes.
+                reads['home'] += any(e['kind'] == 'GUIDED_SEARCH_SURFACE' for e in self.store.events(self.id))
+                bridge.views['home'] = state['targets'] if reads['home'] > 2 else partial
+            return original()
+        bridge.state = state_
+        self.runtime._pause = Mock()
+        self.task('JD', text='华为手机')
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations[:4], ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.assertGreater(reads['home'], 2)
+        self.assertLessEqual(self.runtime._pause.call_count, 3)  # at most 1.5 s
 
 if __name__ == '__main__':
     unittest.main()

@@ -97,7 +97,7 @@ def compare_query(guide):
 SEARCH_NOT_RUN = '尚未完成火山 web_search'
 # Stops whose cause the workflow already states with its saved evidence.
 KNOWN_STOP = re.compile(r'搜索「.*」中断|弹窗挡住了搜索栏|需求未完成，尚未开始站内搜索|尚未形成可输入的商品搜索词|'
-                        r'未返回匹配商品|当前在其他应用|页面反复跳转')
+                        r'未返回匹配商品|当前在其他应用|页面反复跳转|屏幕辅助未开启|登录、验证或操作受限')
 
 
 def cart_open_attempted(guide):
@@ -986,10 +986,9 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 assessment['search_scope'] = 'GLOBAL'
             proposal = search.operation(observation, assessment, query, context)
             for _wait in range(3):
-                # JD greys its search button until the typed text lands (0.5.91): re-read
-                # for up to 1.5 s instead of stopping before submit.
-                controls = search.jd_search_input(observation)
-                if proposal or not controls or controls['submit_live'] or 'TYPE_SEARCH' not in guide['dispatches']:
+                # 0.5.100: a JD home frame read mid-transition can lack the search bar.
+                # Re-read for up to 1.5 s before reporting that no entry exists.
+                if proposal or kind != 'HOME' or SEARCH_INPUTS.intersection(guide['dispatches']):
                     break
                 self._pause(task_id, .5)
                 observation = self._guide_read(task_id, context, generation)
