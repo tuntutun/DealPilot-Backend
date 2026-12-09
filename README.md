@@ -1,8 +1,8 @@
-# DealPilot 拔线APP — Backend
+# DealPilot — Backend
 
 Split from DealPilot-Vision2 at `15189dc482cfae4dfe996208a9a0bbe2cc2d2dae`. The original repository retains the full history.
 
-Repository: https://github.com/tuntutun/DealPilot-BaXianAPP-Backend
+Repository: https://github.com/tuntutun/DealPilot-Backend
 
 Development and delivery branch: `test`. Publish and verify this organization branch before deploying to the test phone.
 
