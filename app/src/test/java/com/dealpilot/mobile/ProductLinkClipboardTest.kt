@@ -2,8 +2,23 @@ package com.dealpilot.mobile
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONArray
 
 class ProductLinkClipboardTest {
+    @Test fun sharedWebAndNativeVectorsReturnTheExactSameUrlAndPlatform() {
+        val stream=javaClass.classLoader!!.getResourceAsStream("product-links.json")
+            ?: error("The pinned frontend shared link vectors are required")
+        val cases=stream.bufferedReader().use { JSONArray(it.readText()) }
+        assertTrue(cases.length()>0)
+        for(index in 0 until cases.length()) {
+            val case=cases.getJSONObject(index);val result=ProductLinkClipboard.extract(case.getString("input"))
+            if(case.isNull("expected"))assertNull(case.getString("id"),result)
+            else {
+                val expected=case.getJSONObject("expected")
+                assertEquals(case.getString("id"),ProductLinkCandidate(expected.getString("url"),expected.getString("platform")),result)
+            }
+        }
+    }
     @Test fun acceptsOnlyKnownProductAndShortLinkFormsWithoutDroppingSkuOrShareParameters() {
         for ((url, platform) in listOf(
             "https://item.jd.com/100123.html" to "JD",

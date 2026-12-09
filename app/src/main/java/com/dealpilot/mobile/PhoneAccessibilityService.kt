@@ -280,7 +280,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
                 result += Node(json, node); nextParent = ref
             }
-            for (index in 0 until node.childCount) {
+            NodeChildTraversal.forEach(node.childCount, { result.size >= maxNodes },
+                { if (diagnostics != null) nodeLimitHit = true }) { index ->
                 val started = if (diagnostics != null) android.os.SystemClock.elapsedRealtime() else 0L
                 val child = node.getChild(index)
                 if (diagnostics != null) {

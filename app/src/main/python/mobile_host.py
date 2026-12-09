@@ -2088,12 +2088,14 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
                                       json.loads(str(build_info)) if build_info else None)
     thread = threading.Thread(target=http.serve_forever, name='mobile-loopback-ui', daemon=True)
     thread.start()
-    threading.Thread(target=lambda: _prune_old_evidence(store), name='mobile-evidence-prune', daemon=True).start()
     info = {'url': 'http://127.0.0.1:%s' % http.server_port, 'deployment': http.deployment}
     _host = {'info': info, 'runtime': runtime, 'store': store, 'server': http, 'engine': engine}
     for task in store.list_tasks():
         if (task.get('context') or {}).get('guided_readings'):
             runtime._resume_readings(task['id'])
+    # Register restored readers before retention can consider their files idle.
+    threading.Thread(target=lambda: _prune_old_evidence(store, runtime=runtime),
+                     name='mobile-evidence-prune', daemon=True).start()
     return json.dumps(info)
 
 
@@ -2160,25 +2162,70 @@ def _recent_task_id(store, now=None):
     return best[1] if best and best[2] not in {'CANCELLED','COMPLETED'} else None
 
 
-def _prune_old_evidence(store, days=EVIDENCE_RETENTION_DAYS, now=None):
+def _prune_old_evidence(store, days=EVIDENCE_RETENTION_DAYS, now=None, runtime=None):
     """Drop screenshots of tasks finished more than ``days`` ago; keep their JSON records."""
+    from contextlib import nullcontext
+    from task_cleanup import IMAGE_SUFFIXES, task_directory
     now = time.time() if now is None else now
     removed = 0
-    for task in store.list_tasks(archived=None):
-        if task['status'] not in ('COMPLETED', 'CANCELLED', 'ERROR'):
-            continue
-        try:
-            updated = datetime.fromisoformat(str(task.get('updated_at')).replace('Z', '+00:00')).timestamp()
-        except ValueError:
-            continue
-        if now - updated < days * 86400:
-            continue
-        directory = store.data_dir / 'tasks' / task['id']
-        if directory.is_dir() and not directory.is_symlink():
-            for image in directory.glob('*.png'):
-                if image.is_file() and not image.is_symlink():
+    for summary in store.list_tasks(archived=None):
+        # Same condition -> store order used by readers/control. A list snapshot
+        # alone cannot authorize deletion after the task has resumed.
+        with (runtime._condition if runtime is not None else nullcontext()), store._lock:
+            task = store.get_task(summary['id'])
+            if not task or task['status'] not in ('COMPLETED', 'CANCELLED', 'ERROR'):
+                continue
+            task_id, context = task['id'], task.get('context') or {}
+            if runtime is not None and (
+                    task_id in {getattr(runtime, '_active_task_id', None), getattr(runtime, '_running_task_id', None)}
+                    or task_id in getattr(runtime, '_queue', ()) or task_id in getattr(runtime, '_archiving', ())
+                    or any(not ids or task_id in ids for ids in getattr(runtime, '_background_tasks', {}).values())
+                    or any(key[0] == task_id for key in getattr(runtime, '_reading_jobs', ()))
+                    or any(key[0] == task_id for key in getattr(runtime, '_interpretation_jobs', ()))):
+                continue
+            if (any(reading.get('state') == 'pending' for readings in context.get('guided_readings', {}).values()
+                    for reading in readings.values()) or any(
+                    (job.get('result') or {}).get('state') == 'pending'
+                    for job in context.get('offer_interpretations', {}).values())):
+                continue
+            try:
+                updated = datetime.fromisoformat(str(task.get('updated_at')).replace('Z', '+00:00')).timestamp()
+                if now - updated < days * 86400:
+                    continue
+                directory = task_directory(store, task_id)
+            except (ValueError, TypeError, OSError):
+                continue
+            if not directory.is_dir():
+                continue
+            names = []
+            for image in directory.iterdir():
+                if image.suffix.lower() not in IMAGE_SUFFIXES or image.is_symlink() or not image.is_file():
+                    continue
+                try:
                     image.unlink()
-                    removed += 1
+                    names.append(image.name)
+                except OSError:
+                    # A failed file remains for the next retention attempt.
+                    continue
+            if names:
+                from store import _json
+                old = (task.get('evidence_expired') or {}).get('names', [])
+                task['evidence_expired'] = {
+                    'at': datetime.fromtimestamp(now, timezone.utc).isoformat(), 'names': sorted(set(old + names))}
+                # Maintenance must not make an old ERROR task look recently
+                # active (and resurrect its overlay), or reset its retention age.
+                task['revision'] += 1
+                with store._db:
+                    store._db.execute('BEGIN IMMEDIATE')
+                    store._db.execute('UPDATE tasks SET data_json=? WHERE id=?', (_json(task), task_id))
+                # A diagnostic failure must not roll back the durable marker
+                # after its files have already been removed.
+                try:
+                    store.event(task_id, 'EVIDENCE_EXPIRED', message='过期截图已清理，文字结果保留',
+                                data={'removed_count': len(names), 'retention_days': days})
+                except Exception:
+                    pass
+                removed += len(names)
     return removed
 
 

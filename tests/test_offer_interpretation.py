@@ -78,7 +78,7 @@ class InterpretationTests(unittest.TestCase):
     def test_rule_filters_and_unknowns(self):
         self.assertEqual(retrieve('TAOBAO_FAMILY','京豆','2026-12-01'),[])
         self.assertEqual(retrieve('JD','京豆','2026-11-30'),[])
-        self.assertEqual(retrieve('JD','京豆','2027-01-01'),[])
+        self.assertEqual(retrieve('JD','京豆','2027-01-09'),[])
         self.assertEqual(retrieve('JD','天猫积分','2026-12-01'),[])
         rule=retrieve('JD','京豆','2026-12-01')[0]
         self.assertIsNone(rule['effective_to'])
@@ -179,6 +179,21 @@ class BackgroundTests(unittest.TestCase):
         jobs.resume(self.runtime,'t'); self.assertFalse(self.queued)
         self.store.task['context']['guided_readings']['source']['offers']['state']='partial'
         jobs.resume(self.runtime,'t'); self.assertEqual(len(self.queued),1)
+    def test_rule_diagnostics_are_logged_once_without_blocking_output(self):
+        jobs.resume(self.runtime, 't'); jobs.resume(self.runtime, 't')
+        events = [fields['data'] for args, fields in self.store.events if args[1] == 'OFFER_RULE_RETRIEVAL']
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]['status'], 'matched')
+        self.assertEqual(events[0]['rule_ids'], ['jd.beans.redemption.20261201'])
+        self.assertEqual(len(self.queued), 1)
+        self.assertNotIn('rule_diagnostics', self.queued[0][1][-1])
+    def test_rule_log_failure_keeps_quote_and_still_queues_output(self):
+        with patch.object(self.store, 'event', side_effect=RuntimeError('diagnostic unavailable')):
+            jobs.resume(self.runtime, 't')
+        self.assertEqual(len(self.queued), 1)
+        result = self.store.task['result']['platform_reports']['source']['interpretation']
+        self.assertEqual(result['baseline']['amount_minor'], 699800)
+        self.assertEqual(result['baseline']['savings_minor'], 50000)
     def test_changed_cart_cannot_receive_stale_output(self):
         jobs.resume(self.runtime,'t')
         self.store.task['context']['platform_reports']['source']['cart_frame_ref']='new-cart'
