@@ -91,9 +91,14 @@ def compare_query(guide):
             parts.append(part)
     while parts and len(query + ' ' + ' '.join(parts)) > 40:
         parts.pop()
+    # 0.5.100: the spec "小米手环11 NFC版、银色" already names the model; it replaces
+    # the shorter search term "小米手环" instead of following it.
+    if seen and any(seen in re.sub(r'\s+', '', p).lower() for p in parts):
+        return ' '.join(parts)
     return ' '.join([query, *parts]) if query else None
 
 
+COMPARE_SPEC_WAIT = 20  # s; 0.5.100's Taobao cart rows took 21 s from capture
 SEARCH_NOT_RUN = '尚未完成火山 web_search'
 # Stops whose cause the workflow already states with its saved evidence.
 KNOWN_STOP = re.compile(r'搜索「.*」中断|弹窗挡住了搜索栏|需求未完成，尚未开始站内搜索|尚未形成可输入的商品搜索词|'
@@ -855,17 +860,37 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         self._guide_wait(task_id, context, generation, 'confirm_demand', '请确认本次购买需求',
                          '请在 DealPilot 任务页核对商品、购买要求和即将打开的平台。', choices, review)
 
+    def _compare_refine(self, task_id, guide, wait=0):
+        """Search the other platform for the spec the user bought on the finished side.
+
+        0.5.100: the Taobao cart rows ("小米手环11 NFC版、银色") were read 14 s after JD's
+        search opened, and the flag was dropped on the first try, so every JD retry
+        still typed "小米手环". Keep it until the rows are read; wait before typing.
+        """
+        deadline = time.monotonic() + wait
+        while True:
+            saved = (self.store.get_task(task_id) or {}).get('context') or {}
+            report = (saved.get('platform_reports') or {}).get('source') or {}
+            refined = compare_query({'query': guide['query'], 'cart': report.get('cart'),
+                                     'add_evidence': report.get('add_evidence')})
+            reading = ((saved.get('guided_readings') or {}).get('source') or {}).get('cart') or {}
+            found = bool(refined) and refined != guide['query']
+            if found or reading.get('state') != 'pending' or time.monotonic() >= deadline:
+                break
+            if self._pause(task_id, .5):
+                break
+        if found or wait or reading.get('state') != 'pending':
+            guide.pop('compare_spec_pending', None)
+        if found:
+            guide['query'] = refined
+            self.store.event(task_id, 'GUIDED_COMPARE_QUERY', message='已改用上一平台所选规格搜索',
+                             data={'query': refined})
+        return found
+
     def _guide_search(self, task_id, context, generation):
         guide = context['guided']
-        if guide.get('compare_spec_pending') and not guide['dispatches']:
-            guide.pop('compare_spec_pending')
-            saved = ((self.store.get_task(task_id) or {}).get('context') or {}).get('platform_reports', {}).get('source') or {}
-            refined = compare_query({'query': guide['query'], 'cart': saved.get('cart'),
-                                     'add_evidence': saved.get('add_evidence')})
-            if refined and refined != guide['query']:
-                guide['query'] = refined
-                self.store.event(task_id, 'GUIDED_COMPARE_QUERY', message='已加入上一平台所选规格',
-                                 data={'query': refined})
+        if guide.get('compare_spec_pending') and 'TYPE_SEARCH' not in guide['dispatches']:
+            self._compare_refine(task_id, guide)
         platform, query = guide['platform'], guide['query']
         shop = PLATFORM_PACKAGES[platform]
         observation = self._guide_read(task_id, context, generation)
@@ -999,6 +1024,11 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             intent = (proposal or {}).get('native_intent')
             if intent not in SEARCH_INPUTS or intent in guide['dispatches']:
                 break
+            if intent == 'TYPE_SEARCH' and guide.get('compare_spec_pending'):
+                if self._compare_refine(task_id, guide, COMPARE_SPEC_WAIT):
+                    query = guide['query']
+                observation = self._guide_read(task_id, context, generation)
+                continue
             if intent == 'OPEN_SEARCH' and (kind == 'HOME' or scope == 'GLOBAL'):
                 guide['global_entry'] = True
             if intent == 'SUBMIT_SEARCH':
