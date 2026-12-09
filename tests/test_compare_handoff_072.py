@@ -28,6 +28,11 @@ class CompareQueryTests(unittest.TestCase):
         self.assertEqual(compare_query({'query': 'iPhone 17', 'cart': {'item_details_pending': True},
                                         'add_evidence': {'spec': '蓝色 / 256 GB'}}), 'iPhone 17 蓝色 256 GB')
 
+    def test_a_spec_that_names_the_model_replaces_the_short_search_term(self):
+        # 0.5.100: searched "小米手环" on Taobao, bought "小米手环11 NFC版、银色".
+        self.assertEqual(compare_query({'query': '小米手环', 'cart': {'spec': '小米手环11 NFC版、银色'}}),
+                         '小米手环11 NFC版 银色')
+
     def test_several_bought_items_leave_the_search_term_alone(self):
         cart = {'selected_items': [{'title': 'a', 'spec': '黑色'}, {'title': 'b', 'spec': '白色'}]}
         self.assertEqual(compare_query({'query': '小米18pro', 'cart': cart}), '小米18pro')
@@ -76,6 +81,37 @@ class PreferenceTests(unittest.TestCase):
     def test_rows_already_read_are_recorded_at_finish(self):
         host = Host(pending_cart_context('read'))
         self.assertFalse(host._defer_preference('t', 'source'))
+
+
+class CompareRefineTests(unittest.TestCase):
+    """0.5.100: the Taobao cart rows landed 14 s after JD's search opened."""
+
+    def rows_read(self, host):
+        context = host.store.task['context']
+        context['platform_reports']['source']['cart'] = {'spec': '小米手环11 NFC版、银色'}
+        context['guided_readings']['source']['cart']['state'] = 'read'
+
+    def test_pending_rows_keep_the_flag_then_replace_the_term_on_a_later_try(self):
+        host, guide = Host(pending_cart_context()), {'query': '小米手环', 'compare_spec_pending': True}
+        self.assertFalse(host._compare_refine('t', guide))
+        self.assertEqual(guide, {'query': '小米手环', 'compare_spec_pending': True})
+        self.rows_read(host)
+        self.assertTrue(host._compare_refine('t', guide))
+        self.assertEqual(guide, {'query': '小米手环11 NFC版 银色'})
+        self.assertEqual(host.store.events, ['GUIDED_COMPARE_QUERY'])
+
+    def test_typing_waits_for_the_rows_being_read(self):
+        host, guide = Host(pending_cart_context()), {'query': '小米手环', 'compare_spec_pending': True}
+        host._pause = lambda task_id, seconds: self.rows_read(host)
+        self.assertTrue(host._compare_refine('t', guide, wait=20))
+        self.assertEqual(guide['query'], '小米手环11 NFC版 银色')
+
+    def test_rows_that_never_arrive_stop_waiting_and_keep_the_term(self):
+        host, guide = Host(pending_cart_context()), {'query': '小米手环', 'compare_spec_pending': True}
+        with patch.object(guided_shopping.time, 'monotonic', side_effect=[0, 0, 30]):
+            host._pause = lambda task_id, seconds: False
+            self.assertFalse(host._compare_refine('t', guide, wait=20))
+        self.assertEqual(guide, {'query': '小米手环'})
 
 
 if __name__ == '__main__':

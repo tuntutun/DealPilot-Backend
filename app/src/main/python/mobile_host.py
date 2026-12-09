@@ -516,6 +516,7 @@ def _research_response(outer, *, allow_uncited=False):
     return '\n'.join(content), sources
 
 
+PAST_PURCHASE = re.compile(r'上次|上回|之前|以前|原来|同款|一样的|回购|复购|再买|再来|还买|老样子|常买')
 SEARCH_TERM_RULES = ('按最新补充修订需求；历史购买仅参考，不得覆盖本次需求。product_goal简述用户购买意图，不把搜索推断的型号当已选；'
                      'search_query为站内搜索词，保留明确品牌、型号、规格，去掉口语。平台仅按用户明确指定：'
                      '淘宝/天猫为TAOBAO_FAMILY，京东为JD，否则UNKNOWN。'
@@ -1129,7 +1130,9 @@ class MobileModelEngine:
                        '补充': [c.get('note') for c in input_data.get('human_clarifications') or [] if c.get('note')],
                        '今天': input_data.get('current_date')}
             history = input_data.get('purchase_history') or []
-            if history:
+            # 0.5.100: "小米手环" became "小米手环11 NFC版 银色" from history. Only a
+            # request that points back to an earlier purchase may use it.
+            if history and PAST_PURCHASE.search(' '.join([request['需求'], *request['补充']])):
                 request['以往购买（仅在需求含糊时参考）'] = [h.get('chosen') for h in history[:3]]
             if len(images or []) > SEARCH_TERM_IMAGES:
                 raise EngineError('一次最多附 %d 张商品图' % SEARCH_TERM_IMAGES)

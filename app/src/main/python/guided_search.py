@@ -60,21 +60,26 @@ def jd_search_input(observation):
     top = [n for n in observation.get('targets', []) if nav.top(n, observation) and n.get('enabled', True)]
     fields = [n for n in top if n.get('editable')]
     # 0.5.91: before anything is typed the "搜索 按钮" control is not clickable; the
-    # page is still the input page. It can be tapped only once it is clickable.
+    # page is still the input page.
     labelled = [n for n in top if not n.get('editable') and re.fullmatch(r'搜索(?:按钮)?', _label(n))]
     # The visible label may be a non-clickable child of the search button.
     # Resolve the same bounded clickable ancestor used by native navigation.
-    live = {}
+    live, dead = {}, False
     for label in labelled:
         target = nav._clickable(label, observation)
         if target and target.get('enabled', True) and nav.top(target, observation):
             live[target['id']] = target
+        elif target:
+            dead = True
     live = list(live.values())
     submits = live or labelled
     backs = [n for n in top if re.fullmatch(r'返回(?:上一页|按钮)?', _label(n))]
     if len(fields) != 1 or len(submits) != 1 or not backs:
         return None
-    return {'field': fields[0], 'submit': submits[0], 'submit_live': bool(live)}
+    # submit_dead: the button exists but is disabled or covered. A label with no
+    # clickable ancestor at all is not dead: 0.5.100's "搜索 按钮" stayed
+    # clickable=false after typing and is tapped by its own coordinates.
+    return {'field': fields[0], 'submit': submits[0], 'submit_live': bool(live), 'submit_dead': dead and not live}
 
 
 def jd_search_results(observation):
@@ -149,7 +154,9 @@ def operation(observation, assessment, query, context):
             return {'type': 'type_text', 'native_intent': 'TYPE_SEARCH', 'target_id': field['id'],
                     'target_text': field.get('text') or '搜索框', 'text': query,
                     'x': field['center'][0], 'y': field['center'][1]}
-        if not controls['submit_live']:
+        # 0.5.100: JD keeps "搜索 按钮" clickable=false even after the text lands;
+        # SUBMIT_SEARCH is a coordinate gesture, so tap it once the field holds the query.
+        if controls['submit_dead']:
             return None
         point = unobscured_point(observation, submit['bounds'], submit['center'])
         return point and {'type': 'tap', 'native_intent': 'SUBMIT_SEARCH', 'target_id': submit['id'],
