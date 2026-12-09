@@ -42,7 +42,7 @@ class ManualOfferHandoffTests(unittest.TestCase):
         self.runtime = Mock()
         self.runtime._frame_words.return_value = self.words
         self.runtime._guide_read.side_effect = AssertionError('Unexpected device observation')
-        self.runtime._guide_action.side_effect = AssertionError('Unexpected device input')
+        self.runtime._guide_action.side_effect = lambda *args, **kw: False if args[4].get('native_intent') == 'SCROLL_OFFER_CONTENT' else (_ for _ in ()).throw(AssertionError('Unexpected device input'))
         self.context = {'guided':{'query':'示例商品', 'step':'picture_offers', 'command_id':'a'*32}}
 
     def test_saved_drawer_enters_offer_reading_without_another_tap_or_model(self):
@@ -56,7 +56,8 @@ class ManualOfferHandoffTests(unittest.TestCase):
         reading = self.runtime._queue_reading.call_args
         self.assertEqual(reading.args[3], 'offers')
         self.assertEqual(reading.args[5]['surface']['source'], 'saved_image')
-        self.runtime._guide_action.assert_not_called()
+        self.assertEqual(self.runtime._guide_action.call_args.args[4]['native_intent'], 'SCROLL_OFFER_CONTENT')
+        self.assertEqual(self.context['guided']['offer_coverage'], 'partial')
         self.runtime._guide_read.assert_not_called()
         self.runtime.engine.call.assert_not_called()
 

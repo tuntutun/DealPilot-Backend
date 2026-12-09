@@ -88,7 +88,8 @@ class SavedImageEntryTests(unittest.TestCase):
         self.assertEqual(guide['offer_entry_mode'], 'already_open')
         self.assertEqual(guide['offer_scan_result'],
                          {'opened': True, 'frames': 1, 'needs_manual_recovery': False, 'entry_result': None})
-        self.runtime._guide_action.assert_not_called()
+        self.assertEqual(self.runtime._guide_action.call_args.args[4]['native_intent'], 'SCROLL_OFFER_CONTENT')
+        self.assertEqual(guide['offer_coverage'], 'partial')
         self.runtime._guide_read.assert_not_called()
         self.runtime.engine.call.assert_not_called()
         self.assertEqual(self.runtime._queue_reading.call_count, 1)

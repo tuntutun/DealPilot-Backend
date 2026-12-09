@@ -884,12 +884,27 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val pkg = (0 until packages.length()).map { packages.getString(it) }.firstOrNull {
                         it in shops && packageManager.getLaunchIntentForPackage(it) != null
                     } ?: return receipt(false, false, "app_not_installed")
-                    val intent = if (kind == "open_link") Intent(Intent.ACTION_VIEW, android.net.Uri.parse(args.getString("url"))).setPackage(pkg)
+                    val link = if (kind == "open_link" && pkg == "com.jingdong.app.mall") {
+                        try { withContext(Dispatchers.IO) { withTimeoutOrNull(12000) { ProductLinkTarget.resolve(args.getString("url")) } ?: error("Link resolution timed out") } }
+                        catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            return receipt(false, false, "product_link_unresolved")
+                        }
+                    } else args.optString("url")
+                    // Network resolution must not authorize navigation after a pause or app switch.
+                    if (kind == "open_link" && (!sameSurface(expected, snapshot(live = emptyList())) ||
+                        (application as MobileApplication).controller.bridge.owner != "AGENT" ||
+                        (application as MobileApplication).controller.bridge.ownerTask != taskId))
+                        return receipt(false, false, "page_state_changed")
+                    val intent = if (kind == "open_link") Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).setPackage(pkg)
                         else packageManager.getLaunchIntentForPackage(pkg)!!
                     if (kind == "open_app" && args.optBoolean("search_home"))
                         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(intent)
+                    try { startActivity(intent) }
+                    catch (_: android.content.ActivityNotFoundException) {
+                        return receipt(false, false, "product_link_unhandled")
+                    }
                     receipt(true, true)
                 }
                 "back" -> { val ok = performGlobalAction(GLOBAL_ACTION_BACK); receipt(ok, ok) }

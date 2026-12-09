@@ -663,13 +663,14 @@ class OfferScan:
 
     def browse(self, observation, route, frame=None, parent=None, tab_pass=False):
         seen = set()
-        # This probe is for the product's long JD drawer and its anchored tabs.
-        # Separate native cart subviews with an explicit bottom retain their
-        # independent read-only link tour; they are not that product drawer.
+        # Require a post-scroll capture for image-bound drawers, including Taobao.
+        # A sticky footer or OCR whitespace alone does not establish the bottom.
         needs_first_scroll = observation['package'] == 'com.jingdong.app.mall' and (self.scope=='detail' or tab_pass)
         if frame:
             observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
             self.seen_visual_drawer = self.seen_visual_drawer or bool(observation.get('offer_surface'))
+        needs_first_scroll = needs_first_scroll or (self.scope == 'detail' and bool(observation.get('offer_surface'))
+            and not pages.at_bottom(observation))
         stationary = 0
         section = surface_name(observation)
         while observation['package'] == self.package and surface_name(observation) == section and section:
@@ -701,6 +702,8 @@ class OfferScan:
                 group=viewer.tabs(observation,frame,self.runtime._frame_words(frame))
                 if group:
                     return self.browse_tabs(observation,route,frame,group)
+            if not seen and self.scope == 'detail' and observation.get('offer_surface') and not pages.at_bottom(observation):
+                needs_first_scroll = True
             signature = viewport(observation, frame)
             if signature in seen:
                 stationary += 1
@@ -757,13 +760,13 @@ class OfferScan:
             if needs_first_scroll:
                 move = self.scroll_move(observation, frame)
                 if not move or not self.action(observation, move, 'offer-first-scroll:'+route):
-                    self.issues.append('京东优惠内容尚未完成上滑核验，覆盖不完整')
+                    self.issues.append('优惠内容尚未完成上滑核验，覆盖不完整')
                     break
                 self.runtime._pause(self.args[0], .30)
                 previous, previous_frame = observation, frame
                 observation, frame = self.probe(self.read(), 'offer-first-scroll:'+route)
                 if not frame or observation['package'] != self.package or surface_name(observation) != section:
-                    self.issues.append('上滑后的京东优惠页面未能截图核实')
+                    self.issues.append('上滑后的优惠页面未能截图核实')
                     break
                 if viewer.background_moved(previous, previous_frame, observation, frame):
                     self.issues.append('优惠上滑落到了商品背景，覆盖不完整')
@@ -821,8 +824,7 @@ class OfferScan:
                     break
                 self.complete_route(route)
                 break
-            if observation['package'] != 'com.jingdong.app.mall' and viewer.content_ended(observation, self.runtime._frame_words(frame)):
-                # Two proof scrolls of a drawer that already fits on screen cost ~6 s.
+            if self.scope != 'detail' and observation['package'] != 'com.jingdong.app.mall' and viewer.content_ended(observation, self.runtime._frame_words(frame)):
                 self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉内容已全部可见',
                     data={'frame_ref': frame['observation_id'], 'basis': 'viewer_content_fits',
                           'surface': observation.get('offer_surface')})
