@@ -73,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(grep -m1 -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
-          name="BaXianAPP-$version.apk"
+          name="DealPilot-$version.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/$name"
           (cd "$RUNNER_TEMP" && sha256sum "$name" > "$name.sha256")
           gh release delete test-latest --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" || true
