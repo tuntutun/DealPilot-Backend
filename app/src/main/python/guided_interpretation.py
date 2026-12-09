@@ -73,7 +73,10 @@ def _resume(runtime, task_id):
                     saved['result']['state'] = 'fallback'
                     publish(runtime, task_id, context)
                 continue
-            data = output.build(report)
+            rule_diagnostics = {}
+            data = output.build(report, rule_diagnostics=rule_diagnostics)
+            _event(runtime, task_id, 'OFFER_RULE_RETRIEVAL',
+                   message='通用优惠规则检索完成', data={'side': side, **rule_diagnostics})
             context['offer_interpretations'][side] = {
                 'fingerprint': key[2], 'evidence_digest': key[2], 'result': output.fallback(data)}
             publish(runtime, task_id, context)

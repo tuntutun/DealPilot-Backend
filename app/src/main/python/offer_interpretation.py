@@ -200,7 +200,7 @@ def discount_total(report):
     return None
 
 
-def build(report):
+def build(report, rule_diagnostics=None):
     purchase = report.get('purchase') or {}
     base = purchase.get('baseline') or {}
     rows = group_observations(purchase.get('offer_ledger') or report.get('offers') or [])
@@ -248,7 +248,11 @@ def build(report):
                             'evidence_refs': evidence_refs(row), 'originals': originals(row)})
     observed_at = base.get('observed_at') or report.get('cart_observed_at') or next(
         (r.get('observed_at') for r in rows if r.get('observed_at')), None)
-    rules = retrieve(report.get('platform'), ' '.join(s['text'] for s in sources), observed_at) if observed_at else []
+    rules = retrieve(report.get('platform'), ' '.join(s['text'] for s in sources), observed_at,
+                     diagnostics=rule_diagnostics) if observed_at else []
+    if not observed_at and rule_diagnostics is not None:
+        rule_diagnostics.update(status='missing_observation_date', matched=0, expired=0,
+                                not_applicable=0, rule_ids=[])
     point_rules = {}
     for rule in rules:
         unit, rate = rule.get('point_unit'), rule.get('rate_minor_per_point')

@@ -11,8 +11,8 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 100
-        versionName = "0.5.99-result-layout"
+        versionCode = 101
+        versionName = "0.5.100-runtime-quality"
         buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -25,6 +25,7 @@ android {
     sourceSets.getByName("main").assets.srcDir(rootProject.file("kernel"))
     sourceSets.getByName("main").java.srcDir(rootProject.file("dependencies/frontend/android/src/main/java"))
     sourceSets.getByName("test").resources.srcDir(rootProject.file("tests/fixtures"))
+    sourceSets.getByName("test").resources.srcDir(rootProject.file("dependencies/frontend/tests/shared"))
     buildFeatures { buildConfig = true }
     // CI signs every test APK with one fixed key so a newer build installs over the
     // previous one and keeps the phone's saved model keys. Local builds without the
@@ -55,6 +56,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
