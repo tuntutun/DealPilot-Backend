@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "11678fb6ae5a50f23d983417a34227269985206a81d15e36bbb47e59593efa00",
+  "kernel_id": "e0e4e1d4a6017852cad9061df039db7c66211646443902ad3111570483729ccf",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -20,10 +20,10 @@
     "DealPilot-Backend/page_facts.py": "017fc78a3f7f61a97844add570c814fc86779d00d9c12e70f59ed500c2e2051d",
     "DealPilot-Backend/pc_navigation.py": "aacfb887142b48b1e63cc897ecc28d3cad78d38e66dd4d5660c9e5156b3b1709",
     "DealPilot-Backend/pc_ocr.py": "640c8084d904a2feb2a42653c2a7e62fd0d47ae000f0bee71ea78f6de7e46f7b",
-    "DealPilot-Backend/replay_role.py": "904227da47beff57cf3962a00f2fa45bd177f03c75c7ff9af7228c9495607e85",
+    "DealPilot-Backend/replay_role.py": "a462249d3bc828a51dd0afc393ece8b1cdfaf0517eb807ff64246c17b227d33f",
     "DealPilot-Backend/role_metrics.py": "bf8e89e1cbf864b461652dd2fff795647dcd012e018e2ad15acd3c65e7f2ebf3",
     "DealPilot-Backend/runtime.py": "ceec39dc17c8e34bb42c46a73b456894f2b0de6c403af8c4590e1c989e9c5143",
-    "DealPilot-Backend/server.py": "f1226fa83a08a24bf167e8f256ca9307e57403a4fb1c33316b32b722a165b6f1",
+    "DealPilot-Backend/server.py": "9f17b21dd68b0ec687f8e4f0fe3323bfb045f4146cc85add8d9d6934b5cbe109",
     "DealPilot-Backend/store.py": "c8d7d4d294820ae3e4b1ec5c1a3864115cb46d061d593119c16d432e95fe5d2e",
     "DealPilot-Backend/target_regions.py": "1f882a106983821f493f9cdb347ffbf21bde88ed69a3cbc3837a72749d6a34b5",
     "DealPilot-Backend/telemetry.py": "dccb8e466811d5d43433b85d768424c18f4c450146ffd76005c47da3578b5a45",
@@ -31,6 +31,7 @@
     "DealPilot-Backend/visual_profiles.py": "4f0b243930069caec1112cff56f1e450c43a0eb2fd5ee8a76066c84bc9576955",
     "DealPilot-Backend/retry_policy.py": "42940ad120b6312975342c7f644cea6f20a7d7ec08c64807b347cbfccb8ff5c1",
     "DealPilot-Backend/task_cleanup.py": "09fb74b326e1fb73b894fc7b09bab73ada8496f6e83e582dbddd99b49813e70b",
+    "DealPilot-Backend/trace_bundle.py": "8c6bb48544d369a0fbdfdb26d8ab619bc419310e48a29d59e6f66355bb48825a",
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
     "DealPilot-Frontend/flow-ui.css": "613edbf4f03a2ab507d11ea4c9345c3bdd140ed3c8a8052fab344cf53dc53949",
     "DealPilot-Frontend/index.html": "b82d4a26a9c947546e372218d8ab2613cbd829e51675660e4e91da41d0eeab44",
@@ -96,7 +97,8 @@
   "local_patches": [
     "0.5.18: search semantic rebinding and unavailable candidate recovery",
     "0.5.19: promotion failures skip optional claims and resume the owning business stage",
-    "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
+    "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls",
+    "0.5.101: private portable trace bundles, retained task evidence and explicit frozen/live role replay"
   ],
   "component_commits": {
     "frontend": "b8a9d43634668affd28b9591c4e64eb50787c605",

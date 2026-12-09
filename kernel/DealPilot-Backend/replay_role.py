@@ -52,26 +52,62 @@ def replay(store, engine, task_id, request_id, run_id=None, prepared=None, cance
         raise
 
 
+def frozen_replay(store, task_id, request_id):
+    """Return the recorded answer verbatim; no model, repair, or device work."""
+    from task_cleanup import task_directory
+    if not re.fullmatch(r'[a-f0-9]{32}', request_id):
+        raise ValueError('Invalid request ID')
+    directory = task_directory(store, task_id)
+    paths = [directory / (prefix + request_id + '.json') for prefix in ('answer-', 'output-')]
+    paths = [p for p in paths if p.is_file() and not p.is_symlink()]
+    if len(paths) != 1:
+        raise ValueError('Frozen answer missing or ambiguous')
+    return {'task_id': task_id, 'request_id': request_id, 'mode': 'FROZEN_ROLE_REPLAY',
+            'model_calls': 0, 'output': json.loads(paths[0].read_text())}
+
+
 def main(argv=None):
+    from contextlib import ExitStack
     parser = argparse.ArgumentParser(description=__doc__)
     root = Path(__file__).resolve().parent
     parser.add_argument('task_id')
     parser.add_argument('request_id')
+    parser.add_argument('--trace', type=Path, help='Verified private trace ZIP; no original device paths needed')
+    parser.add_argument('--mode', choices=('frozen', 'live'), default='frozen')
     parser.add_argument('--data-dir', type=Path, default=root.parent / 'DealPilot-Data')
     parser.add_argument('--library-dir', type=Path, default=root.parent / 'DealPilot-Experience-Library')
     parser.add_argument('--algorithm-dir', type=Path)
-    parser.add_argument('--model', required=True)
+    parser.add_argument('--model', help='Required for explicit paid live replay')
     args = parser.parse_args(argv)
+    if args.mode == 'frozen' and args.model:
+        parser.error('--model requires explicit --mode live')
+    if args.mode == 'live' and not args.model:
+        parser.error('--mode live requires --model')
     if args.algorithm_dir:
         os.environ['DEALPILOT_ALGORITHM_DIR'] = str(args.algorithm_dir.resolve())
-    from agents import AgentEngine
-    from store import Store
-    store = Store(args.data_dir, args.library_dir)
-    try:
-        result = replay(store, AgentEngine(store, store.data_dir, model=args.model), args.task_id, args.request_id)
+    with ExitStack() as stack:
+        if args.trace:
+            from trace_bundle import open_trace
+            source = stack.enter_context(open_trace(args.trace))
+            if source.task['id'] != args.task_id:
+                raise ValueError('Task ID does not match trace')
+        else:
+            from store import Store
+            source = Store(args.data_dir, args.library_dir)
+            stack.callback(source.close)
+        if args.mode == 'frozen':
+            result = frozen_replay(source, args.task_id, args.request_id)
+        else:
+            from agents import AgentEngine
+            from store import Store
+            prepared = prepare_replay(source, args.task_id, args.request_id)
+            destination = source
+            if args.trace:
+                destination = Store(args.data_dir, args.library_dir)
+                stack.callback(destination.close)
+            result = replay(destination, AgentEngine(destination, destination.data_dir, model=args.model),
+                            args.task_id, args.request_id, prepared=prepared)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    finally:
-        store.close()
 
 
 if __name__ == '__main__':
