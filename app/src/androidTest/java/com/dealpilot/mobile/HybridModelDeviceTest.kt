@@ -3,6 +3,12 @@ package com.dealpilot.mobile
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,7 +19,7 @@ import java.io.File
 import java.util.UUID
 
 class HybridModelDeviceTest {
-    @Test fun providerCredentialsStayInSeparateEncryptedStores() {
+    private fun withIsolatedVault(block: (Context, VaultKeyAliases) -> Unit) {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val prefix = "vault-test-${UUID.randomUUID()}-"
         val names = mutableSetOf<String>()
@@ -23,22 +29,66 @@ class HybridModelDeviceTest {
                 return base.getSharedPreferences(prefix + name, mode)
             }
         }
-        try {
-            val business = SecretVault(isolated)
-            val search = SecretVault(isolated, ModelProvider.QWEN_SEARCH)
-            business.save(ModelConfig(ModelProvider.DOUBAO.defaultEndpoint, ModelProvider.DOUBAO.defaultModel, "fixture-business-key"))
-            search.save(ModelConfig(ModelProvider.QWEN_SEARCH.defaultEndpoint, "qwen3.8-flash", "fixture-search-key", ModelProvider.QWEN_SEARCH))
-            search.save(ModelConfig(ModelProvider.QWEN_SEARCH.defaultEndpoint, "qwen3.8-flash", "fixture-search-updated", ModelProvider.QWEN_SEARCH))
-            assertEquals("fixture-business-key", business.load().apiKey)
-            assertEquals("fixture-search-updated", search.load().apiKey)
-            assertTrue(business.publicInfo().getBoolean("configured"))
-            assertTrue(search.publicInfo().getBoolean("configured"))
-            for (name in names) {
-                val values = base.getSharedPreferences(name, Context.MODE_PRIVATE).all.toString()
-                assertFalse(values.contains("fixture-business-key"))
-                assertFalse(values.contains("fixture-search-updated"))
+        val aliases = VaultKeyAliases(prefix + "doubao", prefix + "legacy")
+        try { block(isolated, aliases) }
+        finally {
+            names.forEach { base.deleteSharedPreferences(it) }
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.let { store ->
+                listOf(aliases.current, aliases.legacy).forEach { store.deleteEntry(it) }
             }
-        } finally { names.forEach { base.deleteSharedPreferences(it) } }
+        }
+    }
+
+    private fun seedLegacy(context: Context, aliases: VaultKeyAliases, keyText: String): String {
+        val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(aliases.legacy, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
+        val secret = Base64.encodeToString(cipher.iv + cipher.doFinal(keyText.toByteArray()), Base64.NO_WRAP)
+        assertTrue(context.getSharedPreferences(ModelConfigMigration.LEGACY_STORE, Context.MODE_PRIVATE).edit()
+            .putString("endpoint", ModelProvider.DOUBAO.defaultEndpoint).putString("model", "doubao-fixture-model")
+            .putString("secret", secret).commit())
+        return secret
+    }
+
+    @Test fun upgradeReencryptsTheExistingKeyUnderDoubaoAndKeepsItAfterReopening() = withIsolatedVault { context, aliases ->
+        val oldCiphertext = seedLegacy(context, aliases, "fixture-business-key")
+        val business = SecretVault(context, aliases)
+        assertTrue(business.publicInfo().getBoolean("configured"))
+        assertEquals("fixture-business-key", business.load().apiKey)
+        assertEquals("doubao-fixture-model", business.load().model)
+        val current = context.getSharedPreferences(ModelConfigMigration.STORE, Context.MODE_PRIVATE)
+        assertNotEquals(oldCiphertext, current.getString("secret", null))
+        assertFalse(current.all.toString().contains("fixture-business-key"))
+        assertFalse(business.publicInfo().toString().contains("fixture-business-key"))
+        val reopened = SecretVault(context, aliases)
+        assertEquals("fixture-business-key", reopened.load().apiKey)
+        assertEquals(oldCiphertext, context.getSharedPreferences(ModelConfigMigration.LEGACY_STORE, Context.MODE_PRIVATE).getString("secret", null))
+    }
+
+    @Test fun savedDoubaoConfigurationWinsOverLegacyAndAnExplicitlyClearedKeyStaysEmpty() = withIsolatedVault { context, aliases ->
+        seedLegacy(context, aliases, "fixture-old-key")
+        val business = SecretVault(context, aliases)
+        val config = ModelConfig(ModelProvider.DOUBAO.defaultEndpoint, ModelProvider.DOUBAO.defaultModel, "fixture-new-key")
+        business.save(config)
+        assertEquals("fixture-new-key", business.load().apiKey)
+        business.save(config.copy(apiKey = ""), allowEmptyKey = true)
+        assertEquals("", SecretVault(context, aliases).load().apiKey)
+        assertFalse(business.publicInfo().getBoolean("configured"))
+    }
+
+    @Test fun aDamagedLegacyCiphertextDoesNotSaveAnEmptyKeyAndMigrationRetries() = withIsolatedVault { context, aliases ->
+        val original = seedLegacy(context, aliases, "fixture-retry-key")
+        val old = context.getSharedPreferences(ModelConfigMigration.LEGACY_STORE, Context.MODE_PRIVATE)
+        assertTrue(old.edit().putString("secret", "invalid").commit())
+        val business = SecretVault(context, aliases)
+        assertFalse(business.publicInfo().getBoolean("configured"))
+        assertTrue(context.getSharedPreferences(ModelConfigMigration.STORE, Context.MODE_PRIVATE).all.isEmpty())
+        assertTrue(old.edit().putString("secret", original).commit())
+        assertTrue(business.publicInfo().getBoolean("configured"))
+        assertEquals("fixture-retry-key", business.load().apiKey)
     }
 
     @Test fun actualDoubaoWebSourcesAreStructuredByTheSameSavedConfiguration() {

@@ -1,12 +1,12 @@
 import threading
 import unittest
 from unittest import mock
-from mobile_host import QwenEngine, mobile_runtime_type
+from mobile_host import MobileModelEngine, mobile_runtime_type
 
 class ParallelDetailTests(unittest.TestCase):
     def test_readers_overlap_and_keep_uncertainty(self):
         barrier = threading.Barrier(2, timeout=2)
-        engine = object.__new__(QwenEngine)
+        engine = object.__new__(MobileModelEngine)
         page = dict(platform='TAOBAO_FAMILY', page_type='PRODUCT_DETAIL', page_loaded=True)
         def read(role, task_id, data, images, cancelled):
             barrier.wait()

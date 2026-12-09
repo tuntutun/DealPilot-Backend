@@ -18,7 +18,7 @@ os.environ['DEALPILOT_ALGORITHM_DIR'] = str(ROOT / 'kernel/DealPilot-Algorithm')
 from PIL import Image
 import adb
 from event_device import targets_for_state
-from mobile_host import _device_type, _rpc, start, stop, self_check, QwenEngine, _research_response, _map_search_refs
+from mobile_host import _device_type, _rpc, start, stop, self_check, MobileModelEngine, _research_response, _map_search_refs
 
 
 class FakeAndroid:
@@ -36,7 +36,7 @@ class FakeAndroid:
     def request(self, method, payload):
         data = json.loads(payload)
         if method == 'info':
-            return json.dumps({'ok': True, 'configured': False, 'model': 'qwen-fixture',
+            return json.dumps({'ok': True, 'configured': False, 'model': 'doubao-fixture',
                                'accessibility': self.accessibility, 'accessibility_setup': self.accessibility_setup})
         if method == 'observe':
             Image.new('RGB', (400, 800), 'white').save(data['path'])
@@ -183,7 +183,7 @@ class DeploymentInfoTests(unittest.TestCase):
         manifest = {'kernel_id': 'k', 'local_patches': ['p'],
                     'commits': {'DealPilot-Backend': 'pcb', 'DealPilot-Algorithm': 'pca', 'DealPilot-Frontend': 'pcf'},
                     'component_commits': {'algorithm': 'mobile-a', 'frontend': 'mobile-f'}}
-        info = deployment_info(manifest, 'qwen', {'backend_commit': 'mobile-b', 'version_name': '0.5.20'})
+        info = deployment_info(manifest, 'doubao', {'backend_commit': 'mobile-b', 'version_name': '0.5.20'})
         self.assertEqual((info['backend_commit'], info['algorithm_commit'], info['frontend_commit']),
                          ('mobile-b', 'mobile-a', 'mobile-f'))
         self.assertEqual(info['kernel_source_commits']['DealPilot-Backend'], 'pcb')
@@ -202,7 +202,7 @@ class ModelAdapterTests(unittest.TestCase):
         self.research_responses = []
         parent = self
 
-        class QwenFixture(FakeAndroid):
+        class DoubaoFixture(FakeAndroid):
             def request(self, method, payload):
                 if method == 'model':
                     data = json.loads(payload)
@@ -220,7 +220,7 @@ class ModelAdapterTests(unittest.TestCase):
                 return super().request(method, payload)
 
         manifest = json.loads((ROOT / 'kernel/manifest.json').read_text())
-        self.engine = QwenEngine(self.store, ROOT / 'kernel/DealPilot-Algorithm', manifest, QwenFixture())
+        self.engine = MobileModelEngine(self.store, ROOT / 'kernel/DealPilot-Algorithm', manifest, DoubaoFixture())
         self.answer = {'status': 'SUCCESS', 'summary': 'synthetic verified cart', 'missing_fields': [], 'conflicts': [],
             'evidence_refs': ['original-frame'], 'data': {'verdict': 'SUPPORTED', 'blocking': False,
             'target_identity_supported': True, 'configuration_supported': True, 'quantity_supported': True,

@@ -111,11 +111,11 @@ class OverlayProgressTest {
         assertTrue(state.visible)
     }
     @Test fun aFailedTaskStaysVisibleWithoutPauseOrScreenHold() {
-        val task = JSONObject().put("id", "t").put("status", "ERROR").put("phase", "CART").put("error", "千问请求失败")
+        val task = JSONObject().put("id", "t").put("status", "ERROR").put("phase", "CART").put("error", "豆包请求失败")
         val status = JSONObject().put("task", task)
         val progress = OverlayProgress.from(status)!!
         assertEquals("已中断", progress.state)
-        assertTrue(progress.body.contains("千问请求失败"))
+        assertTrue(progress.body.contains("豆包请求失败"))
         assertFalse(progress.canPause)
         assertFalse(OverlayProgress.keepsScreenOn(status))
     }

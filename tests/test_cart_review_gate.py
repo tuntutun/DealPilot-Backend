@@ -150,17 +150,17 @@ class WorkflowTests(unittest.TestCase):
 class CartContinuationTests(unittest.TestCase):
     def test_a_cart_stage_task_continues_on_the_new_review_rules(self):
         from store import Store
-        from mobile_host import QwenEngine
+        from mobile_host import MobileModelEngine
 
         class FakeAndroid:
             def request(self, method, payload):
-                return json.dumps({'ok': True, 'configured': True, 'model': 'qwen-fixture', 'accessibility': True})
+                return json.dumps({'ok': True, 'configured': True, 'model': 'doubao-fixture', 'accessibility': True})
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         store = Store(Path(temp.name) / 'data', Path(temp.name) / 'library')
         self.addCleanup(store.close)
         manifest = json.loads((ROOT / 'kernel/manifest.json').read_text())
-        engine = QwenEngine(store, ROOT / 'kernel/DealPilot-Algorithm', manifest, FakeAndroid())
+        engine = MobileModelEngine(store, ROOT / 'kernel/DealPilot-Algorithm', manifest, FakeAndroid())
         task = store.create_task({'text': 'MacBook', 'quantity': 1})
         engine.pin(task['id'])
         snapshot = engine._pins.path(task['id'])

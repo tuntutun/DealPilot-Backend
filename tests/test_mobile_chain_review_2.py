@@ -18,7 +18,7 @@ os.environ['DEALPILOT_ALGORITHM_DIR'] = str(ROOT / 'kernel/DealPilot-Algorithm')
 from runtime import Runtime, _Interrupted
 from store import Store
 import mobile_host
-from mobile_host import mobile_runtime_type, QwenEngine
+from mobile_host import mobile_runtime_type, MobileModelEngine
 
 
 class Handoff(Exception):
@@ -189,14 +189,14 @@ class TransportRetryTests(unittest.TestCase):
         class Bridge:
             def request(self, method, payload):
                 if method == 'info':
-                    return json.dumps({'ok': True, 'configured': True, 'model': 'qwen-fixture', 'accessibility': True})
+                    return json.dumps({'ok': True, 'configured': True, 'model': 'doubao-fixture', 'accessibility': True})
                 if method == 'model':
                     parent.requests.append(json.loads(payload))
                     parent.clock[0] += parent.model_seconds
                     return json.dumps(parent.replies.pop(0))
                 return '{"ok":true}'
         manifest = json.loads((ROOT / 'kernel/manifest.json').read_text())
-        self.engine = QwenEngine(self.store, ROOT / 'kernel/DealPilot-Algorithm', manifest, Bridge())
+        self.engine = MobileModelEngine(self.store, ROOT / 'kernel/DealPilot-Algorithm', manifest, Bridge())
         self.answer = {'status': 'SUCCESS', 'summary': 'ok', 'missing_fields': [], 'conflicts': [], 'evidence_refs': [],
             'data': {'verdict': 'SUPPORTED', 'blocking': False, 'target_identity_supported': True,
                      'configuration_supported': True, 'quantity_supported': True, 'total_supported': True,
@@ -212,7 +212,7 @@ class TransportRetryTests(unittest.TestCase):
             return self.engine.call('evidence_reviewer', self.task['id'], {'subtask': 'verify_cart_quote', 'input_refs': []})
 
     def test_a_dropped_connection_is_retried_once(self):
-        self.replies = [{'ok': False, 'error': 'MOBILE_ILLEGALARGUMENTEXCEPTION', 'message': '千问 HTTP 503：busy；进度已保留'},
+        self.replies = [{'ok': False, 'error': 'MOBILE_ILLEGALARGUMENTEXCEPTION', 'message': '豆包 HTTP 503：busy；进度已保留'},
                         {'ok': True, 'content': json.dumps(self.answer)}]
         self.assertEqual(self.call()['status'], 'SUCCESS')
         self.assertEqual(len(self.requests), 2)
@@ -229,7 +229,7 @@ class TransportRetryTests(unittest.TestCase):
 
     def test_a_refused_key_or_a_second_failure_is_not_retried(self):
         from agents import EngineError
-        self.replies = [{'ok': False, 'error': 'X', 'message': '千问 HTTP 401：请检查 API Key'}]
+        self.replies = [{'ok': False, 'error': 'X', 'message': '豆包 HTTP 401：请检查 API Key'}]
         with self.assertRaises(EngineError):
             self.call()
         self.assertEqual(len(self.requests), 1)
