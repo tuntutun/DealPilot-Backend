@@ -28,6 +28,30 @@ def checkout_count(text):
     return int(match[1]) if match and match[1] is not None and not NOT_CONTROL.search(label) else None
 
 
+MERGED_AMOUNT = re.compile(r'([¥￥yYvVxX]?\s*\d[\d,.]*)\s+(\S.*)')
+
+
+def split_amount_caption(records, height):
+    """Separate a footer amount that OCR merged into the checkout caption.
+
+    0.5.101 JD: ML Kit read "¥271.15 | 领券结算(1)" as one line "71.15 领券结算(1)",
+    dropping "¥2", so no checkout control, count or total was found. Keep the caption
+    alone with its estimated share of the line and drop the clipped amount: the total
+    is then reread from the image left of checkout and must agree with the image model.
+    """
+    out = []
+    for row in records:
+        match = MERGED_AMOUNT.fullmatch(str(row.get('text') or '').strip())
+        if not (match and row['bounds'][1] >= height * .73 and checkout_control(match[2])):
+            out.append(row)
+            continue
+        left, top, right, bottom = row['bounds']
+        width = int(sum(.6 if '\u4e00' <= ch <= '\u9fff' else .35 for ch in match[2]) * (bottom - top))
+        out.append({**row, 'text': match[2], 'bounds': [max(left, right - width), top, right, bottom],
+                    'original_text': row['text'], 'split_from': 'amount_and_checkout'})
+    return out
+
+
 def checkout_records(records, height):
     from guided_offer_regions import valid_records
     rows=valid_records(r for r in (records or []) if isinstance(r,dict) and isinstance(r.get('text'),str))

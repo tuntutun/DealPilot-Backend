@@ -535,7 +535,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         self._condition.notify_all()
         return updated
 
-    def _guide_read(self, task_id, context, generation, picture=False, expected=None, readonly_offer=False):
+    def _guide_read(self, task_id, context, generation, picture=False, expected=None, readonly_offer=False, _retried=False):
         self._check(task_id, generation)
         guide = context['guided']
         surface = guide['step']
@@ -579,6 +579,16 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 return None
             self._guide_block(task_id, context, generation, '当前无法读取，请亮屏解锁并回到本次购物 App。')
         if pages.page(observation) == 'PROTECTED' or observation['native_state'].get('protectedShop'):
+            # 0.5.100 / 0.5.101 JD: a 7-node frame right after opening or submitting search read
+            # as protected, and the retry found the normal page. Read once more before stopping.
+            if not _retried:
+                self._pause(task_id, 1.0)
+                return self._guide_read(task_id, context, generation, picture, expected, readonly_offer, _retried=True)
+            matched = sorted({hit[0] for t in observation.get('targets', []) if (hit := pages.SENSITIVE.search(pages.label(t)))})
+            self.store.event(task_id, 'GUIDED_PROTECTED', message='页面仍显示登录或验证，已停止',
+                             data={'matched': matched[:5], 'page': pages.page(observation),
+                                   'native_flag': bool(observation['native_state'].get('protectedShop')),
+                                   'target_count': len(observation.get('targets') or [])})
             self._guide_block(task_id, context, generation, '登录、验证或操作受限：已停止读取和点击，请自行处理后恢复。')
         evidence = guide.get('add_evidence') or {}
         event = observation['native_state'].get('selectedAddReceipt') or {}

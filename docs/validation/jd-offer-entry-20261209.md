@@ -34,8 +34,9 @@ also recognizes the OCR glyph `》` and requests exact observed target bounds.
 
 ## Integration
 
-Based on Backend `06ebeb48a91ab94b716652967dd8a7793f526b98`, including the JD search
-and cross-platform specification search changes. The existing lock matches both
+Based on Backend `a2aefa3f3e69282c04e2bbca875b3fa3fd70dd72`, including the JD search
+and cross-platform specification search changes, the merged JD cart-footer
+reader, and protected-page reread fixes. The existing lock matches both
 other repositories' current `test` heads:
 
 - Frontend: `854141a48e127d984cb55f92255a75a860ae7ee2`
@@ -44,8 +45,8 @@ other repositories' current `test` heads:
 These final component heads include the repository rename. Their runtime trees
 are unchanged from the preceding pinned commits.
 
-No new product-switch interaction is introduced. Version: `0.5.102-jd-offer-entry`
-(103).
+No new product-switch interaction is introduced. Version: `0.5.103-jd-offer-entry`
+(104).
 
 The integrated CI run also exposed a pre-existing cancellation publication race:
 the parent task's replacement link became observable before its cancellation
