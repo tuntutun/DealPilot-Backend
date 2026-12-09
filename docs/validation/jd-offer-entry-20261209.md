@@ -34,15 +34,24 @@ also recognizes the OCR glyph `》` and requests exact observed target bounds.
 
 ## Integration
 
-Based on Backend `a3c977e1156c5cb55f563ccf9742b840d6fcba33`, including the JD search
+Based on Backend `06ebeb48a91ab94b716652967dd8a7793f526b98`, including the JD search
 and cross-platform specification search changes. The existing lock matches both
 other repositories' current `test` heads:
 
-- Frontend: `945103d9be94380695d08d5f4b8b62895cf7772b`
-- Algorithm: `25cdaad9642e5fd38501935ca71d0779a187a765`
+- Frontend: `854141a48e127d984cb55f92255a75a860ae7ee2`
+- Algorithm: `ca2893332fff06751ffa3f7eb73eb8f4528f3d16`
+
+These final component heads include the repository rename. Their runtime trees
+are unchanged from the preceding pinned commits.
 
 No new product-switch interaction is introduced. Version: `0.5.102-jd-offer-entry`
 (103).
+
+The integrated CI run also exposed a pre-existing cancellation publication race:
+the parent task's replacement link became observable before its cancellation
+event was set. Cancellation and queue removal now precede that publication. A
+deterministic test samples state at the store-update boundary, instead of hiding
+the issue behind a longer polling timeout.
 
 ## Validation commands
 
