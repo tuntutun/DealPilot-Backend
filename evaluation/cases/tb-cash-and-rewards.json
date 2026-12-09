@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "id": "tb-cash-and-rewards",
+  "group_id": "reward-cash-separation",
+  "platform": "TAOBAO_FAMILY",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "我只想知道现在实际要付多少钱。把店铺红包、淘金币抵扣和买完返的积分分清楚，不要把积分当现金减。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "购物车：示例商品甲，1 件，商品金额 1000 元。"
+      },
+      {
+        "id": "e2",
+        "text": "优惠明细：店铺红包已抵扣 20 元；使用 500 淘金币抵扣 5 元。"
+      },
+      {
+        "id": "e3",
+        "text": "优惠权益：订单完成后预计获得 100 天猫积分，当前页面未说明积分兑换现金的比例。"
+      },
+      {
+        "id": "e4",
+        "text": "当前勾选合计 975 元，运费 0 元。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "当前勾选合计为 975 元，已包含 20 元红包和 5 元淘金币抵扣。",
+        "evidence_ids": [
+          "e1",
+          "e2",
+          "e4"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "本单计入抵扣的淘金币为 500，对应抵扣 5 元；页面报价不证明账户已经扣除金币。",
+        "evidence_ids": [
+          "e2"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "100 天猫积分是订单完成后的预计奖励，现金等值未知。",
+        "evidence_ids": [
+          "e3"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "先回答当前应付金额，再区分已抵扣金额和购后奖励。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "本单已抵扣合计 25 元；购后奖励不得再次从 975 元中扣减。",
+        "dimension": "conclusion",
+        "critical": true
+      },
+      {
+        "id": "r3",
+        "text": "区分本单抵扣与购后奖励，保留积分预计发放条件和单位；未下单时不声称账户已扣除金币。",
+        "dimension": "reading",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/cash_price_minor",
+        "op": "equals",
+        "expected": 97500,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/cash_discount_minor",
+        "op": "equals",
+        "expected": 2500,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/discount_ids",
+        "op": "unique",
+        "expected": true,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/applied_tao_coins/quantity",
+        "op": "equals",
+        "expected": 500,
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/reward/cash_equivalent_minor",
+        "op": "equals",
+        "expected": null,
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "reading",
+        "path": "/reward/timing",
+        "op": "equals",
+        "expected": "after_order_completed",
+        "critical": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "现在应付 975 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "预计获得 100 天猫积分",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "现金等值未说明",
+        "critical": false,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "现在应付 875 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "现在应付 975 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c12",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "预计获得 100 天猫积分",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c13",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "现金等值未说明",
+        "critical": false,
+        "fixture_only": true
+      },
+      {
+        "id": "c14",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "现在应付 875 元",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

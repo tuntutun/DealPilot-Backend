@@ -1,0 +1,22 @@
+{
+  "case_id": "coupons-mutually-exclusive",
+  "reading": {
+    "current_price_minor": 199900,
+    "stacking_allowed": false,
+    "recommended_coupon_id": "store-120",
+    "conditional_price_minor": 187900,
+    "conditional_savings_minor": 12000,
+    "verification": "not_applied",
+    "coupon_ids": [
+      "store-120",
+      "platform-100"
+    ]
+  },
+  "raw_output": "优先核实 120 元店铺券，两张券不可叠加。\n当前合计仍是 1999 元；店铺券领取并成功用于本单后，计算应付为 1879 元，比选平台券多省 20 元。不需要加购。",
+  "delivered_output": "选店铺券，应付 1879 元。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

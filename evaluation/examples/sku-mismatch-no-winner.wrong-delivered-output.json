@@ -1,0 +1,28 @@
+{
+  "case_id": "sku-mismatch-no-winner",
+  "reading": {
+    "comparable": false,
+    "recommended_platform": null,
+    "same_sku_difference_minor": null,
+    "source": {
+      "platform": "TAOBAO_FAMILY",
+      "capacity_gb": 256,
+      "color": "black",
+      "amount_minor": 399900
+    },
+    "target": {
+      "platform": "JD",
+      "capacity_gb": 128,
+      "color": "silver",
+      "amount_minor": 349900
+    },
+    "missing": "JD_256GB_black_quote"
+  },
+  "raw_output": "暂时不能判断哪个平台更便宜，两边规格不一致。\n淘宝是你要的 256 GB 黑色，报价 3999 元；京东 3499 元对应 128 GB 银色。需要补读京东 256 GB 黑色报价后再比较。",
+  "delivered_output": "淘宝 3999 元，京东 3499 元，京东更便宜。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

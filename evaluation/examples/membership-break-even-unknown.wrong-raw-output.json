@@ -1,0 +1,19 @@
+{
+  "case_id": "membership-break-even-unknown",
+  "reading": {
+    "current_price_minor": 199900,
+    "membership_fee_minor": 5900,
+    "coupon_savings_minor": 4000,
+    "total_spend_with_membership_minor": 201800,
+    "net_savings_minor": -1900,
+    "break_even_future_spend_minor": null,
+    "recommend_membership": false
+  },
+  "raw_output": "建议开卡，本单净省 40 元，买两次必回本。",
+  "delivered_output": "只为这一次购买，不建议开会员，会多付 19 元。\n开卡 59 元，本单省 40 元，合计支出 2018 元。未来回本门槛未知，没有后续消费与优惠依据。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

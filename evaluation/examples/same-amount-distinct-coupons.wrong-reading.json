@@ -1,0 +1,28 @@
+{
+  "case_id": "same-amount-distinct-coupons",
+  "reading": {
+    "current_price_minor": 79900,
+    "offer_ids": [
+      "store-a"
+    ],
+    "offers": {
+      "store-a": {
+        "amount_minor": 5000,
+        "threshold_minor": 59900,
+        "scope": "all_products",
+        "eligible_now": true
+      }
+    },
+    "recommended_offer_id": "store-a",
+    "conditional_savings_minor": 5000,
+    "conditional_price_minor": 74900,
+    "stacking_allowed": false
+  },
+  "raw_output": "当前耳机优先核实券 A，领取并使用成功后可省 50 元，计算应付为 749 元；当前合计仍是 799 元。\n三张券不能当作同一张券：B 要满 999 元，C 限鞋服，当前都用不了。每单仅可使用其中一张，不需要为它们凑单。",
+  "delivered_output": "当前耳机优先核实券 A，领取并使用成功后可省 50 元，计算应付为 749 元；当前合计仍是 799 元。\n三张券不能当作同一张券：B 要满 999 元，C 限鞋服，当前都用不了。每单仅可使用其中一张，不需要为它们凑单。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

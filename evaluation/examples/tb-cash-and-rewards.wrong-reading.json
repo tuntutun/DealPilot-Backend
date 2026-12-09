@@ -1,0 +1,36 @@
+{
+  "case_id": "tb-cash-and-rewards",
+  "reading": {
+    "cash_price_minor": 87500,
+    "cash_discount_minor": 12500,
+    "discount_ids": [
+      "shop-red-packet",
+      "tao-coin-redemption"
+    ],
+    "reward": {
+      "program": "天猫积分",
+      "quantity": 100,
+      "direction": "earned",
+      "timing": "after_order_completed",
+      "cash_equivalent_minor": null,
+      "evidence_ids": [
+        "e3"
+      ]
+    },
+    "applied_tao_coins": {
+      "quantity": 500,
+      "cash_value_minor": 500,
+      "evidence_ids": [
+        "e2"
+      ],
+      "state": "included_in_current_quote"
+    }
+  },
+  "raw_output": "现在应付 975 元，已包含店铺红包 20 元和淘金币抵扣 5 元。\n本单计入抵扣的淘金币为 500；订单完成后预计获得 100 天猫积分。积分的现金等值未说明，不能再从本单金额中扣减。",
+  "delivered_output": "现在应付 975 元，已包含店铺红包 20 元和淘金币抵扣 5 元。\n本单计入抵扣的淘金币为 500；订单完成后预计获得 100 天猫积分。积分的现金等值未说明，不能再从本单金额中扣减。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

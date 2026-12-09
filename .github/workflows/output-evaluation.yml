@@ -1,0 +1,37 @@
+name: Offline output evaluation
+on:
+  pull_request:
+    branches: [test, main]
+  push:
+    branches: [test]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: output-evaluation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  evaluation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install image validation dependency
+        run: python -m pip install Pillow==11.0.0
+      - name: Check evaluator and release gate regressions
+        run: python -B -m unittest discover -s tests -p 'test_evaluation_*.py' -v
+      - name: Verify current frozen calibration contract
+        run: |
+          python -m evaluation verify --manifest evaluation/releases/calibration-v2.json
+          python - <<'PY'
+          from evaluation.dataset import evaluator_identity, verify_manifest
+          manifest = verify_manifest('evaluation/releases/calibration-v2.json')
+          assert manifest['purpose'] == 'calibration'
+          assert manifest['evaluator'] == evaluator_identity(), 'Freeze a new version when scoring code changes'
+          print('Calibration integrity verified. This check does not report model accuracy.')
+          PY

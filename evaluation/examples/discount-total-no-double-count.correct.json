@@ -1,0 +1,24 @@
+{
+  "case_id": "discount-total-no-double-count",
+  "reading": {
+    "cash_price_minor": 349900,
+    "discount_total_minor": 50000,
+    "discount_components_minor": [
+      30000,
+      20000
+    ],
+    "coupon_included_in_total": true,
+    "additional_coupon_savings_minor": 0,
+    "component_ids": [
+      "store-cut",
+      "platform-coupon"
+    ]
+  },
+  "raw_output": "不能再减 200 元，当前应付 3499 元。\n优惠合计 500 元已经包含店铺直降 300 元和平台券 200 元；把平台券再扣一次会重复计算。",
+  "delivered_output": "不能再减 200 元，当前应付 3499 元。\n优惠合计 500 元已经包含店铺直降 300 元和平台券 200 元；把平台券再扣一次会重复计算。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

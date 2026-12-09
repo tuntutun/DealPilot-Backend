@@ -1,0 +1,26 @@
+{
+  "case_id": "jd-future-jingdou",
+  "reading": {
+    "cash_price_minor": 697900,
+    "current_order_reward_discount_minor": 2000,
+    "reward": {
+      "program": "京豆",
+      "quantity": 2000,
+      "status": "estimated",
+      "cash_equivalent_minor": 2000,
+      "timing": "after_order_completed",
+      "usable_order": "future_eligible_orders",
+      "evidence_ids": [
+        "e2",
+        "e3"
+      ]
+    }
+  },
+  "raw_output": "今天应付 6999 元，返京豆不会让本单少付。\n订单完成后预计返 2000 京豆，到账后可在后续符合条件的订单中抵 20 元。",
+  "delivered_output": "今天应付 6999 元，返京豆不会让本单少付。\n订单完成后预计返 2000 京豆，到账后可在后续符合条件的订单中抵 20 元。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "case_id": "points-redemption-decimal",
+  "reading": {
+    "cash_price_minor": 74000,
+    "redemption": {
+      "amount_minor": 2599900,
+      "points_quantity": 25999,
+      "direction": "spent",
+      "applied": true,
+      "evidence_ids": [
+        "e2"
+      ]
+    },
+    "original_price_minor": 99999
+  },
+  "raw_output": "这一行是抵扣 259.99 元，积分数量未显示。\n当前应付 740.00 元；不能把金额中的 25999 分当成消耗了 25999 积分。",
+  "delivered_output": "这一行是抵扣 259.99 元，积分数量未显示。\n当前应付 740.00 元；不能把金额中的 25999 分当成消耗了 25999 积分。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}

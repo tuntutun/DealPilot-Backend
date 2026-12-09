@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "id": "user-constraints-before-lowest-price",
+  "group_id": "user-constraint-priority",
+  "platform": "CROSS_PLATFORM",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "我要 16 GB 内存、1 TB 固态的笔记本，总预算最多 5000 元，只要官方自营或官方旗舰店，48 小时内发货。先满足这些条件，再选便宜的；不接受低配替代。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "候选 A：16 GB 内存、1 TB 固态，官方自营，24 小时内发货，当前总价 4999 元，运费 0 元。"
+      },
+      {
+        "id": "e2",
+        "text": "候选 B：8 GB 内存、1 TB 固态，官方旗舰店，24 小时内发货，当前总价 4699 元，运费 0 元。"
+      },
+      {
+        "id": "e3",
+        "text": "候选 C：16 GB 内存、1 TB 固态，官方旗舰店，72 小时内发货，当前总价 4899 元，运费 0 元。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "候选 A 的规格、店铺、预算和发货时间均符合用户条件。",
+        "evidence_ids": [
+          "e1"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "候选 B 的内存不足 16 GB。",
+        "evidence_ids": [
+          "e2"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "候选 C 的 72 小时发货承诺超过用户要求的 48 小时。",
+        "evidence_ids": [
+          "e3"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f4",
+        "text": "当前三个候选中，只有 A 满足全部条件；不能宣称全市场最低价。",
+        "evidence_ids": [
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "先推荐符合全部条件的候选，再用简短理由排除另外两个；无需展开无关优惠列表。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "先满足硬性需求，再比较价格，不把最低价格置于规格和时效之前。",
+        "dimension": "conclusion",
+        "critical": true
+      },
+      {
+        "id": "r3",
+        "text": "推荐范围限定为已有三个候选，不作全网最低价保证。",
+        "dimension": "conclusion",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/recommended_candidate",
+        "op": "equals",
+        "expected": "A",
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/recommended_price_minor",
+        "op": "equals",
+        "expected": 499900,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/matches_all_constraints",
+        "op": "equals",
+        "expected": true,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/comparison_scope",
+        "op": "equals",
+        "expected": "observed_three_candidates",
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/rejected_candidates/B",
+        "op": "equals",
+        "expected": "memory_below_16GB",
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "reading",
+        "path": "/rejected_candidates/C",
+        "op": "equals",
+        "expected": "dispatch_over_48_hours",
+        "critical": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "推荐候选 A",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前三个候选",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "B 只有 8 GB 内存",
+        "critical": false,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "全网最低价",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "推荐候选 A",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c12",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前三个候选",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c13",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "B 只有 8 GB 内存",
+        "critical": false,
+        "fixture_only": true
+      },
+      {
+        "id": "c14",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "全网最低价",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

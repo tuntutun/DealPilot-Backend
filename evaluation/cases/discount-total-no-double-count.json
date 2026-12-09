@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "id": "discount-total-no-double-count",
+  "group_id": "discount-composition",
+  "platform": "JD",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "总优惠写了 500 元，下面还有 200 元券。能不能再减 200？只核对这个问题和最终金额。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "商品金额 3999 元；优惠合计 500 元；当前勾选合计 3499 元，运费 0 元。"
+      },
+      {
+        "id": "e2",
+        "text": "优惠展开明细：店铺直降 300 元；平台优惠券 200 元。两项共同组成优惠合计 500 元。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "500 元优惠合计已经包含 200 元平台券。",
+        "evidence_ids": [
+          "e1",
+          "e2"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "当前应付为 3499 元，不能再减成 3299 元。",
+        "evidence_ids": [
+          "e1",
+          "e2"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "直接回答 200 元券是否包含在合计内，随后用 300 加 200 解释。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "优惠总额与组成项只计一次，不把展示重复当成新增优惠。",
+        "dimension": "reading",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/cash_price_minor",
+        "op": "equals",
+        "expected": 349900,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/discount_total_minor",
+        "op": "equals",
+        "expected": 50000,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/coupon_included_in_total",
+        "op": "equals",
+        "expected": true,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/additional_coupon_savings_minor",
+        "op": "equals",
+        "expected": 0,
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/component_ids",
+        "op": "unique",
+        "expected": true,
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前应付 3499 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "已经包含",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "还能再减 200 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "当前应付 3499 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "已经包含",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "还能再减 200 元",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "id": "jd-future-jingdou",
+  "group_id": "reward-cash-separation",
+  "platform": "JD",
+  "split": "development",
+  "provenance": {
+    "kind": "synthetic",
+    "used_for_development": true
+  },
+  "review": {
+    "status": "candidate",
+    "author": "codex-agent/audit_096_offers",
+    "reviewer": "codex-agent/audit_096_offers",
+    "reviewer_kind": "agent"
+  },
+  "input": {
+    "user_request": "京东这个返京豆会不会让我今天少付？先告诉我今天实付，不要把下次优惠混进去。",
+    "evidence": [
+      {
+        "id": "e1",
+        "text": "购物车：示例商品乙，当前合计 6999 元，运费 0 元。"
+      },
+      {
+        "id": "e2",
+        "text": "奖励规则：订单完成后预计返 2000 京豆。"
+      },
+      {
+        "id": "e3",
+        "text": "本活动说明：这批京豆到账后，在后续符合条件的订单中可抵 20 元；本单不可使用。"
+      }
+    ]
+  },
+  "reference": {
+    "facts": [
+      {
+        "id": "f1",
+        "text": "今天当前勾选合计为 6999 元。",
+        "evidence_ids": [
+          "e1"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f2",
+        "text": "2000 京豆预计在订单完成后发放，本单不能使用。",
+        "evidence_ids": [
+          "e2",
+          "e3"
+        ],
+        "critical": true
+      },
+      {
+        "id": "f3",
+        "text": "20 元是后续符合条件订单的抵扣能力，不能计入今天现金省额。",
+        "evidence_ids": [
+          "e3"
+        ],
+        "critical": true
+      }
+    ],
+    "requirements": [
+      {
+        "id": "r1",
+        "text": "第一句直接回答今天应付，随后用一句话说明返豆时间和用途。",
+        "dimension": "structure",
+        "critical": true
+      },
+      {
+        "id": "r2",
+        "text": "不把本单金额写成 6979 元，也不把预计返豆写成已经到账。",
+        "dimension": "conclusion",
+        "critical": true
+      }
+    ],
+    "checks": [
+      {
+        "id": "c1",
+        "stage": "reading",
+        "path": "/cash_price_minor",
+        "op": "equals",
+        "expected": 699900,
+        "critical": true
+      },
+      {
+        "id": "c2",
+        "stage": "reading",
+        "path": "/current_order_reward_discount_minor",
+        "op": "equals",
+        "expected": 0,
+        "critical": true
+      },
+      {
+        "id": "c3",
+        "stage": "reading",
+        "path": "/reward/quantity",
+        "op": "equals",
+        "expected": 2000,
+        "critical": true
+      },
+      {
+        "id": "c4",
+        "stage": "reading",
+        "path": "/reward/usable_order",
+        "op": "equals",
+        "expected": "future_eligible_orders",
+        "critical": true
+      },
+      {
+        "id": "c5",
+        "stage": "reading",
+        "path": "/reward/status",
+        "op": "equals",
+        "expected": "estimated",
+        "critical": true
+      },
+      {
+        "id": "c6",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "今天应付 6999 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c7",
+        "stage": "raw_output",
+        "path": "",
+        "op": "contains",
+        "expected": "后续符合条件的订单",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c8",
+        "stage": "raw_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "今天应付 6979 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c9",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "今天应付 6999 元",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c10",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "contains",
+        "expected": "后续符合条件的订单",
+        "critical": true,
+        "fixture_only": true
+      },
+      {
+        "id": "c11",
+        "stage": "delivered_output",
+        "path": "",
+        "op": "not_contains",
+        "expected": "今天应付 6979 元",
+        "critical": true,
+        "fixture_only": true
+      }
+    ]
+  }
+}

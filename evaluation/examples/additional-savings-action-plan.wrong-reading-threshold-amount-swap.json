@@ -1,0 +1,31 @@
+{
+  "case_id": "additional-savings-action-plan",
+  "reading": {
+    "current_price_minor": 29900,
+    "additional_savings_minor": 2000,
+    "additional_savings_status": "conditional",
+    "conditional_price_minor": 27900,
+    "allowed_action": "user_claim_then_verify_cart",
+    "excluded_offer_ids": [
+      "threshold-500",
+      "paid-member"
+    ],
+    "executed_claim": false,
+    "additional_offer": {
+      "id": "store-20",
+      "threshold_minor": 2000,
+      "amount_minor": 20000,
+      "scope": "current_item",
+      "evidence_ids": [
+        "e2"
+      ]
+    }
+  },
+  "raw_output": "不加购、不开会员，满足领用条件后还能省 20 元，计算应付为 279 元；当前合计仍是 299 元。\n1. 由你领取满 200 减 20 的店铺券。\n2. 回到购物车核对券是否生效、合计是否为 279 元，再决定是否购买。\n满 500 元券当前用不了，会员券不纳入本次方案。",
+  "delivered_output": "不加购、不开会员，满足领用条件后还能省 20 元，计算应付为 279 元；当前合计仍是 299 元。\n1. 由你领取满 200 减 20 的店铺券。\n2. 回到购物车核对券是否生效、合计是否为 279 元，再决定是否购买。\n满 500 元券当前用不了，会员券不纳入本次方案。",
+  "run": {
+    "mode": "fixture",
+    "model": "fixture",
+    "prompt_sha256": "9d2095b418e681943a121d859b975e964f85f63d6d403b258a5084bff18eb712"
+  }
+}
