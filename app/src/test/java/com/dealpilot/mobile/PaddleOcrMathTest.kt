@@ -53,7 +53,7 @@ class PaddleOcrMathTest {
 
     @Test fun resizeKeepsBgrOrderAndPadsWithZero() {
         val argb = IntArray(4) { 0xff102030.toInt() } // r=0x10 g=0x20 b=0x30
-        val out = PaddleOcrMath.resizeChw(argb, 2, 0, 0, 2, 2, 2, 2, 3) { _, v -> v }
+        val out = PaddleOcrMath.resizeChw(argb, 2, 0, 0, 2, 2, 2, 2, 3, FloatArray(3) { 1f }, FloatArray(3))
         assertEquals(0x30.toFloat(), out[0], 1e-4f)      // channel 0 = blue
         assertEquals(0x10.toFloat(), out[2 * 6], 1e-4f)  // channel 2 = red
         assertEquals(0f, out[2], 1e-6f)                  // padded column

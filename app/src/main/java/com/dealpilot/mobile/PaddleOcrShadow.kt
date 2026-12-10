@@ -22,10 +22,13 @@ class PaddleOcrShadow(private val context: Context) {
     private val executor = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(2), ThreadPoolExecutor.DiscardPolicy())
     private val engine by lazy {
         val env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
+        // Measured on the Mi 10: detection uses 4 intra-op threads; line crops are
+        // small, so 4 single-threaded recognitions in parallel are faster (0.80 -> 0.41 s/page).
+        val detOptions = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
+        val recOptions = OrtSession.SessionOptions().apply { setIntraOpNumThreads(1) }
         fun asset(name: String) = context.assets.open("ppocr/$name").use { it.readBytes() }
-        PaddleOcr(env, env.createSession(asset("v6_tiny_det.onnx"), options), env.createSession(asset("v6_tiny_rec.onnx"), options),
-            asset("v6_tiny_dict.txt").toString(Charsets.UTF_8).split("\n").dropLast(1))
+        PaddleOcr(env, env.createSession(asset("v6_tiny_det.onnx"), detOptions), env.createSession(asset("v6_tiny_rec.onnx"), recOptions),
+            asset("v6_tiny_dict.txt").toString(Charsets.UTF_8).split("\n").dropLast(1), recWorkers = 4)
     }
 
     fun submit(path: String, mlkitMs: Long) {
@@ -43,7 +46,8 @@ class PaddleOcrShadow(private val context: Context) {
                 val lines = engine.read(pixels, width, height)
                 val records = JSONArray()
                 lines.forEach { records.put(JSONObject().put("text", it.text).put("bounds", JSONArray(it.bounds.toList())).put("score", it.score.toDouble())) }
-                result.put("ok", true).put("duration_ms", (System.nanoTime() - started) / 1_000_000).put("records", records)
+                result.put("ok", true).put("duration_ms", (System.nanoTime() - started) / 1_000_000)
+                    .put("det_ms", engine.lastDetMs).put("rec_ms", engine.lastRecMs).put("records", records)
             } catch (failure: Throwable) {
                 result.put("ok", false).put("error", failure.javaClass.simpleName)
             }
