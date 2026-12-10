@@ -58,4 +58,13 @@ class PaddleOcrMathTest {
         assertEquals(0x10.toFloat(), out[2 * 6], 1e-4f)  // channel 2 = red
         assertEquals(0f, out[2], 1e-6f)                  // padded column
     }
+
+    @Test fun boundsShrinkToTheInkLikeMlKitBoxes() {
+        val w = 20; val h = 12
+        val argb = IntArray(w * h) { 0xffffffff.toInt() }
+        for (y in 4..7) for (x in 6..13) argb[y * w + x] = 0xff000000.toInt()
+        assertArrayEquals(intArrayOf(6, 4, 14, 8), PaddleOcrMath.tighten(argb, w, intArrayOf(1, 1, 19, 11)))
+        // A box with no ink keeps the detector's bounds.
+        assertArrayEquals(intArrayOf(0, 0, 4, 3), PaddleOcrMath.tighten(argb, w, intArrayOf(0, 0, 4, 3)))
+    }
 }

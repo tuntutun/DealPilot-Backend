@@ -12,7 +12,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 109
-        versionName = "0.5.108-ppocr-speed"
+        versionName = "0.5.108-ppocr-main"
         buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

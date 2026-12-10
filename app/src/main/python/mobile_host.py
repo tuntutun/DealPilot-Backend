@@ -405,7 +405,9 @@ class AndroidTextReader:
                 self._persist(path, oid, result)
                 return result
             result = _rpc(self.bridge, 'ocr', {'path': path})
-            result.update(engine='android_mlkit_chinese', engine_version='16.0.1', observation_id=oid,
+            engine = result.get('engine') or 'android_mlkit_chinese'
+            result.update(engine=engine, engine_version='16.0.1' if engine == 'android_mlkit_chinese' else 'v6_tiny',
+                          observation_id=oid,
                           image_sha256=image_sha, cache_hit=False,
                           duration_ms=round((time.monotonic() - started) * 1000, 2))
             self.cache[oid] = result
@@ -462,7 +464,7 @@ class AndroidTextReader:
             if (not result.get('ok') or result.get('width')!=frame['width']
                     or result.get('height')!=frame['height'] or not isinstance(result.get('records'),list)):
                 return None
-            result={**result,'source_frame_ref':ref,'image_sha256':image_sha,'engine':'android_mlkit_chinese',
+            result={**result,'source_frame_ref':ref,'image_sha256':image_sha,'engine':result.get('engine') or 'ppocr_v6_tiny',
                     'purpose':'cart_offer_navigation_only'}
             self.cart_offer_cache[key]=copy.deepcopy(result)
             while len(self.cart_offer_cache)>8:
