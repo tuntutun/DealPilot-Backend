@@ -227,6 +227,18 @@ class OfferScan:
                 observation = {**observation, 'verified_cart_photo': True}
         return observation, frame
 
+    def frame_bound(self, observation, scope):
+        """Picture the screen whatever the native page type says, then bind a visible viewer.
+
+        JD's offer drawer leaves the native tree as an UNKNOWN page, which probe()
+        never pictures; 0.5.109 then fell back to the model and left the drawer open.
+        """
+        observation, frame = self.capture(observation, scope)
+        if frame and observation['package'] == self.package:
+            observation = viewer.bind(observation, frame, self.runtime._frame_words(frame))
+            self.seen_visual_drawer = self.seen_visual_drawer or bool(observation.get('offer_surface'))
+        return observation, frame
+
     def entry_diagnostic(self, observation, frame, reason, action=None, previous=None, rebound=None):
         """Record only entry controls, not the product title or the whole screen."""
         def control(view, proposal):
@@ -346,7 +358,7 @@ class OfferScan:
                     if not surface_name(checked) and checked['package'] == self.package:
                         # JD's drawer slides in; 0.5.107 pictured the page beneath it once.
                         self.runtime._pause(self.args[0], .6)
-                        checked,checked_frame=self.probe(self.read(), 'offer-open-recheck')
+                        checked,checked_frame=self.frame_bound(self.read(), 'offer-open-recheck')
                     if not surface_name(checked):
                         self.entry_diagnostic(checked,checked_frame or frame,'opened_surface_unconfirmed',action,observation)
                     return checked,checked_frame
@@ -866,9 +878,12 @@ class OfferScan:
             previous, previous_frame = observation, frame
             observation, frame = self.probe(self.read(), 'offer:%s:%d:%d' % (route, len(seen), stationary))
             if viewer.background_moved(previous, previous_frame, observation, frame):
-                self.issues.append('抽屉未移动但背景发生滚动，已停止并保留当前优惠')
-                self.runtime.store.event(self.args[0], 'GUIDED_OFFER_SCROLL_MISROUTED',
-                    message='优惠滑动落到了背景，已停止该动作',data={'frame_ref':frame['observation_id']})
+                # The drawer did not move but the page behind it did: the drawer is
+                # at its end and the gesture passed through (0.5.109 Taobao). Finish.
+                self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉已到底',
+                    data={'frame_ref': frame['observation_id'], 'basis': 'viewer_end_background_moved',
+                          'surface': observation.get('offer_surface')})
+                self.complete_route(route)
                 break
             if tab_pass and frame and surface_name(observation)==section and self.tab_after_scroll(previous,previous_frame,observation,frame,route):
                 break
@@ -980,7 +995,11 @@ class OfferScan:
                     str(fresh.get('observation_id') or '')+':'+uuid.uuid4().hex)
                 if ordinary_frame and surface_name(ordinary):current=ordinary
                 else:return self.semantic_close(current,kind)
-            else:return self.semantic_close(current,kind)
+            else:
+                # A drawer recognized in its own picture closes by its ✕, no model needed.
+                bound,_=self.frame_bound(fresh,'restore-visual:'+uuid.uuid4().hex)
+                if not surface_name(bound):return self.semantic_close(current,kind)
+                current=bound
         for _ in range(3):
             if ready(current) and not current.get('offer_surface'):
                 self.observation = current

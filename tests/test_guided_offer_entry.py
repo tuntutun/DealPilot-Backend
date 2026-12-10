@@ -99,13 +99,15 @@ class OfferEntryTests(unittest.TestCase):
         scan.action=Mock(return_value=True)
         scan.after=Mock(return_value=observed)
         scan.probe=Mock(return_value=(observed,frame))
+        scan.frame_bound=Mock(return_value=(observed,frame))
         with patch('guided_offer_scan.pages.page',return_value='PRODUCT_DETAIL'):
             result,_=scan.find(observed,frame)
             self.assertIsNone(surface_name(result))
         scan.action.assert_called_once()
         self.assertEqual(scan.action.call_args.args[1]['target_id'],'first')
         # One later picture for a drawer still sliding in; never a second tap.
-        self.assertEqual([c.args[1] for c in scan.probe.call_args_list],['offer-open-check','offer-open-recheck'])
+        scan.probe.assert_called_once_with(observed,'offer-open-check')
+        self.assertEqual(scan.frame_bound.call_args.args[1],'offer-open-recheck')
         self.assertEqual(scan.entry_result,'opened_surface_unconfirmed')
         self.assertFalse(scan.opened_surface)
 
