@@ -750,7 +750,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                         GuidedSurface.readOnlyOfferTab(args.optString("target_text"),rect.top,rect.bottom,c.top,c.bottom)
                     val close=args.has("visual_offer_close") && !args.optBoolean("visual_offer_tab") && args.optString("native_intent")=="CLOSE_OFFER_VIEW" && c.width()<=w*.2
                     val expand=args.has("visual_offer_control") && args.optString("native_intent")=="OPEN_OFFER_SECTION" &&
-                        !args.optBoolean("visual_offer_tab") && GuidedSurface.readOnlyOfferExpansion(args.optString("target_text")) && c.width()<=w*.55
+                        !args.optBoolean("visual_offer_tab") && c.width()<=w*.55 &&
+                        (GuidedSurface.readOnlyOfferExpansion(args.optString("target_text")) ||
+                            args.optBoolean("visual_breakdown_row") && GuidedSurface.readOnlyBreakdownRow(args.optString("target_text")))
                     if (!(close || expand || tab) || !rect.contains(c) || c.height()>h*.1 ||
                         !c.contains(args.optInt("x"),args.optInt("y"))) return receipt(false,false,"offer_control_invalid")
                 }

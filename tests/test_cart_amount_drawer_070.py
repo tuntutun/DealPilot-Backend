@@ -60,7 +60,7 @@ class CartAmount070Tests(unittest.TestCase):
     def test_label_variants_still_need_cart_binding_independent_rows_and_unique_close(self):
         for changes in ({'cart_offer_probe':False},{'package':'com.jingdong.app.mall'}):
             self.assertNotIn('offer_surface',self.bound(**changes))
-        for label in ('金額明细','商品总价','店鋪优惠','优惠共减¥1405台计24594','X'):
+        for label in ('金額明细','商品总价','店鋪优惠','优惠共减¥1405台计24594'):
             with self.subTest(missing=label):
                 self.assertNotIn('offer_surface',self.bound([r for r in self.words if r['text']!=label]))
         for original,text in (('金額明细','金钱明细'),
@@ -76,10 +76,12 @@ class CartAmount070Tests(unittest.TestCase):
         variants=[self.altered('金額明细',source_frame_ref='old'),
                   self.altered('金額明细',bounds=[10,558,240,618]),
                   self.altered('金額明细',bounds=[520,850,754,910]),
-                  self.altered('优惠共减¥1405台计24594',bounds=[369,2500,1166,2558]),
-                  self.altered('X',bounds=[1170,2300,1221,2353])]
+                  self.altered('优惠共减¥1405台计24594',bounds=[369,2500,1166,2558])]
         for words in variants:
             self.assertNotIn('offer_surface',self.bound(words))
+        # An OCR ✕ far from the heading is ignored; the real glyph is found in pixels.
+        for words in (self.altered('X',bounds=[1170,2300,1221,2353]),[r for r in self.words if r['text']!='X']):
+            self.assertEqual(self.bound(words)['offer_surface']['close_bounds'],[1168,598,1221,651])
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'blank.png';Image.new('RGB',(1280,2772),'white').save(path)
             self.frame['screenshot_path']=str(path)
@@ -87,9 +89,11 @@ class CartAmount070Tests(unittest.TestCase):
 
     def test_summary_never_becomes_an_extra_discount_or_authorizes_uncertain_expansion(self):
         bound=self.bound()
-        self.assertEqual(viewer.cart_discount_state(bound,self.words),'unknown')
-        self.assertIsNone(viewer.expand(bound,self.words,[]),
-                          'the original -y1405v is not a proven currency/arrow control')
+        # The original "-y1405v" is not trusted for its arrow; the ∨ in pixels is.
+        self.assertEqual(viewer.cart_discount_state(bound,self.words),'collapsed')
+        action=viewer.expand(bound,self.words,[])
+        self.assertEqual((action['target_text'],action['visual_offer_control']),('店铺优惠',[1185,1409,1243,1455]))
+        self.assertTrue(action['visual_breakdown_row'])
         self.assertFalse(viewer.content_ended(bound,self.words))
         facts,_=read_offers({'surface':bound['offer_surface']},self.words,[],
                            DATA['observation_id'],{'width':1280,'height':2772})

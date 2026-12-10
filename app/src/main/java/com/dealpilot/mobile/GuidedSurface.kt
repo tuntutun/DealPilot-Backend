@@ -20,7 +20,10 @@ internal object GuidedSurface {
         label in setOf("已享受优惠", "可再享优惠", "开通立享") && viewerBottom>viewerTop &&
             controlTop>=viewerTop && controlBottom>controlTop && controlBottom<=viewerTop+(viewerBottom-viewerTop)*.15
     fun readOnlyOfferExpansion(label: String): Boolean =
-        Regex("(?:已享优惠详情|展开优惠明细|查看全部优惠|查看更多(?:\\(\\d+\\)|（\\d+）)?)").matches(label)
+        Regex("(?:已享优惠详情|展开优惠明细|查看全部优惠|全部优惠|查看更多(?:\\(\\d+\\)|（\\d+）)?)").matches(label)
+    /** Folded rows of a cart "金额明细" sheet, expanded by their own arrow. */
+    fun readOnlyBreakdownRow(label: String): Boolean =
+        label in setOf("店铺优惠", "店铺满减", "官方立减", "平台优惠", "跨店满减", "促销", "优惠券", "红包")
     private val sensitive = Regex("验证码|密码登录|手机号登录|安全验证|滑动验证|拖动滑块|操作.{0,4}频繁|访问受限|账号异常|提交订单|确认订单|收银台|支付密码|京东验证|快速验证|请(?:先)?登录|登录后继续")
     private fun words(state: JSONObject): List<String> {
         val nodes = state.optJSONArray("targets") ?: return emptyList()

@@ -223,4 +223,14 @@ class GuidedSurfaceTest {
         assertTrue(OverlayProgress.from(payload)!!.headline.contains("已选2件合计"))
         assertTrue(OverlayProgress.from(payload)!!.body.contains("满300减20"))
     }
+
+    @Test fun offerExpansionLabelsStayReadOnly() {
+        // JD's applied-offer card and the folded rows of a cart amount sheet (0.5.107).
+        assertTrue(GuidedSurface.readOnlyOfferExpansion("全部优惠"))
+        for (label in listOf("店铺优惠", "店铺满减", "促销", "优惠券", "红包")) assertTrue(label, GuidedSurface.readOnlyBreakdownRow(label))
+        for (label in listOf("领券结算", "结算(1)", "领取", "立即领取", "全部优惠(2)领取")) {
+            assertFalse(label, GuidedSurface.readOnlyBreakdownRow(label))
+            assertFalse(label, GuidedSurface.readOnlyOfferExpansion(label))
+        }
+    }
 }

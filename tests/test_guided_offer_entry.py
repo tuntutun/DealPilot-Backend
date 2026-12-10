@@ -104,7 +104,8 @@ class OfferEntryTests(unittest.TestCase):
             self.assertIsNone(surface_name(result))
         scan.action.assert_called_once()
         self.assertEqual(scan.action.call_args.args[1]['target_id'],'first')
-        scan.probe.assert_called_once_with(observed,'offer-open-check')
+        # One later picture for a drawer still sliding in; never a second tap.
+        self.assertEqual([c.args[1] for c in scan.probe.call_args_list],['offer-open-check','offer-open-recheck'])
         self.assertEqual(scan.entry_result,'opened_surface_unconfirmed')
         self.assertFalse(scan.opened_surface)
 
