@@ -31,6 +31,7 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     private val pending = ConcurrentHashMap<String, String>()
     private val cancelledRequests = ConcurrentHashMap.newKeySet<String>()
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
+    private val shadowOcr by lazy { PaddleOcrShadow(context) }
     @Volatile var owner = "NONE"
     @Volatile var ownerTask: String? = null
     fun request(method: String, payload: String): String = try {
@@ -91,7 +92,9 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     private fun ocr(path: String): JSONObject {
         val bitmap = BitmapFactory.decodeFile(path) ?: error("截图不可读")
         try {
+            val started = System.nanoTime()
             val records = imageText(bitmap)
+            shadowOcr.submit(path, (System.nanoTime() - started) / 1_000_000)
             return JSONObject().put("ok", true).put("records", records).put("width", bitmap.width).put("height", bitmap.height)
         } finally { bitmap.recycle() }
     }
