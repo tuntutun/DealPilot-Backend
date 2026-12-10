@@ -343,6 +343,10 @@ class OfferScan:
                     return current,None
                 if current['package'] == self.package and not surface_name(current):
                     checked,checked_frame=self.probe(current, 'offer-open-check')
+                    if not surface_name(checked) and checked['package'] == self.package:
+                        # JD's drawer slides in; 0.5.107 pictured the page beneath it once.
+                        self.runtime._pause(self.args[0], .6)
+                        checked,checked_frame=self.probe(self.read(), 'offer-open-recheck')
                     if not surface_name(checked):
                         self.entry_diagnostic(checked,checked_frame or frame,'opened_surface_unconfirmed',action,observation)
                     return checked,checked_frame

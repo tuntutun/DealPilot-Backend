@@ -73,7 +73,8 @@ class NestedOfferEntryTests(unittest.TestCase):
         scan.find(current,frame)
         scan.action.assert_called_once()
         self.assertEqual(scan.action.call_args.args[1]['target_id'],'n29')
-        scan.probe.assert_called_once_with(current,'offer-open-check')
+        # One later picture for a drawer still sliding in; never a second tap.
+        self.assertEqual([c.args[1] for c in scan.probe.call_args_list],['offer-open-check','offer-open-recheck'])
         self.assertEqual(scan.entry_result,'opened_surface_unconfirmed')
         self.assertFalse(scan.opened_surface)
 

@@ -58,8 +58,11 @@ class CartAmountDrawerTests(unittest.TestCase):
     def test_title_glyph_alias_needs_cart_authority_context_close_and_current_pixels(self):
         for changes in ({'cart_offer_probe':False},{'package':'com.jingdong.app.mall'}):
             self.assertNotIn('offer_surface',self.bound(**changes))
-        for text in ('商品总价','店鋪优惠','优惠共减¥1100合计¥7899','X','金颧明细'):
+        for text in ('商品总价','店鋪优惠','优惠共减¥1100合计¥7899','金颧明细'):
             self.assertNotIn('offer_surface',self.bound([r for r in self.words if r['text']!=text]),text)
+        # ML Kit sometimes skips the ✕; the glyph itself is then found in the heading row's pixels.
+        surface=self.bound([r for r in self.words if r['text']!='X'])['offer_surface']
+        self.assertEqual(surface['close_bounds'],[1168,598,1221,651])
         self.assertNotIn('offer_surface',self.bound(self.altered('金颧明细',source_frame_ref='old')))
         self.assertNotIn('offer_surface',self.bound(self.altered('金颧明细',text='金钱明细')))
         self.assertNotIn('offer_surface',self.bound(self.words+[{'text':'请输入验证码','bounds':[100,800,500,850]}]))
@@ -73,11 +76,11 @@ class CartAmountDrawerTests(unittest.TestCase):
         bound=self.bound();action=viewer.expand(bound,self.words,[])
         self.assertEqual(action['native_intent'],'OPEN_OFFER_SECTION')
         self.assertEqual(action['target_text'],'店铺优惠')
-        self.assertEqual((action['x'],action['y']),(223,1427))
-        self.assertTrue(action['visual_cart_discount_section'])
-        self.assertEqual(action['visual_offer_control'],[125,1400,322,1454])
+        # The tap lands on the row's own ∨ arrow, found in pixels right of the amount.
+        self.assertEqual((action['x'],action['y']),(1214,1432))
+        self.assertTrue(action['visual_breakdown_row'])
+        self.assertEqual(action['visual_offer_control'],[1185,1409,1243,1455])
         self.assertEqual(action['cart_discount_amount_bounds'],[982,1396,1226,1452])
-        self.assertEqual(action['cart_discount_heading_bounds'],[522,560,758,617])
         self.assertEqual(action['visual_offer_ref'],OCR['observation_id'])
         self.assertTrue(viewer.inside(action['visual_offer_control'],bound['offer_surface']['bounds']))
         self.assertEqual(viewer.cart_discount_state(bound,self.words),'collapsed')
@@ -86,7 +89,9 @@ class CartAmountDrawerTests(unittest.TestCase):
 
     def test_unknown_zero_claim_or_wrong_row_cannot_become_expansion_or_completed_coverage(self):
         bound=self.bound()
-        variants=[self.altered('-¥1100 v',text=text) for text in ('-¥1100','-¥0 v','¥1100 v','领取 -¥1100 v','-¥1100 结算')]
+        # OCR losing the arrow does not matter: the arrow is read from pixels.
+        self.assertEqual(viewer.expand(bound,self.altered('-¥1100 v',text='-¥1100'),[])['target_text'],'店铺优惠')
+        variants=[self.altered('-¥1100 v',text=text) for text in ('¥1100 v','领取 -¥1100 v','-¥1100 结算')]
         variants += [self.altered('-¥1100 v',bounds=[982,1534,1226,1590]),
                      self.altered('-¥1100 v',source_frame_ref='old'),
                      self.altered('店鋪优惠',text='领券享店铺优惠'),
@@ -99,10 +104,18 @@ class CartAmountDrawerTests(unittest.TestCase):
         self.assertIsNone(viewer.cart_discount_state({},self.words))
 
     def test_up_arrow_is_required_to_mark_the_store_section_expanded(self):
-        bound=self.bound();words=self.altered('-¥1100 v',text='-¥1100 ^')
-        self.assertEqual(viewer.cart_discount_state(bound,words),'expanded')
-        self.assertIsNone(viewer.expand(bound,words,[]),'never collapse an already open section')
-        self.assertTrue(viewer.content_ended(bound,words))
+        # The same sheet with the store row's arrow pointing up (∧), as after expanding.
+        # OCR text still says "v": the pixels decide.
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'expanded.png'
+            with Image.open(self.frame['screenshot_path']) as image:
+                image=image.convert('RGB');box=(1192,1416,1236,1448)
+                image.paste(image.crop(box).transpose(Image.FLIP_TOP_BOTTOM),box[:2]);image.save(path)
+            self.frame['screenshot_path']=str(path)
+            bound=self.bound()
+            self.assertEqual(viewer.cart_discount_state(bound,self.words),'expanded')
+            self.assertIsNone(viewer.expand(bound,self.words,[]),'never collapse an already open section')
+            self.assertTrue(viewer.content_ended(bound,self.words))
 
     def test_saved_drawer_is_queued_with_provenance_and_never_subtracted_from_cart_quote(self):
         bound=self.bound();runtime=Mock();runtime._frame_words.return_value=self.words

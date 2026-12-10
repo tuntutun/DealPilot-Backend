@@ -7,27 +7,59 @@ def inside(box, region):
     return isinstance(box,list) and len(box) == 4 and all(type(v) is int for v in box) and region[0] <= box[0] < box[2] <= region[2] and region[1] <= box[1] < box[3] <= region[3]
 
 
+AMOUNT_HEADING = re.compile(r'金[额額颧颜]{1,2}明细')  # OCR: 金額明细 / 金颧明细 / 金额颧明细 / 金颜明细
+
+
 def cart_amount_heading(observation, frame, records):
     """A known heading glyph error needs this cart's independent summary rows.
 
     This repairs only the viewer's name, never prices or discount amounts.
     The caller must additionally prove the close control and modal image edge.
+    Taobao shows a store-discount row and an "优惠共减…合计" summary; JD shows a
+    "共减" row. Both list "商品总价" first.
     """
-    if not observation.get('cart_offer_probe') or observation.get('package') != 'com.taobao.taobao':
+    package=observation.get('package')
+    if not observation.get('cart_offer_probe') or package not in {'com.taobao.taobao','com.jingdong.app.mall'}:
         return None
     w,h=frame['width'],frame['height']
-    candidates=[row for row in records if row['text'].strip() in {'金额明细','金額明细','金颧明细'}
+    candidates=[row for row in records if AMOUNT_HEADING.fullmatch(row['text'].strip())
                 and w*.27 < (row['bounds'][0]+row['bounds'][2])/2 < w*.73
                 and h*.15 < row['bounds'][1] < h*.65]
     if len(candidates)!=1:
         return None
     heading=candidates[0]
-    content=[row['text'].strip().replace('鋪','铺') for row in records
+    content=[re.sub(r'\s+','',row['text']).replace('鋪','铺') for row in records
              if heading['bounds'][3]<row['bounds'][1]<h*.85]
-    if (not any(text=='商品总价' for text in content) or not any(text=='店铺优惠' for text in content)
-            or not any(re.search(r'优惠共减[¥￥]?\d+(?:\.\d+)?\s*[合台]计[¥￥]?\d',text) for text in content)):
+    if not any(text.startswith('商品总价') for text in content):
+        return None
+    if package=='com.taobao.taobao':
+        if (not any(text.startswith('店铺优惠') for text in content)
+                or not any(re.search(r'优惠共减[¥￥]?\d+(?:\.\d+)?[合台]计[¥￥]?\d',text) for text in content)):
+            return None
+    elif not any(re.fullmatch(r'共[减減滅]',text) for text in content):
         return None
     return heading
+
+
+def close_icon(frame, heading):
+    """The sheet's ✕ when OCR skipped it: one thin, square glyph at the heading row's right end."""
+    from PIL import Image
+    w,h=frame['width'],frame['height'];l,t,r,b=heading['bounds']
+    x0,y0,x1,y1=int(w*.85),max(0,t-int(h*.015)),w-2,min(h,b+int(h*.015))
+    with Image.open(frame['screenshot_path']) as im:
+        if im.size!=(w,h):return None
+        g=im.convert('L').crop((x0,y0,x1,y1))
+    px=g.load();W,H=g.size
+    border=sorted([px[x,0] for x in range(W)]+[px[x,H-1] for x in range(W)])
+    bg=border[len(border)//2]
+    ink=[(x,y) for y in range(H) for x in range(W) if abs(px[x,y]-bg)>70]
+    if not ink:return None
+    xs=[x for x,_ in ink];ys=[y for _,y in ink]
+    bw=max(xs)-min(xs)+1;bh=max(ys)-min(ys)+1
+    if not (w*.02<=bw<=w*.07 and .7<=bw/bh<=1.4 and len(ink)<bw*bh*.5):return None
+    cells={(int((x-min(xs))*3/bw),int((y-min(ys))*3/bh)) for x,y in ink}
+    if not {(0,0),(2,0),(1,1),(0,2),(2,2)}<=cells:return None  # both diagonals cross in the middle
+    return {'text':'X','bounds':[x0+min(xs),y0+min(ys),x0+max(xs)+1,y0+max(ys)+1],'source':'pixels'}
 
 
 def tab_records(records):
@@ -171,6 +203,8 @@ def identify(observation, frame, records):
     if not (pages.breakdown(labels) or jd_tabs
             or (heading or image_heading or tab_strip) and any(pages.OFFER.search(s) for s in labels)):
         return None
+    if not close and amount_heading:
+        close = [c for c in [close_icon(frame, amount_heading)] if c]
     if len(close) != 1:
         # Accessible viewers retain their native scoped controls. Never invent
         # a visual drawer from a background heading or missing close icon.
@@ -199,7 +233,7 @@ def identify(observation, frame, records):
         return None
     bounds = [0, top, w, bottom]
     if amount_heading and (not inside(amount_heading['bounds'],bounds)
-                           or amount_heading['bounds'][3]>close_box[3]
+                           or amount_heading['bounds'][1]>close_box[3]
                            or abs((sum(amount_heading['bounds'][1::2])-sum(close_box[1::2]))/2)>h*.06):
         return None
     content = [int(w * .06), close_box[3] + 8, int(w * .94), bottom - 8]
@@ -207,7 +241,8 @@ def identify(observation, frame, records):
             'close_bounds': close_box, 'source': 'saved_image',
             'name': ('金额明细' if amount_heading else '京东优惠明细' if observation.get('package')=='com.jingdong.app.mall' and tab_strip else
                      pages.label(heading) if heading else image_heading['text'].strip() if image_heading else '商品优惠明细'),
-            **({'kind':'cart_amount_breakdown','heading_bounds':amount_heading['bounds']} if amount_heading else {})}
+            **({'kind':'cart_amount_breakdown','heading_bounds':amount_heading['bounds'],
+                'image':frame['screenshot_path']} if amount_heading else {})}
 
 
 # Taobao closes its drawer with an estimate disclaimer under the last offer.
@@ -314,7 +349,9 @@ def expand(observation, records, visited):
         # JD exposes remaining rows as "查看更多(1)" inside this drawer.
         # Match the entire short label, not a link to another product/activity.
         more = re.fullmatch(r'\s*查看更多\s*(?:[（(]\d{1,2}[)）])?\s*[vV∨⌄﹀<>›]?\s*',text)
-        labels=('已享优惠详情','展开优惠明细','查看全部优惠') + (('查看更多',) if more else ())
+        # JD's applied-offer card folds its rows behind "全部优惠(2)".
+        every = re.fullmatch(r'\s*全部优惠\s*[（(]\d{1,2}[)）]\s*[vV∨⌄﹀<>›]?\s*',text)
+        labels=('已享优惠详情','展开优惠明细','查看全部优惠') + (('查看更多',) if more else ()) + (('全部优惠',) if every else ())
         for label in labels:
             if label in visited or label not in text or not inside(row['bounds'],surface['bounds']): continue
             if re.search(r'领取|领券|入会|开通|购买|结算',row['text']): continue
@@ -326,32 +363,88 @@ def expand(observation, records, visited):
     return None
 
 
-def _cart_discount_control(observation, records):
-    surface=observation.get('offer_surface') or {}
-    if (observation.get('package')!='com.taobao.taobao' or surface.get('kind')!='cart_amount_breakdown'
-            or not surface.get('ref')):
-        return None
+# Folded rows of a cart "金额明细" sheet (Taobao, JD). Only these labels expand.
+BREAKDOWN_ROWS = ('店铺优惠', '店铺满减', '官方立减', '平台优惠', '跨店满减', '促销', '优惠券', '红包')
+# A negative amount, optionally followed by the arrow as OCR saw it; nothing else.
+NEGATIVE_AMOUNT = re.compile(r'[-−－一~]\s*[¥￥yY]?\s*\d[\d.,]*\s*[vV∨⌄﹀^⌃∧<>、]?')
+
+
+def chevron(path, box, width):
+    """State of the small ∨/∧ after an amount, read from pixels, not OCR.
+
+    OCR drops or misreads the arrow ("一¥115v", "-¥22.01 ", a separate "V").
+    The arrow is the right-most glyph, separated from the digits, wider than
+    tall and much shorter than the digits; ∨ is wide at the top, ∧ at the bottom.
+    Returns (state, bounds) or (None, None).
+    """
+    from PIL import Image
+    l, t, r, b = box
+    with Image.open(path) as im:
+        x0, x1 = max(0, l), min(im.width, r+int(width*.06))
+        y0, y1 = max(0, t-4), min(im.height, b+4)
+        g = im.convert('L').crop((x0, y0, x1, y1))
+    W, H = g.size
+    px = g.load()
+    border = sorted([px[x, 0] for x in range(W)]+[px[x, H-1] for x in range(W)])
+    bg = border[len(border)//2]
+    ink = [[abs(px[x, y]-bg) > 70 for x in range(W)] for y in range(H)]
+    runs = []
+    for x in range(W):
+        if any(ink[y][x] for y in range(H)):
+            if runs and x-runs[-1][1] <= 3:
+                runs[-1][1] = x
+            else:
+                runs.append([x, x])
+    if len(runs) < 2:
+        return None, None
+    s, e = runs[-1]
+    rows = [y for y in range(H) if any(ink[y][x] for x in range(s, e+1))]
+    top, bottom = rows[0], rows[-1]
+    ih, iw = bottom-top+1, e-s+1
+    if runs[-1][0]-runs[-2][1] < 4 or iw < ih*1.2 or ih > (b-t)*.6 or ih < 4:
+        return None, None
+    def spread(y):
+        xs = [x for x in range(s, e+1) if ink[y][x]]
+        return xs[-1]-xs[0]+1 if xs else 0
+    third = max(1, ih//3)
+    upper = max(spread(y) for y in range(top, top+third))
+    lower = max(spread(y) for y in range(bottom-third+1, bottom+1))
+    bounds = [x0+s, y0+top, x0+e+1, y0+bottom+1]
+    if upper >= lower*1.6:
+        return 'collapsed', bounds
+    if lower >= upper*1.6:
+        return 'expanded', bounds
+    return None, None
+
+
+def breakdown_rows(observation, records):
+    """Known labelled rows of this sheet whose amount ends in a visible arrow."""
+    surface = observation.get('offer_surface') or {}
+    if surface.get('kind') != 'cart_amount_breakdown' or not surface.get('ref') or not surface.get('image'):
+        return []
     from guided_offer_regions import valid_records
-    rows=[r for r in valid_records(records) if inside(r['bounds'],surface['bounds'])
-          and r.get('source_frame_ref',surface['ref'])==surface['ref']]
-    w=observation['width'];h=observation['height']
-    labels=[r for r in rows if r['text'].strip().replace('鋪','铺')=='店铺优惠'
-            and r['bounds'][0]<w*.4 and r['bounds'][2]<w*.55
-            and surface['content_bounds'][1]<r['bounds'][1]<surface['content_bounds'][3]-h*.06]
-    matches=[]
-    for label in labels:
-        l,t,r,b=label['bounds']
-        for amount in rows:
-            box=amount['bounds'];text=re.sub(r'\s+','',amount['text'])
-            matched=re.fullmatch(r'[-−][¥￥](\d+(?:\.\d{1,2})?)([vV∨﹀⌄^⌃∧↑])',text)
-            if (not matched or not any(c in '123456789' for c in matched[1])
-                    or box[0]<w*.65 or box[1]<surface['content_bounds'][1]
-                    or box[3]>surface['content_bounds'][3] or max(b-t,box[3]-box[1])>h*.055
-                    or min(b,box[3])-max(t,box[1])<min(b-t,box[3]-box[1])*.5):
-                continue
-            matches.append({'label':label['bounds'],'amount':box,
-                            'state':'collapsed' if matched[2] in 'vV∨﹀⌄' else 'expanded'})
-    return matches[0] if len(matches)==1 else None
+    rows = [r for r in valid_records(records) if inside(r['bounds'], surface['bounds'])
+            and r.get('source_frame_ref', surface['ref']) == surface['ref']]
+    w = observation['width']
+    top, bottom = surface['content_bounds'][1], surface['content_bounds'][3]
+    found = []
+    for label in rows:
+        text = re.sub(r'\s+', '', label['text']).replace('鋪', '铺')
+        name = next((n for n in BREAKDOWN_ROWS if text.startswith(n)), None)
+        lb = label['bounds']
+        if not name or lb[0] > w*.4 or not (top < lb[1] and lb[3] < bottom):
+            continue
+        amounts = [a for a in rows if a['bounds'][0] > w*.55 and NEGATIVE_AMOUNT.fullmatch(a['text'].strip())
+                   and min(lb[3], a['bounds'][3])-max(lb[1], a['bounds'][1])
+                   >= min(lb[3]-lb[1], a['bounds'][3]-a['bounds'][1])*.5]
+        if len(amounts) != 1:
+            continue
+        state, arrow = chevron(surface['image'], amounts[0]['bounds'], w)
+        if state:
+            found.append({'label': name, 'label_bounds': lb, 'amount': amounts[0]['bounds'],
+                          'state': state, 'arrow': arrow})
+    # Two labels on one amount line means the row pairing is not proven.
+    return [row for row in found if sum(other['amount'] == row['amount'] for other in found) == 1]
 
 
 def cart_discount_state(observation, records):
@@ -364,23 +457,27 @@ def cart_discount_state(observation, records):
                 or heading and pages.label(heading)=='金额明细'):
             return 'unknown'
         return None
-    control=_cart_discount_control(observation, records)
-    return control['state'] if control else 'unknown'
+    rows=breakdown_rows(observation, records)
+    if any(row['state']=='collapsed' for row in rows):
+        return 'collapsed'
+    if rows or observation.get('package')!='com.taobao.taobao':
+        return 'expanded'
+    return 'unknown'  # Taobao always folds its store discount; no arrow means unread.
 
 
 def cart_discount_section(observation, records, visited):
-    """Expand a folded summary row, never a claim control or checkout button."""
-    if '店铺优惠' in visited:
-        return None
-    control=_cart_discount_control(observation, records)
-    if not control or control['state']!='collapsed':
-        return None
-    surface=observation['offer_surface'];l,t,r,b=control['label']
-    return {'type':'tap','native_intent':'OPEN_OFFER_SECTION','target_text':'店铺优惠',
-        'x':(l+r)//2,'y':(t+b)//2,'visual_offer_ref':surface['ref'],
-        'offer_bounds':surface['bounds'],'visual_offer_control':control['label'],
-        'visual_cart_discount_section':True,'cart_discount_heading_bounds':surface['heading_bounds'],
-        'cart_discount_amount_bounds':control['amount']}
+    """Expand one folded summary row by its own arrow, never a claim control or checkout button."""
+    surface=observation.get('offer_surface') or {}
+    for row in breakdown_rows(observation, records):
+        if row['state']!='collapsed' or row['label'] in visited:
+            continue
+        l,t,r,b=row['arrow'];pad=14
+        box=[max(surface['bounds'][0],l-pad),t-pad,min(surface['bounds'][2],r+pad),b+pad]
+        return {'type':'tap','native_intent':'OPEN_OFFER_SECTION','target_text':row['label'],
+            'x':(box[0]+box[2])//2,'y':(box[1]+box[3])//2,'visual_offer_ref':surface['ref'],
+            'offer_bounds':surface['bounds'],'visual_offer_control':box,'visual_breakdown_row':True,
+            'cart_discount_amount_bounds':row['amount']}
+    return None
 
 
 OFFER_TABS = ('已享受优惠', '可再享优惠', '开通立享')
