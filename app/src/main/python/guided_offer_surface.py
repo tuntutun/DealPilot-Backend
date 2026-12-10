@@ -108,9 +108,9 @@ def cart_entry(frame, records):
     jd_proof=jd_cart_footer_proof(frame,rows)
     for row in rows:
         text=footer.normalized(row['text'])
-        match=re.fullmatch(r'(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\d+(?:\.\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›]?',text)
+        match=re.fullmatch(r'(?:(?:共[减減]|已[减減]|已优惠)[¥￥]?\d+(?:\.\d+)?(?:元)?[|丨1]?)?(查看明细|优惠明细)[へ^⌃∧>›入一]?',text)
         if not match and jd_proof:
-            match=re.fullmatch(r'共[减減滅]{1,2}[¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人]?',text)
+            match=re.fullmatch(r'共[减減滅]{1,2}[¥￥]?\d{1,8}(?:\.\d{1,2})?(?:元)?[|丨1]?(明细)[へ^⌃∧>›人入一]?',text)
         if not match:
             continue
         l,t,r,b=row['bounds']

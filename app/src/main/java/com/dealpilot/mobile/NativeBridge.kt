@@ -31,7 +31,9 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     private val pending = ConcurrentHashMap<String, String>()
     private val cancelledRequests = ConcurrentHashMap.newKeySet<String>()
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
-    private val shadowOcr by lazy { PaddleOcrShadow(context) }
+    private val paddleOcr by lazy { PaddleOcrRuntime(context) }
+    /** Engine of the last [imageText] call, reported with "ocr" results. */
+    @Volatile var lastOcrEngine = "ppocr_v6_tiny"
     @Volatile var owner = "NONE"
     @Volatile var ownerTask: String? = null
     fun request(method: String, payload: String): String = try {
@@ -81,6 +83,12 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     }
     private fun phone() = PhoneAccessibilityService.instance ?: error("请在手机设置中开启 DealPilot 手机端屏幕辅助")
     internal fun imageText(bitmap: Bitmap): JSONArray {
+        try {
+            return paddleOcr.records(bitmap).also { lastOcrEngine = "ppocr_v6_tiny" }
+        } catch (failure: Throwable) {
+            android.util.Log.w("DealPilotOcr", "PP-OCR failed, using ML Kit", failure)
+        }
+        lastOcrEngine = "android_mlkit_chinese"
         val result = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 8, TimeUnit.SECONDS)
         val records = JSONArray()
         for (block in result.textBlocks) for (line in block.lines) {
@@ -92,10 +100,9 @@ class NativeBridge(private val context: Context, private val vault: SecretVault)
     private fun ocr(path: String): JSONObject {
         val bitmap = BitmapFactory.decodeFile(path) ?: error("截图不可读")
         try {
-            val started = System.nanoTime()
             val records = imageText(bitmap)
-            shadowOcr.submit(path, (System.nanoTime() - started) / 1_000_000)
             return JSONObject().put("ok", true).put("records", records).put("width", bitmap.width).put("height", bitmap.height)
+                .put("engine", lastOcrEngine)
         } finally { bitmap.recycle() }
     }
     private fun cartOfferOcr(path: String, packageName: String): JSONObject {

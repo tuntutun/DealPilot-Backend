@@ -19,24 +19,42 @@ data class OcrLine(val text: String, val bounds: IntArray, val score: Float)
  * 48 with CTC decoding. Screenshots are upright, so boxes are axis-aligned.
  */
 class PaddleOcr(private val env: OrtEnvironment, private val det: OrtSession,
-                private val rec: OrtSession, dictionary: List<String>) {
+                private val rec: OrtSession, dictionary: List<String>, private val minRecWidth: Int = 320,
+                private val recWorkers: Int = 1) {
     private val chars = dictionary + " "
+    // Short line crops barely use intra-op threads, so lines run side by side.
+    private val pool by lazy {
+        java.util.concurrent.Executors.newFixedThreadPool(recWorkers) { Thread(it, "ppocr-rec").apply { isDaemon = true } }
+    }
+
+    /** Milliseconds of the last [read]: detection (with its pre/post steps) and recognition. */
+    @Volatile var lastDetMs = 0L
+    @Volatile var lastRecMs = 0L
 
     fun read(argb: IntArray, width: Int, height: Int): List<OcrLine> {
+        val started = System.nanoTime()
         val (dw, dh) = PaddleOcrMath.detSize(width, height)
-        val input = PaddleOcrMath.resizeChw(argb, width, 0, 0, width, height, dw, dh, dw, PaddleOcrMath::detNorm)
+        val input = PaddleOcrMath.resizeChw(argb, width, 0, 0, width, height, dw, dh, dw, PaddleOcrMath.DET_MUL, PaddleOcrMath.DET_ADD)
         val prob = run(det, input, longArrayOf(1, 3, dh.toLong(), dw.toLong())).first
-        val boxes = PaddleOcrMath.sortBoxes(PaddleOcrMath.dbBoxes(prob, dw, dh, width, height))
-        return boxes.mapNotNull { box ->
+        // A full phone screenshot's status bar (clock, icons) is never read; crops keep every line.
+        val statusBar = if (height >= width * 2) height * 0.04 else 0.0
+        val boxes = PaddleOcrMath.sortBoxes(PaddleOcrMath.dbBoxes(prob, dw, dh, width, height)).filter { it[3] > statusBar }
+        val detected = System.nanoTime()
+        lastDetMs = (detected - started) / 1_000_000
+        fun line(box: IntArray): OcrLine? {
             val crop = PaddleOcrMath.crop(argb, width, box)
             val ratio = crop.w.toFloat() / crop.h
-            val imgW = min(3200, (48 * max(320f / 48f, ratio)).toInt())
+            val imgW = min(3200, (48 * max(minRecWidth / 48f, ratio)).toInt())
             val resizedW = min(imgW, ceil(48 * ratio).toInt()).coerceAtLeast(1)
-            val tensor = PaddleOcrMath.resizeChw(crop.argb, crop.w, 0, 0, crop.w, crop.h, resizedW, 48, imgW, PaddleOcrMath::recNorm)
+            val tensor = PaddleOcrMath.resizeChw(crop.argb, crop.w, 0, 0, crop.w, crop.h, resizedW, 48, imgW, PaddleOcrMath.REC_MUL, PaddleOcrMath.REC_ADD)
             val (logits, shape) = run(rec, tensor, longArrayOf(1, 3, 48, imgW.toLong()))
             val (text, score) = PaddleOcrMath.ctcDecode(logits, shape[1].toInt(), shape[2].toInt(), chars)
-            if (text.isBlank()) null else OcrLine(text, box, score)
+            return if (text.isBlank()) null else OcrLine(text, PaddleOcrMath.tighten(argb, width, box), score)
         }
+        val lines = if (recWorkers <= 1) boxes.map(::line)
+            else boxes.map { box -> pool.submit<OcrLine?> { line(box) } }.map { it.get() }
+        lastRecMs = (System.nanoTime() - detected) / 1_000_000
+        return lines.filterNotNull()
     }
 
     private fun run(session: OrtSession, data: FloatArray, shape: LongArray): Pair<FloatArray, LongArray> =
@@ -59,15 +77,18 @@ object PaddleOcrMath {
         return snap((w * ratio).toInt()) to snap((h * ratio).toInt())
     }
 
-    // PaddleX feeds BGR, so channel 0 is blue and uses the first mean/std entry.
+    // Per-channel v * MUL + ADD. PaddleX feeds BGR, so channel 0 is blue and
+    // uses the first ImageNet mean/std entry; recognition maps to [-1, 1].
     private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
     private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
-    fun detNorm(channel: Int, v: Float) = (v / 255f - MEAN[channel]) / STD[channel]
-    fun recNorm(@Suppress("UNUSED_PARAMETER") channel: Int, v: Float) = (v / 255f - 0.5f) / 0.5f
+    val DET_MUL = FloatArray(3) { 1f / (255f * STD[it]) }
+    val DET_ADD = FloatArray(3) { -MEAN[it] / STD[it] }
+    val REC_MUL = FloatArray(3) { 2f / 255f }
+    val REC_ADD = FloatArray(3) { -1f }
 
     /** OpenCV-style bilinear resize of a region into a zero-padded BGR CHW tensor of width [outW]. */
     fun resizeChw(argb: IntArray, stride: Int, rx: Int, ry: Int, rw: Int, rh: Int, dw: Int, dh: Int, outW: Int,
-                  norm: (Int, Float) -> Float): FloatArray {
+                  mul: FloatArray, add: FloatArray): FloatArray {
         val out = FloatArray(3 * dh * outW)
         val sx = rw.toFloat() / dw; val sy = rh.toFloat() / dh
         val x0s = IntArray(dw); val x1s = IntArray(dw); val fxs = FloatArray(dw)
@@ -89,7 +110,7 @@ object PaddleOcrMath {
                     val shift = ch * 8 // BGR: blue is the low byte of ARGB
                     val top = (a shr shift and 255) * (1 - wx) + (b shr shift and 255) * wx
                     val bottom = (c shr shift and 255) * (1 - wx) + (d shr shift and 255) * wx
-                    out[ch * plane + y * outW + x] = norm(ch, top * (1 - wy) + bottom * wy)
+                    out[ch * plane + y * outW + x] = (top * (1 - wy) + bottom * wy) * mul[ch] + add[ch]
                 }
             }
         }
@@ -125,6 +146,25 @@ object PaddleOcrMath {
             boxes += intArrayOf(edge(l - d, kx, srcW), edge(t - d, ky, srcH), edge(r + d, kx, srcW), edge(b + d, ky, srcH))
         }
         return boxes.filter { it[2] - it[0] > 3 && it[3] - it[1] > 3 }
+    }
+
+    /**
+     * Shrink a detection box (DB unclip adds ~5-10 px a side) to the text's ink,
+     * so reported bounds sit like ML Kit's tight boxes that page rules were measured on.
+     */
+    fun tighten(argb: IntArray, stride: Int, box: IntArray): IntArray {
+        val (l, t, r, b) = box.toList()
+        if (r - l < 3 || b - t < 3) return box
+        fun luma(p: Int) = ((p shr 16 and 255) * 299 + (p shr 8 and 255) * 587 + (p and 255) * 114) / 1000
+        val border = ArrayList<Int>()
+        for (x in l until r) { border += luma(argb[t * stride + x]); border += luma(argb[(b - 1) * stride + x]) }
+        for (y in t until b) { border += luma(argb[y * stride + l]); border += luma(argb[y * stride + r - 1]) }
+        border.sort(); val background = border[border.size / 2]
+        var nl = r; var nt = b; var nr = l - 1; var nb = t - 1
+        for (y in t until b) for (x in l until r) if (kotlin.math.abs(luma(argb[y * stride + x]) - background) > 40) {
+            if (x < nl) nl = x; if (x > nr) nr = x; if (y < nt) nt = y; if (y > nb) nb = y
+        }
+        return if (nr < nl || nb < nt) box else intArrayOf(nl, nt, nr + 1, nb + 1)
     }
 
     /** PaddleOCR reading order: top-to-bottom, left-to-right within 10px rows. */
