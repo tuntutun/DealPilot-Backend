@@ -100,7 +100,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "afaccf4f3d69caa6eebdbdafdd5f37d8c3f599b4",
+    "frontend": "080431970dbffd872817a24180f56e8f9a1d6745",
     "algorithm": "ca2893332fff06751ffa3f7eb73eb8f4528f3d16"
   },
   "compatible_cart_recovery": [
