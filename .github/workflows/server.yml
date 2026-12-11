@@ -50,9 +50,13 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.commit || github.sha }}
       - name: Refuse commits that are not on test
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           commit=$(git rev-parse HEAD)
-          git fetch --no-tags origin test
+          # The checkout keeps no credentials; this private repository needs the job token to fetch.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --no-tags origin test
           git merge-base --is-ancestor "$commit" origin/test || { echo "::error::$commit is not on test"; exit 1; }
           echo "COMMIT=$commit" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v6
