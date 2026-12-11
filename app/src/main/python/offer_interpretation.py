@@ -85,11 +85,23 @@ def same_offer(left, right):
         av, bv = left.get(field), right.get(field)
         if av not in (None, 'UNKNOWN') and bv not in (None, 'UNKNOWN') and av != bv:
             return False
+    # The same labelled fields read in another order (one card in two pictures,
+    # "已享优惠；会员券；¥5" vs "¥5；会员券") are one offer. Section headings are not content.
+    if segments(a) == segments(b):
+        return True
     # The same set of numbers can assign different amounts to a threshold or
     # discount. OCR fuzz must never erase that distinction.
     if re.findall(r'\d+(?:\.\d+)?', a) != re.findall(r'\d+(?:\.\d+)?', b):
         return False
     return compact(a) == compact(b) or SequenceMatcher(None, compact(a), compact(b)).ratio() >= .9
+
+
+SECTION_HEADINGS = {'已享优惠', '已享受优惠', '可再享优惠', '更多优惠', '开通立享', '优惠'}
+
+
+def segments(text):
+    parts = {compact(part) for part in re.split(r'[；;\n]', text)}
+    return frozenset(p for p in parts if p and p not in {compact(h) for h in SECTION_HEADINGS})
 
 
 def evidence_refs(row):

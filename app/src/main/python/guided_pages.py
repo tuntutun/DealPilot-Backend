@@ -1358,7 +1358,15 @@ def threshold_note(facts):
     """Describe recorded 满减 rows; the basket total above already reflects the platform's math."""
     found = facts.get('threshold_promotions') or {}
     status = {'applied': '已满足', 'gap': '未满足', 'listed': '页面可见'}
-    rows = ['%s（%s）' % (row['text'], status.get(row['status'], '待核')) for row in found.get('promotions', [])]
+    rows, seen = [], set()
+    for row in found.get('promotions', []):
+        # Every cart line repeats its tag ("可享满500减50 >7天价保"); list each rule once.
+        rule = re.search(r'满\s*(\d+(?:\.\d+)?)\s*元?\s*[减減]\s*(\d+(?:\.\d+)?)', row['text'])
+        key = (rule.groups() if rule else row['text'], row['status'])
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append('%s（%s）' % (re.sub(r'^[%\s]+', '', row['text']), status.get(row['status'], '待核')))
     total = found.get('discount_total_minor')
     if total is not None:
         rows.append('底部显示共优惠 %s 元' % yuan(total))

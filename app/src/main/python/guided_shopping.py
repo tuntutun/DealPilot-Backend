@@ -273,7 +273,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             stage, choices = 'cart_wait', ['verify_cart', 'finish']
         elif step in {'add', 'add_selected'}:
             if not AGENT_ADDS_TO_CART and not guide.get('selected_add_handoff'):
-                stage, choices = 'cart_select', ['confirm_cart', 'finish']
+                stage, choices = 'cart_select', ['open_cart', 'confirm_cart', 'finish']
                 guide['cart_selection_owner'] = 'user'
             else:
                 stage, choices = 'add', ['open_cart', 'finish']
@@ -452,6 +452,10 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         elif choice == 'confirm_cart':
             guide.update(step='picture_cart', user_cart_ack=invitation['id'], automatic_cart=False, from_add=False,
                          cart_observing=True)
+        elif choice == 'open_cart' and guide['step'] == 'cart_select' and guide.get('cart_selection_owner') == 'user':
+            # The user added the item; the assistant opens the cart and reads the ticked rows.
+            guide.update(step='open_cart', user_cart_ack=invitation['id'], automatic_cart=False, from_add=True,
+                         cart_observing=True, assistant_opened_cart=True)
         elif (actor == 'user' and choice in {'refresh','reread_cart','read_cart'}
               and guide.get('cart_selection_owner') == 'user' and guide.get('user_cart_ack')):
             guide.update(step='picture_cart', automatic_cart=False, from_add=False)
@@ -502,7 +506,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide['handoff_started_ms'] = round(time.time()*1000)
         guide['message'] = ('已接手，正在保存所选规格、加购并打开购物车' if choice=='add_selected' else
                             '准备另一平台的站内搜索' if choice=='compare' else '已收到，正在读取')
-        if choice in {'refresh','read_cart','reread_cart','picture_cart','verify_cart','confirm_cart'}:
+        if choice in {'refresh','read_cart','reread_cart','picture_cart','verify_cart','confirm_cart'} or (
+                choice == 'open_cart' and guide.get('user_cart_ack') == invitation['id']):
             from dealpilot_algorithm.purchase import purchase_report
             guide['quote_pending']=True
             guide['purchase']=purchase_report(guide)
@@ -1283,10 +1288,13 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         # Choosing a spec and tapping Add takes the user a few seconds; an agent
         # round trip (capture, locate, verify, tap) took minutes and model calls.
         # The quote is read from the user's own cart selection either way.
-        hint = ('请在购物 App 里选好规格和数量，点「加入购物车」，然后打开购物车，勾选准备结算的商品，'
-                '再点「已选好，开始核价」。助手只读取你勾选的商品和合计，不替你加购或改勾选。')
-        self._guide_wait(task_id, context, generation, 'cart_select', '请自行加购并勾选商品',
-                         '\n'.join(filter(None, [message, hint])), ['confirm_cart', 'finish'])
+        # The cart entry is a visible control on the detail page: the user only picks
+        # the spec and adds; the assistant opens the cart and reads what is ticked.
+        hint = ('请在购物 App 里选好规格和数量，点「加入购物车」，然后点「我已加购，去购物车核价」，'
+                '助手会打开购物车，读取已勾选的商品和合计。不替你加购或改勾选；'
+                '如果你已经在购物车里勾选好了，也可以直接点「已选好，开始核价」。')
+        self._guide_wait(task_id, context, generation, 'cart_select', '请选规格并加入购物车',
+                         '\n'.join(filter(None, [message, hint])), ['open_cart', 'confirm_cart', 'finish'])
 
     def _add_selected(self, task_id, context, generation, observation):
         from guided_selected_cart import POLICY, can_continue, removed_own_overlay
@@ -1742,6 +1750,16 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide['cart_missing_information'] = pages.cart_gaps(facts, frame['observation_id'])
         self.store.event(task_id, 'GUIDED_USER_CART_OBSERVED', message=guide['cart_summary'], data={
             'frame_ref': frame['observation_id'], 'facts': facts, 'selection_owner': 'user'})
+        if guide.pop('assistant_opened_cart', False) and facts.get('selected_count') != 1:
+            # The assistant opened the cart, so the ticks were never confirmed by the user.
+            # Quote only this item: anything other than exactly one ticked row waits.
+            guide['quote_pending'] = True
+            self._save(task_id, context, generation)
+            count = facts.get('selected_count')
+            self._guide_wait(task_id, context, generation, 'cart_select', '请只勾选本次商品',
+                ('购物车里当前勾选了 %s 件。' % count if count is not None else '未读到购物车勾选件数。') +
+                '请只勾选本次加购的这一件，取消其他商品的勾选，然后点「已选好，开始核价」。',
+                ['confirm_cart', 'finish'], retry_choice='confirm_cart')
         # Visible offer evidence is useful even while the checkout total needs a
         # reread. Bind it to this selection before yielding the phone back.
         guide['cart_offer_scope'] = 'cart:' + frame['observation_id']

@@ -157,7 +157,8 @@ class JdOfferEntryTests(unittest.TestCase):
             receipt={'ok':accepted,'sent':accepted,'error':None if accepted else 'semantic_click_unavailable'}
             scan,runtime,dispatched=make_scan(receipt=receipt);observed=observation()
             runtime._guide_after.return_value=copy.deepcopy(observed)
-            with patch.object(scan,'probe',return_value=(observed,None)):
+            with patch.object(scan,'probe',return_value=(observed,None)),\
+                    patch.object(scan,'frame_bound',return_value=(observed,None)):
                 scan.find(observed,copy.deepcopy(observed))
             expected=[] if accepted else ['action_rejected']
             self.assertEqual(reasons(runtime),expected+['opened_surface_unconfirmed'])

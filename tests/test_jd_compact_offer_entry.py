@@ -133,7 +133,8 @@ class JdCompactOfferTests(unittest.TestCase):
         for receipt in ({'ok':True,'sent':True},{'ok':False,'sent':None}):
             scan,runtime,dispatched=make_scan(receipt=receipt);view=observation()
             runtime._guide_after.return_value=copy.deepcopy(view)
-            with patch.object(scan,'probe',return_value=(view,None)):
+            with patch.object(scan,'probe',return_value=(view,None)),\
+                    patch.object(scan,'frame_bound',return_value=(view,None)):
                 scan.find(view,copy.deepcopy(view))
                 scan.find(view,copy.deepcopy(view))
             self.assertEqual(len(dispatched),1)

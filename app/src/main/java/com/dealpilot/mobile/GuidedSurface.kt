@@ -348,7 +348,8 @@ internal object GuidedSurface {
         if (kind == "tap" && intent in setOf("SELECT_CART_ROW","DESELECT_CART_ROW")) return (boundNavigationTarget || visualCart) && isCart(current)
         if (kind == "swipe") return canCapture(current) && when (intent) {
             "FIND_OFFER_ENTRY" -> detailSurface(current) && !offerSurface(current)
-            "SCROLL_OFFER_CONTENT" -> offerSurface(current) || visualOffer && detailSurface(current)
+            // A pictured offer sheet also opens over the cart ("金额明细", 0.5.109).
+            "SCROLL_OFFER_CONTENT" -> offerSurface(current) || visualOffer && (detailSurface(current) || isCart(current))
             "SCROLL_CART_CONTENT" -> visualCart && isCart(current)
             else -> false
         }

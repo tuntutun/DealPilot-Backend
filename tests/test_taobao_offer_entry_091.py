@@ -70,11 +70,13 @@ class NestedOfferEntryTests(unittest.TestCase):
         scan.product_changed=Mock(return_value=False);scan.read=Mock(return_value=current)
         scan.action=Mock(return_value=True);scan.after=Mock(return_value=current)
         scan.probe=Mock(return_value=(current,frame))
+        scan.frame_bound=Mock(return_value=(current,frame))
         scan.find(current,frame)
         scan.action.assert_called_once()
         self.assertEqual(scan.action.call_args.args[1]['target_id'],'n29')
         # One later picture for a drawer still sliding in; never a second tap.
-        self.assertEqual([c.args[1] for c in scan.probe.call_args_list],['offer-open-check','offer-open-recheck'])
+        scan.probe.assert_called_once_with(current,'offer-open-check')
+        self.assertEqual(scan.frame_bound.call_args.args[1],'offer-open-recheck')
         self.assertEqual(scan.entry_result,'opened_surface_unconfirmed')
         self.assertFalse(scan.opened_surface)
 
