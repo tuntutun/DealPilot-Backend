@@ -63,7 +63,8 @@ rm -f /etc/nginx/sites-enabled/default
 
 # CI deploys as `deploy`, which may run exactly one command: dealpilot-deploy.
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
-echo "restrict,command=\"sudo /usr/local/sbin/dealpilot-deploy\" $(cat "$DEPLOY_PUBKEY")" > /home/deploy/.ssh/authorized_keys
+# sudo drops SSH_ORIGINAL_COMMAND, so the commit is passed as the argument (validated by the script).
+printf 'restrict,command="sudo /usr/local/sbin/dealpilot-deploy \\"$SSH_ORIGINAL_COMMAND\\"" %s\n' "$(cat "$DEPLOY_PUBKEY")" > /home/deploy/.ssh/authorized_keys
 chown deploy:deploy /home/deploy/.ssh/authorized_keys; chmod 600 /home/deploy/.ssh/authorized_keys
 echo 'deploy ALL=(root) NOPASSWD: /usr/local/sbin/dealpilot-deploy' > /etc/sudoers.d/dealpilot-deploy
 chmod 440 /etc/sudoers.d/dealpilot-deploy

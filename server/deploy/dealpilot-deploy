@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Install one server release and switch to it; roll back if it does not come up.
 # CI runs:  ssh deploy@host <commit> < dealpilot-server-<commit>.tgz
-# (the deploy key may run only this script; the commit arrives as SSH_ORIGINAL_COMMAND).
+# (the deploy key may run only this script; its forced command passes the commit as $1).
 set -euo pipefail
 
-COMMIT="${SSH_ORIGINAL_COMMAND:-${1:-}}"
+COMMIT="${1:-}"
 if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
   echo "usage: dealpilot-deploy <40-hex commit> < release.tgz" >&2; exit 2
 fi
