@@ -1,0 +1,12 @@
+{
+  "repository": "tuntutun/DealPilot-BaXianAPP-Backend",
+  "commit": "8a8bf226c82d19cb39e6804a9ce3f47b19d9985f",
+  "files": {
+    "__init__.py": "9f39e34d8424f56b4576e7736a6d63d8e5be36fc8bde4573f8e7aed9d775ef7a",
+    "core.py": "8c2f28b887957feb6b6cd8cf819bf4a79c0eca36d4bb684a7fc7afe6825771c4",
+    "dataset.py": "1371f451ee155c73c3ca55a806485391c2e90cb5c880dda7f7149ec8998042c1",
+    "judge.py": "334b81e54ba488a5e4e2a8b201069007bc465f9c4a519128ff264c3ae3281585",
+    "runner.py": "8f22aeedb63760823972fb9f01f8047abca4a617cbd0cfd82981dd00e9fda25c"
+  },
+  "note": "Unmodified evaluator snapshot; local standalone platform, not App delivery."
+}

@@ -1,0 +1,16 @@
+{
+  "version": "cart-user-selection/1",
+  "selection_owner": "user",
+  "sequence": ["save_selection_image", "add_selected_sku", "open_cart", "wait_for_user_cart_selection", "read_fresh_cart", "observe_cart_changes"],
+  "handoff": "confirm_cart",
+  "agent_changes_selection": false,
+  "agent_changes_quantity": false,
+  "quote_scope": "user_selected_cart",
+  "quote_requires": ["user_handoff", "fresh_cart_image", "positive_selected_count", "independent_footer_total"],
+  "item_details_are_independently_verified": true,
+  "basket_total_is_single_item_price": false,
+  "capture_binding": ["observerEpoch", "packageName", "windowId", "width", "height"],
+  "observe_after_quote": true,
+  "observe_min_interval_ms": 5000,
+  "footer_max_distance_ratio": 0.12
+}

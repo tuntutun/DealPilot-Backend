@@ -1,0 +1,25 @@
+{
+  "backend_commit": "a6a617a3d2e90ce6e706f6d35e2b9ab9337cd1b4",
+  "app_version": "0.5.109-offer-expand",
+  "files": {
+    "output.py": {
+      "source": "app/src/main/python/offer_interpretation.py",
+      "source_sha256": "73ccc709d8b0f683b95b37f93e3e4ee100d9989173265b11dbb57df3a55fa847",
+      "sha256": "99afa43e2c9548138be5b4ea29069e131b0645dae50355d1f01850c09b248b88"
+    },
+    "rules.py": {
+      "source": "app/src/main/python/offer_rule_retrieval.py",
+      "source_sha256": "3c0065f5a415cca357bd1d7bc3839d26739b0e233ebbe26363130581d61d3a80",
+      "sha256": "3c0065f5a415cca357bd1d7bc3839d26739b0e233ebbe26363130581d61d3a80"
+    },
+    "shape.py": {
+      "source": "kernel/DealPilot-Backend/agents.py",
+      "source_sha256": "fe1c95e10053560bde1fdce7885313dcc3b1e6020098f79fc605cac2d8accc71",
+      "sha256": "c3f90ffdcbbddb2cecb209aba77a50625ca47b1e20cdf86352c2dc3ed232382e"
+    }
+  },
+  "adaptations": [
+    "relative imports",
+    "extract EngineError and validate_shape without AgentEngine runtime"
+  ]
+}

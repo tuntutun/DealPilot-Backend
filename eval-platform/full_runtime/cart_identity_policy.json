@@ -1,0 +1,14 @@
+{
+  "version": "cart-identity/2",
+  "brand_aliases": {"xiaomi": "小米", "huawei": "华为", "honor": "荣耀", "redmi": "红米"},
+  "title_word_variants": {"侠卡": "徕卡"},
+  "retailer_suffixes": ["官方旗舰店", "官方旗舰", "自营旗舰店", "旗舰店", "专卖店"],
+  "minimum_product_fragment": 4,
+  "minimum_fragment_ratio": 0.65,
+  "truncated_repeated_model": "known_title_prefix_with_prior_complete_model",
+  "geometry_fallback": "unique_ocr_title_and_configuration_with_pixel_checkbox",
+  "model_coordinates_are_hints": true,
+  "visible_candidate_failure": "reread_current_cart",
+  "scroll_after": "no_visible_target_candidate",
+  "quote_requires_selection_image_review": true
+}
