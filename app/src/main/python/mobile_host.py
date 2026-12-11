@@ -602,6 +602,49 @@ def _fill_search_goal(found, request):
     return True
 
 
+
+class PrioritySlots:
+    """The three concurrent Doubao calls, handed out by urgency rather than arrival.
+
+    0.6.0: the cart-row read that supplies the other platform's search spec
+    queued 27 s behind ~10 offer-screen reads. A waiting call is admitted only
+    when no more urgent call (lower number) is waiting: 0 holds the phone or
+    the next search, 1 is ordinary, 2 is background offer work.
+    """
+
+    def __init__(self, count):
+        self._free, self._condition, self._waiting = count, threading.Condition(), {}
+
+    def acquire(self, blocking=True, timeout=None, priority=1):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._condition:
+            self._waiting[priority] = self._waiting.get(priority, 0) + 1
+            try:
+                while not (self._free > 0 and not any(count for level, count in self._waiting.items()
+                                                       if level < priority)):
+                    remaining = None if deadline is None else deadline - time.monotonic()
+                    if not blocking or remaining is not None and remaining <= 0:
+                        return False
+                    self._condition.wait(remaining)
+                self._free -= 1
+                return True
+            finally:
+                self._waiting[priority] -= 1
+                self._condition.notify_all()
+
+    def release(self):
+        with self._condition:
+            self._free += 1
+            self._condition.notify_all()
+
+
+def role_priority(role, subtask=None):
+    if role == 'demand' or role == 'page_info' and subtask in {'CART_FACTS', 'READONLY_OFFER_BROWSE'}:
+        return 0
+    if role in {'offer_reader', 'offer_interpreter'} or role == 'page_info' and subtask == 'READ_OFFERS':
+        return 2
+    return 1
+
 def _first_json_object(text):
     """With a search tool attached, Ark may prefix stray text to the JSON; read the object."""
     text = str(text or '')
@@ -883,7 +926,7 @@ class MobileModelEngine:
         self._recovery_commits = set(manifest.get('compatible_pre_cart_recovery', []))
         self._verified_source_recovery = set(manifest.get('compatible_verified_source_recovery', []))
         self._cart_recovery = set(manifest.get('compatible_cart_recovery', []))
-        self._lock, self._slots, self._active = threading.RLock(), threading.Semaphore(3), {}
+        self._lock, self._slots, self._active = threading.RLock(), PrioritySlots(3), {}
         self._last_error, self._last_success = None, None
         self._research_sources = {}
 
@@ -981,6 +1024,8 @@ class MobileModelEngine:
     def call(self, role, task_id, input_data, images=None, cancelled=None):
         if role == 'offer_interpreter':
             return self._interpret_offers(task_id, input_data, images, cancelled)
+        if role == 'offer_reader':
+            return self._read_offer_screens(task_id, input_data, cancelled)
         if role == 'demand' and input_data.get('subtask') == 'conversation_intent':
             return self._conversation_intent(task_id, input_data, images, cancelled)
         if (role == 'demand' and input_data.get('subtask') == 'prepare_platform_search'
@@ -1020,8 +1065,8 @@ class MobileModelEngine:
         from agents import EngineError, validate_shape
         request_id = uuid.uuid4().hex
         started = time.monotonic()
-        while not self._slots.acquire(timeout=.25):
-            if time.monotonic()-started > 30 or cancelled and cancelled():
+        while not self._slots.acquire(timeout=.25, priority=role_priority('offer_interpreter')):
+            if time.monotonic()-started > 60 or cancelled and cancelled():
                 raise EngineError('优惠解读等待超时或已取消')
         try:
             if cancelled and cancelled():
@@ -1061,11 +1106,57 @@ class MobileModelEngine:
                 self._active.pop(request_id, None)
             self._slots.release()
 
+    def _read_offer_screens(self, task_id, input_data, cancelled=None):
+        """One text-only structured call over the OCR lines of a whole offer scan."""
+        from offer_batch import INSTRUCTIONS, _schema
+        from agents import EngineError, validate_shape
+        schema = _schema()
+        request_id = uuid.uuid4().hex
+        started = time.monotonic()
+        while not self._slots.acquire(timeout=.25, priority=role_priority('offer_reader')):
+            if time.monotonic()-started > 60 or cancelled and cancelled():
+                raise EngineError('优惠截图文字整理等待超时或已取消')
+        try:
+            if cancelled and cancelled():
+                raise EngineError('优惠截图文字整理已取消')
+            self.pin(task_id)
+            directory = self.store.data_dir / 'tasks' / task_id
+            directory.mkdir(parents=True, exist_ok=True)
+            payload = {'role': 'offer_reader', 'subtask': 'READ_OFFER_SCREENS',
+                'task_id': task_id, 'request_id': request_id, 'instructions': INSTRUCTIONS,
+                'input': input_data, 'schema': schema, 'web_search': False,
+                'response_mode': 'structure', 'images': [],
+                'max_output_tokens': 4000, 'request_budget_ms': 30000}
+            with self._lock:
+                self._active[request_id] = {'role': 'offer_reader', 'task_id': task_id}
+            self.store.event(task_id, 'ROLE_START', role='offer_reader', step_id=request_id,
+                message='豆包正在整理优惠截图文字', data={'frames': len(input_data['frames']),
+                    'lines': sum(len(f['lines']) for f in input_data['frames'])})
+            (directory / ('input-'+request_id+'.json')).write_text(json.dumps(input_data, ensure_ascii=False))
+            response = _rpc(self.bridge, 'model', payload)
+            if cancelled and cancelled():
+                raise EngineError('优惠截图文字整理已取消')
+            answer = _first_json_object(response.get('content'))
+            validate_shape(answer, schema)
+            (directory / ('answer-'+request_id+'.json')).write_text(json.dumps(answer, ensure_ascii=False))
+            self.store.event(task_id, 'ROLE_END', role='offer_reader', step_id=request_id,
+                status='SUCCESS', message='优惠截图文字已整理', duration_ms=(time.monotonic()-started)*1000,
+                data={'offers': len(answer.get('offers') or [])})
+            return {'status': 'SUCCESS', 'data': answer}
+        except Exception as error:
+            self.store.event(task_id, 'ROLE_END', role='offer_reader', step_id=request_id,
+                status='FAILED', message='优惠截图文字整理未完成', data={'reason': type(error).__name__})
+            raise
+        finally:
+            with self._lock:
+                self._active.pop(request_id, None)
+            self._slots.release()
+
     def _conversation_intent(self, task_id, input_data, images=None, cancelled=None):
         from conversation_intent import SCHEMA, RULES
         from agents import EngineError, validate_shape
         request_id = uuid.uuid4().hex
-        while not self._slots.acquire(timeout=.25):
+        while not self._slots.acquire(timeout=.25, priority=role_priority('demand')):
             if cancelled and cancelled(): raise EngineError('角色请求已取消')
         try:
             if cancelled and cancelled(): raise EngineError('角色请求已取消')
@@ -1111,7 +1202,7 @@ class MobileModelEngine:
         request_id = uuid.uuid4().hex
         self.store.event(task_id, 'ROLE_QUEUED', role='demand', step_id=request_id,
                          message='搜索词请求等待执行槽位', data={'request_id': request_id})
-        while not self._slots.acquire(timeout=0.25):
+        while not self._slots.acquire(timeout=0.25, priority=role_priority('demand')):
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
         started = time.monotonic()
@@ -1268,7 +1359,7 @@ class MobileModelEngine:
         queued_at = time.monotonic()
         self.store.event(task_id, 'ROLE_QUEUED', role=role, step_id=request_id,
                          message='独立模型角色等待执行槽位', data={'request_id': request_id})
-        while not self._slots.acquire(timeout=0.25):
+        while not self._slots.acquire(timeout=0.25, priority=role_priority(role, input_data.get('subtask'))):
             if cancelled and cancelled():
                 raise EngineError('角色请求已取消')
         started = time.monotonic()

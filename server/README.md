@@ -43,6 +43,7 @@ MainActivity WebView ── HTTPS (cookie) ─────▶ workbench, proxied
 | `/var/lib/dealpilot/devices/<name>/mobile-data` | each phone's tasks, screenshots, experience library |
 | `/var/log/dealpilot/model.jsonl` | one line per model call: device, role, status, ms, tokens (no content) |
 | `/var/log/dealpilot/gateway.jsonl` | worker starts/exits and app calls |
+| `/var/log/dealpilot/bridge.jsonl` | one line per phone round trip: method, queue/phone/total ms, upload bytes, capture `stages_ms` |
 
 Service: `systemctl status dealpilot-server` (gateway; workers are its children).
 nginx terminates TLS on 8443 and proxies to `127.0.0.1:8790`.

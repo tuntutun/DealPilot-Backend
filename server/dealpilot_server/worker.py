@@ -62,7 +62,9 @@ class Worker:
         log_path = config.log_dir / 'model.jsonl'
         self.ark = ArkClient(config.ark_key, config.model, config.ark_base, allowed_image_root=self.data_dir,
                              logger=lambda record: append_jsonl(log_path, dict(record, device=device, ts=now())))
-        self.bridge = RemoteBridge(self.channel, self.ark, self.data_dir)
+        phone_log = config.log_dir / 'bridge.jsonl'
+        self.bridge = RemoteBridge(self.channel, self.ark, self.data_dir,
+                                   logger=lambda record: append_jsonl(phone_log, dict(record, device=device, ts=now())))
         self.session = secrets.token_hex(32)
         self.secret = secrets.token_hex(32)
         self.host = None

@@ -534,3 +534,54 @@ def tab_action(observation, group, name):
     return {'type':'tap','native_intent':'OPEN_OFFER_SECTION','target_text':name,
             'x':(l+r)//2,'y':(t+b)//2,'visual_offer_ref':surface['ref'],
             'offer_bounds':surface['bounds'],'visual_offer_control':box,'visual_offer_tab':True}
+
+
+SHIFT_SCALE = 4
+SHIFT_MATCH_ERROR = 12  # mean |grey difference| of the overlapping strips, 0..255
+
+
+def content_shift(before_frame, after_frame, bounds, requested):
+    """How far a viewer's content actually moved between two captures, in pixels.
+
+    0.6.0 (Taobao cart 金额明细): the drawer content fitted, every 1134 px
+    swipe moved it 0-8 px and bounced back, but a countdown kept the pixel hash
+    changing, so ten swipes and ten model reads followed. The best vertical
+    alignment of the two content strips measures the real movement instead.
+    Returns None when no alignment matches (the viewer changed or closed).
+    """
+    from PIL import Image, ImageChops, ImageStat
+    if not (before_frame and after_frame and isinstance(bounds, (list, tuple)) and len(bounds) == 4):
+        return None
+    if (before_frame.get('width'), before_frame.get('height')) != (after_frame.get('width'), after_frame.get('height')):
+        return None
+    l, t, r, b = bounds
+    if r - l < 40 or b - t < 80:
+        return None
+    try:
+        with Image.open(before_frame['screenshot_path']) as one, Image.open(after_frame['screenshot_path']) as two:
+            size = ((r - l) // SHIFT_SCALE, (b - t) // SHIFT_SCALE)
+            a = one.convert('L').crop((l, t, r, b)).resize(size, Image.BILINEAR)
+            c = two.convert('L').crop((l, t, r, b)).resize(size, Image.BILINEAR)
+    except (OSError, KeyError):
+        return None
+    width, height = size
+    reach = max(8, int(abs(requested) * 1.25) // SHIFT_SCALE + 8)
+    best = None
+    for step in range(-8, min(reach, height - height // 4)):
+        overlap = height - abs(step)
+        if overlap < height // 4:
+            continue
+        # Content moving up by `step`: before[y + step] == after[y].
+        top_a, top_c = max(step, 0), max(-step, 0)
+        error = ImageStat.Stat(ImageChops.difference(a.crop((0, top_a, width, top_a + overlap)),
+                                                     c.crop((0, top_c, width, top_c + overlap)))).mean[0]
+        if best is None or error < best[0] - 1e-9 or (abs(error - best[0]) <= 1e-9 and abs(step) < abs(best[1])):
+            best = (error, step)
+    if best is None or best[0] > SHIFT_MATCH_ERROR:
+        return None
+    return {'shift_px': best[1] * SHIFT_SCALE, 'error': round(best[0], 2)}
+
+
+def scroll_stalled(shift, requested):
+    """A gesture that moved the content less than a tenth of its length reached the end."""
+    return bool(shift is not None and abs(shift['shift_px']) <= max(12, abs(requested) * .1))

@@ -1,0 +1,130 @@
+{
+"target_found": false,
+"product_title": "小佩宠物无线饮水机MAX2 锂电款【可沸水清洁】无线饮水…",
+"shop": "京东超市官方自营",
+"configuration": [
+{
+"key": "款式",
+"value": "锂电款"
+}
+],
+"quantity": 1,
+"total_minor": 40609,
+"total_text": "¥406.09",
+"price_label": "新人到手价",
+"selected_target_only": true,
+"selected_count": 1,
+"condition_flags": [
+"已勾选",
+"未勾选",
+"新人到手价",
+"限时折上9.5折",
+"3期免息",
+"7天价保"
+],
+"target_x": 485,
+"target_y": 290,
+"row_bounds": [
+10,
+240,
+990,
+505
+],
+"checkbox_bounds": [
+35,
+278,
+95,
+308
+],
+"quantity_bounds": [
+815,
+338,
+885,
+368
+],
+"coordinate_space": "normalized_1000",
+"visible_items": [
+{
+"product_title": "小佩宠物无线饮水机MAX2 锂电款【可沸水清洁】无线饮水…",
+"shop": "京东超市官方自营",
+"configuration": [
+{
+"key": "款式",
+"value": "锂电款"
+}
+],
+"quantity": 1,
+"row_bounds": [
+10,
+240,
+990,
+505
+],
+"checkbox_bounds": [
+35,
+278,
+95,
+308
+],
+"quantity_bounds": [
+815,
+338,
+885,
+368
+]
+},
+{
+"product_title": "小米（MI）手环11智能运动健康防",
+"shop": "小米（MI）手环旗舰店",
+"configuration": [
+{
+"key": "版本",
+"value": "小米手环11NFC版银色+高清膜*2"
+}
+],
+"quantity": 1,
+"row_bounds": [
+10,
+580,
+990,
+825
+],
+"checkbox_bounds": [
+35,
+618,
+95,
+648
+],
+"quantity_bounds": [
+815,
+708,
+885,
+738
+]
+},
+{
+"product_title": "小米手环11 NFC版 银色",
+"shop": "小米智能旗舰店",
+"configuration": [
+{
+"key": "版本",
+"value": "NFC版 银色"
+}
+],
+"quantity": null,
+"row_bounds": [
+10,
+890,
+990,
+995
+],
+"checkbox_bounds": [
+35,
+958,
+95,
+988
+],
+"quantity_bounds": []
+}
+]
+}

@@ -328,14 +328,30 @@ class HandoffReadings:
             guided_interpretation.resume(self, task_id)
             if not hasattr(self, '_reading_jobs'):
                 self._reading_jobs = set()
+            epoch=task['context']['guided'].get('reading_epoch')
+            batches={}
             for side, readings in task['context'].get('guided_readings', {}).items():
                 for section, reading in readings.items():
                     key = (task_id, side, section, reading['ref'])
-                    if reading['state'] == 'pending' and key not in self._reading_jobs:
-                        self._reading_jobs.add(key)
-                        job=copy.deepcopy(reading)
-                        job['reading_epoch']=task['context']['guided'].get('reading_epoch')
-                        self._submit_background(self._read_saved, key, job, task_ids=(task_id,))
+                    if reading['state'] != 'pending' or key in self._reading_jobs:
+                        continue
+                    scope=(reading.get('native') or {}).get('batch_scope')
+                    if scope:
+                        # Offer screens of one scan are read together once the
+                        # scan has finished; no worker waits for the phone.
+                        if (task_id, side, scope) not in getattr(self, '_offer_scans_open', set()):
+                            batches.setdefault((side, scope), []).append((key, reading))
+                        continue
+                    self._reading_jobs.add(key)
+                    job=copy.deepcopy(reading)
+                    job['reading_epoch']=epoch
+                    # Cart rows feed the other platform's search: ahead of offer work.
+                    self._submit_background(self._read_saved, key, job, task_ids=(task_id,))
+            for (side, scope), items in batches.items():
+                for key, _ in items:
+                    self._reading_jobs.add(key)
+                jobs=[(key, {**copy.deepcopy(reading), 'reading_epoch': epoch}) for key, reading in items]
+                self._submit_background(self._read_offer_batch, task_id, side, scope, jobs, task_ids=(task_id,))
             # Reading facts and updating the handoff are separate durable writes.
             # Recover if the app stopped between them, without another screenshot.
             if task['context']['guided'].get('step') == 'cart_reading':
@@ -343,6 +359,55 @@ class HandoffReadings:
                 ref = task['context']['guided'].get('cart_frame_ref')
                 if ref:
                     self._settle_cart_reading(task_id, side, ref)
+
+    def open_offer_scan(self, task_id, side, scope):
+        with self._condition:
+            if not hasattr(self, '_offer_scans_open'):
+                self._offer_scans_open = set()
+            self._offer_scans_open.add((task_id, side, scope))
+
+    def close_offer_scan(self, task_id, side, scope):
+        with self._condition:
+            getattr(self, '_offer_scans_open', set()).discard((task_id, side, scope))
+            self._resume_readings(task_id)
+
+    def _read_offer_batch(self, task_id, side, scope, jobs):
+        """One offer_reader call for every saved screen of a finished scan.
+
+        Each screen is then completed by the ordinary per-screen path with the
+        rows that cite it; a failed call leaves every screen OCR-only.
+        """
+        import offer_batch
+        rows, prices, failure = {}, {}, None
+        try:
+            frames = []
+            for (_, _, _, ref), reading in jobs:
+                path = self.store.data_dir / 'tasks' / task_id / ('screen-' + ref + '.png')
+                frame = {'screenshot_path': str(path), 'observation_id': ref,
+                         'width': reading['width'], 'height': reading['height']}
+                frames.append((ref, self._frame_words(frame)))
+            request, index = offer_batch.build_input(jobs[0][1]['platform'], jobs[0][1].get('title'), frames)
+            epoch = jobs[0][1].get('reading_epoch')
+            def alive():
+                task = self.store.get_task(task_id) or {}
+                return (not self._stopping.is_set() and not task.get('archived_at')
+                        and task.get('status') not in {'CANCELLED', 'PAUSED'}
+                        and (task.get('context') or {}).get('guided', {}).get('reading_epoch') == epoch)
+            if any(frame['lines'] for frame in request['frames']):
+                answer = self.engine.call('offer_reader', task_id, request, cancelled=lambda: not alive())
+                data = answer.get('data') or {}
+                rows = offer_batch.split(data, index)
+                prices = offer_batch.split(data, index, 'display_prices')
+                unknowns = data.get('unknowns') or []
+            else:
+                unknowns = []
+        except Exception as error:
+            failure, unknowns = type(error).__name__, []
+        for key, reading in jobs:
+            ref = key[3]
+            reading['batch_result'] = {'ok': failure is None, 'error': failure, 'offers': rows.get(ref, []),
+                                       'display_price': next(iter(prices.get(ref, [])), None), 'unknowns': unknowns}
+            self._read_saved(key, reading)
 
     def _read_saved(self, key, reading):
         task_id, side, storage_key, ref = key
@@ -425,6 +490,17 @@ class HandoffReadings:
                                      'overlays': []},
                             'details': {'product_title': native['title'], 'shop': native.get('shop'), 'configuration': [],
                                         'identity_supported': True, 'source': 'android_accessibility'}}
+                elif section == 'offers' and native.get('batch_scope'):
+                    batch = reading.get('batch_result') or {}
+                    words = self._frame_words(frame)
+                    shown = bool(native.get('surface') or native.get('viewer_name')
+                                 or pages.breakdown([r.get('text','') for r in words]))
+                    # The scan bound this screen to an offer viewer before saving it;
+                    # the text call cannot see pixels, so it never vouches for the page.
+                    data = {'page': {'platform': reading['platform'], 'page_type': 'OFFER_PANEL' if shown else 'UNKNOWN',
+                                     'page_loaded': True, 'overlays': []},
+                            'discount': {'offers': batch.get('offers', []), 'unknowns': batch.get('unknowns', []),
+                                         'display_price': batch.get('display_price')}} if batch.get('ok') else {}
                 else:
                     try:
                         answer = self.engine.call('page_info', task_id, request, images=[str(path)], cancelled=lambda: not current())
@@ -470,7 +546,8 @@ class HandoffReadings:
                     discount = data.get('discount') or {}
                     facts['display_price'] = display_price(discount.get('display_price'), words, ref,frame) if valid_page else None
                     facts['unknowns'] = discount.get('unknowns') or []
-                    if independently_visible and valid_page and needs_offer_reread(facts, discount):
+                    if (independently_visible and valid_page and not native.get('batch_scope')
+                            and needs_offer_reread(facts, discount)):
                         from dealpilot_algorithm.guided_contract import execution_contract
                         for attempt in range(execution_contract()['offers']['evidence_repair_attempts']):
                             if not current(): return

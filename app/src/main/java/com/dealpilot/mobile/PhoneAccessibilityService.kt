@@ -138,7 +138,10 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
     override fun onServiceConnected() { super.onServiceConnected(); reference = java.lang.ref.WeakReference(this) }
     private val transientTexts = TransientTextLog()
+    /** Scroll events since the last swipe: does a view without exported nodes still report movement? (0.6.0 C2) */
+    private val scrollProbe = ScrollProbe()
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) scrollProbe.record(event)
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             cartWindow.changed(event.packageName?.toString().orEmpty(), event.windowId, event.className?.toString().orEmpty())
         }
@@ -385,6 +388,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .put("nativeTaskOwnsDevice", false).put("truncated", targets.length() >= maxNodes)
             .put("stable", android.os.SystemClock.elapsedRealtime() - lastEvent >= 180)
             .put("shopRevision", shopRevision)
+            .put("scrollSinceGesture", scrollProbe.snapshot())
             .put("capturedAtMs", System.currentTimeMillis())
             .put("transientSequence", transientTexts.sequence)
             .put("transientTexts", if (packages == null) transientTexts.snapshot(android.os.SystemClock.elapsedRealtime()) else JSONArray())
@@ -523,9 +527,18 @@ class PhoneAccessibilityService : AccessibilityService() {
         require(destination.path.startsWith(filesDir.canonicalPath + "/mobile-data/"))
         if (selectedSku) { skuFrame = null; visualSkuFrame = null }
         val expectedSku = SelectedSku.from(expected)
+        // Where a capture spends its time (0.6.0: one Taobao frame took 10.7 s).
+        val stages = JSONObject()
+        var mark = android.os.SystemClock.elapsedRealtime()
+        fun stage(name: String) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            stages.put(name, stages.optLong(name) + now - mark)
+            mark = now
+        }
         hideControls()
         try {
             if (!awaitControlsHidden()) return overlayHiddenFailure()
+            stage("hide_overlay")
             // Retry while the page is still scrolling or loading, so the PNG and
             // the native tree describe the same layout. Text-only changes such
             // as countdowns do not count as motion.
@@ -533,7 +546,9 @@ class PhoneAccessibilityService : AccessibilityService() {
             val attempts = 3
             for (attempt in 0 until attempts) {
                 awaitQuiet(600)
+                stage("await_quiet")
                 val before = snapshot(allowed)
+                stage("read_tree")
                 fun permitted(state: JSONObject): Boolean {
                     val bridge = (application as MobileApplication).controller.bridge
                     return !taskOverlay.inputActive && (allowed == null || (bridge.owner == "AGENT" && bridge.ownerTask == guidedTask &&
@@ -555,10 +570,12 @@ class PhoneAccessibilityService : AccessibilityService() {
                         .put("reason", GuidedSurface.captureFailure(state,cartHandoff,confirmedCart,selectedSku,readonly))
                         .put("windows",state.optJSONArray("windows")).put("cart_activity",state.optString("cartActivityClass"))
                         .put("cart_candidate",state.optBoolean("cartDestinationCandidate"))
+                        .put("stages_ms",stages)
                     return JSONObject().put("ok", false).put("error", code).put("capture_diagnostics", diagnostics)
                 }
                 if (!permitted(before)) return failure("guided_page_unavailable", before)
-                val bitmap = try { screenshot() } catch (error: ScreenshotFailure) {
+                val bitmap = try { screenshot().also { stage("screenshot") } } catch (error: ScreenshotFailure) {
+                    stage("screenshot")
                     if (attempt + 1 < attempts) {
                         delay(400)
                         continue
@@ -569,6 +586,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 try {
                     if (taskOverlay.inputActive) return overlayInputFailure()
                     val after = snapshot(allowed)
+                    stage("read_tree")
                     val sameWindow = sameSurface(before, after) && bitmap.width == after.optInt("width") && bitmap.height == after.optInt("height")
                     val sameLayout = ForegroundWindowPolicy.layoutSettled(before.getJSONArray("targets"), after.getJSONArray("targets"))
                     if (allowed != null && (!permitted(after) || !sameWindow || !GuidedSurface.sameCaptureContent(before, after)))
@@ -590,7 +608,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                         }
                         if (taskOverlay.inputActive) return overlayInputFailure()
                         destination.parentFile!!.mkdirs()
+                        stage("check_image")
                         destination.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        stage("encode_png")
                         if (selectedSku && guidedTask != null && expectedSku == null) {
                             // Persist the user-selected image even when no native text is exposed.
                             val bridge = (application as MobileApplication).controller.bridge
@@ -626,7 +646,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                         }
                         return JSONObject().put("ok", true).put("state", after).put("consistent", sameWindow && sameLayout)
                             .put("window_consistent", sameWindow).put("layout_stable", sameLayout).put("capture_attempts", attempt + 1)
-                            .put("capture_diagnostics",JSONObject().put("content_changes",expected?.let { GuidedSurface.captureChanges(it,after) }))
+                            .put("capture_diagnostics",JSONObject().put("content_changes",expected?.let { GuidedSurface.captureChanges(it,after) })
+                                .put("stages_ms",stages))
                     }
                 } finally { bitmap.recycle() }
             }
@@ -910,6 +931,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                         path.moveTo(args.getInt("x1").toFloat(), args.getInt("y1").toFloat())
                         path.lineTo(args.getInt("x2").toFloat(), args.getInt("y2").toFloat()); args.optLong("duration_ms", 350)
                     }
+                    if (kind == "swipe") scrollProbe.reset()
                     // A gesture accepted by the system but not confirmed in time may
                     // still have been delivered: report it as possibly sent.
                     val ok = withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->

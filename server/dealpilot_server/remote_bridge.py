@@ -48,6 +48,7 @@ class PhoneChannel:
         self._queue = []
         self._waiting = {}      # id -> dict(reply=None)
         self._ids = itertools.count(1)
+        self._delivered = {}    # id -> clock when the phone took it
         self.last_poll = None
         self.polls = 0
 
@@ -55,8 +56,12 @@ class PhoneChannel:
         with self._cv:
             return self.last_poll is not None and self.clock() - self.last_poll < OFFLINE_AFTER_S
 
-    def call(self, method, payload, timeout=DEFAULT_TIMEOUT_S, attachment=None):
-        """Send one request and wait for its reply. Never resends a request."""
+    def call(self, method, payload, timeout=DEFAULT_TIMEOUT_S, attachment=None, timing=None):
+        """Send one request and wait for its reply. Never resends a request.
+
+        ``timing`` (a dict) receives queue_ms (until the phone took it) and
+        phone_ms (from then until its reply).
+        """
         with self._cv:
             if not (self.last_poll is not None and self.clock() - self.last_poll < OFFLINE_AFTER_S):
                 raise PhoneOffline('手机未连接服务端：请打开 DealPilot 并保持联网')
@@ -68,10 +73,19 @@ class PhoneChannel:
                 item['image_b64'] = attachment
             self._queue.append(item)
             self._cv.notify_all()
-            deadline = self.clock() + timeout
+            queued = self.clock()
+            deadline = queued + timeout
+            def note():
+                if timing is not None:
+                    taken = self._delivered.get(request_id)
+                    now = self.clock()
+                    timing.update(queue_ms=round(((taken or now) - queued) * 1000),
+                                  phone_ms=round((now - taken) * 1000) if taken else None)
+                self._delivered.pop(request_id, None)
             while slot['reply'] is None:
                 remaining = deadline - self.clock()
                 if remaining <= 0:
+                    note()
                     self._waiting.pop(request_id, None)
                     if item in self._queue:
                         # Never delivered: nothing reached the phone.
@@ -79,6 +93,7 @@ class PhoneChannel:
                         raise PhoneOffline('手机未取走请求：%s' % method)
                     raise TimeoutError('手机回执超时 (timeout)：%s' % method)
                 self._cv.wait(min(remaining, 1.0))
+            note()
             self._waiting.pop(request_id, None)
             return slot['reply']
 
@@ -96,6 +111,9 @@ class PhoneChannel:
                 self._cv.wait(min(remaining, 1.0))
                 self.last_poll = self.clock()
             items, self._queue = self._queue, []
+            taken = self.clock()
+            for item in items:
+                self._delivered[item['id']] = taken
             return items
 
     def reply(self, request_id, reply):
@@ -109,8 +127,8 @@ class PhoneChannel:
 
 
 class RemoteBridge:
-    def __init__(self, channel, ark, data_root):
-        self.channel, self.ark = channel, ark
+    def __init__(self, channel, ark, data_root, logger=None):
+        self.channel, self.ark, self.logger = channel, ark, logger
         self.data_root = Path(data_root).resolve()
         self._on_phone = set()          # relative paths the phone already has
         self._info = None
@@ -164,13 +182,38 @@ class RemoteBridge:
             data = dict(data, path=self.relative(server_path))
             if method in READ_IMAGE and data['path'] not in self._on_phone:
                 attachment = base64.b64encode(server_path.read_bytes()).decode('ascii')
+        timing, started = {}, time.monotonic()
+        def log(outcome, reply=None):
+            # One line per phone round trip: where the time went (B6, 0.6.0).
+            if not self.logger:
+                return
+            result = (reply or {}).get('result')
+            try:
+                parsed = json.loads(result) if isinstance(result, str) else {}
+            except ValueError:
+                parsed = {}
+            diagnostics = parsed.get('capture_diagnostics') if isinstance(parsed, dict) else None
+            record = {'kind': 'phone', 'method': method, 'outcome': outcome,
+                      'total_ms': round((time.monotonic() - started) * 1000), **timing,
+                      'upload_bytes': len((reply or {}).get('png_b64') or ''),
+                      'download_bytes': len(attachment or ''),
+                      'task_id': data.get('task_id') or data.get('guided_task'),
+                      'error': parsed.get('error') if isinstance(parsed, dict) else None}
+            if isinstance(diagnostics, dict) and diagnostics.get('stages_ms'):
+                record['stages_ms'] = diagnostics['stages_ms']
+            try:
+                self.logger(record)
+            except Exception:
+                pass
         try:
-            reply = self.channel.call(method, data, TIMEOUT_S.get(method, DEFAULT_TIMEOUT_S), attachment)
+            reply = self.channel.call(method, data, TIMEOUT_S.get(method, DEFAULT_TIMEOUT_S), attachment, timing)
         except PhoneOffline as error:
+            log('offline')
             # Nothing reached the phone; the kernel reports it like a native failure.
             return json.dumps({'ok': False, 'error': 'MOBILE_DISCONNECTED', 'error_kind': None, 'sent': False,
                                'message': str(error)}, ensure_ascii=False)
         except TimeoutError as error:
+            log('timeout')
             # Delivered but unanswered. No `sent` field: an action is "uncertain"
             # and the kernel observes again instead of replaying it.
             return json.dumps({'ok': False, 'error': 'MOBILE_TIMEOUT', 'error_kind': None,
@@ -183,4 +226,5 @@ class RemoteBridge:
                 self._on_phone.add(data['path'])
         elif method in READ_IMAGE and attachment is not None:
             self._on_phone.add(data['path'])
+        log('ok', reply)
         return reply['result']

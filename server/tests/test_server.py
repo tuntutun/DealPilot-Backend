@@ -289,6 +289,24 @@ class BridgeTests(unittest.TestCase):
         self.bridge.request('ocr', json.dumps({'path': str(target)}))
         self.assertNotIn('image_b64', self.seen[1])
 
+    def test_each_phone_round_trip_is_timed(self):
+        records = []
+        self.bridge.logger = records.append
+        png = base64.b64encode(b'x' * 30).decode()
+        def slow(item):
+            time.sleep(.05)
+            return {'result': json.dumps({'ok': True, 'capture_diagnostics': {'stages_ms': {'screenshot': 12}}}),
+                    'png_b64': png}
+        self.answer(slow)
+        target = self.server_root / 'tasks/t1/screen-timed.png'
+        self.bridge.request('guided_picture', json.dumps({'path': str(target), 'task_id': 't1'}))
+        record = records[0]
+        self.assertEqual((record['method'], record['outcome'], record['task_id']), ('guided_picture', 'ok', 't1'))
+        self.assertGreaterEqual(record['phone_ms'], 40)
+        self.assertGreaterEqual(record['total_ms'], record['phone_ms'])
+        self.assertEqual(record['upload_bytes'], len(png))
+        self.assertEqual(record['stages_ms'], {'screenshot': 12})
+
     def test_every_path_reaches_the_phone_relative(self):
         # guided_state names the screenshot path but takes no picture (incident 2026-12-11:
         # the absolute server path reached the phone and was refused).

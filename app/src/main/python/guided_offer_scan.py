@@ -87,6 +87,7 @@ class OfferScan:
         # evidence that this scan opened the viewer.
         self.entry_actions = []
         self.entry_mode = None
+        self.batch_open = None
 
     def complete_route(self, route):
         if route not in self.expansion_gaps:
@@ -396,7 +397,19 @@ class OfferScan:
         evidence.append({'ref': ref, 'url': frame['screenshot_url'], 'route': route, 'signature': signature, 'scope': self.scope,
                          'tab':selected, 'tab_selection_verified':bool(selected),'image_signature':digest})
         self.guide['message'] = '正在浏览%s，已保存 %d 张优惠图。' % (route, len(evidence))
-        self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty, 'surface': observation.get('offer_surface')})
+        side = str((self.args[1].get('runtime') or {}).get('side') or 'source').lower()
+        if not self.batch_open and callable(getattr(self.runtime, 'open_offer_scan', None)):
+            self.runtime.open_offer_scan(self.args[0], side, self.scope)
+            self.batch_open = side
+        self.runtime._queue_reading(*self.args, 'offers', frame, {'offers': offers, 'empty': empty, 'surface': observation.get('offer_surface'),
+                                                                 'batch_scope': self.scope if self.batch_open else None,
+                                                                 'viewer_name': surface_name(observation)})
+
+    def close_batch(self):
+        """Hand every screen saved by this scan to one background text read."""
+        side, self.batch_open = self.batch_open, None
+        if side:
+            self.runtime.close_offer_scan(self.args[0], side, self.scope)
 
     def note_unreviewed_history(self):
         """A last-screen audit cannot certify other saved screens by tab metadata."""
@@ -574,6 +587,41 @@ class OfferScan:
                 or not area.get('native_target', {}).get('scrollForward')):
             return None
         return pages.scroll_action(observation, 'SCROLL_OFFER_CONTENT')
+
+    def scroll_stalled(self, before, before_frame, after, frame, move, route):
+        """Finish when the gesture barely moved the content (measured, not hashed).
+
+        A tail of a few new pixels is still saved; an unmoved frame is not, so
+        it is neither stored nor read again. Collapsed 店铺优惠 still blocks.
+        """
+        surface = before.get('offer_surface') or {}
+        area = pages.scroll_area(before) or {}
+        bounds = surface.get('content_bounds') or move.get('offer_bounds') or area.get('bounds')
+        requested = (move.get('y1') or 0) - (move.get('y2') or 0)
+        if not requested:
+            return False
+        shift = viewer.content_shift(before_frame, frame, bounds, requested)
+        # Measured movement beside what the system reported (C2): tells whether
+        # scroll events could replace the image comparison on each surface.
+        self.runtime.store.event(self.args[0], 'GUIDED_OFFER_SCROLL_MEASURED', message='已测量优惠抽屉滑动距离',
+            data={'frame_ref': frame['observation_id'], 'requested_px': requested,
+                  'shift_px': (shift or {}).get('shift_px'), 'match_error': (shift or {}).get('error'),
+                  'scroll_events': (after.get('native_state') or {}).get('scrollSinceGesture'),
+                  'package': after.get('package')})
+        if not viewer.scroll_stalled(shift, requested):
+            return False
+        if abs(shift['shift_px']) > 4:
+            self.pages_seen += 1
+            self.save(after, frame, route, viewport(after, frame), force=True)
+        if viewer.cart_discount_state(after, self.runtime._frame_words(frame)) in {'collapsed', 'unknown'}:
+            self.issues.append('金额明细中的店铺优惠尚未核实展开，已保留原图')
+            return True
+        self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠抽屉已到底',
+            data={'frame_ref': frame['observation_id'], 'basis': 'viewer_scroll_stalled',
+                  'shift_px': shift['shift_px'], 'requested_px': requested, 'match_error': shift['error'],
+                  'saved_tail': abs(shift['shift_px']) > 4, 'surface': after.get('offer_surface')})
+        self.complete_route(route)
+        return True
 
     def tab_after_scroll(self, before, before_frame, after, frame, route):
         """JD tabs are anchors in one scrollable drawer, not separate pages."""
@@ -887,11 +935,20 @@ class OfferScan:
                 break
             if tab_pass and frame and surface_name(observation)==section and self.tab_after_scroll(previous,previous_frame,observation,frame,route):
                 break
+            if (frame and observation['package'] == self.package and surface_name(observation) == section
+                    and self.scroll_stalled(previous, previous_frame, observation, frame, move, route)):
+                break
         else:
             self.issues.append('页面已切换，余下内容待核')
         return observation
 
     def run(self, observation, frame):
+        try:
+            return self._run(observation, frame)
+        finally:
+            self.close_batch()
+
+    def _run(self, observation, frame):
         self.entry_actions = []
         self.entry_mode = None
         self.guide.pop('offer_entry_mode', None)
@@ -1025,6 +1082,12 @@ class OfferScan:
         return ready(current) and not current.get('offer_surface')
 
     def cart(self, observation, frame=None):
+        try:
+            return self._cart(observation, frame)
+        finally:
+            self.close_batch()
+
+    def _cart(self, observation, frame=None):
         """Visit explicit read-only viewers on the cart; never follow a claim or add-item link."""
         self.package = observation['package']
         self.observation = observation

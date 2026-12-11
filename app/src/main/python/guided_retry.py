@@ -99,6 +99,13 @@ def retry_failed_step(runtime, task_id, token):
             # never forget a completed product, cart or other-platform stage.
             search_intents = {'open_app', 'open_link', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH',
                               'RETURN_SEARCH_HOME', 'CLOSE_POPUP', 'RESUME_SHOP'}
+            submitted = guide.get('search_submission') or (
+                guide.get('search_input') if any(key.split(':')[0] == 'SUBMIT_SEARCH'
+                                                 for key in guide.get('dispatches', [])) else None)
+            if submitted and submitted.get('query') == guide.get('query'):
+                # A verification page interrupted a search that was submitted;
+                # once the user clears it the same results may already show.
+                guide['retry_submitted_search'] = copy.deepcopy(submitted)
             guide['dispatches'] = [key for key in guide.get('dispatches', [])
                                    if key.split(':')[0] not in search_intents]
             for key in ('search_attempts', 'search_home_attempts', 'popup_closes', 'search_input',
