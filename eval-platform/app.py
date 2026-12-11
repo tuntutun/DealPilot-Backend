@@ -15,7 +15,7 @@ async def lifespan(app):
     lock=(db.DATA/'server.lock').open('a')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:raise RuntimeError('同一资料库已有平台实例运行')
-    db.init();workflow.init();db.execute("UPDATE runs SET state='interrupted',error='旧入口不具备预算控制，请到测试与实验重新发起' WHERE state='queued'");worker=jobs.start();workflow_worker=workflow.start()
+    db.init();workflow.init();models.seed_managed();db.execute("UPDATE runs SET state='interrupted',error='旧入口不具备预算控制，请到测试与实验重新发起' WHERE state='queued'");worker=jobs.start();workflow_worker=workflow.start()
     try:yield
     finally:
         workflow.STOP.set();workflow.WAKE.set();workflow_worker.join(timeout=1);jobs.STOP.set();jobs.WAKE.set();worker.join(timeout=1);fcntl.flock(lock,fcntl.LOCK_UN);lock.close()
@@ -96,7 +96,7 @@ async def standards_import(request:Request):
 def bootstrap(request:Request):
     user=getattr(request.state,'user',None)
     counts={x['status']:x['n'] for x in db.rows('SELECT status,count(*) n FROM cases GROUP BY status')}
-    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':('服务器部署；飞书企业账号登录' if auth.enabled() else '本机访问')+'；无手机自动同步；模型调用需配置并确认图片发送目的地','auth':'feishu' if auth.enabled() else 'local','user':user['name'] if user else None,'keys_from_env':models.keys_from_env(),'key_envs':models.key_env_names(),'scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
+    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':('服务器部署；飞书企业账号登录' if auth.enabled() else '本机访问')+'；无手机自动同步；模型调用需配置并确认图片发送目的地','auth':'feishu' if auth.enabled() else 'local','user':user['name'] if user else None,'keys_from_env':models.keys_from_env(),'managed_models':models.managed(),'key_envs':models.key_env_names(),'scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
 @app.get('/api/cases')
 def list_cases():
     return [{**{k:v for k,v in c.items() if k not in ('evidence','reference','recorded','historical')},'images':len(c['evidence']),'selected_images':sum(bool(e.get('included',True)) for e in c['evidence']),'stages':sorted({e['stage'] for e in c['evidence'] if e.get('included',True)}),'has_recorded':bool(c['recorded'])} for c in [db.case(x) for x in db.rows('SELECT * FROM cases ORDER BY updated_at DESC')]]
@@ -139,6 +139,7 @@ async def create_dataset(request:Request):
     p=await request.json();return {'id':cases.freeze_dataset(p.get('case_ids'),p.get('name'))}
 @app.post('/api/models')
 async def save_model(request:Request):
+    if models.managed():raise HTTPException(403,'服务器部署的模型连接由服务器配置管理，页面不能修改')
     p=await request.json();role=p.get('role')
     if role not in ('candidate','judge'):raise ValueError('模型角色无效')
     endpoint=models.endpoint_valid(str(p.get('endpoint','')).strip());name=str(p.get('name','')).strip();model=str(p.get('model','')).strip()

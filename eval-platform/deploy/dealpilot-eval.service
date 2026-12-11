@@ -10,6 +10,8 @@ WorkingDirectory=/opt/dealpilot-eval/current/eval-platform
 # Secrets and SSO settings live only on the server: see deploy/env.example.
 EnvironmentFile=/etc/dealpilot-eval/env
 Environment=EVAL_ARCHIVE_ROOT=/var/lib/dealpilot-eval/archive
+# Model connections (no secrets; keys are env:EVAL_KEY_* references): see deploy/models.example.json.
+Environment=EVAL_MODELS_FILE=/etc/dealpilot-eval/models.json
 Environment=HOME=/var/lib/dealpilot-eval
 ExecStart=/opt/dealpilot-eval/current/venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8794 --workers 1
 Restart=on-failure

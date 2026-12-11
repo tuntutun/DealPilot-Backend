@@ -30,6 +30,29 @@ def resolve_key(secret):
     if keys_from_env():raise ValueError('服务器部署只读取环境变量中的密钥；请把该连接的密钥改为 env:EVAL_KEY_名称')
     return decode(secret)
 
+def managed():
+    """Server deployments list their model connections in EVAL_MODELS_FILE; the page cannot edit them."""
+    return bool(os.environ.get('EVAL_MODELS_FILE','').strip())
+
+def seed_managed():
+    """Upsert the connections from EVAL_MODELS_FILE (JSON list) at startup; keys stay env:EVAL_KEY_* references."""
+    if not managed():return
+    import store as db
+    from pathlib import Path
+    items=json.loads(Path(os.environ['EVAL_MODELS_FILE']).read_text(encoding='utf-8'))
+    if not isinstance(items,list) or not items:raise RuntimeError('EVAL_MODELS_FILE 须为非空 JSON 列表')
+    for m in items:
+        mid=str(m.get('id',''));role=m.get('role');name=str(m.get('name','')).strip();model=str(m.get('model','')).strip()
+        if not re.fullmatch(r'MODEL-[A-Z0-9-]{1,40}',mid) or role not in ('candidate','judge') or not name or not model:
+            raise RuntimeError('EVAL_MODELS_FILE 条目需要 id(MODEL-…)、role(candidate/judge)、name、model')
+        endpoint_valid(m.get('endpoint',''));secret=env_ref(str(m.get('key','')))
+        o=m.get('options') or {}
+        opts={'allow_images':bool(o.get('allow_images')),'json_mode':o.get('json_mode','strict'),'timeout':int(o.get('timeout',90)),
+              'max_tokens':int(o.get('max_tokens',4096)),'temperature':o.get('temperature'),'token_field':o.get('token_field','max_tokens'),
+              'input_price':o.get('input_price'),'output_price':o.get('output_price'),'currency':o.get('currency','CNY')}
+        db.execute('INSERT INTO models VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET role=excluded.role,name=excluded.name,endpoint=excluded.endpoint,model=excluded.model,secret=excluded.secret,options=excluded.options,updated_at=excluded.updated_at',
+                   (mid,role,name,m['endpoint'],model,secret,db.dumps(opts),db.now()))
+
 def endpoint_valid(endpoint):
     a=urllib.parse.urlsplit(endpoint)
     if a.scheme!='https' or not a.hostname or a.username or a.password or a.query or a.fragment:

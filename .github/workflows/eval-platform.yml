@@ -1,0 +1,61 @@
+name: Eval platform
+# Deploys eval-platform/ to the server (https://<host>:8444) when test changes it.
+# The server-side release script installs dependencies, verifies OCR assets and runs the
+# full test suite before switching; a failed health check rolls back.
+on:
+  push:
+    branches: [test]
+    paths:
+      - 'eval-platform/**'
+      - 'app/src/main/assets/ppocr/**'
+      - '.github/workflows/eval-platform.yml'
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Commit on test to (re)deploy; empty = the head of test'
+        required: false
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: eval-platform-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ inputs.commit || github.sha }}
+      - name: Refuse commits that are not on test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --no-tags origin test
+          git merge-base --is-ancestor "$commit" origin/test || { echo "::error::$commit is not on test"; exit 1; }
+          echo "COMMIT=$commit" >> "$GITHUB_ENV"
+      - name: Build the release archive
+        run: |
+          git archive --format=tar.gz -o "$RUNNER_TEMP/eval-platform.tgz" "$COMMIT" eval-platform app/src/main/assets/ppocr
+          ls -l "$RUNNER_TEMP/eval-platform.tgz"
+      - name: Deploy
+        env:
+          # Same key as the phone server deploy; on the server it is authorized for the
+          # evaldeploy account, whose forced command runs only dealpilot-eval-release.
+          DEPLOY_KEY: ${{ secrets.DEALPILOT_DEPLOY_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEALPILOT_DEPLOY_HOST }}
+          KNOWN_HOSTS: ${{ secrets.DEALPILOT_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ] || [ -z "$DEPLOY_HOST" ] || [ -z "$KNOWN_HOSTS" ]; then
+            echo "::error::Deploy secrets are missing (DEALPILOT_DEPLOY_KEY, DEALPILOT_DEPLOY_HOST, DEALPILOT_DEPLOY_KNOWN_HOSTS)."
+            exit 1
+          fi
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/deploy_key" -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 -o ServerAliveInterval=15 "evaldeploy@$DEPLOY_HOST" "$COMMIT" < "$RUNNER_TEMP/eval-platform.tgz"

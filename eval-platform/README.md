@@ -70,6 +70,7 @@ EVAL_ARCHIVE_ROOT='/你的资料库绝对路径' \
 - 所有页面和接口都要先用飞书企业账号登录。只接受 `FEISHU_TENANT_KEY` 指定企业的成员，会话为签名 Cookie（默认 12 小时）。
 - 只接受 `EVAL_PUBLIC_ORIGIN` 的主机和端口；`/healthz` 供本机探活，不需要登录。
 - `EVAL_KEYS_FROM_ENV=1` 时，设置页不保存密钥明文，只填 `env:EVAL_KEY_名称`。密钥值写在服务器环境变量里，Git 仓库和数据库都不含密钥。
+- 设置 `EVAL_MODELS_FILE` 后，被测模型和 Judge 由该 JSON 文件提供（格式见 `deploy/models.example.json`），启动时写入数据库；页面上不再显示「模型连接与本机设置」，也不能新增或修改连接。
 
 飞书应用要求：企业自建应用；在「安全设置 → 重定向 URL」加 `EVAL_PUBLIC_ORIGIN` + `/auth/feishu/callback`；可用范围决定哪些成员能登录；不需要额外 API 权限。
 
@@ -80,9 +81,10 @@ EVAL_ARCHIVE_ROOT='/你的资料库绝对路径' \
 | `dealpilot-eval.service` | `/etc/systemd/system/`，以 `dealeval` 用户运行，数据在 `/var/lib/dealpilot-eval/` |
 | `nginx-dealpilot-eval.conf` | `/etc/nginx/conf.d/`，8444 端口 TLS 反代到 127.0.0.1:8794 |
 | `env.example` | 按此写 `/etc/dealpilot-eval/env`（root 600） |
+| `models.example.json` | 按此写 `/etc/dealpilot-eval/models.json` |
 | `release.sh` | `/usr/local/sbin/dealpilot-eval-release` |
 
-服务器需要 `openjdk-17-jre-headless`、`python3-venv`。发布时在 Backend 仓库根目录执行：
+服务器需要 `openjdk-17-jre-headless`、`python3-venv`。推到 `test` 且改动 `eval-platform/` 时，`.github/workflows/eval-platform.yml` 自动部署：沿用手机服务端的部署密钥，但登录服务器上的 `evaldeploy` 账号，它的强制命令只能执行 `sudo /usr/local/sbin/dealpilot-eval-release <提交>`。Actions 页面也可以手动重新部署 test 上的任意提交。手动发布时在 Backend 仓库根目录执行：
 
 ```sh
 c=$(git rev-parse --short HEAD)
