@@ -8,6 +8,7 @@ asked to install.
 
 import argparse
 import io
+import json
 import re
 import subprocess
 import tarfile
@@ -28,9 +29,18 @@ def build(commit, out):
     head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
     if head != commit:
         raise SystemExit('checked-out commit %s is not %s' % (head, commit))
-    dirty = subprocess.check_output(['git', '-C', str(ROOT), 'status', '--porcelain', '--untracked-files=no'], text=True)
-    if dirty.strip():
-        raise SystemExit('working tree has local changes; release only committed sources')
+    dirty = [line[3:] for line in subprocess.check_output(
+        ['git', '-C', str(ROOT), 'status', '--porcelain', '--untracked-files=no'], text=True).splitlines()]
+    # prepare_dependencies rewrites kernel/manifest.json; its file order follows the
+    # filesystem, so only a change in content (not in order) counts.
+    if 'kernel/manifest.json' in dirty:
+        committed = json.loads(subprocess.check_output(
+            ['git', '-C', str(ROOT), 'show', 'HEAD:kernel/manifest.json'], text=True))
+        if json.loads((ROOT / 'kernel/manifest.json').read_text()) != committed:
+            raise SystemExit('kernel/manifest.json differs from the commit; commit the prepared manifest first')
+        dirty.remove('kernel/manifest.json')
+    if dirty:
+        raise SystemExit('working tree has local changes; release only committed sources: ' + ', '.join(dirty))
     for required in ('kernel/DealPilot-Algorithm/dealpilot_algorithm', 'kernel/DealPilot-Frontend/index.html'):
         if not (ROOT / required).exists():
             raise SystemExit('missing %s; run tools/prepare_dependencies.py first' % required)
