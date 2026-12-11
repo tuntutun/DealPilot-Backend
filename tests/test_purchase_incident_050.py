@@ -113,14 +113,13 @@ class GenerationFlowTests(unittest.TestCase):
 
     def test_saved_offer_read_does_not_revive_when_pause_is_immediately_resumed(self):
         started=threading.Event();release=threading.Event();callbacks=[]
-        answer=copy.deepcopy(self.page_reader.return_value)
         def read(role, task_id, request, **kwargs):
-            if request.get('subtask')=='READ_OFFERS':
-                callbacks.append(kwargs['cancelled'])
-                if len(callbacks)==1:
-                    started.set();release.wait(3)
-            return answer
-        self.page_reader.side_effect=read
+            # 0.6.0: the scan's offer screens are read in one background text call.
+            callbacks.append(kwargs['cancelled'])
+            if len(callbacks)==1:
+                started.set();release.wait(3)
+            return flow.read_offer_screens(role, task_id, request)
+        self.offer_reader.side_effect=read
         try:
             self.selected_panel(after='cart')
             self.assertTrue(started.wait(2))

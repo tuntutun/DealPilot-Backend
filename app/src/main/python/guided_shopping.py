@@ -254,6 +254,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                 guide['cart_retry_token'] = uuid.uuid4().hex
                 guide['dispatches'] = [d for d in guide['dispatches'] if d.split(':')[0] not in {'OPEN_CART','CART_HOME','CLOSE_CART_SHEET'}]
                 guide.pop('cart_navigation', None)
+                guide.pop('cart_home_navigation', None)
             self.store.update_task(task['id'], {'context': task['context'], 'manual_request': None})
             return
         if task.get('manual_request') or not guide.get('platform'):
@@ -671,6 +672,8 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             guide['last_offer_action'] = {'key':logical_key,'intent':intent,'source':observation['observation_id'],
                 'sent':result.get('sent'),'accepted':result.get('ok') is True,'error':result.get('error')}
             self._save(task_id,context,generation)
+        if intent == 'CART_HOME':
+            guide['cart_home_navigation'] = {'key': key, 'sent': result.get('sent'), 'error': result.get('error')}
         if intent == 'OPEN_CART':
             guide['cart_navigation'] = {'key': key, 'sent': result.get('sent'), 'accepted': result.get('ok'), 'error': result.get('error'), 'detail': result.get('detail')}
             self._save(task_id, context, generation)
@@ -936,6 +939,21 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
 
         ready_pages = {'HOME', 'SEARCH_INPUT', 'SEARCH_RESULTS'}
         kind = pages.page(observation)
+        prior = guide.pop('retry_submitted_search', None)
+        if (prior and not guide['dispatches'] and observation['package'] in shop and kind == 'SEARCH_RESULTS'
+                and prior.get('query') == query):
+            # 0.6.0 JD: after the user cleared a verification page the results of
+            # the submitted query were on screen, but the retry reopened the app
+            # and searched again (~8 s). Verify the visible results instead.
+            visible = pages.result_query(observation, search.assess(observation))
+            if nav.key(visible) == nav.key(query):
+                guide['search_submission'] = prior
+                guide['result_ref'] = observation['observation_id']
+                self.store.event(task_id, 'GUIDED_RESULTS_VERIFIED', message='已核实本次站内搜索结果',
+                                 data={'platform': platform, 'query': query, 'visible_query': visible,
+                                       'input_ref': prior.get('input_ref'), 'result_ref': guide['result_ref'],
+                                       'resumed_after_retry': True})
+                return self._pick(task_id, context, generation, '站内搜索完成。搜索词为「%s」。' % query)
         opening = not guide['dispatches'] and (observation['package'] not in shop or kind != 'HOME')
         if opening:
             self._guide_action(task_id, context, generation, observation, {
@@ -1521,8 +1539,22 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             if observation['package'] in shop and kind in {'PRODUCT_DETAIL', 'ADD_RECEIPT', 'HOME', 'SEARCH_RESULTS', 'SKU_PANEL', 'UNKNOWN'}:
                 action = pages.cart_action(observation, explicit_only=kind == 'SKU_PANEL')
                 if not action and kind in {'PRODUCT_DETAIL', 'ADD_RECEIPT', 'SEARCH_RESULTS', 'UNKNOWN'} and ('OPEN_CART' + (':'+trip if trip else '')) not in guide['dispatches']:
-                    if dispatch(observation, {
-                            'type': 'open_app', 'native_intent': 'CART_HOME', 'search_home': True, 'target_text': '打开平台首页'}):
+                    from dealpilot_algorithm.guided_contract import execution_contract
+                    policy = execution_contract()['retry']
+                    home = {'type': 'open_app', 'native_intent': 'CART_HOME', 'search_home': True, 'target_text': '打开平台首页'}
+                    opened = dispatch(observation, home)
+                    for attempt in range(1, policy['max_attempts']):
+                        # 0.6.0 JD: the page changed between reading and sending
+                        # (page_state_changed, nothing sent) and the user had to open
+                        # the cart by hand. An unsent home trip is re-read and retried.
+                        receipt = guide.get('cart_home_navigation') or {}
+                        if opened or receipt.get('sent') is not False or receipt.get('error') not in policy['recoverable_errors']:
+                            break
+                        self._pause(task_id, .3)
+                        observation = self._guide_read(task_id, context, generation)
+                        opened = self._guide_action(task_id, context, generation, observation, home,
+                                                    key='CART_HOME' + (':' + trip if trip else '') + ':retry:' + str(attempt))
+                    if opened:
                         observation = self._guide_after(task_id, context, generation,
                             lambda o: o['package'] in shop and pages.page(o) in {'HOME', 'CART'})
                         action = pages.cart_action(observation) if pages.page(observation) == 'HOME' and observation['package'] in shop else None
@@ -1765,6 +1797,12 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide['cart_offer_scope'] = 'cart:' + frame['observation_id']
         guide['quote_pending'] = bool(pages.missing_cart(facts))
         self._save(task_id, context, generation)
+        if facts.get('item_details_pending') and not pages.missing_cart(facts):
+            # The item rows (and the bought spec the other platform searches
+            # for) are read from this saved image now, not after the offer
+            # drawer: in the 0.6.0 run they waited 42 s and JD's search 7 s.
+            self._queue_reading(task_id, context, generation, 'cart', frame,
+                                {'user_cart': True, 'facts': facts, 'quantity': facts.get('quantity') or 1})
         if not facts.get('calculation_pending'):
             OfferScan(self, task_id, context, generation, scope=guide['cart_offer_scope']).cart(observation, frame)
         if pages.missing_cart(facts):
@@ -1775,9 +1813,6 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
             self._guide_wait(task_id, context, generation, 'cart_select', '待结算合计尚未读全',
                 '尚未读到：' + '、'.join(pages.missing_cart(facts)) + '。请让购物车底部合计可见后继续。',
                 ['confirm_cart', 'finish'], retry_choice='confirm_cart')
-        if facts.get('item_details_pending'):
-            self._queue_reading(task_id, context, generation, 'cart', frame,
-                                {'user_cart': True, 'facts': facts, 'quantity': facts.get('quantity') or 1})
         # Commit the completed execution before foregrounding DP: onResume may
         # immediately request pause and invalidate an unfinished generation.
         result = self._guide_finish(task_id, context, generation, pages.cart_note(facts))

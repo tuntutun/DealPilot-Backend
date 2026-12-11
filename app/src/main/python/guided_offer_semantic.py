@@ -39,6 +39,25 @@ def binds(proposal,actual,w,h):
             for a,b,dimension in zip(proposal,actual,(w,h,w,h))))
 
 
+def anchored(proposal,actual,w,h):
+    """A model box around the ONE exact OCR label it names binds to that label.
+
+    0.6.0 JD: "全部优惠(2)" was OCR [434,1215,648,1248] and the model box
+    [424,1209,651,1266]; the 10-18 px edge slack rejected a correct tap. The
+    tap goes to the OCR box, so only centre containment and overlap matter.
+    The model box must enclose the whole label (a box shifted sideways onto
+    it still fails); unlabelled glyphs keep the strict edge rule in binds().
+    """
+    if not inside(actual,[0,0,w,h]):return False
+    if not (proposal[0]<=actual[0]+3 and proposal[1]<=actual[1]+3
+            and proposal[2]>=actual[2]-3 and proposal[3]>=actual[3]-3):return False
+    x,y=(proposal[0]+proposal[2])/2,(proposal[1]+proposal[3])/2
+    if not (actual[0]<=x<=actual[2] and actual[1]<=y<=actual[3]):return False
+    intersection=max(0,min(proposal[2],actual[2])-max(proposal[0],actual[0]))*max(0,min(proposal[3],actual[3])-max(proposal[1],actual[1]))
+    union=(proposal[2]-proposal[0])*(proposal[3]-proposal[1])+(actual[2]-actual[0])*(actual[3]-actual[1])-intersection
+    return union>0 and intersection/union>=.5
+
+
 def canonical(value):
     return re.sub(r'\s+','',str(value or ''))
 
@@ -141,7 +160,7 @@ def local_action(data, observation, frame, records, handoff):
                  and canonical(r['text'])==canonical(label)}
         if len(matches)!=1:return None
         actual=list(next(iter(matches)))
-        if not binds(box,actual,w,h):return None
+        if not (binds(box,actual,w,h) or anchored(box,actual,w,h)):return None
         box=actual
     else:
         arrows=[n for n in nodes if binds(box,n.get('bounds'),w,h) and not pages.label(n)

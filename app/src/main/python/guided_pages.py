@@ -1241,6 +1241,33 @@ def cart_rows(observation):
     return list(found.values())
 
 
+def checkout_side_totals(records):
+    """The unlabeled amount printed directly left of the checkout button.
+
+    JD's 2026-12 cart footer shows "¥406.09 [领券结算(1)]" with no "合计"
+    label (0.6.0 run: the quote then waited 21.7 s for a model read). Only the
+    nearest record on the button's own row counts, and only a bare currency
+    amount with explicit two-digit decimals; "共减¥82.91 明细" and counts never
+    qualify. An integer such as OCR "¥2139900" may have lost its decimal point
+    (21399.00), so it still needs the model plus pixel decimal proof.
+    """
+    found = []
+    for control in records:
+        if not cart_footer.checkout_control(control['text']):
+            continue
+        box = control['bounds']
+        left = [r for r in records if r is not control and r['bounds'][2] <= box[0] + 4
+                and min(r['bounds'][3], box[3]) > max(r['bounds'][1], box[1])]
+        if not left:
+            continue
+        nearest = max(left, key=lambda r: r['bounds'][2])
+        height = max(nearest['bounds'][3] - nearest['bounds'][1], box[3] - box[1])
+        if (box[0] - nearest['bounds'][2] <= height * 3
+                and re.fullmatch(r'[¥￥]\s*[0-9]+\.[0-9]{2}', nearest['text'].strip())):
+            found.append({**nearest, 'text': re.sub(r'\s', '', nearest['text'])})
+    return found
+
+
 def read_cart_total(facts, words, height, quantity):
     words = cart_footer_records(words, height)
     footer = [r.get('text', '').strip() for r in words if len(r.get('bounds', [])) == 4 and r['bounds'][1] >= height*.65]
@@ -1257,6 +1284,8 @@ def read_cart_total(facts, words, height, quantity):
         for row in candidates[:3]:
             if row['bounds'][0]-previous[2]>max(previous[3]-previous[1],row['bounds'][3]-row['bounds'][1])*3: break
             text+=row['text']; footer.append(text); previous=row['bounds']
+    beside = checkout_side_totals(records)
+    footer += ['合计' + row['text'] for row in beside]
     totals = {_amount(m[1]) for line in footer if (m := re.fullmatch(r'(?:合计|总计)[:：\s]*[¥￥]?\s*' + MONEY + r'元?', line))}
     if len(totals)>1:
         facts['cart_total_minor']=None
@@ -1265,7 +1294,9 @@ def read_cart_total(facts, words, height, quantity):
     if len(totals) == 1 and facts['cart_total_minor'] is None:
         facts['cart_total_minor'] = totals.pop()
         facts['total_evidence'] = [{'text':r['text'],'original_text':r.get('original_text',r['text']),
-            'bounds':r['bounds']} for r in records if re.match(r'^(?:合计|总计)',r['text'])]
+            'bounds':r['bounds']} for r in records if re.match(r'^(?:合计|总计)',r['text'])] + [
+            {'text':r['text'],'original_text':r.get('original_text',r['text']),'bounds':r['bounds'],
+             'basis':'amount_beside_checkout'} for r in beside]
     counts={count for line in footer if (count:=footer_selection([line])) is not None}
     if len(counts)>1:
         facts['selected_count']=None

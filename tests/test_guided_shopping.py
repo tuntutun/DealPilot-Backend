@@ -44,6 +44,21 @@ def node(ref, text, y=300, parent=None, resource='', clickable=True, **fields):
     }
 
 
+def read_offer_screens(role, task_id, request, **kwargs):
+    """Fake offer_reader: one row per OCR line that states an offer term, citing that line."""
+    import guided_pages
+    from guided_offer_proof import parse_amounts
+
+    def value(text, role):
+        return next((a['value'] for a in parse_amounts(text) if a['role'] == role), None)
+    offers = [{'label': line['text'], 'type': '', 'kind': 'OTHER', 'amount_minor': value(line['text'], 'DISCOUNT'),
+               'threshold_minor': value(line['text'], 'THRESHOLD'),
+               'percent_off': None, 'scope': 'UNKNOWN', 'state': 'UNKNOWN', 'stacking': 'UNKNOWN', 'condition': None,
+               'applied': 'UNKNOWN', 'source_text': line['text'], 'line_ids': [line['id']]}
+              for frame in request['frames'] for line in frame['lines'] if guided_pages.TERM.search(line['text'])]
+    return {'status': 'SUCCESS', 'data': {'offers': offers, 'display_prices': [], 'unknowns': []}}
+
+
 class ShoppingBridge:
     def __init__(self, platform=TB):
         self.platform = platform
@@ -336,8 +351,10 @@ class GuidedFlowTests(unittest.TestCase):
         self.cart_reviewer = Mock(return_value={'data': {'target_identity_supported': True,
             'configuration_supported': True, 'quantity_supported': True}})
         self.semantic_end_pages=set()
+        self.offer_reader = Mock(side_effect=read_offer_screens)
         self.engine.call.side_effect = lambda role, *args, **kwargs: (
             self.semantic_reader if role=='page_info' and args[1].get('subtask')=='READONLY_OFFER_BROWSE'
+            else self.offer_reader if role == 'offer_reader'
             else self.demand if role == 'demand' else self.cart_reviewer if role == 'evidence_reviewer' else self.page_reader)(role, *args, **kwargs)
         device = _device_type(adb, targets_for_state)(self.store.data_dir, self.bridge)
         self.runtime = mobile_runtime_type(Runtime, self.bridge)(
@@ -723,8 +740,15 @@ class GuidedFlowTests(unittest.TestCase):
             return {'data': {'page': {'platform': 'TAOBAO_FAMILY', 'page_type': 'OFFER_PANEL'},
                              'discount': {'offers': [{'source_text': '满400减40', 'evidence_ref': ref}]}}}
 
+        def slow_screens(role, task_id, request, **kwargs):
+            # 0.6.0: the offer screens of one scan are read together in one text call.
+            started['READ_OFFERS'].set()
+            release.wait(5)
+            return read_offer_screens(role, task_id, request)
+
         self.runtime.text_reader.read.return_value = {'records': [{'text':'满400减40'}]}
         self.page_reader.side_effect = slow
+        self.offer_reader.side_effect = slow_screens
         self.bridge.page = 'detail'
         self.bridge.views['detail'] = self.bridge.state()['targets'] + [node('shopname', '示例旗舰店', 260)]
         self.bridge.page = 'app'
@@ -798,14 +822,11 @@ class GuidedFlowTests(unittest.TestCase):
     def test_late_offer_result_stays_with_its_original_platform(self):
         started, release = threading.Event(), threading.Event()
         def delayed(role, task_id, request, **kwargs):
-            if request['subtask'] == 'READ_OFFERS':
-                started.set()
-                release.wait(3)
-                return {'data': {'page': {'platform': 'JD', 'page_type': 'OFFER_PANEL'},
-                    'discount': {'offers': [{'source_text': '满900减90', 'evidence_ref': request['input_refs'][0]}]}}}
-            return {}
+            started.set()
+            release.wait(3)
+            return read_offer_screens(role, task_id, request)
         self.runtime.text_reader.read.return_value = {'records': [{'text':'满900减90'}]}
-        self.page_reader.side_effect = delayed
+        self.offer_reader.side_effect = delayed
         self.task('JD', 'https://item.jd.com/123456.html')
         try:
             add = self.wait('add')
@@ -849,11 +870,13 @@ class GuidedFlowTests(unittest.TestCase):
         self.bridge.page = 'detail'
         slow, release = threading.Event(), threading.Event()
         def delayed(role, task_id, request, **kwargs):
-            if request['subtask'] == 'READ_OFFERS' and not slow.is_set():
+            # One background text read covers all four saved screens of the scan.
+            if not slow.is_set():
                 slow.set()
+                self.assertEqual(len(request['frames']), 4)
                 release.wait(4)
             return {}
-        self.page_reader.side_effect = delayed
+        self.offer_reader.side_effect = delayed
         try:
             self.choose(pick, 'detail')
             add = self.wait('add')
@@ -960,6 +983,36 @@ class GuidedFlowTests(unittest.TestCase):
         fact = self.wait('result', 'COMPLETED')['context']['guided']
         self.assertEqual(self.bridge.operations[-2:], ['CART_HOME', 'OPEN_CART'])
         self.assertTrue(fact['add_evidence']['receipt'])
+
+    def test_unsent_home_trip_to_the_cart_is_retried(self):
+        # 0.6.0 JD: CART_HOME came back page_state_changed / not sent and the user
+        # had to open the cart by hand.
+        class Once(dict):
+            def __getitem__(self, key):
+                return self.pop(key)
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.page = 'receipt'
+        self.bridge.views['no_entry'] = [n for n in self.bridge.state()['targets'] if n['ref'] != 'go']
+        self.bridge.page = 'no_entry'
+        self.bridge.fail_dispatch = Once(CART_HOME={'ok': False, 'sent': False, 'error': 'page_state_changed'})
+        self.choose(add, 'open_cart')
+        self.wait('result', 'COMPLETED')
+        self.assertEqual(self.bridge.operations[-3:], ['CART_HOME', 'CART_HOME', 'OPEN_CART'])
+
+    def test_retry_after_verification_keeps_the_visible_results_of_the_submitted_search(self):
+        # 0.6.0 JD: a verification page followed the submitted search; after the
+        # user cleared it the retry reopened the app and searched again.
+        from guided_retry import retry_capability
+        self.bridge.routes['input', 'SUBMIT_SEARCH'] = 'blocked'
+        self.task()
+        failed = self.wait('search', 'ERROR')
+        self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
+        self.bridge.submitted_query = failed['context']['guided']['query']
+        self.bridge.page = 'results'
+        self.runtime.control(self.id, {'action': 'retry_step', 'token': retry_capability(failed)['token']})
+        self.wait('pick')
+        self.assertEqual(self.bridge.operations, ['open_app', 'OPEN_SEARCH', 'TYPE_SEARCH', 'SUBMIT_SEARCH'])
 
     def test_scan_stays_in_opened_viewer_without_following_background_links(self):
         self.semantic_end('red')
