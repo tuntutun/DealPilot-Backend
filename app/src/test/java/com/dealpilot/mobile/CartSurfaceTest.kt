@@ -49,6 +49,24 @@ class CartSurfaceTest {
         assertFalse(GuidedSurface.isCart(state("优惠明细" to 300,"关闭" to 250).put("cartActivityClass",cart)))
     }
 
+    @Test fun selectedBottomCartTabPermitsOnlyAnInspectionCapture() {
+        // 0.6.0 JD: the cart is a tab of MainFrameActivity; "购物车5" is the selected bottom tab.
+        fun jd(selected: Boolean, caption: String = "购物车5", y: Int = 2153) = JSONObject()
+            .put("packageName","com.jingdong.app.mall").put("width",1080).put("height",2340).put("windowId",9)
+            .put("screenReady",true).put("targets",JSONArray(listOf(
+                JSONObject().put("text","首页").put("selected",false).put("bounds",
+                    JSONObject().put("left",144).put("right",320).put("top",2153).put("bottom",2206)),
+                JSONObject().put("text",caption).put("selected",selected).put("bounds",
+                    JSONObject().put("left",672).put("right",848).put("top",y).put("bottom",y+53)))))
+        assertTrue(CartSurface.selectedCartTab(jd(true)))
+        assertTrue(GuidedSurface.canCapture(jd(true), true))
+        assertFalse(GuidedSurface.canCapture(jd(true), false))
+        assertFalse(CartSurface.selectedCartTab(jd(false)))
+        assertFalse(CartSurface.selectedCartTab(jd(true, "加入购物车")))
+        assertFalse(CartSurface.selectedCartTab(jd(true, y = 400)))
+        assertFalse(GuidedSurface.isCart(jd(true)))
+    }
+
     @Test fun newWindowAuthorizesLocalInspectionOnceBoundToTheSameTrip() {
         val trip = CartTransition()
         trip.sent("task",taobao,3,1000)

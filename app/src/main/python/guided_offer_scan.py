@@ -429,6 +429,70 @@ class OfferScan:
             self.guide.setdefault('offer_unreviewed_frames',{})[self.scope]=pending
 
     def semantic_flow(self, observation, frame=None, allow_legacy=False):
+        observation = self._semantic_flow(observation, frame, allow_legacy)
+        data = observation.get('semantic_offer') or {}
+        if (data.get('valid') and data.get('page_kind') == 'OFFER_PANEL' and data.get('boundary') == 'CONTINUES'
+                and observation.get('package') == self.package and not self.semantic.state.get('stopped')):
+            observation = self.readonly_scroll(observation, data)
+        return observation
+
+    def readonly_scroll(self, observation, data, limit=4):
+        """Scroll a popup that exposes no native nodes, without asking the model again.
+
+        0.6.1 JD: the detail offer popup (2 native nodes) said "可再享优惠" was
+        cut off, but the read-only path could only tap. Each swipe is bound to a
+        fresh read-only capture, stays inside the model's offer regions, and
+        stops when the measured movement stalls.
+        """
+        regions = [r['bounds'] for r in data.get('offer_regions') or [] if isinstance(r.get('bounds'), list)]
+        w, h = observation.get('width'), observation.get('height')
+        if not regions or not w or not h:
+            return observation
+        l, t = max(0, min(b[0] for b in regions)), max(int(h * .15), min(b[1] for b in regions))
+        r, b = min(w, max(b[2] for b in regions)), min(int(h * .92), max(b[3] for b in regions))
+        if r - l < w * .3 or b - t < h * .15:
+            return observation
+        x, y1, y2 = (l + r) // 2, int(t + (b - t) * .8), int(t + (b - t) * .2)
+        previous = None
+        for step in range(limit + 1):
+            observation, frame = self.capture(observation, 'semantic-scroll:%d' % step, readonly_offer=True)
+            if not frame:
+                self.issues.append('优惠弹窗滑动后未能截图，后续内容待核')
+                return observation
+            if previous is not None:
+                shift = viewer.content_shift(previous, frame, [l, t, r, b], y1 - y2)
+                self.runtime.store.event(self.args[0], 'GUIDED_OFFER_SCROLL_MEASURED', message='已测量优惠弹窗滑动距离',
+                    data={'frame_ref': frame['observation_id'], 'requested_px': y1 - y2, 'readonly': True,
+                          'shift_px': (shift or {}).get('shift_px'), 'match_error': (shift or {}).get('error'),
+                          'scroll_events': (observation.get('native_state') or {}).get('scrollSinceGesture'),
+                          'package': observation.get('package')})
+                if viewer.scroll_stalled(shift, y1 - y2):
+                    if abs(shift['shift_px']) > 4 and image_signature(frame) not in self.saved_image_signatures:
+                        self.save(observation, frame, '优惠只读浏览', viewport(observation, frame), force=True)
+                    self.runtime.store.event(self.args[0], 'GUIDED_OFFER_END', message='优惠弹窗已到底',
+                        data={'frame_ref': frame['observation_id'], 'basis': 'readonly_scroll_stalled',
+                              'shift_px': shift['shift_px'], 'requested_px': y1 - y2})
+                    return observation
+            if image_signature(frame) not in self.saved_image_signatures:
+                self.save(observation, frame, '优惠只读浏览', viewport(observation, frame), force=True)
+            if step == limit:
+                break
+            action = {'type': 'swipe', 'native_intent': 'SCROLL_OFFER_READONLY', 'target_text': '浏览优惠弹窗',
+                      'x1': x, 'x2': x, 'y1': y1, 'y2': y2, 'duration_ms': 410,
+                      'readonly_offer': {'frame_ref': frame['observation_id'], 'handoff_id': self.semantic.command,
+                                         'bounds': [l, t, r, b], 'purpose': 'SCROLL_CONTENT'}}
+            if not self.action(observation, action, 'semantic-scroll:%s:%d' % (frame['observation_id'], step)):
+                self.issues.append('优惠弹窗未能继续向下浏览，后续内容待核')
+                return observation
+            self.runtime._pause(self.args[0], .35)
+            previous = frame
+            observation = self.read() if self.scope == 'detail' else (self.optional_cart_current() or observation)
+            if observation.get('package') != self.package:
+                return observation
+        self.issues.append('优惠弹窗已达单次浏览上限，后续内容待核')
+        return observation
+
+    def _semantic_flow(self, observation, frame=None, allow_legacy=False):
         """Fallback for an unknown page/entry or an unproven end of known browsing."""
         if not (frame and (observation.get('semantic_offer') or {}).get('frame_ref')==frame.get('observation_id')):
             observation,frame=self.capture(observation,'semantic-inspect',readonly_offer=True)

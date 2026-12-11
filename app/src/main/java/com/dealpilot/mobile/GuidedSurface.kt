@@ -314,7 +314,8 @@ internal object GuidedSurface {
             labels.any { it.trim() in setOf("关闭", "收起", "关闭优惠", "关闭弹窗", "关闭面板") }
         val confirmedShell = confirmedCart && state.optString("packageName") in setOf("com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall") &&
             labels.all { navigationLabel(it).trimEnd('.', '…', '。') in webShellLabels }
-        val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || state.optBoolean("cartDestinationCandidate") || confirmedShell)
+        val cartCandidate = cartHandoff && (CartSurface.hasHeading(state) || CartSurface.selectedCartTab(state) ||
+            state.optBoolean("cartDestinationCandidate") || confirmedShell)
         val supported = isCart(state) || cartCandidate || state.has("selectedSkuAdd") || sku || offers || offerSurface(state) || taobaoReadOnlyDetail(state) || jdReadOnlyDetail(state) || labels.any { SelectedSkuCart.receipt.matches(it.trim()) || it.contains("加入购物车") || it.contains("优惠明细") || it.contains("优惠详情") ||
             it.contains("优惠管理") || it.contains("价格明细") || it.contains("可用优惠") }
         return if (supported) null else "capture_surface_unconfirmed"

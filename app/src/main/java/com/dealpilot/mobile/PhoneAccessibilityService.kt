@@ -397,7 +397,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val window = root?.windowId ?: -1
                 val cart = cartWindow.current(pkg, window)
                 if (include && pkg in shops && state.optBoolean("screenReady")) {
-                    val header = CartSurface.hasHeading(state)
+                    val header = CartSurface.hasHeading(state) || CartSurface.selectedCartTab(state)
                     if (header) state.put("cartHeaderCandidate",true)
                     val bridge = (application as MobileApplication).controller.bridge
                     if (bridge.owner == "AGENT" && cartTransition.candidate(bridge.ownerTask,pkg,window,android.os.SystemClock.elapsedRealtime()))
@@ -681,12 +681,14 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!sameSurface(expected, snapshot(live = emptyList()))) return receipt(false, false, "page_state_changed")
         val kind = input.getString("action")
         val args = input.getJSONObject("args")
-        if(args.has("readonly_offer") && args.optString("native_intent")!="BROWSE_OFFER_READONLY")
+        if(args.has("readonly_offer") && args.optString("native_intent") !in setOf("BROWSE_OFFER_READONLY","SCROLL_OFFER_READONLY"))
             return receipt(false,false,"readonly_offer_request_invalid")
         if (kind !in setOf("tap", "swipe", "type_text", "back", "open_app", "open_link")) return receipt(false, false, "unsupported_action")
         if (kind !in setOf("open_app", "open_link") && expected.optString("packageName") !in shops) return receipt(false, false, "unsupported_foreground")
         if(args.optString("native_intent")=="BROWSE_OFFER_READONLY")
             return browseOfferReadonly(input,expected,requireNotNull(taskId))
+        if(args.optString("native_intent")=="SCROLL_OFFER_READONLY")
+            return scrollOfferReadonly(input,expected,requireNotNull(taskId))
         if(expected.has("readonlyOfferCapture") || lastGuidedReadonly &&
             (args.has("visual_offer_ref") || args.has("visual_cart_ref") || args.has("selected_sku_frame")))
             return receipt(false,false,"readonly_offer_capture_requires_guard")
@@ -1072,6 +1074,61 @@ class PhoneAccessibilityService : AccessibilityService() {
             } }?:false
             return receipt(accepted,sent,if(accepted)null else "readonly_offer_effect_unconfirmed")
         } finally { saved.recycle();restoreControls() }
+    }
+
+    /**
+     * One vertical swipe inside an offer popup that exposes no native nodes (0.6.1 JD:
+     * "可再享优惠" was never scrolled). Bound to the latest read-only capture like a
+     * read-only tap; the swipe starts and ends inside the captured offer region,
+     * never on a commerce control, and has its own small budget.
+     */
+    private suspend fun scrollOfferReadonly(input:JSONObject,expected:JSONObject,task:String):JSONObject {
+        val args=input.getJSONObject("args");val id=input.optString("request_id")
+        val spec=args.optJSONObject("readonly_offer")?:return receipt(false,false,"readonly_offer_proposal_invalid")
+        val ref=spec.optString("frame_ref");val handoff=spec.optString("handoff_id")
+        val box=spec.optJSONArray("bounds")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty()
+        val w=expected.optInt("width");val h=expected.optInt("height")
+        val x1=args.optInt("x1");val y1=args.optInt("y1");val x2=args.optInt("x2");val y2=args.optInt("y2")
+        if(input.optString("action")!="swipe" || !args.optBoolean("guided") || input.optJSONObject("target")!=null ||
+            !Regex("[a-f0-9]{32}").matches(ref) || !Regex("[a-f0-9]{32}").matches(handoff) || box.size!=4 ||
+            box[0]<0 || box[1]<h*.12 || box[2]>w || box[3]>h || box[2]-box[0]<w*.3 || box[3]-box[1]<h*.15 ||
+            x1!=x2 || x1 !in box[0]..box[2] || y1 !in box[1]..box[3] || y2 !in box[1]..box[3] || y1-y2<h*.1 ||
+            expected.optString("packageName") !in guidedPackages(args.optString("platform")))
+            return receipt(false,false,"readonly_offer_request_invalid")
+        val marker=expected.optJSONObject("readonlyOfferCapture")
+        if(marker?.optString("frame_ref")!=ref || marker.optString("handoff_id")!=handoff ||
+            lastGuidedFrame!=(task to ref) || !readonlyOfferSession.permitsScroll(task,ref,handoff,id) || id in dispatched)
+            return receipt(false,false,"readonly_offer_capture_required")
+        hideControls()
+        try {
+            if (!awaitControlsHidden()) return overlayHiddenFailure()
+            val bridge=(application as MobileApplication).controller.bridge
+            val current=snapshot()
+            if(taskOverlay.inputActive || bridge.owner!="AGENT" || bridge.ownerTask!=task ||
+                current.optString("packageName") !in guidedPackages(args.optString("platform")) ||
+                !sameSurface(expected,current) || !GuidedSurface.sameCaptureContent(expected,current) ||
+                GuidedSurface.captureFailure(current,readonlyOfferHandoff=true)!=null)
+                return receipt(false,false,"page_state_changed")
+            if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),x1,y1,w.toLong()*h)) ||
+                pointCovered(current,x1,y1,true))
+                return receipt(false,false,"prohibited_commerce_action")
+            inputLeaseFailure(task)?.let { return it }
+            if(!readonlyOfferSession.consumeScroll(task,ref,handoff,id))
+                return receipt(false,false,"readonly_offer_budget_exhausted")
+            markDispatched(id);lastGuidedFrame=null;scrollProbe.reset()
+            var sent=false
+            val path=Path().apply { moveTo(x1.toFloat(),y1.toFloat());lineTo(x2.toFloat(),y2.toFloat()) }
+            val accepted=withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
+                sent=dispatchGesture(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,
+                    args.optLong("duration_ms",410).coerceIn(250,800))).build(),
+                    object:GestureResultCallback(){
+                        override fun onCompleted(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(true)}
+                        override fun onCancelled(gestureDescription:GestureDescription?){if(continuation.isActive)continuation.resume(false)}
+                    },handler)
+                if(!sent&&continuation.isActive)continuation.resume(false)
+            } }?:false
+            return receipt(accepted,sent,if(accepted)null else "gesture_not_confirmed")
+        } finally { restoreControls() }
     }
 
     /** A cart amount-sheet row is readable only while both saved and fresh pixels prove it. */

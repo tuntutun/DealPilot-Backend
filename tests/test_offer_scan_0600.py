@@ -50,6 +50,51 @@ class ContentShiftTests(unittest.TestCase):
         self.assertFalse(viewer.scroll_stalled(None, 560))
 
 
+class ReadonlyScrollTests(unittest.TestCase):
+    """0.6.1 JD: a popup with 2 native nodes said "可再享优惠" continued below; scroll it read-only."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def scan(self, offsets):
+        from unittest.mock import Mock
+        from guided_offer_scan import OfferScan
+        runtime = Mock()
+        context = {'guided': {'command_id': 'c' * 32, 'step': 'detail'}, 'runtime': {'side': 'TARGET'}}
+        scan = OfferScan(runtime, 'task', context, 1)
+        scan.package = 'com.jingdong.app.mall'
+        frames = []
+        for n, offset in enumerate(offsets):
+            frame = page(Path(self.dir.name) / ('f%d.png' % n), offset)
+            frame.update(observation_id='%032x' % (n + 1), package=scan.package, native_state={}, targets=[])
+            frames.append((frame, frame))
+        scan.capture = Mock(side_effect=frames)
+        scan.read = Mock(return_value={'package': scan.package, 'width': 540, 'height': 1170})
+        scan.save = Mock()
+        scan.action = Mock(return_value=True)
+        return scan
+
+    def test_scrolls_until_the_content_stops_moving(self):
+        scan = self.scan([0, 300, 600, 604])
+        data = {'offer_regions': [{'bounds': [20, 200, 520, 1050]}]}
+        start = {'package': 'com.jingdong.app.mall', 'width': 540, 'height': 1170}
+        scan.readonly_scroll(start, data)
+        self.assertEqual(scan.action.call_count, 3)
+        swipe = scan.action.call_args_list[0].args[1]
+        self.assertEqual(swipe['native_intent'], 'SCROLL_OFFER_READONLY')
+        self.assertEqual(swipe['readonly_offer']['purpose'], 'SCROLL_CONTENT')
+        self.assertEqual(swipe['readonly_offer']['handoff_id'], 'c' * 32)
+        self.assertTrue(200 <= swipe['y2'] < swipe['y1'] <= 1050)
+        self.assertEqual(scan.save.call_count, 3)   # the unmoved last screen is not saved
+        self.assertEqual(scan.capture.call_count, 4)
+
+    def test_small_region_is_not_scrolled(self):
+        scan = self.scan([0])
+        scan.readonly_scroll({'package': 'x', 'width': 540, 'height': 1170}, {'offer_regions': [{'bounds': [20, 900, 520, 1000]}]})
+        scan.action.assert_not_called()
+
+
 class OfferBatchTests(unittest.TestCase):
     FRAMES = [('one', [{'text': '官方立减', 'bounds': [40, 400, 200, 440]}, {'text': '-¥110', 'bounds': [900, 400, 1000, 440]}]),
               ('two', [{'text': '官方立减', 'bounds': [40, 100, 200, 140]}, {'text': '-¥110', 'bounds': [900, 100, 1000, 140]},

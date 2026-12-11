@@ -15,6 +15,16 @@ internal class ReadonlyOfferSession {
     }
     fun permits(task:String,ref:String,handoff:String,request:String):Boolean = request.isNotBlank() &&
         capture==Capture(task,ref,handoff) && request !in requests && (attempts[task to handoff] ?: 0)<2
+    private val scrolls=mutableMapOf<Pair<String,String>,Int>()
+    /** Read-only scrolls of an offer popup with no native nodes: own budget of 6 per handoff. */
+    fun permitsScroll(task:String,ref:String,handoff:String,request:String):Boolean = request.isNotBlank() &&
+        capture==Capture(task,ref,handoff) && request !in requests && (scrolls[task to handoff] ?: 0)<6
+    fun consumeScroll(task:String,ref:String,handoff:String,request:String):Boolean {
+        if(!permitsScroll(task,ref,handoff,request))return false
+        scrolls[task to handoff]=(scrolls[task to handoff] ?: 0)+1
+        requests.add(request);capture=null
+        return true
+    }
     fun consume(task:String,ref:String,handoff:String,request:String):Boolean {
         if(!permits(task,ref,handoff,request))return false
         attempts[task to handoff]=(attempts[task to handoff] ?: 0)+1
