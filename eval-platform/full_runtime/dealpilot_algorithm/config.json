@@ -1,0 +1,6 @@
+{
+  "execution_profile": "pc_fused_v1",
+  "default_effort": "low",
+  "role_effort": {"planner": "medium", "product_matcher": "medium", "evidence_reviewer": "medium", "diagnosis": "medium"},
+  "subtask_effort": {"product_matcher.rank_candidates": "low", "evidence_reviewer.verify_candidate_facts": "low"}
+}

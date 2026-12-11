@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/tuntutun/DealPilot-Backend",
+  "branch": "test",
+  "commit": "a6a617a3d2e90ce6e706f6d35e2b9ab9337cd1b4",
+  "app_version": "0.5.109-offer-expand",
+  "ocr_primary_commit": "cb3603062def290273849b10e17d333f7eef292b",
+  "ocr_pr": 91,
+  "primary": "ppocr_v6_tiny",
+  "fallback": "android_mlkit_chinese_on_exception",
+  "verified_at": "2026-12-10",
+  "full_pipeline_ready": true,
+  "scope": "已接通本机截图回放；不执行手机入口定位、展开或滚动；本机没有 ML Kit 回退。"
+}

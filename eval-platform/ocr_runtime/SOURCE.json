@@ -1,0 +1,23 @@
+{
+  "backend_commit": "a6a617a3d2e90ce6e706f6d35e2b9ab9337cd1b4",
+  "branch": "test",
+  "app_version": "0.5.109-offer-expand",
+  "engine": "ppocr_v6_tiny",
+  "role": "primary_with_android_mlkit_exception_fallback",
+  "onnxruntime": "1.20.0",
+  "java": "java",
+  "files": {
+    "ppocr.jar": "b25fa4a999aefb7767f7b9e5a362a6a86bb91380f0cefc838fbbfada235298c3",
+    "models/v6_tiny_rec.onnx": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+    "models/v6_tiny_dict.txt": "c5cbe34ef40c29c4df07ed012bf96569cb69a2d2a01a07027e9f13cb832bd9cd",
+    "models/v6_tiny_det.onnx": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
+    "lib/kotlin-stdlib-2.0.20.jar": "fb169596659a518357c4b2c16f43dc75ab1c4980565ed4b4a317a050e5e39006",
+    "lib/onnxruntime-1.20.0.jar": "c46608681692b3693914defb42fa3119ad7cb6146870581ece247e0ed5793fe8",
+    "src/PaddleOcr.kt": "cb8335597c6f0f95f265ca35673c1b03ab22b220d8ba25e671e7f6b13144c10e",
+    "src/Main.kt": "076131c36c71730094fc062701c2bf7d57cb3dbd25c3a01f93be99a31a5d0c71"
+  },
+  "local_role": "offline_ppocr_only_no_mlkit_fallback",
+  "det_threads": 4,
+  "rec_threads": 1,
+  "rec_workers": 4
+}

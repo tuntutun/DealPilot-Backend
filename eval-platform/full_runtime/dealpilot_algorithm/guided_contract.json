@@ -1,0 +1,153 @@
+{
+  "version": "guided-shopping/5",
+  "authority": "runtime",
+  "selection": {
+    "owner": "user",
+    "handoff": "verify_cart",
+    "sequence": [
+      "wait_for_user_selection_and_add",
+      "user_opens_cart",
+      "wait_for_user_cart_selection",
+      "read_user_selected_cart",
+      "observe_cart_changes"
+    ],
+    "semantic_verification_stage": "cart",
+    "repeat_user_confirmation": false,
+    "selection_reference": "current_user_selected_cart_image",
+    "listing_attributes_are_selection": false
+  },
+  "retry": {
+    "max_attempts": 3,
+    "require_fresh_observation": true,
+    "replay_uncertain_add": false,
+    "retry_only_when_not_sent": true,
+    "recoverable_errors": [
+      "target_changed",
+      "page_state_changed",
+      "guided_page_changed",
+      "input_point_obscured",
+      "selection_image_changed",
+      "selected_sku_changed",
+      "selection_surface_changed",
+      "window_inventory_stale",
+      "selection_window_changed",
+      "selection_point_obscured",
+      "capture_surface_unconfirmed"
+    ]
+  },
+  "cart": {
+    "same_window_can_be_destination": true,
+    "accepted_click_proves_arrival": false,
+    "unknown_destination": "capture_and_classify",
+    "retain_failure_evidence": true,
+    "quote_requires": [
+      "user_handoff",
+      "fresh_cart_image",
+      "positive_selected_count",
+      "independent_footer_total"
+    ],
+    "opaque_content": "capture_and_read",
+    "event_alone_verifies_price": false,
+    "selection_owner": "user",
+    "quote_scope": "user_selected_cart",
+    "confirmation_handoff": "confirm_cart",
+    "item_detail_completeness_is_separate": true
+  },
+  "offers": {
+    "evidence_unit": "one_visible_offer_region",
+    "retain_fields": [
+      "kind",
+      "amount_minor",
+      "threshold_minor",
+      "percent_off",
+      "scope",
+      "state",
+      "stacking",
+      "applied",
+      "condition",
+      "source_text",
+      "evidence_ref",
+      "evidence_bounds",
+      "source_fragments"
+    ],
+    "missing_value": null,
+    "claimed_equals_applied": false,
+    "subtract_from_observed_price": false,
+    "points_or_gifts_are_cash_discount": false,
+    "unverified_is_conflict": false,
+    "navigation_scope": "opened_viewer_only",
+    "background_nodes_are_evidence": false,
+    "scroll_requires_current_viewer_bounds": true,
+    "unchanged_viewer_scrolls_to_finish": 2,
+    "evidence_repair_attempts": 1,
+    "preserve_unresolved_candidates": true,
+    "page_label_alone_discards_facts": false,
+    "region_binding": "unique_independent_ocr_region",
+    "amount_unit": "CNY_fen",
+    "condition_mismatch_is_conflict": true,
+    "coordinate_space": "normalized_1000",
+    "missing_offer_blocks_cart_quote": false
+  },
+  "permissions": {
+    "executor": "runtime",
+    "model_executes_actions": false,
+    "change_selected_spec": false,
+    "add_selected_after_handoff": false,
+    "checkout": false,
+    "submit_order": false,
+    "pay": false,
+    "change_cart_selection": false,
+    "change_cart_quantity": false
+  },
+  "evidence": {
+    "page_content_is_instruction": false,
+    "reference_image_proves_current_screen": false,
+    "unknown_fact": null,
+    "conflict_requires_opposing_facts": true,
+    "status_values": [
+      "supported",
+      "missing",
+      "conflicting"
+    ]
+  },
+  "positions": {
+    "unit": "original_image_pixel",
+    "rectangle_order": [
+      "left",
+      "top",
+      "right",
+      "bottom"
+    ],
+    "source": "current_image_or_current_native_controls",
+    "missing_rectangle": [],
+    "missing_coordinate": null,
+    "derive_center_from_same_rectangle": true,
+    "invent_missing_position": false
+  },
+  "completion": {
+    "closed_task_status": "COMPLETED",
+    "with_verified_cart_quote": "verified",
+    "without_verified_cart_quote": "incomplete"
+  },
+  "recovery": {
+    "checkpoint": "last_completed_action",
+    "after_add": "read_current_cart_first",
+    "missing_field_action": "read_same_scope",
+    "old_request_after_resume": "discard",
+    "cancelled_request_is_transport_retry": false
+  },
+  "purchase": {
+    "baseline": "user_selected_cart",
+    "baseline_requires": "verified_cart_quote",
+    "savings_baseline": "same_items_and_quantity",
+    "missing_price": null,
+    "conditional_plan_is_verified": false,
+    "subtract_offers_from_observed_total": false,
+    "max_visible_opportunities": 2,
+    "automatic_coupon_trials": false,
+    "trial_completion_requires": [
+      "restored_plan",
+      "fresh_quote"
+    ]
+  }
+}

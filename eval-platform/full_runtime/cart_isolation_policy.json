@@ -1,0 +1,18 @@
+{
+  "version": "cart-isolation/1",
+  "reference": "current_handoff_selection_image_and_detail",
+  "sequence": ["locate_selected_sku", "deselect_other_items", "select_target_item", "verify_exclusive_selection", "read_fresh_total"],
+  "executor": "runtime",
+  "repeat_user_confirmation": false,
+  "allow_all_select": false,
+  "allow_delete": false,
+  "allow_quantity_change": false,
+  "allow_checkout": false,
+  "max_actions": 32,
+  "max_scrolls": 18,
+  "max_direction_changes": 2,
+  "max_unchanged_scrolls": 2,
+  "max_same_control_attempts": 3,
+  "scroll_region": [0.18, 0.30, 0.82, 0.78],
+  "quote_requires": ["handoff_sku_match", "expected_quantity", "target_checked", "only_target_selected", "fresh_cart_total"]
+}
