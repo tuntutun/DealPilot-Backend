@@ -64,6 +64,8 @@ class OfferIdentityTests(unittest.TestCase):
         scan = OfferScan(self.runtime, 'task', self.context, 1)
         scan.capture = Mock(side_effect=[(first, first), (after, after)])
         scan.read = Mock(return_value=after)
+        # The read-only popup scroll (0.6.1) is covered in test_offer_scan_0600.
+        scan.readonly_scroll = Mock(side_effect=lambda observation, data: observation)
 
         def dispatch(task, context, generation, observation, action, *, key):
             context['guided']['last_offer_action'] = {'key': key, 'source': observation['observation_id'],

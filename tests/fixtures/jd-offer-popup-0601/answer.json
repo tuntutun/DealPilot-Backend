@@ -1,0 +1,141 @@
+{
+"note": "JD detail offer popup, 0.6.1 run ef7caf1c (2026-12-11), READONLY_OFFER_BROWSE answer",
+"answer": {
+"status": "SUCCESS",
+"data": {
+"frame_ref": "1c561c87fcb843bca167b8f6154259d5",
+"coordinate_space": "normalized_1000",
+"page_kind": "OFFER_PANEL",
+"page_loaded": true,
+"obstructed": false,
+"product_title": null,
+"offer_regions": [
+{
+"label": "已享受优惠",
+"bounds": [
+43,
+333,
+955,
+513
+],
+"expanded": false,
+"cutoff": true
+},
+{
+"label": "可再享优惠",
+"bounds": [
+38,
+566,
+958,
+998
+],
+"expanded": true,
+"cutoff": true
+}
+],
+"controls": [
+{
+"purpose": "SWITCH_SECTION",
+"label": "已享受优惠",
+"bounds": [
+31,
+289,
+219,
+317
+],
+"context_bounds": [
+31,
+289,
+470,
+320
+],
+"context_text": "已享受优惠 可再享优惠",
+"expected_change": "REQUESTED_SECTION_SELECTED",
+"safe": true,
+"state": "SELECTED"
+},
+{
+"purpose": "EXPAND_DETAILS",
+"label": "全部优惠(2)",
+"bounds": [
+390,
+512,
+622,
+540
+],
+"context_bounds": [
+46,
+332,
+953,
+541
+],
+"context_text": "¥417.1到手价 购买立减¥71.9 = ¥489 - 优惠券¥48.9 - 红包¥12 - 限时补 京东价 满1享9折减48.9 红包抵12 限时立",
+"expected_change": "MORE_OFFER_DETAILS_VISIBLE",
+"safe": true,
+"state": "COLLAPSED"
+}
+],
+"sections": [
+{
+"label": "已享受优惠",
+"bounds": [
+25,
+286,
+229,
+319
+],
+"selected": true,
+"complete": false
+},
+{
+"label": "可再享优惠",
+"bounds": [
+273,
+286,
+469,
+319
+],
+"selected": false,
+"complete": false
+}
+],
+"boundary": "CONTINUES",
+"proposal": {
+"purpose": "EXPAND_DETAILS",
+"label": "全部优惠(2)",
+"bounds": [
+390,
+512,
+622,
+540
+],
+"context_bounds": [
+46,
+332,
+953,
+541
+],
+"context_text": "¥417.1到手价 购买立减¥71.9 = ¥489 - 优惠券¥48.9 - 红包¥12 - 限时补 京东价 满1享9折减48.9 红包抵12 限时立",
+"expected_change": "MORE_OFFER_DETAILS_VISIBLE",
+"safe": true,
+"state": "COLLAPSED"
+},
+"verification": {
+"before_ref": null,
+"purpose": null,
+"result": "UNKNOWN",
+"reason": "当前为初始浏览观察帧，尚未执行新的操作，无前后状态对比验证依据。"
+},
+"unknowns": [
+"「已享受优惠」区域右侧的限时补项目文字被右边界裁切，完整内容未知",
+"「全部优惠(2)」按钮折叠，展开后的完整已享受优惠明细未观察",
+"下方「可再享优惠」区域底部被下边缘裁切，返京豆条目剩余内容未显示，后续是否还有更多优惠条目未知"
+]
+},
+"evidence_refs": [
+"1c561c87fcb843bca167b8f6154259d5"
+],
+"missing_fields": [],
+"conflicts": []
+}
+}

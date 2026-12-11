@@ -39,23 +39,44 @@ def binds(proposal,actual,w,h):
             for a,b,dimension in zip(proposal,actual,(w,h,w,h))))
 
 
-def anchored(proposal,actual,w,h):
+def anchored(proposal,actual,w,h,records=()):
     """A model box around the ONE exact OCR label it names binds to that label.
 
     0.6.0 JD: "全部优惠(2)" was OCR [434,1215,648,1248] and the model box
-    [424,1209,651,1266]; the 10-18 px edge slack rejected a correct tap. The
-    tap goes to the OCR box, so only centre containment and overlap matter.
-    The model box must enclose the whole label (a box shifted sideways onto
-    it still fails); unlabelled glyphs keep the strict edge rule in binds().
+    [421,1198,672,1264]; the edge slack in binds() rejected a correct tap.
+    The tap goes to the OCR box, so the model box only has to enclose the
+    whole label, stay small (at most 4x its area) and hold no other OCR text.
+    A box shifted sideways onto the label still fails; unlabelled glyphs keep
+    the strict edge rule in binds().
     """
     if not inside(actual,[0,0,w,h]):return False
     if not (proposal[0]<=actual[0]+3 and proposal[1]<=actual[1]+3
             and proposal[2]>=actual[2]-3 and proposal[3]>=actual[3]-3):return False
-    x,y=(proposal[0]+proposal[2])/2,(proposal[1]+proposal[3])/2
-    if not (actual[0]<=x<=actual[2] and actual[1]<=y<=actual[3]):return False
-    intersection=max(0,min(proposal[2],actual[2])-max(proposal[0],actual[0]))*max(0,min(proposal[3],actual[3])-max(proposal[1],actual[1]))
-    union=(proposal[2]-proposal[0])*(proposal[3]-proposal[1])+(actual[2]-actual[0])*(actual[3]-actual[1])-intersection
-    return union>0 and intersection/union>=.5
+    area=lambda b:max(0,b[2]-b[0])*max(0,b[3]-b[1])
+    if not area(actual) or area(proposal)>area(actual)*4:return False
+    for record in records or ():
+        b=record.get('bounds')
+        if not b or list(b)==list(actual):continue
+        x,y=(b[0]+b[2])/2,(b[1]+b[3])/2
+        if proposal[0]<=x<=proposal[2] and proposal[1]<=y<=proposal[3]:return False
+    return True
+
+
+def context_records(context,local):
+    """OCR lines inside the context area that together spell the model's context.
+
+    The model often quotes a multi-line card ("¥417.1到手价 购买立减¥71.9 =
+    ¥489 - 优惠券¥48.9 ...") where no single OCR record matches. Accept it
+    only when local lines found verbatim in that quote cover most of it.
+    """
+    import unicodedata
+    def norm(value):
+        return canonical(unicodedata.normalize('NFKC',str(value or '')).replace('￥','¥'))
+    key=norm(context)
+    if not key:return []
+    found=[r for r in local if len(norm(r['text']))>=2 and norm(r['text']) in key]
+    covered=sum(len(norm(r['text'])) for r in {tuple(r['bounds']):r for r in found}.values())
+    return found if covered>=len(key)*.7 else []
 
 
 def canonical(value):
@@ -151,7 +172,9 @@ def local_action(data, observation, frame, records, handoff):
               if pages.label(n) and inside(n.get('bounds'),area)]
     # Context must be an exact local phrase, not text borrowed from another card.
     supported=[r for r in words if inside(r['bounds'],area) and canonical(context)==canonical(r['text'])]
-    if len({tuple(r['bounds']) for r in supported})!=1:return None
+    if len({tuple(r['bounds']) for r in supported})!=1:
+        supported=context_records(context,[r for r in words if inside(r['bounds'],area)])
+        if not supported:return None
     if not any(max(0,box[0]-r['bounds'][2],r['bounds'][0]-box[2])<=w*.3
                and max(0,box[1]-r['bounds'][3],r['bounds'][1]-box[3])<=h*.07 for r in supported):return None
     if any(UNSAFE.search(r['text']) and overlap(r['bounds'],box) for r in words):return None
@@ -160,7 +183,7 @@ def local_action(data, observation, frame, records, handoff):
                  and canonical(r['text'])==canonical(label)}
         if len(matches)!=1:return None
         actual=list(next(iter(matches)))
-        if not (binds(box,actual,w,h) or anchored(box,actual,w,h)):return None
+        if not (binds(box,actual,w,h) or anchored(box,actual,w,h,words)):return None
         box=actual
     else:
         arrows=[n for n in nodes if binds(box,n.get('bounds'),w,h) and not pages.label(n)

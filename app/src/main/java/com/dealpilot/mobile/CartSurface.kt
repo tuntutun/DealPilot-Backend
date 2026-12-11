@@ -87,6 +87,22 @@ internal object CartSurface {
         }
     }
 
+    private val cartTab = Regex("^购物车\\d*$")
+    /** JD/Taobao home with its bottom "购物车" tab selected: the cart is a tab of the
+     * home Activity (0.6.0 JD: MainFrameActivity, tab "购物车5" selected), not CartActivity.
+     * Permission to inspect pixels; the image must still prove a cart. */
+    fun selectedCartTab(state: JSONObject): Boolean {
+        val nodes = content(state) ?: return false
+        val h = state.optInt("height")
+        if (h <= 0 || state.optString("packageName") !in setOf("com.jingdong.app.mall", "com.taobao.taobao", "com.tmall.wireless")) return false
+        return (0 until nodes.length()).any { i ->
+            val node = nodes.getJSONObject(i)
+            val rect = node.optJSONObject("bounds") ?: return@any false
+            node.optBoolean("selected") && (rect.optInt("top") + rect.optInt("bottom")) / 2 > h * .85 &&
+                cartTab.matches(GuidedSurface.navigationLabel(node.optString("text")).replace(" ", ""))
+        }
+    }
+
     fun hasHeading(state: JSONObject): Boolean {
         val nodes = content(state) ?: return false
         val w = state.optInt("width"); val h = state.optInt("height")

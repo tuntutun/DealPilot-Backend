@@ -211,6 +211,26 @@ def _device_type(adb, targets_for_state):
         def _guided_tap(self, task_id, proposal, observation, handoff):
             import guided_pages as pages
             intent = proposal.get('native_intent')
+            if intent=='SCROLL_OFFER_READONLY':
+                # One swipe inside the offer region of the latest read-only capture
+                # (0.6.1 JD popup with 2 native nodes). Android re-checks the capture
+                # marker, the region and commerce controls at the start point.
+                bound=proposal.get('readonly_offer') or {}
+                box=bound.get('bounds')
+                if (proposal.get('type')!='swipe' or observation.get('surface')!='offer_readonly'
+                        or not observation.get('guided_capture_receipt')
+                        or not observation.get('readonly_offer_handoff')
+                        or bound.get('handoff_id')!=observation['readonly_offer_handoff']
+                        or bound.get('frame_ref')!=observation.get('observation_id')
+                        or bound.get('purpose')!='SCROLL_CONTENT'
+                        or not isinstance(box,list) or len(box)!=4 or not all(type(v) is int for v in box)):
+                    raise adb.ADBError('readonly_offer_binding_invalid','只读滑动不属于当前截图交接')
+                l,t,r,b=box
+                if (not (0<=l<r<=observation['width'] and 0<t<b<=observation['height'])
+                        or proposal.get('x1')!=proposal.get('x2') or not l<=proposal.get('x1',-1)<=r
+                        or not t<=proposal.get('y2',-1)<proposal.get('y1',-1)<=b):
+                    raise adb.ADBError('readonly_offer_binding_invalid','只读滑动超出优惠区域')
+                return self._validate_action(proposal,{**observation,'targets':[]})
             if intent=='BROWSE_OFFER_READONLY':
                 bound=proposal.get('readonly_offer') or {}
                 box=bound.get('bounds');context_box=bound.get('context_bounds')

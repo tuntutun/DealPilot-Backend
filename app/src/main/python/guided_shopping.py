@@ -1450,6 +1450,26 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         self._save(task_id, context, generation)
         return self._guide_cart(task_id, context, generation, after)
 
+    def _settled_home(self, task_id, context, generation, observation, shop):
+        """Re-read a freshly opened shop home until its cart entry stops moving (max ~2 s)."""
+        def key(o):
+            action = pages.cart_action(o) if o['package'] in shop else None
+            return (action or {}).get('target_id'), (action or {}).get('x'), (action or {}).get('y'), len(o.get('targets') or [])
+        previous = key(observation)
+        for _ in range(4):
+            if pages.page(observation) != 'HOME':
+                return observation
+            self._pause(task_id, .45)
+            current = self._guide_read(task_id, context, generation)
+            if current['package'] not in shop:
+                return current
+            now = key(current)
+            observation = current
+            if now == previous and now[0]:
+                return observation
+            previous = now
+        return observation
+
     def _cart_probe(self, task_id, context, generation, observation):
         """Keep a candidate screenshot only after its own pixels or native surface verify the cart."""
         frame = self._guide_read(task_id, context, generation, picture=True, expected=observation['native_state'])
@@ -1557,16 +1577,21 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
                     if opened:
                         observation = self._guide_after(task_id, context, generation,
                             lambda o: o['package'] in shop and pages.page(o) in {'HOME', 'CART'})
+                        observation = self._settled_home(task_id, context, generation, observation, shop)
                         action = pages.cart_action(observation) if pages.page(observation) == 'HOME' and observation['package'] in shop else None
                 from dealpilot_algorithm.guided_contract import execution_contract
                 retry = execution_contract()['retry']
                 accepted = dispatch(observation, action)
-                for attempt in range(1, retry['max_attempts']):
+                for attempt in range(1, retry['max_attempts'] + 1):
                     nav = guide.get('cart_navigation') or {}
-                    if accepted or not action or nav.get('sent') is not False or nav.get('error') not in retry['recoverable_errors']:
+                    # 0.6.0 JD: the home page was still rebuilding its tab bar; the tap
+                    # was refused as target_changed, then guided_target_unavailable.
+                    # Neither was sent, so waiting for a settled bar and trying again is safe.
+                    if (accepted or not action or nav.get('sent') is not False
+                            or nav.get('error') not in {*retry['recoverable_errors'], 'guided_target_unavailable'}):
                         break
-                    self._pause(task_id, .3)
-                    observation = self._guide_read(task_id, context, generation)
+                    self._pause(task_id, .6)
+                    observation = self._settled_home(task_id, context, generation, self._guide_read(task_id, context, generation), shop)
                     action = pages.cart_action(observation)
                     if not action:
                         break

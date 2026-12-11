@@ -1000,6 +1000,27 @@ class GuidedFlowTests(unittest.TestCase):
         self.wait('result', 'COMPLETED')
         self.assertEqual(self.bridge.operations[-3:], ['CART_HOME', 'CART_HOME', 'OPEN_CART'])
 
+    def test_unsent_cart_tab_tap_on_a_rebuilding_home_is_retried(self):
+        # 0.6.1 JD: after CART_HOME the tab bar was rebuilding; OPEN_CART came back
+        # target_changed and then guided_target_unavailable (both unsent).
+        class Twice(dict):
+            def __init__(self, **kw):
+                super().__init__(**kw); self.left = 2
+            def __contains__(self, key):
+                return super().__contains__(key) and self.left > 0
+            def __getitem__(self, key):
+                self.left -= 1
+                return super().__getitem__(key) if self.left else {'ok': False, 'sent': False, 'error': 'guided_target_unavailable'}
+        self.task('JD', 'https://item.jd.com/123456.html')
+        add = self.wait('add')
+        self.bridge.page = 'receipt'
+        self.bridge.views['no_entry'] = [n for n in self.bridge.state()['targets'] if n['ref'] != 'go']
+        self.bridge.page = 'no_entry'
+        self.bridge.fail_dispatch = Twice(OPEN_CART={'ok': False, 'sent': False, 'error': 'target_changed'})
+        self.choose(add, 'open_cart')
+        self.wait('result', 'COMPLETED')
+        self.assertEqual(self.bridge.operations[-4:], ['CART_HOME', 'OPEN_CART', 'OPEN_CART', 'OPEN_CART'])
+
     def test_retry_after_verification_keeps_the_visible_results_of_the_submitted_search(self):
         # 0.6.0 JD: a verification page followed the submitted search; after the
         # user cleared it the retry reopened the app and searched again.
