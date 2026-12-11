@@ -82,7 +82,7 @@ EVAL_ARCHIVE_ROOT='/你的资料库绝对路径' \
 | `nginx-dealpilot-eval.conf` | `/etc/nginx/conf.d/`，8444 端口 TLS 反代到 127.0.0.1:8794 |
 | `env.example` | 按此写 `/etc/dealpilot-eval/env`（root 600） |
 | `models.example.json` | 按此写 `/etc/dealpilot-eval/models.json` |
-| `release.sh` | `/usr/local/sbin/dealpilot-eval-release` |
+| `release.sh` | `/usr/local/sbin/dealpilot-eval-release`（自动部署执行的是服务器上这份，改了脚本要手动重新安装） |
 
 服务器需要 `openjdk-17-jre-headless`、`python3-venv`。推到 `test` 且改动 `eval-platform/` 时，`.github/workflows/eval-platform.yml` 自动部署：沿用手机服务端的部署密钥，但登录服务器上的 `evaldeploy` 账号，它的强制命令只能执行 `sudo /usr/local/sbin/dealpilot-eval-release <提交>`。Actions 页面也可以手动重新部署 test 上的任意提交。手动发布时在 Backend 仓库根目录执行：
 
@@ -92,7 +92,7 @@ git archive --format=tar.gz HEAD eval-platform app/src/main/assets/ppocr \
   | ssh root@服务器 "dealpilot-eval-release $c"
 ```
 
-发布脚本会安装依赖（默认走清华 PyPI 镜像；火山镜像缺部分锁定版本）、校验 OCR 资源、跑全量测试，然后切换版本、重启服务，并在 30 秒内检查健康状态；检查不通过就回滚，只保留最近 5 个版本。
+发布脚本会安装依赖（默认走清华 PyPI 镜像；火山镜像缺部分锁定版本）、校验 OCR 资源（jar 缓存在 `/opt/dealpilot-eval/cache/ocr-lib`，每次仍逐个核对哈希）、跑全量测试，然后切换版本、重启服务，并在 30 秒内检查健康状态；检查不通过就回滚，只保留最近 5 个版本。
 
 ## Excel 标准导入
 
