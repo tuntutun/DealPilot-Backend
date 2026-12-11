@@ -1,0 +1,29 @@
+[Unit]
+Description=DealPilot server (gateway and one kernel worker per phone)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dealpilot
+Group=dealpilot
+WorkingDirectory=/opt/dealpilot/current/server
+Environment=DEALPILOT_CONFIG_DIR=/etc/dealpilot
+Environment=PYTHONPATH=/opt/dealpilot/current/server
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m dealpilot_server.gateway
+Restart=always
+RestartSec=2
+# Workers are children of the gateway; a restart replaces all of them.
+KillMode=control-group
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/dealpilot /var/log/dealpilot
+
+[Install]
+WantedBy=multi-user.target

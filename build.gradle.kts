@@ -1,5 +1,4 @@
 plugins {
     id("com.android.application") version "8.9.2" apply false
     kotlin("android") version "2.1.20" apply false
-    id("com.chaquo.python") version "17.2.0" apply false
 }

@@ -1,98 +1,99 @@
 package com.dealpilot.mobile
 
 import android.content.Context
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONObject
 import java.io.File
-import java.security.SecureRandom
-import java.net.HttpURLConnection
-import java.net.URL
 
+/**
+ * The app's handle on its kernel, which now runs on the DealPilot server.
+ *
+ * The method names and results are the ones the in-app (Chaquopy) kernel had, so
+ * the overlay, the service and the workbench activity are unchanged: each call
+ * goes to the server's copy of `mobile_host`, and [RemotePhoneLink] lets that
+ * kernel observe and operate this phone.
+ */
 class MobileController(private val context: Context) {
     val vault = SecretVault(context)
-    // The legacy qwen_search store remains untouched; active requests share Doubao.
-    val bridge = NativeBridge(context, vault)
-    val token = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    val bridge = NativeBridge(context)
+    val server = ServerClient { vault.load() }
+    val link = RemotePhoneLink(context, server, bridge)
+    /** The WebView sends this as its `dp_mobile_session` cookie: the device token. */
+    val token: String get() = vault.load().token.trim()
     @Volatile var url: String? = null
         private set
     @Volatile var error: String? = null
         private set
+
     @Synchronized fun start(): String {
         url?.let { return it }
         try {
-            if (!Python.isStarted()) Python.start(AndroidPlatform(context))
-            val kernel = KernelInstaller.install(context)
-            val profiles = context.assets.open("pc-search-profiles.json").bufferedReader().use { it.readText() }
-            val module = Python.getInstance().getModule("mobile_host")
+            val config = vault.load()
+            config.validate()
+            // The kernel asks this phone for its state while it starts, so poll first.
+            link.start()
             val build = JSONObject().put("backend_commit", BuildConfig.BACKEND_COMMIT).put("version_name", BuildConfig.VERSION_NAME)
-            val result = JSONObject(module.callAttr("start", kernel.absolutePath,
-                File(context.filesDir, "mobile-data").absolutePath, bridge, token, profiles, build.toString()).toString())
-            val base = result.getString("url")
-            File(context.filesDir, "runtime-check.json").writeText(checkRuntime(base))
-            if (BuildConfig.DEBUG) {
-                // Only the app UID / an already authorized USB debugger can
-                // read this. It contains a local UI session, never the API key.
-                File(context.noBackupFilesDir, "workbench-session.json").apply {
-                    writeText(JSONObject().put("url", base).put("cookie", "dp_mobile_session=$token").toString())
-                    setReadable(false, false); setReadable(true, true)
-                    setWritable(false, false); setWritable(true, true)
-                }
-            }
-            url = base
+            val result = server.call("start", build, timeoutMs = 120_000)
+            check(result.optBoolean("ok")) { result.optString("message").ifBlank { "服务端购物助手启动失败" } }
+            url = config.base() + "/"
             error = null
             return url!!
         } catch (failure: Exception) {
-            error = "手机工作台启动失败：${failure.javaClass.simpleName}"
-            File(context.filesDir, "startup-error.txt").writeText(failure.stackTraceToString().replace(Regex("sk-[A-Za-z0-9_-]+"), "[REDACTED]"))
-            throw failure
+            error = when (failure) {
+                is IllegalArgumentException, is ServerAuthException -> failure.message
+                else -> "无法连接 DealPilot 服务端：${failure.message?.take(120) ?: failure.javaClass.simpleName}"
+            }
+            File(context.filesDir, "startup-error.txt").writeText(failure.stackTraceToString())
+            throw IllegalStateException(error, failure)
         }
     }
-    fun status(): JSONObject = if (url == null) JSONObject().put("ready", false) else
-        JSONObject(Python.getInstance().getModule("mobile_host").callAttr("status").toString())
-    fun workbenchEntered(expectedTaskId: String): JSONObject = JSONObject(Python.getInstance().getModule("mobile_host")
-        .callAttr("workbench_entered", expectedTaskId).toString())
-    fun control(action: String): JSONObject = JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_active", action).toString())
+
+    fun status(): JSONObject {
+        if (url == null) return JSONObject().put("ready", false)
+        val state = server.call("status", timeoutMs = 10_000)
+        // A redeployed or restarted server has a fresh kernel; start it again.
+        if (!state.optBoolean("ready")) synchronized(this) { url = null }
+        return state
+    }
+    fun workbenchEntered(expectedTaskId: String): JSONObject = server.call("workbench_entered", expectedTaskId)
+    fun control(action: String): JSONObject = server.call("control_active", action)
     fun controlTask(task: String, action: String): JSONObject {
         require(task.isNotBlank() && action in setOf("pause", "resume", "cancel"))
-        return JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_task", task, action).toString())
+        return server.call("control_task", task, action)
     }
     fun retryCurrentStep(task: String, token: String): JSONObject {
         require(task.isNotBlank() && token.isNotBlank())
-        return JSONObject(Python.getInstance().getModule("mobile_host").callAttr("retry_current_step", task, token).toString())
+        return server.call("retry_current_step", task, token)
     }
-    fun message(task: String, requestId: String, text: String): JSONObject =
-        JSONObject(Python.getInstance().getModule("mobile_host")
-            .callAttr("message_task", task, requestId, text).toString())
+    fun message(task: String, requestId: String, text: String): JSONObject = server.call("message_task", task, requestId, text)
     fun guided(task: String, invitation: String, choice: String, automatic: Boolean): JSONObject =
-        JSONObject(Python.getInstance().getModule("mobile_host").callAttr("control_guided",task,invitation,choice,automatic).toString())
-    fun selfCheck(): String = checkRuntime(requireNotNull(url)).also {
-        File(context.filesDir, "runtime-check.json").writeText(it)
-    }
-    private fun checkRuntime(base: String): String {
-        val report = JSONObject(Python.getInstance().getModule("mobile_host").callAttr("self_check").toString())
-        fun response(withSession: Boolean): Int {
-            val connection = URL("$base/api/deployment").openConnection() as HttpURLConnection
-            connection.connectTimeout = 3000
-            connection.readTimeout = 3000
-            if (withSession) connection.setRequestProperty("Cookie", "dp_mobile_session=$token")
-            return try { connection.responseCode } finally { connection.disconnect() }
-        }
-        val rejected = response(false)
-        val accepted = response(true)
-        check(rejected == 403 && accepted == 200) { "手机工作台会话检查失败" }
-        return report.put("loopback_without_session", rejected).put("loopback_with_session", accepted)
+        server.call("control_guided", task, invitation, choice, automatic)
+
+    /** The server's kernel self-check plus this phone's side of the connection. */
+    fun selfCheck(): String {
+        val report = server.call("self_check")
+        return report.put("phone_link_connected", link.connected)
             .put("accessibility", AccessibilitySetup.inspect(context))
-            .put("api", vault.publicInfo().put("research", vault.publicInfo().put("capability", "web_search"))).toString()
+            .put("server", vault.publicInfo()).toString().also {
+                File(context.filesDir, "runtime-check.json").writeText(it)
+            }
     }
-    @Synchronized fun reconfigure(config: ModelConfig) {
-        val state = status()
-        require(state.isNull("active_task_id") && (state.optJSONArray("queued_task_ids")?.length() ?: 0) == 0) { "请先暂停或结束当前任务，再修改模型配置" }
+
+    /** Checks a configuration before it is saved: token accepted, server key reads a test picture. */
+    fun checkServer(config: ServerConfig): String {
         config.validate()
-        require(config.provider == ModelProvider.DOUBAO) { "业务模型使用豆包配置" }
-        if (url != null) Python.getInstance().getModule("mobile_host").callAttr("stop")
-        url = null
+        val result = ServerClient { config }.call("check_model", timeoutMs = 120_000)
+        check(result.optBoolean("ok")) { result.optString("message").ifBlank { "服务端模型检查未通过" } }
+        return result.optString("message")
+    }
+
+    @Synchronized fun reconfigure(config: ServerConfig) {
+        val state = runCatching { status() }.getOrNull()
+        require(state == null || (state.isNull("active_task_id") && (state.optJSONArray("queued_task_ids")?.length() ?: 0) == 0)) {
+            "请先暂停或结束当前任务，再修改服务端配置"
+        }
+        config.validate()
         vault.save(config)
+        url = null
         start()
     }
 }
