@@ -1,0 +1,13 @@
+[Unit]
+Description=Copy finished phone tasks into the evaluation archive
+After=dealpilot-server.service
+
+[Service]
+Type=oneshot
+# Root reads the phone server's device data read-only and writes the archive as dealeval.
+ExecStart=/opt/dealpilot-eval/current/venv/bin/python /opt/dealpilot-eval/current/eval-platform/phone_sync.py --devices /var/lib/dealpilot/devices --history /var/lib/dealpilot-eval/phone-history --out /var/lib/dealpilot-eval/archive/cases/phone --owner dealeval
+Nice=10
+IOSchedulingClass=idle
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

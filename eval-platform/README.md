@@ -82,9 +82,24 @@ EVAL_ARCHIVE_ROOT='/你的资料库绝对路径' \
 | `nginx-dealpilot-eval.conf` | `/etc/nginx/conf.d/`，8444 端口 TLS 反代到 127.0.0.1:8794 |
 | `env.example` | 按此写 `/etc/dealpilot-eval/env`（root 600） |
 | `models.example.json` | 按此写 `/etc/dealpilot-eval/models.json` |
+| `dealpilot-eval-phone-export.{service,timer}` | `/etc/systemd/system/`，`systemctl enable --now dealpilot-eval-phone-export.timer` |
 | `release.sh` | `/usr/local/sbin/dealpilot-eval-release`（自动部署执行的是服务器上这份，改了脚本要手动重新安装） |
 
-服务器需要 `openjdk-17-jre-headless`、`python3-venv`。推到 `test` 且改动 `eval-platform/` 时，`.github/workflows/eval-platform.yml` 自动部署：沿用手机服务端的部署密钥，但登录服务器上的 `evaldeploy` 账号，它的强制命令只能执行 `sudo /usr/local/sbin/dealpilot-eval-release <提交>`。Actions 页面也可以手动重新部署 test 上的任意提交。手动发布时在 Backend 仓库根目录执行：
+服务器需要 `openjdk-17-jre-headless`、`python3-venv`。### 真机任务同步
+
+真机任务会自动进评测语料：
+
+- `phone_sync.py` 由 `dealpilot-eval-phone-export.timer` 每 5 分钟以 root 运行一次。它只读手机服务端的设备数据（`/var/lib/dealpilot/devices/<设备>/mobile-data/tasks`），以及上传到 `/var/lib/dealpilot-eval/phone-history/<标签>/tasks` 的手机本地旧历史，把已结束的任务导出到资料库 `cases/phone/<来源>/<任务>/`。导出内容：
+  - 只保留模型读过的优惠页、购物车或结算页截图；
+  - 结论输入和原回复放在 `originals/`。
+- 已结束的任务包括：完成、报错、取消，以及超过 24 小时没有更新的未结束任务。
+- 平台设了 `EVAL_PHONE_SYNC=1` 时，每 5 分钟把导出的任务建成案例，「样本与标注」里也有「同步真机任务」按钮。
+  - 结论输入和原回复会自动配成「真实日志 · 未标注」样本。
+  - 失败、取消、未结束的任务在标题前标注状态。
+  - 手机任务有变化时会刷新草稿案例；已审核的案例不改。
+- 导出旧历史：可调试包可以用 `adb exec-out run-as com.dealpilot.mobile tar -cf - files/mobile-data/tasks` 取出，解到上面的 `phone-history/<标签>/` 目录。
+
+推到 `test` 且改动 `eval-platform/` 时，`.github/workflows/eval-platform.yml` 自动部署：沿用手机服务端的部署密钥，但登录服务器上的 `evaldeploy` 账号，它的强制命令只能执行 `sudo /usr/local/sbin/dealpilot-eval-release <提交>`。Actions 页面也可以手动重新部署 test 上的任意提交。手动发布时在 Backend 仓库根目录执行：
 
 ```sh
 c=$(git rev-parse --short HEAD)
