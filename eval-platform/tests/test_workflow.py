@@ -100,8 +100,10 @@ def test_log_import_binds_request_and_does_not_rebuild_reports(setup):
  assert s['known_input']==known
  h=[x for x in wf.listing('historical') if x['sample_id']==s['id']]
  assert len(h)==1 and h[0]['reply']==reply
+ (root/'task.json').write_text(json.dumps({'id':c['task_id'],'dp_version':{'commit':'a'*40,'app_version':'new metadata'}}))
  assert wf.import_logs()['samples']==1
  assert len([x for x in wf.listing('sample') if x['request_id']=='abc'])==1
+ assert len([x for x in wf.listing('historical') if x['sample_id']==s['id']])==1
 
 def test_uploaded_known_bundle_keeps_provenance_and_real_task_binding(env):
  wf.init();b={'source_type':'constructed','input':{'sources':[],'baseline':{'amount_minor':100}},'reply':{'rows':[]}}
@@ -174,3 +176,15 @@ def test_dataset_delete_hides_new_selection_but_preserves_samples_and_runs(setup
  wf.work_once();assert wf.run_detail(queued)['state']=='completed'
  assert wf.run_detail(queued)['summary']['mean']==80
  assert client.get('/api/workflow/runs/'+old+'/export').status_code==200
+
+def test_rubric_anchors_roundtrip_and_judge_packet(setup):
+ _,c,known,reply,sid,vid,jid,did=setup
+ rubric=wf.get(jid,'rubric')
+ assert all(len(c['anchors'])==6 for c in rubric['criteria'])
+ packet=wf.controls.judge_packet(wf.get(sid),wf.annotation(c['id']),rubric,reply)
+ assert packet['criteria']==wf.CRITERIA
+ assert 'anchors' in packet['criteria'][0]
+ assert 'model' not in packet and 'human_score' not in packet['human_standard']
+ bad=copy.deepcopy(wf.CRITERIA);bad[0]['anchors']=['incomplete']
+ with pytest.raises(ValueError,match='六档'):
+  wf.save_version({'name':'bad','model_id':rubric['model']['id'],'prompt':wf.JUDGE_PROMPT,'criteria':bad,'reviewer':'reviewer'},'rubric')

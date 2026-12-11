@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI,Request,HTTPException
 from fastapi.responses import FileResponse,JSONResponse,Response
 from fastapi.staticfiles import StaticFiles
-import store as db,cases,jobs,models,dp_profile,dp_pipeline,workflow
+import store as db,cases,jobs,models,dp_profile,dp_pipeline,workflow,standards_excel
 
 CSRF=secrets.token_urlsafe(32);WEB=db.BASE/'web';MAX_BODY=105*1024*1024
 @asynccontextmanager
@@ -42,10 +42,30 @@ async def bad(request,exc):return JSONResponse({'error':str(exc)},400)
 @app.exception_handler(HTTPException)
 async def http_error(request,exc):return JSONResponse({'error':str(exc.detail)},exc.status_code)
 
+@app.get('/api/workflow/standards/template')
+def standards_template():
+    return FileResponse(WEB/'templates'/'评分标准模板.xlsx',filename='评分标准模板.xlsx')
+
+async def read_standards_file(request):
+    form=await request.form(max_files=1,max_fields=1,max_part_size=standards_excel.MAX_FILE)
+    f=form.get('file')
+    if not hasattr(f,'read'):raise ValueError('请选择 Excel 文件')
+    return form,await f.read(standards_excel.MAX_FILE+1),f.filename or ''
+
+@app.post('/api/workflow/standards/preview')
+async def standards_preview(request:Request):
+    _,data,name=await read_standards_file(request)
+    return standards_excel.preview(data,name)
+
+@app.post('/api/workflow/standards/import')
+async def standards_import(request:Request):
+    form,data,name=await read_standards_file(request)
+    return standards_excel.commit(data,name,json.loads(form.get('metadata','{}')))
+
 @app.get('/api/bootstrap')
 def bootstrap():
     counts={x['status']:x['n'] for x in db.rows('SELECT status,count(*) n FROM cases GROUP BY status')}
-    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':'本机访问；无手机自动同步；模型调用需配置并确认图片发送目的地','scope':'三个入口：完整链路（待接入）、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
+    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':'本机访问；无手机自动同步；模型调用需配置并确认图片发送目的地','scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
 @app.get('/api/cases')
 def list_cases():
     return [{**{k:v for k,v in c.items() if k not in ('evidence','reference','recorded','historical')},'images':len(c['evidence']),'selected_images':sum(bool(e.get('included',True)) for e in c['evidence']),'stages':sorted({e['stage'] for e in c['evidence'] if e.get('included',True)}),'has_recorded':bool(c['recorded'])} for c in [db.case(x) for x in db.rows('SELECT * FROM cases ORDER BY updated_at DESC')]]
@@ -213,7 +233,7 @@ async def workflow_review(iid:str,request:Request):
     p={k:p.get(k,'') for k in ('status','reviewer','note','verified_run_id')};p['at']=db.now()
     db.execute('INSERT INTO wf_reviews VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET body=excluded.body',(iid,db.dumps(p)));return {'ok':True}
 @app.get('/api/workflow/guide')
-def workflow_guide():return FileResponse(db.BASE/'评测平台流程说明.md',filename='评测平台流程说明.md')
+def workflow_guide():return FileResponse(db.BASE/'本地应用使用说明.md',filename='本地应用使用说明.md')
 
 @app.get('/api/workflow/records/{rid}')
 def workflow_record_detail(rid:str):return workflow.record_detail(rid)
