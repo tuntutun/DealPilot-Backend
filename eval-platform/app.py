@@ -6,7 +6,7 @@ from urllib.parse import urlsplit,quote
 from fastapi import FastAPI,Request,HTTPException
 from fastapi.responses import FileResponse,JSONResponse,Response,RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
-import store as db,cases,jobs,models,dp_profile,dp_pipeline,workflow,standards_excel,auth
+import store as db,cases,jobs,models,dp_profile,dp_pipeline,workflow,standards_excel,auth,phone_cases
 
 CSRF=secrets.token_urlsafe(32);WEB=db.BASE/'web';MAX_BODY=105*1024*1024
 @asynccontextmanager
@@ -15,9 +15,11 @@ async def lifespan(app):
     lock=(db.DATA/'server.lock').open('a')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:raise RuntimeError('同一资料库已有平台实例运行')
-    db.init();workflow.init();models.seed_managed();db.execute("UPDATE runs SET state='interrupted',error='旧入口不具备预算控制，请到测试与实验重新发起' WHERE state='queued'");worker=jobs.start();workflow_worker=workflow.start()
+    db.init();workflow.init();models.seed_managed();db.execute("UPDATE runs SET state='interrupted',error='旧入口不具备预算控制，请到测试与实验重新发起' WHERE state='queued'");worker=jobs.start();workflow_worker=workflow.start();phone_cases.STOP.clear()
+    phone_worker=phone_cases.start() if phone_cases.enabled() else None
     try:yield
     finally:
+        phone_cases.STOP.set()
         workflow.STOP.set();workflow.WAKE.set();workflow_worker.join(timeout=1);jobs.STOP.set();jobs.WAKE.set();worker.join(timeout=1);fcntl.flock(lock,fcntl.LOCK_UN);lock.close()
 app=FastAPI(title='DealPilot Local Evaluation',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 
@@ -96,7 +98,7 @@ async def standards_import(request:Request):
 def bootstrap(request:Request):
     user=getattr(request.state,'user',None)
     counts={x['status']:x['n'] for x in db.rows('SELECT status,count(*) n FROM cases GROUP BY status')}
-    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':('服务器部署；飞书企业账号登录' if auth.enabled() else '本机访问')+'；无手机自动同步；模型调用需配置并确认图片发送目的地','auth':'feishu' if auth.enabled() else 'local','user':user['name'] if user else None,'keys_from_env':models.keys_from_env(),'managed_models':models.managed(),'key_envs':models.key_env_names(),'scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
+    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':('服务器部署；飞书企业账号登录' if auth.enabled() else '本机访问')+'；无手机自动同步；模型调用需配置并确认图片发送目的地','auth':'feishu' if auth.enabled() else 'local','user':user['name'] if user else None,'keys_from_env':models.keys_from_env(),'managed_models':models.managed(),'phone_sync':phone_cases.enabled(),'key_envs':models.key_env_names(),'scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
 @app.get('/api/cases')
 def list_cases():
     return [{**{k:v for k,v in c.items() if k not in ('evidence','reference','recorded','historical')},'images':len(c['evidence']),'selected_images':sum(bool(e.get('included',True)) for e in c['evidence']),'stages':sorted({e['stage'] for e in c['evidence'] if e.get('included',True)}),'has_recorded':bool(c['recorded'])} for c in [db.case(x) for x in db.rows('SELECT * FROM cases ORDER BY updated_at DESC')]]
@@ -107,6 +109,10 @@ def pipeline_status():return dp_pipeline.status()
 def get_case(cid:str):return cases.get(cid)
 @app.post('/api/import/archive')
 def archive_import():return cases.import_archive()
+@app.post('/api/import/phone')
+def phone_import():
+    if not phone_cases.enabled():raise HTTPException(404,'未开启真机任务同步')
+    return phone_cases.import_phone()
 @app.post('/api/import/upload')
 async def upload(request:Request):
     form=await request.form(max_files=45,max_fields=20,max_part_size=MAX_BODY)
