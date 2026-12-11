@@ -90,7 +90,7 @@ git archive --format=tar.gz HEAD eval-platform app/src/main/assets/ppocr \
   | ssh root@服务器 "dealpilot-eval-release $c"
 ```
 
-发布脚本会安装依赖（默认走火山 PyPI 镜像）、校验 OCR 资源、跑全量测试，然后切换版本、重启服务，并在 30 秒内检查健康状态；检查不通过就回滚，只保留最近 5 个版本。
+发布脚本会安装依赖（默认走清华 PyPI 镜像；火山镜像缺部分锁定版本）、校验 OCR 资源、跑全量测试，然后切换版本、重启服务，并在 30 秒内检查健康状态；检查不通过就回滚，只保留最近 5 个版本。
 
 ## Excel 标准导入
 

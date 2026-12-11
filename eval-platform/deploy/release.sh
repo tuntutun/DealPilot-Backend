@@ -10,7 +10,7 @@ commit="${1:-}"
 
 base=/opt/dealpilot-eval
 rel="$base/releases/$commit"
-index="${PIP_INDEX_URL:-https://mirrors.ivolces.com/pypi/simple/}"
+index="${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple/}"
 mkdir -p "$base/releases"
 tmp="$(mktemp -d "$base/releases/.incoming.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
