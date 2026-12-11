@@ -289,6 +289,17 @@ class BridgeTests(unittest.TestCase):
         self.bridge.request('ocr', json.dumps({'path': str(target)}))
         self.assertNotIn('image_b64', self.seen[1])
 
+    def test_every_path_reaches_the_phone_relative(self):
+        # guided_state names the screenshot path but takes no picture (incident 2026-12-11:
+        # the absolute server path reached the phone and was refused).
+        self.answer(lambda item: {'result': json.dumps({'ok': True, 'state': {}})})
+        target = self.server_root / 'tasks/t1/screen-def.png'
+        result = json.loads(self.bridge.request('guided_state', json.dumps({'platform': 'TAOBAO', 'path': str(target)})))
+        self.assertTrue(result['ok'])
+        self.assertEqual(self.seen[0]['payload']['path'], 'tasks/t1/screen-def.png')
+        self.assertNotIn('image_b64', self.seen[0])
+        self.assertFalse(target.exists())
+
     def test_server_made_crop_is_sent_for_ocr(self):
         crop = self.server_root / 'tasks/t1/crop-1.png'
         crop.parent.mkdir(parents=True)
