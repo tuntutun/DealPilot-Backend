@@ -455,7 +455,7 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         elif choice == 'open_cart' and guide['step'] == 'cart_select' and guide.get('cart_selection_owner') == 'user':
             # The user added the item; the assistant opens the cart and reads the ticked rows.
             guide.update(step='open_cart', user_cart_ack=invitation['id'], automatic_cart=False, from_add=True,
-                         cart_observing=True)
+                         cart_observing=True, assistant_opened_cart=True)
         elif (actor == 'user' and choice in {'refresh','reread_cart','read_cart'}
               and guide.get('cart_selection_owner') == 'user' and guide.get('user_cart_ack')):
             guide.update(step='picture_cart', automatic_cart=False, from_add=False)
@@ -1750,6 +1750,16 @@ class GuidedShopping(ConversationRuntime, HandoffReadings):
         guide['cart_missing_information'] = pages.cart_gaps(facts, frame['observation_id'])
         self.store.event(task_id, 'GUIDED_USER_CART_OBSERVED', message=guide['cart_summary'], data={
             'frame_ref': frame['observation_id'], 'facts': facts, 'selection_owner': 'user'})
+        if guide.pop('assistant_opened_cart', False) and facts.get('selected_count') != 1:
+            # The assistant opened the cart, so the ticks were never confirmed by the user.
+            # Quote only this item: anything other than exactly one ticked row waits.
+            guide['quote_pending'] = True
+            self._save(task_id, context, generation)
+            count = facts.get('selected_count')
+            self._guide_wait(task_id, context, generation, 'cart_select', '请只勾选本次商品',
+                ('购物车里当前勾选了 %s 件。' % count if count is not None else '未读到购物车勾选件数。') +
+                '请只勾选本次加购的这一件，取消其他商品的勾选，然后点「已选好，开始核价」。',
+                ['confirm_cart', 'finish'], retry_choice='confirm_cart')
         # Visible offer evidence is useful even while the checkout total needs a
         # reread. Bind it to this selection before yielding the phone back.
         guide['cart_offer_scope'] = 'cart:' + frame['observation_id']

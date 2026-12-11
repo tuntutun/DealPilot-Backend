@@ -46,6 +46,21 @@ class UserOwnedAddTests(unittest.TestCase):
         for operation in ('ADD_SELECTED_SKU', 'SELECT_CART_ROW', 'DESELECT_CART_ROW'):
             self.assertNotIn(operation, self.bridge.operations)
 
+    def test_a_cart_opened_by_the_assistant_is_quoted_only_with_this_item_ticked(self):
+        self.task('JD', 'https://item.jd.com/123456.html')
+        waiting = self.wait('cart_select')
+        self.bridge.other_checked = True  # another cart line is still ticked: 结算(2)
+        self.choose(waiting, 'open_cart')
+        again = self.wait('cart_select')
+        self.assertIn('请只勾选本次加购的这一件', again['manual_request']['instructions'])
+        self.assertEqual([b['id'] for b in again['manual_request']['buttons']], ['confirm_cart', 'finish'])
+        self.assertTrue(again['context']['guided']['quote_pending'])
+        self.assertNotIn('DESELECT_CART_ROW', self.bridge.operations)
+        self.bridge.other_checked = False  # the user unticks it
+        self.choose(again, 'confirm_cart')
+        result = self.wait('result', 'COMPLETED')
+        self.assertEqual(result['context']['guided']['cart']['selected_count'], 1)
+
     def test_agent_add_button_is_rejected_on_the_new_invitation(self):
         self.task('JD', 'https://item.jd.com/123456.html')
         waiting = self.wait('cart_select')
