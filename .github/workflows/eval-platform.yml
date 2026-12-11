@@ -14,6 +14,10 @@ on:
       commit:
         description: 'Commit on test to (re)deploy; empty = the head of test'
         required: false
+      include_ocr_models:
+        description: 'Also send the OCR models (only needed if the server cache lacks them)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -39,8 +43,21 @@ jobs:
           git merge-base --is-ancestor "$commit" origin/test || { echo "::error::$commit is not on test"; exit 1; }
           echo "COMMIT=$commit" >> "$GITHUB_ENV"
       - name: Build the release archive
+        env:
+          BEFORE: ${{ github.event.before }}
+          WITH_MODELS: ${{ inputs.include_ocr_models }}
         run: |
-          git archive --format=tar.gz -o "$RUNNER_TEMP/eval-platform.tgz" "$COMMIT" eval-platform app/src/main/assets/ppocr
+          # The server caches the hash-pinned OCR models, and the link from GitHub runners to it
+          # is slow (~6 MB of models took minutes), so ship them only when they change.
+          paths="eval-platform"
+          if [ "$WITH_MODELS" = "true" ]; then
+            paths="$paths app/src/main/assets/ppocr"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git diff --quiet "$BEFORE" "$COMMIT" -- app/src/main/assets/ppocr eval-platform/ocr_runtime/SOURCE.json \
+              || paths="$paths app/src/main/assets/ppocr"
+          fi
+          echo "archive paths: $paths"
+          git archive --format=tar.gz -o "$RUNNER_TEMP/eval-platform.tgz" "$COMMIT" $paths
           ls -l "$RUNNER_TEMP/eval-platform.tgz"
       - name: Deploy
         env:
