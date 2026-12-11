@@ -22,7 +22,7 @@ class UserAddResumeTests(unittest.TestCase):
         fixture.runtime.control(fixture.id,{'action':'pause'})
         fixture.runtime.control(fixture.id,{'action':'resume'})
         restored=fixture.wait('cart_select')
-        self.assertEqual([b['id'] for b in restored['manual_request']['buttons']],['confirm_cart','finish'])
+        self.assertEqual([b['id'] for b in restored['manual_request']['buttons']],['open_cart','confirm_cart','finish'])
         self.assertEqual(restored['context']['guided']['cart_selection_owner'],'user')
         self.assertNotIn('ADD_SELECTED_SKU',fixture.bridge.operations)
 
@@ -48,7 +48,7 @@ class UserAddResumeTests(unittest.TestCase):
         fixture.store.update_task(fixture.id,{'context':context,'manual_request':None})
         fixture.runtime.control(fixture.id,{'action':'resume'})
         restored=fixture.wait('cart_select')
-        self.assertEqual([b['id'] for b in restored['manual_request']['buttons']],['confirm_cart','finish'])
+        self.assertEqual([b['id'] for b in restored['manual_request']['buttons']],['open_cart','confirm_cart','finish'])
         self.assertEqual(restored['context']['guided']['cart_selection_owner'],'user')
         self.assertNotIn('selected_add_handoff',restored['context']['guided'])
         self.assertNotIn('ADD_SELECTED_SKU',fixture.bridge.operations)
