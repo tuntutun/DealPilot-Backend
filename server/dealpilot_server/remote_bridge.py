@@ -157,7 +157,9 @@ class RemoteBridge:
 
     def _phone(self, method, data):
         server_path, attachment = None, None
-        if 'path' in data and (method in CAPTURE or method in READ_IMAGE):
+        # Every path travels relative to the device directory, also on requests that only
+        # name one (guided_state carries the path of a picture it does not take).
+        if isinstance(data.get('path'), str) and data['path']:
             server_path = Path(data['path']).resolve()
             data = dict(data, path=self.relative(server_path))
             if method in READ_IMAGE and data['path'] not in self._on_phone:
