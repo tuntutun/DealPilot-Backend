@@ -2,16 +2,16 @@ from __future__ import annotations
 import io,json,os,secrets,zipfile,sqlite3,fcntl
 from pathlib import Path
 from contextlib import asynccontextmanager
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit,quote
 from fastapi import FastAPI,Request,HTTPException
-from fastapi.responses import FileResponse,JSONResponse,Response
+from fastapi.responses import FileResponse,JSONResponse,Response,RedirectResponse,HTMLResponse
 from fastapi.staticfiles import StaticFiles
-import store as db,cases,jobs,models,dp_profile,dp_pipeline,workflow,standards_excel
+import store as db,cases,jobs,models,dp_profile,dp_pipeline,workflow,standards_excel,auth
 
 CSRF=secrets.token_urlsafe(32);WEB=db.BASE/'web';MAX_BODY=105*1024*1024
 @asynccontextmanager
 async def lifespan(app):
-    db.DATA.mkdir(parents=True,exist_ok=True)
+    auth.check_config();db.DATA.mkdir(parents=True,exist_ok=True)
     lock=(db.DATA/'server.lock').open('a')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:raise RuntimeError('同一资料库已有平台实例运行')
@@ -23,8 +23,17 @@ app=FastAPI(title='DealPilot Local Evaluation',docs_url=None,redoc_url=None,open
 
 @app.middleware('http')
 async def boundary(request:Request,call_next):
-    host=request.headers.get('host','').split(':')[0]
-    if host not in ('127.0.0.1','localhost','testserver'):return JSONResponse({'error':'仅允许本机访问'},403)
+    host=request.headers.get('host','');path=request.url.path
+    if auth.enabled():
+        # Server mode: only the configured public address (nginx passes Host through); /healthz for local probes.
+        if host!=auth.public_host() and path!='/healthz':return JSONResponse({'error':'访问地址无效'},403)
+        if path!='/healthz' and not path.startswith('/auth/'):
+            user=auth.current_user(request.cookies)
+            if not user:
+                if path.startswith('/api/') or request.method not in ('GET','HEAD'):return JSONResponse({'error':'请先用飞书登录','login':'/auth/login'},401)
+                return RedirectResponse('/auth/login?next='+quote(path),302)
+            request.state.user=user
+    elif host.split(':')[0] not in ('127.0.0.1','localhost','testserver'):return JSONResponse({'error':'仅允许本机访问'},403)
     origin=request.headers.get('origin')
     if origin and (urlsplit(origin).netloc!=request.headers.get('host') or urlsplit(origin).scheme not in ('http','https')):return JSONResponse({'error':'跨站请求已拒绝'},403)
     if request.method not in ('GET','HEAD','OPTIONS'):
@@ -35,6 +44,27 @@ async def boundary(request:Request,call_next):
     response=await call_next(request)
     response.headers.update({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'"})
     return response
+
+@app.get('/healthz')
+def healthz():return {'ok':True,'auth':'feishu' if auth.enabled() else 'local'}
+
+def _cookie(r,name,value,age,path):r.set_cookie(name,value,max_age=age,httponly=True,secure=True,samesite='lax',path=path)
+@app.get('/auth/login')
+def auth_login(request:Request):
+    if not auth.enabled():return RedirectResponse('/',302)
+    url,state=auth.login_redirect(request.query_params.get('next'))
+    r=RedirectResponse(url,302);_cookie(r,auth.STATE_COOKIE,state,auth.STATE_SECONDS,'/auth');return r
+@app.get(auth.CALLBACK)
+def auth_callback(request:Request):
+    if not auth.enabled():return RedirectResponse('/',302)
+    q=request.query_params
+    try:user,nxt=auth.finish_login(q.get('code'),q.get('state'),request.cookies.get(auth.STATE_COOKIE))
+    except auth.LoginError as e:return HTMLResponse(auth.page('飞书登录失败',str(e)),403)
+    value,age=auth.session_cookie(user);db.audit('auth.login',user['open_id'],{'name':user['name']})
+    r=RedirectResponse(nxt,302);_cookie(r,auth.SESSION_COOKIE,value,age,'/');r.delete_cookie(auth.STATE_COOKIE,path='/auth');return r
+@app.get('/auth/logout')
+def auth_logout():
+    r=HTMLResponse(auth.page('已退出登录','如需继续使用，请重新用飞书登录。',('/auth/login','用飞书登录')));r.delete_cookie(auth.SESSION_COOKIE,path='/');return r
 
 @app.exception_handler(zipfile.BadZipFile)
 @app.exception_handler(ValueError)
@@ -63,9 +93,10 @@ async def standards_import(request:Request):
     return standards_excel.commit(data,name,json.loads(form.get('metadata','{}')))
 
 @app.get('/api/bootstrap')
-def bootstrap():
+def bootstrap(request:Request):
+    user=getattr(request.state,'user',None)
     counts={x['status']:x['n'] for x in db.rows('SELECT status,count(*) n FROM cases GROUP BY status')}
-    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':'本机访问；无手机自动同步；模型调用需配置并确认图片发送目的地','scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
+    return {'dp_profile':dp_profile.public(),'csrf':CSRF,'version':'0.1.0-local','archive':str(db.SCOPE),'data':str(db.DATA),'counts':counts,'models':[models.public_model(x) for x in db.rows('SELECT * FROM models')],'default_prompt':models.DEFAULT_PROMPT,'reading_prompt':models.READING_PROMPT,'privacy':('服务器部署；飞书企业账号登录' if auth.enabled() else '本机访问')+'；无手机自动同步；模型调用需配置并确认图片发送目的地','auth':'feishu' if auth.enabled() else 'local','user':user['name'] if user else None,'keys_from_env':models.keys_from_env(),'key_envs':models.key_env_names(),'scope':'三个入口：完整链路截图回放、模型 / Prompt 回归、历史版本复评。Judge 只依据同轮文字条件评分，不重新读图。'}
 @app.get('/api/cases')
 def list_cases():
     return [{**{k:v for k,v in c.items() if k not in ('evidence','reference','recorded','historical')},'images':len(c['evidence']),'selected_images':sum(bool(e.get('included',True)) for e in c['evidence']),'stages':sorted({e['stage'] for e in c['evidence'] if e.get('included',True)}),'has_recorded':bool(c['recorded'])} for c in [db.case(x) for x in db.rows('SELECT * FROM cases ORDER BY updated_at DESC')]]
@@ -113,7 +144,9 @@ async def save_model(request:Request):
     endpoint=models.endpoint_valid(str(p.get('endpoint','')).strip());name=str(p.get('name','')).strip();model=str(p.get('model','')).strip()
     if not name or not model or len(model)>160:raise ValueError('请输入连接名称和模型 ID')
     mid=p.get('id') or db.ident('MODEL');old=db.one('SELECT * FROM models WHERE id=?',(mid,));key=str(p.get('api_key','')).strip()
-    secret=db.encode(key) if key else (old['secret'] if old else '')
+    if key.startswith('env:'):secret=models.env_ref(key)
+    elif key and models.keys_from_env():raise ValueError('服务器部署不保存密钥明文；请填写 env:EVAL_KEY_名称，密钥由服务器环境变量提供')
+    else:secret=db.encode(key) if key else (old['secret'] if old else '')
     if not secret:raise ValueError('首次保存需要填写 API 密钥')
     o=p.get('options',{});opts={'allow_images':bool(o.get('allow_images')),'json_mode':o.get('json_mode','strict'),'timeout':int(o.get('timeout',90)),'max_tokens':int(o.get('max_tokens',4096)),'temperature':o.get('temperature'),'token_field':o.get('token_field','max_tokens'),'input_price':o.get('input_price'),'output_price':o.get('output_price'),'currency':o.get('currency','CNY')}
     if opts['token_field'] not in ('max_tokens','max_completion_tokens') or opts['currency'] not in ('CNY','USD') or opts['json_mode'] not in ('strict','json') or not 10<=opts['timeout']<=180 or not 256<=opts['max_tokens']<=16000:raise ValueError('输出格式、超时或 token 上限无效')
