@@ -61,7 +61,38 @@ EVAL_ARCHIVE_ROOT='/你的资料库绝对路径' \
 
 ## 运行边界
 
-服务仅监听本机，尚无多人认证、远端手机同步或公网部署。截图回放不操作手机，也不模拟入口定位、展开、滚动和 Android ML Kit 回退。需要部署到服务器时，应另行接入身份认证、HTTPS 和访问控制。
+默认只允许本机访问。部署到服务器时用飞书登录做身份认证（见下节），仍没有远端手机同步。截图回放不操作手机，也不模拟入口定位、展开、滚动和 Android ML Kit 回退。
+
+## 服务器部署（飞书登录）
+
+设置 `EVAL_AUTH=feishu` 后进入服务器模式：
+
+- 所有页面和接口都要先用飞书企业账号登录。只接受 `FEISHU_TENANT_KEY` 指定企业的成员，会话为签名 Cookie（默认 12 小时）。
+- 只接受 `EVAL_PUBLIC_ORIGIN` 的主机和端口；`/healthz` 供本机探活，不需要登录。
+- `EVAL_KEYS_FROM_ENV=1` 时，设置页不保存密钥明文，只填 `env:EVAL_KEY_名称`。密钥值写在服务器环境变量里，Git 仓库和数据库都不含密钥。
+- 设置 `EVAL_MODELS_FILE` 后，被测模型和 Judge 由该 JSON 文件提供（格式见 `deploy/models.example.json`），启动时写入数据库；页面上不再显示「模型连接与本机设置」，也不能新增或修改连接。
+
+飞书应用要求：企业自建应用；在「安全设置 → 重定向 URL」加 `EVAL_PUBLIC_ORIGIN` + `/auth/feishu/callback`；可用范围决定哪些成员能登录；不需要额外 API 权限。
+
+`deploy/` 目录：
+
+| 文件 | 放到服务器 |
+| --- | --- |
+| `dealpilot-eval.service` | `/etc/systemd/system/`，以 `dealeval` 用户运行，数据在 `/var/lib/dealpilot-eval/` |
+| `nginx-dealpilot-eval.conf` | `/etc/nginx/conf.d/`，8444 端口 TLS 反代到 127.0.0.1:8794 |
+| `env.example` | 按此写 `/etc/dealpilot-eval/env`（root 600） |
+| `models.example.json` | 按此写 `/etc/dealpilot-eval/models.json` |
+| `release.sh` | `/usr/local/sbin/dealpilot-eval-release` |
+
+服务器需要 `openjdk-17-jre-headless`、`python3-venv`。推到 `test` 且改动 `eval-platform/` 时，`.github/workflows/eval-platform.yml` 自动部署：沿用手机服务端的部署密钥，但登录服务器上的 `evaldeploy` 账号，它的强制命令只能执行 `sudo /usr/local/sbin/dealpilot-eval-release <提交>`。Actions 页面也可以手动重新部署 test 上的任意提交。手动发布时在 Backend 仓库根目录执行：
+
+```sh
+c=$(git rev-parse --short HEAD)
+git archive --format=tar.gz HEAD eval-platform app/src/main/assets/ppocr \
+  | ssh root@服务器 "dealpilot-eval-release $c"
+```
+
+发布脚本会安装依赖（默认走清华 PyPI 镜像；火山镜像缺部分锁定版本）、校验 OCR 资源、跑全量测试，然后切换版本、重启服务，并在 30 秒内检查健康状态；检查不通过就回滚，只保留最近 5 个版本。
 
 ## Excel 标准导入
 
