@@ -29,7 +29,13 @@ fi
 ln -sfn "$venv" "$tmp/venv"
 
 # OCR assets: models come from the tarball, jars from Maven Central; all hash-checked.
+# Jars are cached between releases: setup_ocr.py re-verifies every SHA-256 and only
+# downloads a jar that is missing or does not match, so a stale cache cannot slip through.
+cache="$base/cache/ocr-lib"
+mkdir -p "$cache" "$tmp/eval-platform/ocr_runtime/lib"
+cp -p "$cache"/*.jar "$tmp/eval-platform/ocr_runtime/lib/" 2>/dev/null || true
 ( cd "$tmp/eval-platform" && "$venv/bin/python" setup_ocr.py )
+cp -p "$tmp/eval-platform/ocr_runtime/lib"/*.jar "$cache/"
 
 # Full test suite against temporary data before switching (no paid model calls).
 ( cd "$tmp/eval-platform" && env -u EVAL_AUTH -u EVAL_KEYS_FROM_ENV "$venv/bin/python" -m pytest -q -p no:cacheprovider tests )
