@@ -45,7 +45,7 @@ EVAL_ARCHIVE_ROOT='/你的资料库绝对路径' \
 
 ## 代码与验证
 
-- `web/`：纸白石墨、轻燕麦酒红和海湾蓝奶油黄主题、分栏标注、回复对照和评分细则编辑器。
+- `web/`：纸白石墨、柔灰燕麦和极夜纯黑三套主题、分栏标注、回复对照和评分细则编辑器。
 - `workflow.py`、`run_controls.py`：三种评测模式、费用预留和来源记录。
 - `full_pipeline.py`、`ocr_local.py`：离线截图回放与 OCR 适配。
 - `dp_runtime/`、`full_runtime/`、`evaluation/`：固定版本的 DP 代码及评分实现，来源清单随目录保存。
