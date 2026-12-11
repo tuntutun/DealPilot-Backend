@@ -34,7 +34,7 @@ class MainActivityLaunchDeviceTest {
         val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
-            waitUntil(scenario) { activity -> findWebView(activity.findViewById(android.R.id.content))?.url?.startsWith("http://127.0.0.1:") == true }
+            waitUntil(scenario) { activity -> findWebView(activity.findViewById(android.R.id.content))?.url?.startsWith(ServerConfig.DEFAULT_URL) == true }
             waitForDocument(scenario)
             val web = AtomicReference<WebView>()
             scenario.onActivity { web.set(findWebView(it.findViewById(android.R.id.content))) }
@@ -63,7 +63,7 @@ class MainActivityLaunchDeviceTest {
         val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
-            waitUntil(scenario) { findWebView(it.findViewById(android.R.id.content))?.url?.startsWith("http://127.0.0.1:") == true }
+            waitUntil(scenario) { findWebView(it.findViewById(android.R.id.content))?.url?.startsWith(ServerConfig.DEFAULT_URL) == true }
             waitForDocument(scenario)
             javascript(scenario, "history.replaceState(null, '', '#home?task=rotation-probe'); true")
             scenario.recreate()

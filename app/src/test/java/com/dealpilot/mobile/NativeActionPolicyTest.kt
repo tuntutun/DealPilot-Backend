@@ -32,4 +32,13 @@ class NativeActionPolicyTest {
             assertNull(source, action(source = source))
         assertFalse(NativeActionPolicy.isLocalUrl(local, "http://evil.test:8765/"))
     }
+    @Test fun theServerOriginIsTheWorkbenchAndNothingElseOnItsHost() {
+        val server = "https://115.190.223.196:8443/"
+        assertTrue(NativeActionPolicy.isLocalUrl("${server}index.html#home", server))
+        assertEquals("settings", NativeActionPolicy.action("dealpilot://settings", server, server, true, true))
+        for (other in listOf("http://115.190.223.196:8443/", "https://115.190.223.196:443/", "https://115.190.223.196.evil.test:8443/",
+                             "https://user@115.190.223.196:8443/", "https://example.com/"))
+            assertFalse(other, NativeActionPolicy.isLocalUrl(other, server))
+        assertFalse(NativeActionPolicy.isLocalUrl(server, "http://115.190.223.196:8443/"))
+    }
 }

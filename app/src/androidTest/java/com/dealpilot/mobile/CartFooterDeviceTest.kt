@@ -2,8 +2,6 @@ package com.dealpilot.mobile
 
 import android.graphics.BitmapFactory
 import androidx.test.platform.app.InstrumentationRegistry
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -11,9 +9,9 @@ import org.junit.Test
 import java.io.File
 import java.security.MessageDigest
 
-/** Offline real-image replay. No screen capture, input dispatch, or model request. */
+/** Offline real-image OCR capture. No screen capture, input dispatch, or model request. */
 class CartFooterDeviceTest {
-    @Test fun recoversBothActualCartFootersUsingNativeMlKitAndProductionParser() {
+    @Test fun recordsRealOcrOfBothActualCartFooters() {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
         val assets=instrumentation.context.assets
@@ -25,20 +23,9 @@ class CartFooterDeviceTest {
         val destination=File(context.filesDir,"cart-footer-mlkit-058.json")
         fun persist() { destination.writeText(report.toString()) }
         persist()
-        // Install only the pinned Python files; do not start the task runtime,
-        // server or any retained shopping task to perform an offline OCR test.
-        val kernel=KernelInstaller.install(context)
-        if(!Python.isStarted())Python.start(AndroidPlatform(context))
-        val python=Python.getInstance()
-        val path=python.getModule("sys").get("path")!!
-        for(name in listOf("DealPilot-Backend","DealPilot-Algorithm"))
-            path.callAttr("insert",0,File(kernel,name).absolutePath)
-        python.getModule("os").get("environ")!!.callAttr("__setitem__","DEALPILOT_ALGORITHM_DIR",File(kernel,"DealPilot-Algorithm").absolutePath)
-        val builtins=python.getModule("builtins")
-        val namespace=builtins.callAttr("dict")
-        builtins.callAttr("exec",assets.open("cart-footer-058/replay.py").bufferedReader().use { it.readText() },namespace)
-        val evaluate=namespace.callAttr("__getitem__","evaluate")
-        val bridge=NativeBridge(context,SecretVault(context))
+        // The parser now runs on the server; this test records the phone's real OCR of
+        // the fixtures. Evaluate the saved report with cart-footer-058/replay.py on a host.
+        val bridge=NativeBridge(context)
         val cases=fixtures.getJSONArray("cases")
         val failures=mutableListOf<String>()
         for(i in 0 until cases.length()) {
@@ -62,19 +49,11 @@ class CartFooterDeviceTest {
             }
             try {
                 read("footer")
-                var result=JSONObject(evaluate.call(fixture.toString(),actual.toString()).toString())
-                if(result.optBoolean("needs_caption")) {
-                    read("caption")
-                    result=JSONObject(evaluate.call(fixture.toString(),actual.toString()).toString())
-                }
-                item.put("result",result)
-                val facts=result.getJSONObject("facts")
-                val enlarged=result.getJSONObject("enlarged_footer_facts")
-                val passed=!facts.isNull("selected_count") && facts.getInt("selected_count")==1 &&
-                    !facts.isNull("cart_total_minor") && facts.getInt("cart_total_minor")==1564905 &&
-                    !enlarged.isNull("cart_total_minor") && enlarged.getInt("cart_total_minor")==1564905
+                read("caption")
+                val rows=actual.getJSONObject("footer").getJSONArray("records")
+                val passed=rows.length()>0
                 item.put("ok",passed)
-                if(!passed)failures += fixture.getString("name")+": "+result.toString()
+                if(!passed)failures += fixture.getString("name")+": footer OCR returned no text"
             } catch(error:Exception) {
                 item.put("error",error.javaClass.simpleName+": "+error.message)
                 failures += fixture.getString("name")+": "+error.javaClass.simpleName+": "+error.message

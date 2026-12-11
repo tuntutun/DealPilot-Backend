@@ -62,8 +62,13 @@ class MobileService : Service() {
         notifications.createNotificationChannel(NotificationChannel("mobile-task", "手机任务运行", NotificationManager.IMPORTANCE_LOW))
         startForeground(71, notification(null))
         scope.launch {
-            runCatching { controller.start() }
+            var lastStart = 0L
             while (true) {
+                // The kernel runs on the server: keep reconnecting after a network loss or restart.
+                if (controller.url == null && System.currentTimeMillis() - lastStart > 10_000) {
+                    lastStart = System.currentTimeMillis()
+                    runCatching { controller.start() }
+                }
                 runCatching { controller.status() }.onSuccess { state ->
                     withContext(Dispatchers.Main) {
                         PhoneAccessibilityService.instance?.showStatus(state)

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Install one server release and switch to it; roll back if it does not come up.
+# CI runs:  ssh deploy@host <commit> < dealpilot-server-<commit>.tgz
+# (the deploy key may run only this script; its forced command passes the commit as $1).
+set -euo pipefail
+
+COMMIT="${1:-}"
+if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "usage: dealpilot-deploy <40-hex commit> < release.tgz" >&2; exit 2
+fi
+RELEASES=/opt/dealpilot/releases
+TARGET="$RELEASES/$COMMIT"
+STAGE="$(mktemp -d "$RELEASES/.incoming-XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+
+head -c 200000000 | tar xz -C "$STAGE" --no-same-owner
+if [ "$(cat "$STAGE/VERSION" 2>/dev/null)" != "$COMMIT" ]; then
+  echo "release VERSION does not match $COMMIT" >&2; exit 3
+fi
+chmod -R go-w "$STAGE"; chmod 755 "$STAGE"
+rm -rf "$TARGET"; mv "$STAGE" "$TARGET"; trap - EXIT
+
+PREVIOUS="$(readlink -f /opt/dealpilot/current 2>/dev/null || true)"
+switch() { ln -sfn "$1" /opt/dealpilot/current.new && mv -T /opt/dealpilot/current.new /opt/dealpilot/current; }
+healthy() {
+  for _ in $(seq 1 30); do
+    if curl -sk --max-time 2 https://127.0.0.1:8443/healthz | grep -q '"ok": true'; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+switch "$TARGET"
+systemctl restart dealpilot-server
+if healthy; then
+  echo "deployed $COMMIT"
+  # Keep the five newest releases (and whatever is current).
+  ls -1dt "$RELEASES"/*/ | tail -n +6 | while read -r old; do
+    [ "$(readlink -f "$old")" = "$(readlink -f /opt/dealpilot/current)" ] || rm -rf "$old"
+  done
+  exit 0
+fi
+echo "release $COMMIT did not become healthy" >&2
+journalctl -u dealpilot-server -n 40 --no-pager >&2 || true
+if [ -n "$PREVIOUS" ] && [ -d "$PREVIOUS" ]; then
+  switch "$PREVIOUS"
+  systemctl restart dealpilot-server
+  echo "rolled back to $(basename "$PREVIOUS")" >&2
+fi
+exit 1

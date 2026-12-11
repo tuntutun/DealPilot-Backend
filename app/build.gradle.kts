@@ -1,4 +1,4 @@
-plugins { id("com.android.application"); kotlin("android"); id("com.chaquo.python") }
+plugins { id("com.android.application"); kotlin("android") }
 // The backend commit actually built, reported by the phone's deployment info.
 val backendCommit: String = runCatching {
     providers.exec { commandLine("git", "-C", rootDir.absolutePath, "rev-parse", "HEAD") }
@@ -11,9 +11,13 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 111
-        versionName = "0.5.110-offer-drawer"
+        versionCode = 112
+        versionName = "0.6.0-server"
         buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
+        // The kernel runs on the DealPilot server; the phone reaches it over HTTPS with
+        // this certificate public-key pin (self-signed until the server has a filed domain).
+        buildConfigField("String", "DEALPILOT_SERVER_URL", "\"https://115.190.223.196:8443\"")
+        buildConfigField("String", "DEALPILOT_SERVER_PIN", "\"sha256/tPGAPR3k1y0fCu2crNcZnaNyK5v1V3n7ycdnESXCFU8=\"")
         ndk { abiFilters += listOf("arm64-v8a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -22,7 +26,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    sourceSets.getByName("main").assets.srcDir(rootProject.file("kernel"))
     sourceSets.getByName("main").java.srcDir(rootProject.file("dependencies/frontend/android/src/main/java"))
     sourceSets.getByName("test").resources.srcDir(rootProject.file("tests/fixtures"))
     sourceSets.getByName("test").resources.srcDir(rootProject.file("dependencies/frontend/tests/shared"))
@@ -41,14 +44,6 @@ android {
             keyPassword = signingPassword
         }
         buildTypes.getByName("debug").signingConfig = signingConfigs.getByName("dealpilotTest")
-    }
-}
-chaquopy {
-    defaultConfig {
-        version = "3.11"
-        val python = providers.environmentVariable("DEALPILOT_BUILD_PYTHON").orNull
-        if (python != null) buildPython(python)
-        pip { install("Pillow==11.0.0") }
     }
 }
 dependencies {
