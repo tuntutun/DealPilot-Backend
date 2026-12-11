@@ -1,7 +1,8 @@
 #!/bin/bash
 # Install one release of the evaluation platform on the server, then switch to it.
 # Usage (as root):  dealpilot-eval-release <commit> < release.tgz
-# The tarball holds eval-platform/ and app/src/main/assets/ppocr/ from one Backend commit
+# The tarball holds eval-platform/ and, when the OCR models change, app/src/main/assets/ppocr/
+# from one Backend commit
 # (see README「服务器部署」). Tests run on the new release before it goes live; a failed
 # health check rolls back to the previous release.
 set -euo pipefail
@@ -28,14 +29,21 @@ if [ ! -x "$venv/bin/python" ]; then
 fi
 ln -sfn "$venv" "$tmp/venv"
 
-# OCR assets: models come from the tarball, jars from Maven Central; all hash-checked.
-# Jars are cached between releases: setup_ocr.py re-verifies every SHA-256 and only
-# downloads a jar that is missing or does not match, so a stale cache cannot slip through.
-cache="$base/cache/ocr-lib"
-mkdir -p "$cache" "$tmp/eval-platform/ocr_runtime/lib"
-cp -p "$cache"/*.jar "$tmp/eval-platform/ocr_runtime/lib/" 2>/dev/null || true
+# OCR assets: jars from Maven Central, models from the tarball's app/src/main/assets/ppocr.
+# Both are cached between releases, so CI normally ships only eval-platform/ (the link
+# from GitHub runners to this server is slow). setup_ocr.py re-verifies every SHA-256
+# against ocr_runtime/SOURCE.json and only falls back to download / tarball copy for a
+# file that is missing or does not match, so a stale cache cannot slip through. A release
+# that changes the models must include app/src/main/assets/ppocr (CI does this itself).
+for kind in lib models; do
+  mkdir -p "$base/cache/ocr-$kind" "$tmp/eval-platform/ocr_runtime/$kind"
+  cp -p "$base/cache/ocr-$kind"/* "$tmp/eval-platform/ocr_runtime/$kind/" 2>/dev/null || true
+done
 ( cd "$tmp/eval-platform" && "$venv/bin/python" setup_ocr.py )
-cp -p "$tmp/eval-platform/ocr_runtime/lib"/*.jar "$cache/"
+for kind in lib models; do
+  cp -p "$tmp/eval-platform/ocr_runtime/$kind"/* "$base/cache/ocr-$kind/"
+done
+rm -rf "$tmp/app"
 
 # Full test suite against temporary data before switching (no paid model calls).
 ( cd "$tmp/eval-platform" && env -u EVAL_AUTH -u EVAL_KEYS_FROM_ENV "$venv/bin/python" -m pytest -q -p no:cacheprovider tests )
