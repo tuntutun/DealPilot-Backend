@@ -93,6 +93,8 @@ class FakePhone:
 
     def native(self, method, data):
         self.calls.append((method, data))
+        if method == 'quick_shopping':
+            return {'ok': True, 'protocol': 1, 'total': 7, 'action': data['action']}
         if method == 'phone_info':
             return {'ok': True, 'device_model': 'Fixture', 'accessibility': True,
                     'accessibility_setup': {'registered': True, 'enabled': True, 'connected': True}}
@@ -211,6 +213,24 @@ class GatewayTests(ServerTestBase):
         status, body, _ = self.request('GET', '/api/deployment', cookie)
         self.assertEqual(status, 200, body)
         self.assertEqual(json.loads(body)['model'], 'doubao-seed-2-1-lite-260915')
+        # Only the authenticated workbench may use a quick action. The phone owns totals.
+        status, catalog = self.phone.call('quick_catalog')
+        self.assertEqual(status, 200)
+        self.assertIn('routes', catalog)
+        endpoint = '/api/quick-shopping'
+        self.assertEqual(self.request('GET', endpoint)[0], 401)
+        status, result, _ = self.request('GET', endpoint, cookie)
+        self.assertEqual((status, json.loads(result)['total']), (200, 7))
+        headers = dict(cookie, Origin='https://relay.example:8443', **{'Content-Type': 'application/json'})
+        payload = b'{"action":"select","ids":["jd-shop"]}'
+        self.assertEqual(self.request('POST', endpoint, headers, payload)[0], 403)
+        headers['X-DealPilot-Quick'] = '1'
+        self.assertEqual(self.request('POST', endpoint, dict(headers, Origin='https://evil.example'), payload)[0], 403)
+        status, body, _ = self.request('POST', endpoint, headers, payload)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)['action'], 'select')
+        self.assertEqual([data['ids'] for method, data in self.phone.calls if method == 'quick_shopping'
+                          and data.get('action') == 'select'], [['jd-shop']])
         # Model status comes from the server: the key is configured there.
         status, body, _ = self.request('GET', '/api/status', cookie)
         self.assertEqual(status, 200, body)
