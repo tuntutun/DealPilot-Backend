@@ -43,6 +43,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         val instance: PhoneAccessibilityService? get() = reference.get()
     }
     private val handler = Handler(Looper.getMainLooper())
+    internal val quick by lazy {
+        QuickShopping(this, { if (screenReady()) applicationRoot() else null }, { screenshot() })
+    }
     private val epoch = UUID.randomUUID().toString()
     private var revision = 0L
     private var lastEvent = 0L
@@ -153,6 +156,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             skuAddMode.clicked(event.packageName.toString(), labels, android.os.SystemClock.elapsedRealtime())
         }
         recordTransient(event)
+        if (event != null) quick.event(event)
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
@@ -202,7 +206,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .firstOrNull { it != null && SelectedSkuCart.receipt.matches(it.toString().trim()) }
         if (feedback != null) transientTexts.record(source, pkg, listOf(feedback), now)
     }
-    override fun onInterrupt() { pauseAfterPermissionLoss() }
+    override fun onInterrupt() { quick.close(); pauseAfterPermissionLoss() }
     override fun onUnbind(intent: Intent?): Boolean {
         handler.removeCallbacksAndMessages(overlayRestoreToken); reference.clear(); removeOverlay(); pauseAfterPermissionLoss()
         // Losing the service ends phone control; persist the pause in the task itself
@@ -1540,6 +1544,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             it.optString("status")=="HUMAN_WAIT" && it.optString("cart_selection_owner")!="user" &&
                 it.optString("stage") in setOf("add","cart_wait","cart_follow") }
         if (cartWatch == null) handler.removeCallbacks(cartChanged)
+        quick.taskChanged(status)
         taskOverlay.update(status, overlayAllowed())
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }
@@ -1568,5 +1573,5 @@ class PhoneAccessibilityService : AccessibilityService() {
         return result
     }
     fun showProgress() = taskOverlay.show()
-    private fun removeOverlay() { taskOverlay.close(); screenAwake.release() }
+    private fun removeOverlay() { quick.close(); taskOverlay.close(); screenAwake.release() }
 }

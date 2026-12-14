@@ -36,6 +36,11 @@ class NativeBridge(private val context: Context) {
             }
             // Model calls are cancelled on the server; nothing is in flight here.
             "cancel" -> JSONObject().put("ok", true)
+            "quick_shopping" -> runBlocking { withContext(Dispatchers.Main) {
+                PhoneAccessibilityService.instance?.quick?.request(input)
+                    ?: JSONObject().put("protocol", 1).put("ok", false).put("error", "accessibility")
+                        .put("message", "请先开启 DealPilot 手机端屏幕辅助")
+            } }
             "state" -> runBlocking { withContext(Dispatchers.Main) { phone().state(input.optBoolean("window_only", false)) } }
             "guided_state" -> runBlocking { withContext(Dispatchers.Main) { phone().readGuidedState(input.getString("platform"), searchObservation = input.optString("surface") == "search") } }
             "guided_picture" -> runBlocking { withContext(Dispatchers.Main) {
