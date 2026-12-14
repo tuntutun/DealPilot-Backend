@@ -52,7 +52,7 @@ def catalog():
 
 def dispatch(bridge, runtime, body):
     action = body.get('action')
-    if action not in ('status', 'select', 'claim', 'compare', 'orb', 'stop', 'rerun'):
+    if action not in ('status', 'select', 'claim', 'compare', 'orb', 'stop', 'rerun', 'visit'):
         return 400, {'error': 'invalid_action'}
     payload = {'action': action}
     if action == 'select':
@@ -64,7 +64,7 @@ def dispatch(bridge, runtime, body):
         if not isinstance(body.get('enabled'), bool):
             return 400, {'error': 'invalid_switch'}
         payload['enabled'] = body['enabled']
-    if action in ('compare', 'rerun'):
+    if action in ('compare', 'rerun', 'visit'):
         if body.get('site') not in ('jd', 'tb', 'pd'):
             return 400, {'error': 'invalid_shop'}
         payload['site'] = body['site']
@@ -73,7 +73,7 @@ def dispatch(bridge, runtime, body):
         if not isinstance(key, str) or not key.isdigit() or len(key) > 16:
             return 400, {'error': 'invalid_record'}
         payload['id'] = key
-    if action in ('claim', 'compare', 'rerun'):
+    if action in ('claim', 'compare', 'rerun', 'visit'):
         status = runtime.status()
         if status.get('active_task_id') or status.get('queued_task_ids'):
             return 409, {'error': 'busy', 'message': '请先暂停或结束进行中的比价任务'}

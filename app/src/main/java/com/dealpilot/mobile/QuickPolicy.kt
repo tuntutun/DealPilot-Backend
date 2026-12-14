@@ -80,8 +80,11 @@ internal class QuickLedger(private val data: JSONObject, private val save: (Stri
         }
         write("pending", JSONArray((pending(date) - id).toList()))
     }
-    fun record(id: String, target: String, prices: JSONObject) {
+    val latest get() = data.optJSONObject("latest")
+    fun record(id: String, target: String, prices: JSONObject, skipped: JSONObject = JSONObject(), query: String = "") {
         val rows = JSONArray().put(JSONObject().put("id",id).put("target",target).put("prices",JSONObject(prices.toString())))
+        rows.getJSONObject(0).put("skipped",JSONObject(skipped.toString())).put("query",query)
+        data.put("latest",rows.getJSONObject(0))
         val previous = history
         for (index in 0 until previous.length()) {
             val row = previous.optJSONObject(index) ?: continue

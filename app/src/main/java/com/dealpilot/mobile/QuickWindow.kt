@@ -2,6 +2,7 @@ package com.dealpilot.mobile
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Color
+import android.provider.Settings
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -15,7 +16,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
 
-/** A single accessibility overlay. No SYSTEM_ALERT_WINDOW grant and no full-screen touch shield. */
+/** One touchable window, bounded to the control. Use the system overlay only after a user grant. */
 internal class QuickWindow(private val context: AccessibilityService, private val act: (String) -> Unit) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
@@ -93,16 +94,24 @@ internal class QuickWindow(private val context: AccessibilityService, private va
 
     fun show(title: String, actions: List<Pair<String,String>> = emptyList()): Boolean {
         val bounds = wm.currentWindowMetrics.bounds
-        val key = "$title/$actions/$bounds"
+        val allowed = Settings.canDrawOverlays(context)
+        val key = "$title/$actions/$bounds/$allowed"
         if (current == key && window?.isAttachedToWindow == true) return true
         hide()
         val ball = title.isEmpty()
-        params.width = if (ball) dp(50) else minOf(dp(324),bounds.width() - dp(24))
+        val compact = actions.size == 1 && actions[0].first == "expand"
+        params.width = if (ball) dp(50) else minOf(dp(if (compact) 242 else 318),bounds.width() - dp(24))
         params.height = if (ball) dp(50) else WindowManager.LayoutParams.WRAP_CONTENT
         params.x = if (ball) { if (dockRight) bounds.width()-dp(50) else 0 } else (bounds.width()-params.width)/2
-        params.y = if (ball) minOf(orbTop, (bounds.height()-dp(94)).coerceAtLeast(0)) else dp(16)
+        params.y = if (ball) minOf(orbTop, (bounds.height()-dp(94)).coerceAtLeast(0)) else dp(14)
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (ball) params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
         val view = if (ball) orb() else {
             val content = LinearLayout(context).apply {
+                if (compact) {
+                    addView(button(title + "  ›", "expand", ink, mint), LinearLayout.LayoutParams(-1,-2))
+                    return@apply
+                }
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12),dp(12),dp(12),dp(12))
                 addView(TextView(context).apply {
@@ -130,6 +139,11 @@ internal class QuickWindow(private val context: AccessibilityService, private va
         }
         params.flags = if (ball) params.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
             else params.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        return runCatching { wm.addView(view,params); window=view; current=key; true }.getOrDefault(false)
+        fun attach(type: Int): Boolean {
+            params.type = type
+            return runCatching { wm.addView(view,params); window=view; current=key; true }.getOrDefault(false)
+        }
+        return (allowed && attach(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)) ||
+            attach(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
     }
 }
