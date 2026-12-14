@@ -25,6 +25,9 @@ FIELDS = {'product': {'target': 'string'}, 'cart': {'matched': 'boolean', 'amoun
 
 def read_frame(ark, directory, payload):
     kind = payload.get('kind')
+    if kind in ('identify', 'shop', 'campaign'):
+        from .quick_plan import plan
+        return plan(ark, directory, payload)
     if kind not in PROMPTS:
         raise ValueError('unknown reading')
     context = {}

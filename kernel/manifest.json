@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "1597debd2b2597ef2a9e4830d1e56157051f48383442c9003b8518799487b570",
+  "kernel_id": "0b4426da6b0d6d1d86e54ba806db0726b8bdf41d89185498827ad71b245dd0a1",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -31,12 +31,12 @@
     "DealPilot-Backend/visual_profiles.py": "4f0b243930069caec1112cff56f1e450c43a0eb2fd5ee8a76066c84bc9576955",
     "DealPilot-Backend/retry_policy.py": "42940ad120b6312975342c7f644cea6f20a7d7ec08c64807b347cbfccb8ff5c1",
     "DealPilot-Backend/task_cleanup.py": "09fb74b326e1fb73b894fc7b09bab73ada8496f6e83e582dbddd99b49813e70b",
-    "DealPilot-Frontend/quick-shopping.js": "f2ff14693ecbbe7a4f1d223430b18a2e0726b9751d2d53b006ba23bcfc8bcee6",
+    "DealPilot-Frontend/quick-shopping.js": "be970e7842fd0470703ebe25db4f06627ef0320dd172d72dc0042847179eb0fe",
     "DealPilot-Frontend/product-proposal.js": "e7ba4d8eac38f94bc97d3fd79405133c16736255fa22e941a530d449050a076f",
     "DealPilot-Frontend/flow-ui.css": "613edbf4f03a2ab507d11ea4c9345c3bdd140ed3c8a8052fab344cf53dc53949",
     "DealPilot-Frontend/index.html": "fe776cbdaa219b1deffc7c18e81539bafd09b701dfad6c34ae002c94150d6555",
     "DealPilot-Frontend/home.css": "96b1ce624235b92bf4242bad3ce702eb6e7d0c881ae644a5a5a8e50c16677de1",
-    "DealPilot-Frontend/quick-shopping.css": "cfd13416485c0622f9b9ecc2e188c84546fa696d0b6476ebccf9635346af30b0",
+    "DealPilot-Frontend/quick-shopping.css": "640f426efeb08367b1e240b74250b546b73d4fe97bdeb5768748400e82f53307",
     "DealPilot-Frontend/result-reveal.js": "1e3157794fb3131a514849a72b096fa94486feaae14f200f66b91cf839e19599",
     "DealPilot-Frontend/conversation-results.js": "bdc4ae788516963401aa6fa9f146a3cc56becb7766fbec45a275aa548c73c79b",
     "DealPilot-Frontend/mobile-model.js": "b0aa3f483bb19fb89e3d06dfbca5282ad662e81c1a75b6108d5a9ed81cb1ebbb",
@@ -103,7 +103,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "7bf4e81ebf1c667567397a0b95ebc6abf41885e7",
+    "frontend": "67505e4a9efce13ef77c60f6d4d14708fc2a60a4",
     "algorithm": "ca2893332fff06751ffa3f7eb73eb8f4528f3d16"
   },
   "compatible_cart_recovery": [
