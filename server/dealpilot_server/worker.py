@@ -105,7 +105,8 @@ class Worker:
             if self.host is None or len(args) != 1 or not isinstance(args[0], dict):
                 return json.dumps({'ok': False, 'error': 'upgrade'})
             status = json.loads(self.host.status())
-            busy = bool(status.get('active_task_id') or status.get('queued_task_ids'))
+            busy = bool(not status.get('ready') or status.get('queued_task_ids') or
+                        status.get('active_task_id') and status.get('active_task_status') != 'PAUSED')
             return json.dumps(self.compare.call(fn, args[0], busy), ensure_ascii=False)
         if fn not in CALLS:
             raise ValueError('unknown call')

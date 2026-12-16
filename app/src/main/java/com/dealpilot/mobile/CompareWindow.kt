@@ -58,9 +58,11 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         background = background(bg, 12)
         setOnClickListener { act(cmd) }
     }
-    private fun orb(): View = button("dp", "menu", mint, ink).apply {
-        textSize = 18f
-        background = background(ink, 25)
+    private fun orb(): View = button("比价", "menu", mint, ink).apply {
+        textSize = 15f
+        setPadding(0,0,0,0)
+        isSingleLine = true
+        background = background(ink, 25).apply { setStroke(dp(2),mint) }
         contentDescription = "DP 悬浮比价，点按展开，拖动贴边"
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var dx = 0f

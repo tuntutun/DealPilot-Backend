@@ -13,6 +13,8 @@ import org.json.JSONObject
 
 internal data class CompareLive(val page: ComparePage, val views: Map<String, AccessibilityNodeInfo>)
 internal data class ProductRead(val crop: ByteArray, val words: List<String>)
+internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val sheetPhoto: ByteArray,
+                                val selected: List<String>, val visible: List<String>)
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null) {
@@ -30,11 +32,14 @@ internal interface ComparePort {
     suspend fun product(site: Store, p: ComparePage): ProductRead
     suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate>
     suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation
+    suspend fun cartEvidence(site: Store, progress: (String)->Unit): CartEvidence =
+        error("Cart evidence unavailable")
+    suspend fun cartTotal(site: Store, row: SkuRow): Long? = error("Cart observation unavailable")
     fun encode(bytes: ByteArray): String = CompareImages.encoded(bytes)
     fun pair(images: List<ByteArray>, first: Int): String = CompareImages.numbered(images,first)
 }
 
-/** The only operations available to this run. No pixel tap, generic executor or cart mutation. */
+/** The only visual gesture is a locally bound and rechecked cart spec arrow. No cart mutation. */
 internal class CompareTools(
     private val service: PhoneAccessibilityService,
     private val check: () -> Unit,
@@ -179,6 +184,139 @@ internal class CompareTools(
         if (cards.any { card -> fresh.none { card.key == it.key && it.node.box() == card.node.box() } })
             throw CompareHold("搜索结果正在变化，请稍后继续")
         return out
+    }
+
+    private data class RowFrame(val info: SkuRow, val crop: ByteArray)
+    private fun localQty(image: Bitmap, p: ComparePage, lines: List<Cell>): List<Cell> {
+        // Full-frame OCR often drops the small ×1 chip. Re-read just the quantity column locally.
+        val left=p.width*76/100
+        val top=p.height/9
+        val part=Bitmap.createBitmap(image,left,top,p.width-left,p.height*73/100)
+        return try {
+            CompareImages.ocr(bridge.imageText(part)).mapNotNull { cell ->
+                val label=cell.text.replace(" ","")
+                if (!Regex("""(?:[×xX]?[1-9]\d{0,2}|[+＋−-])""").matches(label)) return@mapNotNull null
+                val b=cell.rect
+                val box=Box(b.left+left,b.top+top,b.right+left,b.bottom+top)
+                Cell(label,box).takeUnless { lines.any { old -> old.rect.overlaps(box) && old.text==label } }
+            }
+        } finally { part.recycle() }
+    }
+
+    private fun focusedTotal(site: Store, p: ComparePage, image: Bitmap, words: List<Cell>): Long? {
+        val bottom=words.singleOrNull { it.y>p.height*.74 && it.x>p.width*.6 && it.text.contains("结算") } ?: return null
+        val top=bottom.y-p.height/18
+        val height=minOf(p.height-top,p.height/9)
+        val width=bottom.rect.left
+        if (width !in p.width/2..p.width || height<=0) return null
+        val part=Bitmap.createBitmap(image,0,top,width,height)
+        try {
+            val big=Bitmap.createScaledBitmap(part,width*2,height*2,true)
+            try {
+                val lines=CompareImages.ocr(bridge.imageText(big)).map { word ->
+                    val b=word.rect
+                    word.copy(rect=Box(b.left/2,top+b.top/2,b.right/2,top+b.bottom/2))
+                }
+                return CartSku.fallbackTotal(site,words,p.width,p.height,lines)
+            } finally { big.recycle() }
+        } finally { part.recycle() }
+    }
+
+    private suspend fun row(site: Store, p: ComparePage, photo: Boolean, quote: Boolean=false): RowFrame {
+        if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate"))
+            throw CompareHold("请打开"+site.title+"购物车，单独勾选要比的商品")
+        return capture(site,p,true) { image, lines ->
+            if (CartSku.panel(lines+p.cells,p.width,p.height)!=null)
+                throw CompareHold("请先收起规格面板，露出已勾选的商品")
+            val cells=CompareImages.cart(image,lines,p)
+            fun find(words: List<Cell>) = CartSku.locate(site,p.width,p.height,words,
+                { n -> CartSku.stepper(p.width,p.height,n,image::getPixel) }) { spec ->
+                CartSpecArrow.find(p.width,p.height,spec.rect,image::getPixel)
+            }
+            val item=try { find(cells) } catch (missing: CompareHold) {
+                val extras=localQty(image,p,cells)
+                if (extras.isEmpty()) throw missing
+                find(cells+extras)
+            }
+            val clip=if (photo) CompareImages.crop(image,item.crop,lines+p.cells) else ByteArray(0)
+            val total=if (quote && item.total==null) focusedTotal(site,p,image,cells) else item.total
+            RowFrame(item.copy(total=total),clip)
+        }
+    }
+
+    private data class SheetFrame(val page: ComparePage, val selected: List<String>,
+                                  val visible: List<String>, val photo: ByteArray)
+    private suspend fun sheet(site: Store): SheetFrame {
+        repeat(4) {
+            delay(330)
+            val p=page(site)
+            val read=capture(site,p,true) { image,lines ->
+                val words=lines+p.cells
+                val box=CartSku.panel(words,p.width,p.height) ?: return@capture null
+                val inBox=words.filter { box.contains(it.rect) && ComparePage.safeText(it.text) }
+                val selected=inBox.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
+                    .map { it.text }.distinct().take(14)
+                SheetFrame(p,selected,inBox.map { it.text }.distinct().take(42),CompareImages.crop(image,box,words))
+            }
+            if (read!=null) return read
+        }
+        throw CompareHold("未看到"+site.title+"已选规格。请收起其他面板，回到购物车")
+    }
+
+    override suspend fun cartEvidence(site: Store, progress: (String)->Unit): CartEvidence {
+        progress("正在找"+site.title+"勾选商品的灰色规格箭头")
+        var p=page(site)
+        val first=try { row(site,p,false) } catch (e: CompareHold) {
+            // Loading carts can expose their tab well before the row and footer are drawn.
+            if (!e.hint.contains("勾选") && !e.hint.contains("露出")) throw e
+            progress("正在等待"+site.title+"购物车加载")
+            delay(650)
+            p=page(site)
+            row(site,p,false)
+        }
+        val current=page(site)
+        if (current.identity!=p.identity) throw CompareHold("购物车页面已变化，请重新核对")
+        val confirmed=row(site,current,true)
+        val item=confirmed.info
+        if (!first.info.stable(item)) throw CompareHold("已选商品或件数变了，请重新核对")
+        trace("sku_row qty="+item.qty+" frame="+current.frame)
+        progress("正在打开"+site.title+"已选规格")
+        hide(true)
+        try {
+            delay(120)
+            val latest=live(site).page
+            val control=latest.nodes.filter { it.box().contains(item.arrow) && it.optBoolean("clickable") }
+                .minByOrNull { it.box().width*it.box().height }
+            val region=control?.box() ?: item.arrow
+            expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+900,region))
+            if (!service.openCartSpec(site,current,latest,item,check))
+                throw CompareHold("灰色规格入口已变化，请让该商品完整显示")
+            trace("sku_arrow frame="+latest.frame)
+        } finally { hide(false) }
+        val sheet=sheet(site)
+        val live=page(site)
+        if (live.identity!=sheet.page.identity || live.selected!=sheet.page.selected || live.qty!=sheet.page.qty)
+            throw CompareHold("已选项变化，请回到购物车重读")
+        trace("sku_sheet selected="+sheet.selected.size+" frame="+sheet.page.frame)
+        // Back dismisses the sheet. Never click any option or the confirmation button.
+        back(site)
+        val returned=waitPage(site) { it.cart || it.headedCart || it.state.optBoolean("cartHeaderCandidate") }
+        if (!item.sameProduct(row(site,returned,false).info))
+            throw CompareHold("返回后已选商品发生变化，请重新核对")
+        return CartEvidence(item,confirmed.crop,sheet.photo,sheet.selected,sheet.visible)
+    }
+
+    override suspend fun cartTotal(site: Store, row: SkuRow): Long? {
+        var amount: Long? = null
+        repeat(4) {
+            val p=page(site)
+            val now=row(site,p,false,quote=true).info
+            if (!row.sameProduct(now)) throw CompareHold("勾选商品、规格或件数已变化，请重新核对")
+            if (amount!=null && amount==now.total) return amount
+            amount=now.total
+            delay(320)
+        }
+        return null
     }
 
     override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation {

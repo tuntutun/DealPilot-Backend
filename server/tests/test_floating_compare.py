@@ -43,6 +43,19 @@ class CompareTest(unittest.TestCase):
         self.tag['revision'] = rev
         return self.session.call('compare_control', dict(self.tag, action=action))
 
+    def test_worker_only_yields_paused_slot_without_queue(self):
+        from dealpilot_server.worker import Worker
+        worker = Worker.__new__(Worker)
+        worker.host = Mock()
+        worker.compare = self.session
+        for status in ({'ready': False}, {'ready': True, 'active_task_id': 'chat'},
+                       {'ready': True, 'active_task_id': 'chat', 'active_task_status': 'HUMAN_WAIT'},
+                       {'ready': True, 'active_task_id': 'chat', 'active_task_status': 'PAUSED', 'queued_task_ids': ['t']}):
+            worker.host.status.return_value = json.dumps(status)
+            self.assertEqual('busy', json.loads(worker.call('start_compare', [self.start]))['error'])
+        worker.host.status.return_value = json.dumps(dict(ready=True, active_task_id='chat', active_task_status='PAUSED'))
+        self.assertTrue(json.loads(worker.call('start_compare', [self.start]))['ok'])
+
     def test_worker_rejects_wrong_platform_and_duplicate_lease(self):
         self.assertFalse(self.begin(target='pd')['ok'])
         self.assertFalse(self.begin(installed=False)['ok'])
@@ -70,6 +83,26 @@ class CompareTest(unittest.TestCase):
         self.assertFalse(any(Path(p).exists() for c in self.ark.answer.call_args_list for p in c[0][0]['images']))
         self.assertFalse(self.vision('cart', {}, {})['ok'])
         self.assertEqual(self.ark.answer.call_count, 3)
+
+    def test_both_carts_require_their_own_row_and_sheet_and_the_saved_source(self):
+        for here, there in [('tb', 'jd'), ('jd', 'tb')]:
+            self.tag = dict(protocol=2, task=('a' if here == 'tb' else 'b')*32, revision=0)
+            self.begin(source=here, target=there, task=self.tag['task'], mode='cartSku')
+            cart = dict(mode='cartSku', qty=2, selected=['黑色', '42'])
+            self.assertFalse(self.vision('selection', cart, self.product, 1)['ok'])
+            source = self.vision('selection', cart, self.product, 2)['result']
+            self.assertTrue(self.control('target', 1)['ok'])
+            self.assertFalse(self.vision('rank', {}, {}, 1)['ok'])
+            item = dict(self.pick, shop='旗舰店', item='X201', specs=['曜石黑', 'EU42'], equivalent=True,
+                        qty=2, origin='selected')
+            del item['id']
+            self.assertFalse(self.vision('cart_match', dict(cart, source=dict(source, qty=1)), item, 3)['ok'])
+            self.assertFalse(self.vision('cart_match', dict(cart, source=source), item, 2)['ok'])
+            result = self.vision('cart_match', dict(cart, source=source), item, 3)
+            self.assertEqual(2, result['calls'])
+            self.assertTrue(result['result']['equivalent'])
+            self.assertTrue(self.control('stop', 2)['ok'])
+            self.assertIsNone(self.session.source_selection)
 
     def test_limit_and_restart(self):
         self.begin()

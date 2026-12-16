@@ -14,10 +14,13 @@ class NativeActionPolicyTest {
         for (value in listOf(null, "", "../task", "https://example.com", "task#me", "x'\");alert(1);//", "a".repeat(129)))
             assertNull(value, NativeActionPolicy.taskId(value))
     }
-    @Test fun deliberatePrimaryPageLinksHaveOnlyFourNativeDestinations() {
-        for (name in listOf("settings", "accessibility", "runtime", "progress"))
+    @Test fun deliberatePrimaryPageLinksHaveOnlyApprovedNativeDestinations() {
+        for (name in listOf("settings", "accessibility", "runtime", "progress","compare","compare-pause","compare-jd","compare-taobao"))
             assertEquals(name, action("dealpilot://$name", "${local}index.html#me"))
         assertNull(action("dealpilot://start-shopping"))
+        assertNull(action("dealpilot://compare-pause",gesture=false))
+        assertNull(action("dealpilot://compare-jd?query=pay"))
+        assertNull(action("dealpilot://compare-taobao",mainFrame=false))
     }
     @Test fun remotePagesArtifactsFramesAndProgrammaticNavigationsCannotOpenSettings() {
         for (source in listOf(null, "https://example.com/", "http://127.0.0.1:8766/", "http://localhost:8765/", "${local}artifacts/page.html", "${local}workbench.html"))
