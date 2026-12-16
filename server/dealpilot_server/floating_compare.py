@@ -1,4 +1,4 @@
-"""Single-device read-only comparison lease. Only product crops reach Ark."""
+"""Single-device comparison lease with single-use cart operation permits. Only product crops reach Ark."""
 import base64
 import json
 import os
@@ -41,6 +41,19 @@ class CompareSession:
             return denied('platform')
         if self.task:
             return self._receipt() if self.task == req['task'] else denied('busy')
+        mode = req.get('mode', 'detail')
+        if mode not in ('detail', 'cartSku', 'cartReplay'):
+            return denied('upgrade')
+        self.replay = mode == 'cartReplay'
+        if self.replay:
+            if req.get('add') not in ('off', 'same', 'near') or type(req.get('check')) is not bool:
+                return denied('scope')
+            self.add, self.check, self.destination = req['add'], req['check'], other
+            previous = self._journal()
+            if previous.get('pending'):
+                if req.get('reviewed') != previous['pending']:
+                    return dict(denied('pending'), operation=previous['pending'], target=previous['target'])
+                self._record(dict(previous, pending='', outcome='reviewed'))
         now = self.wall()
         ledger = self.directory / 'compare-starts.json'
         events = json.loads(ledger.read_text()) if ledger.exists() else []
@@ -55,7 +68,10 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.phase = 0, 'selection'
-        self.cart_mode = req.get('mode') == 'cartSku'
+        self.cart_mode = mode in ('cartSku', 'cartReplay')
+        self.plan = self.audit = self.chosen = None
+        self.ranked, self.listings = {}, {}
+        self.issued = set()
         self.source_selection = None
         self.deadline = self.clock() + 180
         self.side_end = self.clock() + 45
@@ -69,8 +85,54 @@ class CompareSession:
         self.ark.cancel('compare-' + self.task)
         self.task = self.pending = self.paused = self.source_selection = None
 
+    def _journal(self):
+        path = self.directory / 'compare-operations.json'
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def _record(self, record):
+        path = self.directory / 'compare-operations.json'
+        temp = path.with_suffix('.new')
+        with temp.open('w') as out:
+            json.dump(record, out)
+            out.flush()
+            os.fsync(out.fileno())
+        temp.replace(path)
+
+    def _operation(self, req, now):
+        # No UI selector, coordinate or price is ever accepted from the model.
+        op, key = req.get('kind'), req.get('operation', '')
+        if (not self.replay or self.paused is not None or self.pending or self.revision != req['revision']
+                or now >= self.side_end or op not in ('add', 'check') or not re.fullmatch('[0-9a-f]{32}', key)
+                or not self.plan or req.get('target') != self.destination or req.get('candidate') != self.chosen
+                or req.get('qty') != self.source_selection['qty']):
+            return denied('scope')
+        log = self._journal()
+        if req['action'] == 'receipt':
+            if (log.get('pending') != key or log['task'] != self.task or log['kind'] != op
+                    or req.get('outcome') not in ('observed', 'unsent', 'failed')):
+                return denied('stale')
+            self._record(dict(log, pending='', outcome=req['outcome']))
+        else:
+            if op in self.issued or log.get('pending') or self.count >= 11:
+                return denied('stale')
+            if op == 'add':
+                if (self.issued or self.add == 'off' or not self.audit or self.audit[0] != req.get('audit')
+                        or now - self.audit[1] > 12 or not self.audit[2]['confirmed']
+                        or self.add == 'same' and (self.audit[2]['match'] != 'same'
+                                                   or self.plan['match'] != 'same' or not self.plan['equivalent'])):
+                    return denied('scope')
+            elif not self.check:
+                return denied('scope')
+            self._record(dict(task=self.task, operation=key, kind=op, candidate=self.chosen, target=self.destination,
+                              qty=req['qty'], pending=key, outcome='pending'))
+            self.issued.add(op)
+            self.audit = None
+        return dict(self._receipt(), operation=key)
+
     def _control(self, req, now):
         cmd = req.get('action')
+        if cmd in ('prepare', 'receipt'):
+            return self._operation(req, now)
         if cmd == 'stop':
             result = self._receipt()
             self._end()
@@ -79,6 +141,16 @@ class CompareSession:
             return denied('stale')
         if self.paused is not None and cmd not in ('resume', 'reselect', 'skip'):
             return denied('paused')
+        if self.replay:
+            if cmd in ('skip', 'reselect') and self.issued:
+                return denied('pending')
+            if cmd == 'skip' and self.phase != 'panel':
+                return denied('order')
+            if cmd == 'reselect' and self.phase not in ('selection', 'target'):
+                return denied('order')
+            self.audit = None
+            if cmd in ('skip', 'reselect'):
+                self.plan = self.chosen = None
         if cmd == 'target' and self.phase != 'target':
             return denied('order')
         self.ark.cancel('compare-' + self.task)
@@ -91,7 +163,7 @@ class CompareSession:
         if cmd == 'pause':
             self.paused = now
         elif cmd == 'target':
-            self.phase = 'cart_match' if self.cart_mode else 'rank'
+            self.phase = 'cart_match' if self.cart_mode and not self.replay else 'rank'
             self.side_end = min(self.deadline, now + 135)
         elif cmd == 'reselect':
             self.source_selection = None
@@ -127,11 +199,15 @@ class CompareSession:
             if self.count >= 11 or now >= min(self.deadline, self.side_end):
                 return denied('budget')
             stage, data = req['stage'], req['context']
-            if (stage != self.phase or stage not in ('selection', 'rank', 'panel', 'cart_match') or not isinstance(data, dict)
+            extra = self.replay and self.phase == 'panel' and self.plan and stage in ('preadd', 'cart_match')
+            if ((stage != self.phase and not extra) or not isinstance(data, dict)
+                    or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd')
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
             count = 1
-            if self.cart_mode:
+            if self.replay and stage != 'selection' and data.get('source') != self.source_selection:
+                return denied('selection')
+            if self.cart_mode and stage in ('selection', 'cart_match'):
                 if (data.get('mode') != 'cartSku' or type(data.get('qty')) is not int or
                         not 1 <= data['qty'] <= 999 or stage not in ('selection', 'cart_match')):
                     return denied('selection')
@@ -144,10 +220,24 @@ class CompareSession:
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
                     return denied('candidate')
+                if self.replay:
+                    self.listings = {c['id']: (c['title'], c['shop']) for c in cards}
                 count += (len(cards)+1)//2
             if stage == 'panel':
                 if data['candidate']['id'] not in self.candidates:
                     return denied('candidate')
+                count = 2
+                if self.replay:
+                    number = data['candidate']['id']
+                    if (self.issued or self.ranked.get(number) != data['candidate'] or
+                            self.listings[number] != (data.get('title'), data.get('shop'))):
+                        return denied('candidate')
+                    self.plan = self.audit = self.chosen = None
+            if stage == 'preadd':
+                self.audit = None
+                if (self.issued or self.add == 'off' or data.get('plan') != self.plan or
+                        data.get('candidate') != self.chosen or data.get('qty') != self.source_selection['qty']):
+                    return denied('scope')
                 count = 2
             if len(req['crops']) != count:
                 return denied('images')
@@ -191,7 +281,14 @@ class CompareSession:
                             self.source_selection = result
                     elif stage == 'rank':
                         self.candidates = {r['id'] for r in result['items'] if r['match'] != 'skip'}
+                        self.ranked = {r['id']: r for r in result['items']}
                         self.phase = 'panel'
+                    elif self.replay and stage == 'panel' and result['match'] != 'skip':
+                        if not result['shop'].strip():
+                            result['shop'] = data['shop']
+                        self.plan, self.chosen = result, data['candidate']['id']
+                    elif self.replay and stage == 'preadd':
+                        self.audit = (key, self.clock(), result)
                     return dict(receipt, result=result)
         finally:
             with self.lock:

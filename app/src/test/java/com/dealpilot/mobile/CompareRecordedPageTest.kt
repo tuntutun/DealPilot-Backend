@@ -49,6 +49,17 @@ class CompareRecordedPageTest {
                 assertNotNull(name,fixture(name).rebind(p,submit,ReadAction.SUBMIT,field.optString("value")))
         }
     }
+    @Test fun jdSearchInputAndSubmitBindAcrossSuggestionUpdates() {
+        for (name in listOf("jd-search-parent-native-096","jd-search-suggestions-086")) {
+            val data=JSONObject(javaClass.getResourceAsStream("/$name.json")!!.bufferedReader().readText())
+            val p=ComparePage(data.getJSONObject("before"),1)
+            val next=ComparePage(data.getJSONObject("after"),2)
+            val input=requireNotNull(p.searchField)
+            val term=input.optString("value")
+            assertNotNull(name,next.rebind(p,input,ReadAction.TYPE,term))
+            assertNotNull(name,next.rebind(p,requireNotNull(p.find(ReadAction.SUBMIT)),ReadAction.SUBMIT,term))
+        }
+    }
     @Test fun productCardNextToCartButtonsBindsTheContainerOnly() {
         val p=fixture("jd-results-091")
         val listing = p.listings().first()

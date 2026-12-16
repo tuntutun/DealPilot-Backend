@@ -23,7 +23,7 @@ internal data class ExpectedEvent(val site: Store, val type: Int, val until: Lon
             (value == null || value == text)
 }
 
-internal interface ComparePort {
+internal interface ComparePort : ReplayPort {
     fun page(store: Store): ComparePage
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
@@ -39,7 +39,7 @@ internal interface ComparePort {
     fun pair(images: List<ByteArray>, first: Int): String = CompareImages.numbered(images,first)
 }
 
-/** The only visual gesture is a locally bound and rechecked cart spec arrow. No cart mutation. */
+/** Only the dedicated replay methods may dispatch a permitted add or single-row check. */
 internal class CompareTools(
     private val service: PhoneAccessibilityService,
     private val check: () -> Unit,
@@ -184,6 +184,82 @@ internal class CompareTools(
         if (cards.any { card -> fresh.none { card.key == it.key && it.node.box() == card.node.box() } })
             throw CompareHold("搜索结果正在变化，请稍后继续")
         return out
+    }
+
+    private suspend fun slice(site: Store, p: ComparePage): CartSlice {
+        if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate") || p.sheet)
+            throw CompareHold("请回到"+site.title+"购物车")
+        return capture(site,p,true) { image,lines ->
+            if (CartSku.panel(lines+p.cells,p.width,p.height)!=null) throw CompareHold("请先收起规格面板")
+            val cells=CompareImages.cart(image,lines,p)
+            val labels=p.cells.filter { it.y<p.height*.23 && it.label.contains("购物车") }
+            CartSku.inventory(site,p.width,p.height,cells+localQty(image,p,cells)+labels,
+                { CartSku.stepper(p.width,p.height,it,image::getPixel) }) {
+                CartSpecArrow.find(p.width,p.height,it.rect,image::getPixel)
+            }
+        }
+    }
+
+    override suspend fun inventory(site: Store, target: CartTarget): Inventory {
+        val scan=CartScan(target)
+        for (i in 0..11) {
+            val p=page(site)
+            val snapshot=slice(site,p)
+            val result=scan.accept(snapshot)
+            if (result!=null) {
+                val next=page(site)
+                if (next.identity!=p.identity || snapshot!=slice(site,next))
+                    throw CompareHold("购物车正在变化，请等加载完成后继续")
+                trace("inventory rows="+snapshot.rows.size+" selected="+result.selected+" absent="+result.absent)
+                return result
+            }
+            if (i==11 || p.scrollNode(true)==null || !act(site,p,ReadAction.FORWARD)) break
+        }
+        return Inventory(null,null)
+    }
+
+    override suspend fun addOne(site: Store, target: CartTarget, sheet: ReplaySheet): Boolean {
+        hide(true)
+        val sent=try {
+            delay(90)
+            val snapshot=live(site)
+            val p=snapshot.page
+            if (p.binding(target,sheet.options,sheet.proof)!=sheet) return false
+            val button=p.addButton() ?: return false
+            val box=button.box()
+            if (service.compareCovered(p.state,box)) return false
+            val view=snapshot.views[button.getString("ref")] ?: return false
+            if (!view.refresh() || !view.isVisibleToUser || view.isPassword || !view.isEnabled ||
+                !view.isClickable || view.isCheckable || view.isEditable || view.windowId!=sheet.window ||
+                view.packageName?.toString()!=site.pkg) return false
+            val rect=android.graphics.Rect().also { view.getBoundsInScreen(it) }
+            val text=listOfNotNull(view.text?.toString(),view.contentDescription?.toString()).distinct().joinToString(" ")
+            if (Box(rect.left,rect.top,rect.right,rect.bottom)!=box || text!=button.optString("text") ||
+                service.compareStore()!=site) return false
+            check()
+            expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,box))
+            view.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } finally { hide(false) }
+        delay(850)
+        return sent
+    }
+
+    override suspend fun checkOne(site: Store, target: CartTarget, mark: CartMark): Boolean {
+        val p=page(site)
+        if (mark.checked || !target.owns(mark.row) || target.qty!=mark.row.qty ||
+            !target.matches(listOf(mark.row.title,mark.row.sku))) return false
+        val read=CartScan(target).accept(slice(site,p)) ?: return false
+        if (read.selected!=0 || read.mark!=mark) return false
+        hide(true)
+        val sent=try {
+            delay(100)
+            val fresh=live(site).page
+            if (p.identity!=fresh.identity || p.selected!=fresh.selected) return false
+            expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+900,mark.box))
+            service.checkCompareRow(site,fresh,mark,check)
+        } finally { hide(false) }
+        delay(800)
+        return sent
     }
 
     private data class RowFrame(val info: SkuRow, val crop: ByteArray)

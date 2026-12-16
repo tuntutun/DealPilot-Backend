@@ -16,7 +16,7 @@ internal object CartSku {
     private val ignore = Regex("赠品|赠送|明细|立减|换新|优惠|到手价|结算|运费|补贴|降价|价保|已售|满减|下架|失效|售罄|无货|领券|退货|包邮|分期|[¥￥]")
     private val checkout = Regex("""^(?:去|领券)?结算[(（](\d+)[)）]$""")
     private val qtySuffix = Regex("""(?:^(?:[xX×]|数量[:：]?)|\s[×x])([1-9]\d{0,2})[件双台]?$""")
-    private val store = Regex("旗舰店|店铺|专营店|专卖店|授权店|自营|超市|官方店|商行|商城|品牌店")
+    private val store = Regex("旗舰店|店铺|专营店|专卖店|授权店|授权经销商|自营|超市|官方店|商行|商城|品牌店")
     private val trailing = Regex("""\s*[>＞〉›⌄∨﹀▼▾]+$""")
     private fun text(c: Cell) = c.text.trim().replace(trailing,"").trim()
     private fun plain(c: Cell) = c.label.replace(" ","")
@@ -58,7 +58,19 @@ internal object CartSku {
         val body = cells.filter { it.y>h*.09 && it.y<minOf(foot.rect.top-h/80,h*85/100) }
         val checks = body.filter { it.checked==true && it.x<w*.16 && !Regex("店铺|全选").containsMatchIn(it.text) }
         if (checks.isEmpty()) throw CompareHold("请把${site.title}购物车中已勾选的商品移到屏幕中间")
-        val rows = body.mapNotNull { spec ->
+        val rows = scan(site,w,h,cells,body,checks,foot,stepper,find).map { it.row }
+        if (rows.isEmpty()) throw CompareHold("请让勾选商品的名称、灰色规格箭头和件数都露出来")
+        val row = rows.singleOrNull() ?: throw CompareHold("勾选了多件商品，请只保留要比的这一行")
+        if (count != row.qty || checks.any { check ->
+                check.y !in row.crop.top..row.crop.bottom+h/24 && body.none { s ->
+                    s.rect.left in w/12..w/4 && abs(s.y-check.y)<h*.02 && store.containsMatchIn(s.text) }
+            }) throw CompareHold("请在${site.title}只勾选这件商品，核对件数")
+        return row
+    }
+
+    private fun scan(site: Store, w: Int, h: Int, cells: List<Cell>, body: List<Cell>, checks: List<Cell>,
+                     foot: Cell, stepper: (Cell)->Boolean, find: (Cell)->Box?): List<CartMark> {
+        return body.mapNotNull { spec ->
             if (!specLine(spec,w,h)) return@mapNotNull null
             val selected = checks.singleOrNull { check -> check.y-spec.y in -h/50..h/24 &&
                 body.none { s -> s.rect.left in w/12..w/4 && abs(s.y-check.y)<h*.015 && store.containsMatchIn(s.text) }
@@ -85,16 +97,33 @@ internal object CartSku {
             val name = if (title.rect.right>w*.85) qtySuffix.replace(text(title),"").trim() else text(title)
             if (name.isBlank() || summary.isBlank() || selected.y<title.y ||
                 region.any { it.text.contains("失效") || it.text.contains("已下架") }) return@mapNotNull null
-            SkuRow(name,summary,shop?.let(::text).orEmpty(),qty,row,arrow,
-                CartReader.footer(site,cells,w,h,foot))
+            val item=SkuRow(name,summary,shop?.let(::text).orEmpty(),qty,row,arrow,
+                if (selected.checked==true) CartReader.footer(site,cells,w,h,foot) else null)
+            CartMark(item,selected.rect,selected.checked==true)
         }
-        if (rows.isEmpty()) throw CompareHold("请让勾选商品的名称、灰色规格箭头和件数都露出来")
-        val row = rows.singleOrNull() ?: throw CompareHold("勾选了多件商品，请只保留要比的这一行")
-        if (count != row.qty || checks.any { check ->
-                check.y !in row.crop.top..row.crop.bottom+h/24 && body.none { s ->
-                    s.rect.left in w/12..w/4 && abs(s.y-check.y)<h*.02 && store.containsMatchIn(s.text) }
-            }) throw CompareHold("请在${site.title}只勾选这件商品，核对件数")
-        return row
+    }
+
+    /** Count only rows with a product title, local grey arrow, item checkbox and quantity. */
+    fun inventory(site: Store, w: Int, h: Int, cells: List<Cell>,
+                  stepper: (Cell)->Boolean, find: (Cell)->Box?): CartSlice {
+        val top=cells.filter { it.y<h*.23 }.map(::plain)
+        val header=Regex("^(?:我的)?购物车[(（]([0-9]{1,4})[)）]$")
+        val count=top.mapNotNull { header.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.distinct().singleOrNull()
+        val idle=CartSlice(emptyList(),null,null,false)
+        if (cells.any { Regex("计算中|更新中|正在加载|重算中|刷新中|加载失败|网络异常").containsMatchIn(it.text) }) return idle
+        val empty=cells.any { it.y in h/8..h*70/100 &&
+            Regex("^(?:您的|你的)?购物车(?:里)?(?:还|竟然|暂时)?(?:空空如也|是空的|暂无商品|没有商品|没有宝贝|空空的|空空|空了)[，,。！!~～]?.{0,10}$").matches(plain(it)) }
+        val foot=cells.singleOrNull { it.y>h*.74 && it.x>w*.6 && checkout.matches(plain(it)) }
+        val checked=foot?.let { checkout.matchEntire(plain(it))!!.groupValues[1].toIntOrNull() }
+        val body=cells.filter { it.y>h*.09 && it.y<minOf((foot?.rect?.top ?: h)-h/80,h*85/100) }
+        val checks=body.filter { it.checked!=null && it.x<w*.16 && !Regex("店铺|全选|全店").containsMatchIn(it.text) }
+        if (empty && top.any { it.startsWith("购物车") || it.startsWith("我的购物车") } &&
+            count in listOf(null,0) && checked in listOf(null,0) && checks.isEmpty() &&
+            body.none { specLine(it,w,h) && find(it)!=null }) return CartSlice(emptyList(),0,0,true)
+        if (foot==null) return idle
+        val rows=scan(site,w,h,cells,body,checks,foot,stepper,find)
+        val unsafe=checked==0 && checks.any { it.checked==true }
+        return CartSlice(rows,if (unsafe) null else checked,count,false)
     }
 
     fun fallbackTotal(site: Store, lines: List<Cell>, w: Int, h: Int, enlarged: List<Cell>): Long? {

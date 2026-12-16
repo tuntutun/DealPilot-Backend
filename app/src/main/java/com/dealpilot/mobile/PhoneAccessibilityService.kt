@@ -92,6 +92,41 @@ class PhoneAccessibilityService : AccessibilityService() {
         } finally { image.recycle() }
         val last=comparePage(site).page
         if (!allowed(last) || current.selected!=last.selected || current.qty!=last.qty) return false
+        return dispatchCompareMark(arrow,guard)
+    }
+
+    internal suspend fun checkCompareRow(site: Store, p: ComparePage, mark: CartMark, guard: ()->Unit): Boolean {
+        val box=mark.box
+        val row=mark.row
+        fun safe(page: ComparePage) = page.pkg==site.pkg && page.identity==p.identity && !page.sheet &&
+            !page.blocked && !page.protected && page.state.optBoolean("screenReady") &&
+            (page.cart || page.headedCart || page.state.optBoolean("cartHeaderCandidate")) &&
+            !mark.checked && !compareCovered(page.state,box) && box.x in 1..page.width*14/100 &&
+            box.y in row.crop.top..row.crop.bottom+page.height/24 && box.y in page.height/8..page.height*82/100 &&
+            page.cells.none { it.rect.overlaps(box) && (it.checked==true ||
+                Regex("店铺|全选|全店|领券|结算|支付|下单|删除|移除|数量|购买|确认|保存").containsMatchIn(it.label)) }
+        if (!safe(p)) return false
+        val image=compareImage(site,p.window,guard)
+        try {
+            if (image.width!=p.width || image.height!=p.height) return false
+            val stride=p.width*15/100
+            val top=p.height/10
+            val pixels=IntArray(stride*(p.height*75/100))
+            image.getPixels(pixels,0,stride,0,top,stride,p.height*75/100)
+            val rings=CompareCartChecks.detect(p.width,p.height,pixels,stride,top)
+            if (rings.any { it.checked==true } || rings.singleOrNull { it.checked==false &&
+                    it.x in box.left..box.right && it.y in box.top..box.bottom &&
+                    kotlin.math.abs(box.x-it.x)<p.width/80 && kotlin.math.abs(box.y-it.y)<p.width/80 }==null) return false
+            val a=row.arrow
+            val region=Box(a.left-p.width/30,a.top-p.height/180,a.right,a.bottom+p.height/180)
+            if (CartSpecArrow.find(p.width,p.height,region,image::getPixel)!=a) return false
+        } finally { image.recycle() }
+        val last=comparePage(site).page
+        if (!safe(last) || last.selected!=p.selected) return false
+        return dispatchCompareMark(box,guard)
+    }
+
+    private suspend fun dispatchCompareMark(arrow: Box, guard: ()->Unit): Boolean {
         guard()
         val path=Path().apply { moveTo(arrow.x.toFloat(),arrow.y.toFloat()) }
         return withTimeout(2000) { suspendCancellableCoroutine { continuation ->

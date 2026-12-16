@@ -1,0 +1,267 @@
+package com.dealpilot.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal interface ReplayJournal {
+    fun store(operation: String, site: Store, kind: String): Boolean
+    fun clear(operation: String)
+}
+
+internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "") {
+    var plan: JSONObject? = null
+    var labels = listOf<String>()
+    var window = -1
+    var proof: DetailProof? = null
+    var locked = false
+    var pending = ""
+    var kind = ""
+    var outcome = ""
+    var marked = false
+    var markTried = false
+    var note = "未加购"
+    val near get() = plan?.let { it.optString("match")!="same" || !it.optBoolean("equivalent") } ?: true
+    val canAdd get() = add=="near" || add=="same" && !near
+    fun target(qty: Int): CartTarget {
+        val p = requireNotNull(plan)
+        return CartTarget(p.getString("shop"),p.getString("item"),p.specs(),qty)
+    }
+    fun status() = note + when {
+        marked -> " · 已勾选目标商品"
+        kind=="check" && pending.isNotEmpty() -> " · 勾选待确认"
+        else -> ""
+    }
+}
+
+internal data class CartMark(val row: SkuRow, val box: Box, val checked: Boolean)
+internal data class Inventory(val mark: CartMark?, val selected: Int?, val absent: Boolean = false)
+internal data class DetailProof(val window: Int, val shop: String, val item: String)
+internal data class ReplaySheet(val window: Int, val shop: String, val item: String, val options: List<String>,
+                                val selected: List<String>, val qty: Int, val add: Box, val proof: DetailProof?)
+
+/** Navigation cannot dispatch a write. Only these operations have a single-use permit. */
+internal interface ReplayPort {
+    suspend fun inventory(site: Store, target: CartTarget): Inventory = error("inventory")
+    suspend fun addOne(site: Store, target: CartTarget, sheet: ReplaySheet): Boolean = error("add")
+    suspend fun checkOne(site: Store, target: CartTarget, mark: CartMark): Boolean = error("check")
+}
+
+internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePort,
+        private val request: suspend (String,JSONObject) -> JSONObject,
+        private val status: (String)->Unit, private val log: (String)->Unit) {
+    private val site get() = r.target
+    private val replay get() = requireNotNull(r.replay)
+    private val wanted get() = replay.target(r.qty)
+
+    private fun bound(action: String) = r.token().put("action",action).put("target",site.code)
+        .put("operation",replay.pending).put("kind",replay.kind)
+        .put("candidate",r.candidate!!.getInt("id")).put("qty",r.qty)
+
+    private suspend fun receipt(outcome: String) {
+        replay.outcome = outcome
+        val answer=request("compare_control",bound("receipt").put("outcome",outcome))
+        if (answer.optString("operation")!=replay.pending) throw CompareExit("操作回执不符，请先查看购物车")
+        log("receipt "+replay.kind+" "+outcome+" "+replay.pending)
+        replay.journal.clear(replay.pending)
+        replay.pending = ""
+        replay.outcome = ""
+    }
+
+    private suspend fun once(kind: String, audit: String = "", send: suspend ()->Boolean) {
+        if (replay.pending.isNotBlank() || kind=="add" && (!replay.canAdd || replay.locked) ||
+            kind=="check" && (!replay.check || replay.markTried)) throw CompareExit("已停止重复操作")
+        val id=UUID.randomUUID().toString().replace("-","")
+        if (!replay.journal.store(id,site,kind)) throw CompareExit("未能保存操作记录，已停止")
+        replay.locked=true
+        replay.pending=id
+        replay.kind=kind
+        if (kind=="check") replay.markTried=true
+        // Set the resume point BEFORE the network round trip. Cancellation is never a retry.
+        r.step=CompareStep.RECONCILE
+        log("prepare $kind $id")
+        val grant=request("compare_control",bound("prepare").put("audit",audit))
+        if (grant.optString("operation")!=id) throw CompareExit("操作授权未确认")
+        if (kind=="add") replay.note="加购待确认"
+        log("dispatch $kind $id")
+        if (!send()) {
+            if (kind=="add") replay.note="未加购"
+            receipt("unsent")
+            throw CompareExit("页面已变化，未发送"+if (kind=="add") "加购" else "勾选")
+        }
+    }
+
+    private fun isCart(p: ComparePage) = p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")
+
+    private suspend fun cart() {
+        var p=ui.page(site)
+        if (isCart(p)) return
+        if (p.sheet && p.detail) {
+            ui.back(site)
+            p=ui.waitPage(site) { !it.sheet }
+        }
+        if (isCart(p)) return
+        if (!ui.act(site,p,ReadAction.CART)) throw CompareHold("请打开${site.title}购物车后继续")
+        ui.waitPage(site,::isCart)
+    }
+
+    suspend fun inspect() {
+        val after = r.step==CompareStep.RECONCILE
+        status(if (after) "回到${site.title}购物车核对商品和件数" else "正在查${site.title}购物车，已有的商品不重复加")
+        if (replay.outcome.isNotEmpty()) {
+            val observed=replay.outcome=="observed"
+            receipt(replay.outcome)
+            if (!observed) throw CompareExit("操作未完成，请查看购物车")
+        }
+        if (replay.pending.isNotBlank() && replay.kind=="add" && ui.page(site).cells.any {
+            it.label in setOf("加入购物车失败","加购失败","加入购物车失败，请稍后重试") }) {
+            replay.note="加购失败"
+            receipt("failed")
+            throw CompareExit("加购失败，未重试")
+        }
+        cart()
+        val read=ui.inventory(site,wanted)
+        val mark=read.mark
+        if (mark==null) {
+            if (after || replay.locked)
+                throw CompareHold("还没看到${site.title}目标商品，请核对购物车后继续，不会再加一次")
+            if (!read.absent) throw CompareHold("还没确认车里有没有，请让目标行或完整购物车可见后继续")
+            r.step=CompareStep.RESTORE
+            return
+        }
+        if (mark.row.qty!=r.qty) {
+            if (!replay.locked) throw CompareNext("购物车已有${mark.row.qty}件，需要${r.qty}件，未改数量")
+            throw CompareHold("${site.title}车里有${mark.row.qty}件，需要${r.qty}件，请核对后继续")
+        }
+        if (replay.pending.isNotEmpty()) {
+            if (replay.kind=="add" && !wanted.matches(listOf(mark.row.title,mark.row.sku)))
+                throw CompareHold("加购待确认，请核对商品和规格，不会再次加购")
+            if (replay.kind=="check" && !mark.checked) throw CompareHold("勾选待确认，请只勾选目标商品后继续")
+            receipt("observed")
+            if (replay.kind=="add") replay.note="已加购，合计待核" else replay.marked=true
+        } else if (!after) replay.note="复用已有商品，未加购"
+        if (!mark.checked) {
+            if (read.selected!=0) throw CompareHold("请先确认其他商品未勾选，我不会改动其他行")
+            if (!replay.check || replay.markTried) throw CompareHold("请在${site.title}只勾选这件商品后继续")
+            status("正在勾选${site.title}的目标商品")
+            once("check") { ui.checkOne(site,wanted,mark) }
+            return
+        }
+        if (read.selected!=r.qty) throw CompareHold("请在${site.title}只勾选这一行后继续")
+        r.step=CompareStep.CART_TARGET
+    }
+
+    suspend fun applyOptions(p: ComparePage, labels: List<String>) {
+        val done=mutableListOf<String>()
+        for (label in labels) {
+            val fresh=ui.page(site)
+            if (p.identity!=fresh.identity || !fresh.sheet || fresh.cart) throw CompareNext("规格页已变化")
+            if (!fresh.chosen(label)) {
+                val button=fresh.options().singleOrNull { fresh.label(it)==label } ?: throw CompareNext("规格不可选")
+                if (!ui.act(site,fresh,ReadAction.OPTION,button)) throw CompareNext("规格已更新")
+            }
+            done+=label
+            val actual=ui.page(site)
+            if (p.identity!=actual.identity || !actual.sheet || done.any { !actual.chosen(it) })
+                throw CompareNext("未确认所选规格")
+        }
+    }
+
+    suspend fun restore() {
+        status("正在${site.title}选规格和${r.qty}${r.unit}")
+        var p=ui.page(site)
+        if (isCart(p)) {
+            ui.back(site)
+            p=ui.page(site)
+        }
+        if (!p.sheet) {
+            replay.proof=p.detailProof(wanted)
+            if (!p.detail || !p.belongs(wanted) || !ui.act(site,p,ReadAction.PANEL))
+                throw CompareHold("请回到${wanted.shop}的${wanted.item}，打开规格面板后继续")
+            p=ui.waitPage(site) { it.sheet && !it.cart }
+        }
+        if (p.window!=replay.window && p.detailProof(wanted)==null || !p.belongs(wanted)) throw CompareHold("商品或店铺已变化，请回到刚才的规格面板")
+        replay.window=p.window
+        applyOptions(p,replay.labels)
+        var current=ui.page(site)
+        var changes=0
+        while (current.qty!=r.qty) {
+            if (!current.belongs(wanted) || current.window!=replay.window || current.qty==0 || changes++>=20)
+                throw CompareHold("请在规格面板把件数调为${r.qty}后继续")
+            val up=current.qty<r.qty
+            val expected=current.qty+if (up) 1 else -1
+            if (!ui.act(site,current,if (up) ReadAction.MORE else ReadAction.LESS))
+                throw CompareHold("未找到数量按钮，请在规格面板选${r.qty}件后继续")
+            current=ui.page(site)
+            if (current.qty!=expected || !current.sheet || replay.labels.any { !current.chosen(it) })
+                throw CompareHold("请核对当前规格和件数")
+        }
+        if (!replay.canAdd) {
+            replay.note="未自动加购"
+            replay.locked=true
+            r.step=CompareStep.RECONCILE
+            val reason=if (replay.near) "近似款，"+replay.plan!!.getString("reason") else "规格和件数已选好"
+            throw CompareHold("$reason。若接受，请手动加购后继续")
+        }
+        if (r.calls>=10) throw CompareExit("识别次数不足以复核，未加购")
+        val sheet=current.binding(wanted,replay.labels,replay.proof) ?: throw CompareHold("请露出店名、商品、已选规格、件数和「加入购物车」按钮")
+        if (sheet.window!=replay.window) throw CompareHold("商品窗口已更换，未加购")
+        status("正在复核${site.title}实际选中的${wanted.specs.joinToString(" ")} · ${r.qty}件")
+        val product=ui.product(site,current)
+        val context=JSONObject().put("source",r.selection).put("plan",replay.plan).put("qty",current.qty)
+            .put("candidate",r.candidate!!.getInt("id")).put("selected",JSONArray(current.selected))
+            .put("visible",JSONArray(product.words))
+        val answer=request("compare_vision",r.token().put("stage","preadd").put("context",context)
+            .put("crops",JSONArray(listOf(r.reference,ui.encode(product.crop)))))
+        r.calls=answer.getInt("calls")
+        val audit=answer.getString("requestId")
+        log("model preadd $audit calls=${r.calls}")
+        val result=answer.getJSONObject("result")
+        if (!result.getBoolean("confirmed") || result.getInt("qty")!=r.qty || result.specs().isEmpty() ||
+            result.getString("match")=="skip" || CompareResult.conflicts(r.selection!!.specs(),result.specs()))
+            throw CompareNext("实际选择未通过复核，"+result.getString("reason"))
+        if (result.getString("match")=="near") {
+            if (replay.add!="near") throw CompareNext("实际为近似款，未加购")
+            replay.plan!!.put("match","near").put("equivalent",false)
+        }
+        if (ui.page(site).binding(wanted,replay.labels,replay.proof)!=sheet) throw CompareHold("复核后选择已变，未加购")
+        status("正在把${r.qty}件商品加入${site.title}购物车")
+        once("add",audit) { ui.addOne(site,wanted,sheet) }
+    }
+}
+
+internal fun String.storeKey() = GuidedSurface.navigationLabel(this).keyText()
+    .replace(Regex("^(?:天猫|京东)(?=.{5,}(?:旗舰店|专卖店|专营店)$)"),"")
+internal fun CartTarget.owns(row: SkuRow) = shop.keyText().isNotEmpty() &&
+    shop.storeKey()==row.shop.storeKey() && item.keyText().length>=2 &&
+    row.title.keyText().contains(item.keyText()) &&
+    !CompareResult.conflicts(specs,listOf(row.sku))
+
+internal data class CartSlice(val rows: List<CartMark>, val selected: Int?, val count: Int?, val empty: Boolean)
+
+internal class CartScan(private val target: CartTarget) {
+    private val seen=mutableSetOf<List<String>>()
+    private var expected: Int?=null
+    private var incomplete=false
+    fun accept(slice: CartSlice): Inventory? {
+        if (slice.empty) return Inventory(null,0,seen.isEmpty() && !incomplete && expected==null)
+        if (expected!=null && slice.count!=null && slice.count!=expected)
+            throw CompareHold("购物车数量发生变化，请重新核对")
+        if (slice.count!=null) expected=slice.count
+        val possible=slice.rows.filter { target.owns(it.row) }
+        val found=possible.singleOrNull()
+        if (found!=null && (found.checked || target.matches(listOf(found.row.title,found.row.sku))))
+            return Inventory(found,slice.selected)
+        for (mark in slice.rows) {
+            val row=mark.row
+            if (row.shop.isBlank() || row.shop.storeKey()==target.shop.storeKey() ||
+                row.title.keyText().contains(target.item.keyText())) incomplete=true
+            seen+=listOf(row.shop.keyText(),row.title.keyText(),row.sku.keyText())
+        }
+        if (slice.selected==null) incomplete=true
+        // A first screen without the item is never proof. Match a platform-declared total.
+        if (expected!=null && expected==seen.size && seen.isNotEmpty() && !incomplete)
+            return Inventory(null,slice.selected,true)
+        return null
+    }
+}
