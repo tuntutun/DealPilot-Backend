@@ -55,6 +55,8 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.phase = 0, 'selection'
+        self.cart_mode = req.get('mode') == 'cartSku'
+        self.source_selection = None
         self.deadline = self.clock() + 180
         self.side_end = self.clock() + 45
         self.candidates = set()
@@ -65,7 +67,7 @@ class CompareSession:
 
     def _end(self):
         self.ark.cancel('compare-' + self.task)
-        self.task = self.pending = self.paused = None
+        self.task = self.pending = self.paused = self.source_selection = None
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -89,9 +91,10 @@ class CompareSession:
         if cmd == 'pause':
             self.paused = now
         elif cmd == 'target':
-            self.phase = 'rank'
+            self.phase = 'cart_match' if self.cart_mode else 'rank'
             self.side_end = min(self.deadline, now + 135)
         elif cmd == 'reselect':
+            self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
             self.side_end = min(self.deadline, self.side_end, now + 45)
@@ -124,10 +127,19 @@ class CompareSession:
             if self.count >= 11 or now >= min(self.deadline, self.side_end):
                 return denied('budget')
             stage, data = req['stage'], req['context']
-            if (stage != self.phase or stage not in ('selection', 'rank', 'panel') or not isinstance(data, dict)
+            if (stage != self.phase or stage not in ('selection', 'rank', 'panel', 'cart_match') or not isinstance(data, dict)
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
             count = 1
+            if self.cart_mode:
+                if (data.get('mode') != 'cartSku' or type(data.get('qty')) is not int or
+                        not 1 <= data['qty'] <= 999 or stage not in ('selection', 'cart_match')):
+                    return denied('selection')
+                if stage == 'cart_match' and data.get('source') != self.source_selection:
+                    return denied('selection')
+                count = 2 if stage == 'selection' else 3
+            elif data.get('mode') == 'cartSku':
+                return denied('selection')
             if stage == 'rank':
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
@@ -175,6 +187,8 @@ class CompareSession:
                         return dict(receipt, ok=False, error='model')
                     if stage == 'selection':
                         self.phase = 'target'
+                        if self.cart_mode:
+                            self.source_selection = result
                     elif stage == 'rank':
                         self.candidates = {r['id'] for r in result['items'] if r['match'] != 'skip'}
                         self.phase = 'panel'

@@ -1,0 +1,64 @@
+package com.dealpilot.mobile
+
+import kotlin.math.abs
+
+/** Find one grey > (Taobao) or v (JD) at the end of the locally read specification.
+ * A price chevron, coloured label or neighbouring row must not supply a tap point. */
+internal object CartSpecArrow {
+    fun find(w: Int, h: Int, line: Box, pixel: (Int,Int)->Int): Box? {
+        val left = maxOf(line.left,line.right-w/30)
+        val top = maxOf(0,line.top-3)
+        val width = minOf(w*96/100, line.right+w/12)-left
+        val height = minOf(h,line.bottom+3)-top
+        if (width<=0 || height<=0 || height>h/12 || width>w/7) return null
+        val field=BooleanArray(width*height) { i ->
+            val argb = pixel(left+i%width,top+i/width)
+            val r=argb shr 16 and 255
+            val g=argb shr 8 and 255
+            val b=argb and 255
+            maxOf(r,g,b)-minOf(r,g,b)<=52 && (r+g+b)/3 in 77..198
+        }
+        val queue=IntArray(field.size)
+        val found=mutableListOf<Box>()
+        for (start in field.indices) {
+            if (!field[start]) continue
+            var end=0
+            var at=0
+            fun push(x:Int,y:Int) {
+                if(x !in 0 until width || y !in 0 until height)return
+                val i=y*width+x
+                if(field[i]){field[i]=false;queue[end++]=i}
+            }
+            push(start%width,start/width)
+            var l=width;var r=0;var t=height;var b=0
+            while(at<end){
+                val pos=queue[at++]
+                val x=pos%width;val y=pos/width
+                l=minOf(l,x);r=maxOf(r,x);t=minOf(t,y);b=maxOf(b,y)
+                for (dx in -1..1) for (dy in -1..1) push(x+dx,y+dy)
+            }
+            val rect=Box(l+left,t+top,r+1+left,b+1+top)
+            val a=rect.width;val d=rect.height
+            if(l==0 || r==width-1 || t==0 || b==height-1 ||
+                minOf(a,d)<maxOf(4,w/188) || maxOf(a,d) !in w/100..w/28 ||
+                abs(rect.y-line.y)>line.height*.34 || end.toDouble()/(a*d) !in .12.. .63)continue
+            val down=a>d*1.22 && a<d*2.65
+            val right=d>a*1.22 && d<a*2.65
+            if(!down && !right)continue
+            val marks=BooleanArray(3)
+            var fit=0
+            for (i in 0 until end) {
+                val u=(queue[i]%width-l+.5)/a
+                val v=(queue[i]/width-t+.5)/d
+                val axis=if (down) u else v
+                val depth=if (down) v else u
+                if(abs(depth-(1-abs(2*axis-1)))<.34)fit++
+                if(axis<.23 && depth<.4)marks[0]=true
+                if(axis>.77 && depth<.4)marks[1]=true
+                if(abs(axis-.5)<.18 && depth>.63)marks[2]=true
+            }
+            if(marks.all { it } && fit>=end*.83)found+=rect
+        }
+        return found.singleOrNull()
+    }
+}

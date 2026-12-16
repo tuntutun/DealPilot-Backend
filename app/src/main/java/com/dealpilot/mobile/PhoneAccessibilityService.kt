@@ -72,19 +72,64 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     internal fun compareCovered(state: JSONObject, box: Box) = pointCovered(state,box.x,box.y)
 
+    /** The coordinate comes only from two independent local cart observations. No model coordinates. */
+    internal suspend fun openCartSpec(site: Store, prior: ComparePage, current: ComparePage,
+                                      row: SkuRow, guard: () -> Unit): Boolean {
+        val arrow=row.arrow
+        fun allowed(p: ComparePage) = p.pkg==site.pkg && p.identity==prior.identity && !p.blocked && !p.protected &&
+            (p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")) && !p.sheet &&
+            p.state.optBoolean("screenReady") && !compareCovered(p.state,arrow) && row.crop.contains(arrow) &&
+            arrow.x in p.width*32/100..p.width*95/100 && arrow.y in p.height/8..p.height*85/100 &&
+            p.cells.none { c -> c.rect.overlaps(arrow) && (c.checked!=null ||
+                Regex("领券|优惠|明细|结算|支付|下单|删除|移除|全选|加购|购买|增加数量|减少数量|确认|保存|^[+＋−-]$").containsMatchIn(c.label)) }
+        if (!allowed(current)) return false
+        val image=compareImage(site,current.window,guard)
+        try {
+            if (image.width!=prior.width || image.height!=prior.height) return false
+            val test=Box(arrow.left-prior.width/30,arrow.top-prior.height/180,arrow.right,arrow.bottom+prior.height/180)
+            val check=CartSpecArrow.find(prior.width,prior.height,test,image::getPixel) ?: return false
+            if (check!=arrow) return false
+        } finally { image.recycle() }
+        val last=comparePage(site).page
+        if (!allowed(last) || current.selected!=last.selected || current.qty!=last.qty) return false
+        guard()
+        val path=Path().apply { moveTo(arrow.x.toFloat(),arrow.y.toFloat()) }
+        return withTimeout(2000) { suspendCancellableCoroutine { continuation ->
+            val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,82)).build()
+            val sent=dispatchGesture(gesture,object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (continuation.isActive) continuation.resume(true)
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (continuation.isActive) continuation.resume(false)
+                }
+            },null)
+            if (!sent && continuation.isActive) continuation.resume(false)
+        } }
+    }
+
     internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit): Bitmap {
         val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
         if (wait > 0) delay(wait)
         guard()
-        val visible = windows
-        val active = visible.singleOrNull { it.id == window } ?: throw CompareHold("请回到商品页面")
-        val pane = Rect().also { active.getBoundsInScreen(it) }
-        val inner = Rect(pane.left,pane.top+pane.height()/12,pane.right,pane.bottom-pane.height()/12)
-        if (compareStore() != site || applicationRoot(visible)?.windowId != window ||
-            visible.any { w -> w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
-                w.layer > active.layer && Rect.intersects(inner,Rect().also { w.getBoundsInScreen(it) }) })
-            throw CompareHold("请收起键盘或遮挡商品的浮窗")
-        return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
+        // Window removal can lag behind WM.removeViewImmediate. Wait for an unobscured frame.
+        repeat(4) { attempt ->
+            if (attempt>0) delay(140)
+            guard()
+            val visible = windows
+            val active = visible.singleOrNull { it.id == window } ?: throw CompareHold("请回到刚才的购物页面")
+            if (compareStore()!=site || applicationRoot(visible)?.windowId!=window)
+                throw CompareHold("请切回"+site.title)
+            val pane = Rect().also { active.getBoundsInScreen(it) }
+            val inner = Rect(pane.left,pane.top+pane.height()/12,pane.right,pane.bottom-pane.height()/12)
+            val obstruction = visible.firstOrNull { w -> w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                w.layer > active.layer && Rect.intersects(inner,Rect().also { w.getBoundsInScreen(it) }) }
+            if (obstruction==null)
+                return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
+            if (attempt==3 && obstruction.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD)
+                throw CompareHold("请收起键盘后继续")
+        }
+        throw CompareHold("请移开挡住商品的浮窗")
     }
     private val epoch = UUID.randomUUID().toString()
     private var revision = 0L
@@ -1577,16 +1622,17 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     fun showStatus(status: JSONObject) {
-        val candidate = status.optJSONObject("task")
+        comparison?.taskChanged(status)
+        val showBall = comparison?.ownsOverlay == true
+        val candidate = status.optJSONObject("task").takeUnless { showBall }
         visibleTaskId = candidate?.optString("id")?.takeIf { it.isNotBlank() }
         guidedPlatform = candidate?.takeIf { it.optBoolean("guided") }?.optString("platform")?.takeIf { it in setOf("JD","TAOBAO_FAMILY") }
         cartWatch = candidate?.takeIf { it.optBoolean("guided") && it.optBoolean("overlay_active", true) &&
             it.optString("status")=="HUMAN_WAIT" && it.optString("cart_selection_owner")!="user" &&
                 it.optString("stage") in setOf("add","cart_wait","cart_follow") }
         if (cartWatch == null) handler.removeCallbacks(cartChanged)
-        comparison?.taskChanged(status)
-        taskOverlay.update(status, overlayAllowed())
-        screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
+        taskOverlay.update(if (showBall) JSONObject() else status, !showBall && overlayAllowed())
+        screenAwake.hold(!showBall && screenReady() && OverlayProgress.keepsScreenOn(status))
     }
     fun choiceFailed(taskId: String? = null) = taskOverlay.choiceFailed(taskId)
     fun retrySucceeded(taskId: String, token: String, status: JSONObject) {

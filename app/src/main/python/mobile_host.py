@@ -2380,6 +2380,7 @@ def status():
         _overlay_cache.update(at=time.monotonic(), task_id=_recent_task_id(store))
     task = store.get_task(active or _overlay_cache['task_id']) if (active or _overlay_cache['task_id']) else None
     return json.dumps({'ready': True, 'active_task_id': active, 'queued_task_ids': current.get('queued_task_ids', []),
+                       'active_task_status': task.get('status') if active and task and task.get('id') == active else None,
                        'task': _overlay_task(task),
                        'active_roles': [call for call in (current.get('engine') or {}).get('active_roles', [])
                                         if task and call.get('task_id') == task['id']]})

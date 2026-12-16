@@ -90,6 +90,7 @@ class MobileService : Service() {
                     withContext(Dispatchers.Main) {
                         PhoneAccessibilityService.instance?.showStatus(state)
                         val taskId = NativeActionPolicy.taskId(state.optJSONObject("task")?.optString("id"))
+                            .takeUnless { comparePhone?.comparison?.ownsOverlay == true }
                         if (taskId != notificationTaskId) {
                             notificationTaskId = taskId
                             notifications.notify(71, notification(taskId))

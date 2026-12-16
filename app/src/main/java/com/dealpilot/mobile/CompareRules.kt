@@ -125,6 +125,13 @@ internal object CartReader {
         if (body.any { it.checked == true && it.x < w*.18 && it !in shops &&
                 !excluded.containsMatchIn(it.text) && items.none { t -> it.y in t.rect.top-h/80..t.rect.bottom+h*13/100 } &&
                 shops.none { s -> kotlin.math.abs(it.y-s.y) < h*.024 } }) return fail("请只勾选这件商品")
+        val cents = footer(site, cells, w, h, checkoutCell) ?: return fail("合计待核")
+        return Observation(frame, target, cents, "")
+    }
+    fun footer(site: Store, cells: List<Cell>, w: Int, h: Int, checkoutCell: Cell): Long? {
+        if (cells.any { Regex("计算中|更新中|正在加载|重算中|刷新中|价格变动").containsMatchIn(it.text) }) return null
+        fun plain(c: Cell) = c.text.replace(Regex("\\s|[,，]?按钮$"), "")
+        val footer = cells.filter { it.y > h*.74 && it.rect.height < h*.1 }
         val bar = footer.filter { it.rect.right <= checkoutCell.rect.left && kotlin.math.abs(it.y-checkoutCell.y) < h*.064 }
         val amounts = bar.mapNotNull { c -> currency.matchEntire(plain(c))?.groupValues?.get(1) }
         val raw = if (amounts.isNotEmpty()) amounts.singleOrNull() else {
@@ -135,8 +142,7 @@ internal object CartReader {
                     price.matchEntire(plain(c))?.groupValues?.get(1) else null
             }.singleOrNull()
         }
-        val cents = raw?.let(::amount) ?: return fail("合计待核")
-        return Observation(frame, target, cents, "")
+        return raw?.let(::amount)
     }
 }
 

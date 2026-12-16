@@ -22,6 +22,14 @@ class CompareRecordedPageTest {
             .put("width",data.optInt("width",1080)).put("height",data.optInt("height",2340)),1)
     }
 
+    @Test fun bothJdHomesBindOnlyTheCartTabNeverTheAdjacentAddButton() {
+        for (name in listOf("jd-home-045","jd-home-chips-091")) {
+            val p=fixture(name)
+            val entry=requireNotNull(p.find(ReadAction.CART)) { name }
+            assertTrue(p.label(entry).startsWith("购物车"))
+            assertNotNull(name,fixture(name).rebind(p,entry,ReadAction.CART,""))
+        }
+    }
     @Test fun homepageHandlesRepeatedOrNestedLabels() {
         for (name in listOf("jd-home-045","jd-home-chips-091")) {
             val p=fixture(name)
