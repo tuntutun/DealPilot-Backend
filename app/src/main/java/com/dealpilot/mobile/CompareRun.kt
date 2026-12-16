@@ -1,0 +1,339 @@
+package com.dealpilot.mobile
+
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal class CompareClock(private val now: () -> Long) {
+    private val start = now()
+    private var idle = 0L
+    private var paused: Long? = null
+    private var target: Long? = null
+    val onTarget get() = target != null
+    private val elapsed get() = (paused ?: now()) - start - idle
+    val remaining get() = minOf(180000 - elapsed, (target?.plus(135000) ?: 45000L) - elapsed)
+    fun switch() { if (target == null) target = elapsed }
+    fun pause() { if (paused == null) paused = now() }
+    fun expiredPause() = paused?.let { now() - it >= 300000 } ?: false
+    fun resume() { paused?.let { idle += now()-it }; paused = null }
+}
+
+internal enum class CompareStep { START, READ, SOURCE_CART, OPEN, SEARCH, COLLECT, RANK, NEXT, PANEL, TARGET_CART }
+internal class CompareRun(val source: Store, val target: Store, val clock: CompareClock,
+                          val memory: List<String>, val memoryQty: Int) {
+    val id = UUID.randomUUID().toString().replace("-","")
+    var revision = 0
+    var step = CompareStep.START
+    var status = "准备比价"
+    var pause = ""
+    var calls = 0
+    var selection: JSONObject? = null
+    var reselected = false
+    var sourceShop = ""
+    var reference = ""
+    val cards = linkedMapOf<String,Candidate>()
+    var order = listOf<JSONObject>()
+    var index = 0
+    var candidate: JSONObject? = null
+    var panel: JSONObject? = null
+    var first: Quote? = null
+    var second: Quote? = null
+    var firstNote = "待核"
+    var secondNote = "待核"
+    var switches = 0
+    var lastSkip = ""
+    val current get() = if (clock.onTarget) target else source
+    val qty get() = selection?.getInt("qty") ?: 1
+    val unit get() = selection?.optString("unit")?.ifBlank { "件" } ?: "件"
+    val itemText get() = selection?.let {
+        listOf(it.getString("name"),it.specs().joinToString(" "),qty.toString()+unit).joinToString(" ") +
+            if (!it.getBoolean("modelKnown")) "\n原商品未标型号，按外观和已选项找" else ""
+    }.orEmpty()
+    fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision)
+    fun skip(reason: String) {
+        lastSkip = "第${index+1}件，$reason"
+        secondNote = reason
+        candidate = null
+        panel = null
+        index++
+        revision++
+        step = CompareStep.NEXT
+    }
+    fun result(end: String, now: Long): String {
+        val exact = selection?.optBoolean("modelKnown") == true && selection?.optString("origin") == "selected" &&
+            !selection?.specs().isNullOrEmpty() &&
+            panel?.optString("match") == "same" && panel?.optBoolean("equivalent") == true
+        val count = minOf(index+(if (candidate != null) 1 else 0),order.size)
+        val left = order.size - count
+        val reason = panel?.let { it.getString("reason") + " · " + it.getString("evidence") }.orEmpty()
+        return listOf(end,itemText,CompareResult.summary(first,second,target,exact,unit),
+            CompareResult.line(source,first,firstNote,now),CompareResult.line(target,second,secondNote,now),
+            reason,lastSkip,if (left > 0) "已看 $count 件，剩余 $left 件未查" else "",
+            "两边均未加购或改勾选 · 模型 $calls 次","任务 "+id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
+    }
+}
+
+internal class CompareHarness(private val run: CompareRun,private val ui: ComparePort,
+                              private val request: suspend (String,JSONObject) -> JSONObject,
+                              private val status: (String) -> Unit, private val log: (String) -> Unit) {
+    private val source get() = run.source
+    private val target get() = run.target
+
+    private suspend fun model(stage: String, context: JSONObject, images: List<String>): JSONObject {
+        if (run.calls >= 11) throw CompareExit("达到识别次数上限")
+        val answer = request("compare_vision",run.token().put("stage",stage).put("context",context)
+            .put("crops",JSONArray(images)))
+        run.calls = answer.getInt("calls")
+        log("model $stage ${answer.optString("requestId")} calls=${run.calls}")
+        return answer.getJSONObject("result")
+    }
+
+    suspend fun execute(): String {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                when (run.step) {
+                    CompareStep.START -> {
+                        request("start_compare",run.token().put("source",source.code).put("target",target.code)
+                            .put("enabled",true).put("installed",true))
+                        run.step = CompareStep.READ
+                    }
+                    CompareStep.READ -> {
+                        status("正在读${source.title}的商品和已选规格")
+                        val p = ui.page(source)
+                        val read = ui.product(source,p)
+                        val selected = p.selected.ifEmpty { if (run.reselected) emptyList() else run.memory }
+                        val qty = p.qty.takeIf { it>0 } ?: run.memoryQty.takeIf { p.selected.isEmpty() && !run.reselected } ?: 0
+                        run.reference = ui.encode(read.crop)
+                        val context = JSONObject().put("selected",JSONArray(selected)).put("qty",qty)
+                            .put("visible",JSONArray(read.words))
+                        val selection = model("selection",context,listOf(run.reference))
+                        if (CompareResult.conflicts(selected,selection.specs())) throw CompareHold("请重新确认已选尺码")
+                        val latest = ui.page(source)
+                        if (latest.identity != p.identity || latest.selected != p.selected || latest.qty != p.qty)
+                            throw CompareHold("已选商品有变化，请按当前选择重比")
+                        run.selection = selection
+                        run.step = CompareStep.SOURCE_CART
+                    }
+                    CompareStep.SOURCE_CART -> {
+                        status("核对${source.title}购物车 · "+run.itemText)
+                        val selected = run.selection!!
+                        val result = quote(source,selected,selected.optString("shop"))
+                        run.first = result.first
+                        run.firstNote = result.second
+                        run.step = CompareStep.OPEN
+                    }
+                    CompareStep.OPEN -> {
+                        if (!run.clock.onTarget) {
+                            run.clock.switch()
+                            run.revision++
+                            request("compare_control",run.token().put("action","target"))
+                        }
+                        status("正在打开"+target.title)
+                        ui.launch(target)
+                        run.step = CompareStep.SEARCH
+                    }
+                    CompareStep.SEARCH -> {
+                        val q = run.selection!!.getString("query")
+                        status("${target.title}全站搜索“$q”")
+                        search(q)
+                        run.step = CompareStep.COLLECT
+                    }
+                    CompareStep.COLLECT -> {
+                        status("正在看${target.title}的搜索结果")
+                        collect()
+                        if (run.cards.isEmpty()) return "没有找到可核对的商品"
+                        run.step = CompareStep.RANK
+                    }
+                    CompareStep.RANK -> {
+                        status("正在对照主图和规格，共 ${run.cards.size} 件")
+                        val cards = run.cards.values.toList()
+                        val input = JSONArray(cards.mapIndexed { i,c -> JSONObject().put("id",i+1)
+                            .put("title",c.listing.title).put("shop",c.listing.shop) })
+                        val pairs = withContext(Dispatchers.Default) { cards.chunked(2).mapIndexed { i, chunk ->
+                            ui.pair(chunk.map { it.photo },i*2+1)
+                        } }
+                        run.order = model("rank",JSONObject().put("source",run.selection).put("cards",input),
+                            listOf(run.reference)+pairs).getJSONArray("items").objects()
+                        run.step = CompareStep.NEXT
+                    }
+                    CompareStep.NEXT -> {
+                        val decision = run.order.getOrNull(run.index) ?: return "已看完候选，未核到另一边价格"
+                        run.candidate = decision
+                        if (decision.getString("match") == "skip") throw CompareNext(decision.getString("reason"))
+                        status("${target.title} · 正在核对第 ${run.index+1}/${run.order.size} 件")
+                        openCandidate(current().listing)
+                        run.step = CompareStep.PANEL
+                    }
+                    CompareStep.PANEL -> {
+                        status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
+                        panel()
+                        run.step = CompareStep.TARGET_CART
+                    }
+                    CompareStep.TARGET_CART -> {
+                        val item = run.panel!!
+                        status("${target.title}核购物车 · "+item.getString("reason"))
+                        val (price,why) = quote(target,item,current().listing.shop)
+                        if (price == null) throw CompareNext(why)
+                        run.second = price
+                        return "比价完成"
+                    }
+                }
+            } catch (e: CompareNext) {
+                if (run.candidate == null) throw CompareHold(e.hint)
+                run.skip(e.hint)
+                log("skip "+run.lastSkip)
+                status(run.lastSkip)
+                request("compare_control",run.token().put("action","skip"))
+                delay(650)
+            }
+        }
+    }
+
+    private fun current() = run.cards.values.elementAt(run.candidate!!.getInt("id")-1)
+
+    private suspend fun search(query: String) {
+        var p = ui.page(target)
+        if (p.listings().isNotEmpty() && p.searchField?.optString("value") == query) return
+        for (i in 0..4) {
+            if (p.searchField != null && p.globalSearch) break
+            if (ui.act(target,p,ReadAction.SEARCH,q=query)) {
+                p = ui.waitPage(target) { it.searchField != null && it.globalSearch }
+                break
+            }
+            if (!ui.act(target,p,ReadAction.HOME)) {
+                if (!p.cart && !p.detail && p.listings().isEmpty()) throw CompareHold("请打开"+target.title+"首页的全站搜索框")
+                ui.back(target)
+            }
+            p = ui.page(target)
+        }
+        for (i in 1..2) {
+            val field = p.searchField ?: throw CompareHold("请点开全站搜索框")
+            if (!field.optBoolean("focused")) {
+                ui.act(target,p,ReadAction.FOCUS,q=query)
+                p = ui.page(target)
+            }
+            if (ui.act(target,p,ReadAction.TYPE,q=query)) {
+                p = ui.page(target)
+                if (p.searchField?.optString("value") == query &&
+                    ui.act(target,p,ReadAction.SUBMIT,q=query)) {
+                    ui.waitPage(target) { !it.suggestions && (it.listings().isNotEmpty() ||
+                        it.cells.any { n -> n.label.contains("没有找到相关") || n.label.contains("无搜索结果") }) }
+                    return
+                }
+            }
+            p = ui.page(target)
+        }
+        throw CompareHold("未能确认搜索词，点开全站搜索框后继续")
+    }
+
+    private suspend fun collect() {
+        for (i in 0..7) {
+            val p = ui.page(target)
+            val batch = p.listings().filter { it.key !in run.cards && it.node.box().bottom <= p.height*.96 }
+                .take(8-run.cards.size)
+            if (batch.isEmpty()) break
+            ui.cards(target,p,batch).forEach { run.cards[it.listing.key] = it }
+            if (run.cards.size >= 8 || p.scrollNode(true) == null || !ui.act(target,p,ReadAction.FORWARD)) break
+        }
+    }
+
+    private suspend fun openCandidate(wanted: Listing) {
+        var p = ui.page(target)
+        for (i in 0..3) {
+            if (p.listings().isNotEmpty()) break
+            if (!p.cart && !p.detail) throw CompareHold("请回到刚才的搜索列表再继续")
+            ui.back(target)
+            p = ui.page(target)
+        }
+        for (direction in listOf(ReadAction.BACKWARD,ReadAction.FORWARD)) {
+            for (i in 0..7) {
+                val item = p.listings().singleOrNull { it.key == wanted.key }
+                if (item != null && ui.act(target,p,ReadAction.DETAIL,item.node)) {
+                    val detail = ui.waitPage(target) { it.detail && !it.cart }
+                    if (!detail.sheet && detail.find(ReadAction.PANEL) != null &&
+                        ui.act(target,detail,ReadAction.PANEL)) ui.waitPage(target) { it.sheet }
+                    return
+                }
+                if (p.listings().isEmpty() || !ui.act(target,p,direction)) break
+                p = ui.page(target)
+            }
+        }
+        throw CompareNext("原商品卡片已变化")
+    }
+
+    private suspend fun panel() {
+        val p = ui.page(target)
+        if (!p.detail || p.cart) throw CompareHold("请回到候选商品详情再继续")
+        val product = ui.product(target,p)
+        val options = p.options()
+        val controls = JSONArray(options.mapIndexed { i,n ->
+            JSONObject().put("id",i+1).put("label",p.label(n)).put("selected",n.optBoolean("selected"))
+        })
+        val listing = current().listing
+        val context = JSONObject().put("source",run.selection).put("candidate",run.candidate)
+            .put("title",listing.title).put("shop",listing.shop).put("visible",JSONArray(product.words))
+            .put("controls",controls)
+        val item = model("panel",context,listOf(run.reference,ui.encode(product.crop)))
+        if (item.getString("match") == "skip") throw CompareNext(item.getString("reason"))
+        if (CompareResult.conflicts(run.selection!!.specs(),item.specs())) throw CompareNext("没有原选尺码")
+        if (listing.shop.isNotBlank() && item.getString("shop").isNotBlank() &&
+            listing.shop.keyText() != item.getString("shop").keyText()) throw CompareNext("详情店铺已变")
+        val refreshed = ui.page(target)
+        if (refreshed.identity != p.identity || refreshed.selected != p.selected || !refreshed.detail ||
+            refreshed.cart || refreshed.headedCart) throw CompareNext("商品详情已更新")
+        val ids = item.getJSONArray("optionIds")
+        val labels = (0 until ids.length()).map { p.label(options[ids.getInt(it)-1]) }
+        val completed = mutableListOf<String>()
+        for (label in labels) {
+            val page = ui.page(target)
+            if (p.identity != page.identity) throw CompareNext("规格页已变化")
+            val option = page.options().singleOrNull { page.label(it) == label }
+                ?: throw CompareNext("规格不可选")
+            if (!option.optBoolean("selected") && !ui.act(target,page,ReadAction.OPTION,option))
+                throw CompareNext("规格已更新")
+            completed += label
+            val actual = ui.page(target)
+            if (!actual.sheet || completed.any { chosen -> actual.selected.none { it.keyText().contains(chosen.keyText()) } })
+                throw CompareNext("未确认所选规格")
+        }
+        run.panel = item
+    }
+
+    private suspend fun quote(site: Store, item: JSONObject, fallback: String): Pair<Quote?,String> {
+        var p = ui.page(site)
+        if (p.sheet && !p.cart) {
+            ui.back(site)
+            p = ui.page(site)
+        }
+        val shop = item.optString("shop").ifBlank { fallback }.ifBlank {
+            if (p.cart) run.sourceShop.takeIf { site == source }.orEmpty()
+            else p.cells.map { it.label }.filter { ComparePage.shopName.matches(it) }.distinct().singleOrNull().orEmpty()
+        }
+        if (site == source && shop.isNotBlank()) run.sourceShop = shop
+        val row = CartTarget(shop,item.getString("item"),item.specs(),run.qty)
+        if (!p.cart && !p.headedCart) {
+            if (!ui.act(site,p,ReadAction.CART)) return null to "没找到购物车入口"
+            p = ui.waitPage(site) { it.cart || it.headedCart }
+        }
+        if (shop.isBlank() || row.item.isBlank()) return null to "没确认店铺或商品标识"
+        val stable = StableQuote()
+        var note = "合计待核"
+        for (i in 0..11) {
+            if (!p.cart && !p.headedCart) throw CompareHold("请回到"+site.title+"购物车")
+            val read = ui.readCart(site,p,row)
+            stable.accept(read,System.currentTimeMillis())?.let { price ->
+                log("quote ${site.code} ${price.cents} qty=${row.qty} frame=${p.frame}")
+                return price to ""
+            }
+            note = read.note.ifBlank { "合计待核" }
+            if (read.note.startsWith("车里有")) break
+            if (read.note == "请只勾选这件商品") throw CompareHold("请在${site.title}只勾选这件商品后继续")
+            if (read.note == "还没确认车里有没有" && !ui.act(site,p,ReadAction.FORWARD)) break
+            delay(550)
+            p = ui.page(site)
+        }
+        return null to note
+    }
+}

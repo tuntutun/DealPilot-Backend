@@ -43,8 +43,48 @@ class PhoneAccessibilityService : AccessibilityService() {
         val instance: PhoneAccessibilityService? get() = reference.get()
     }
     private val handler = Handler(Looper.getMainLooper())
-    internal val quick by lazy {
-        QuickShopping(this, { if (screenReady()) applicationRoot() else null }, { screenshot() })
+    internal var comparison: FloatingCompare? = null
+    private var compareFrame = 0L
+    internal fun compareReady() = screenReady() && instance === this
+    internal fun compareStore(): Store? {
+        if (!compareReady()) return null
+        val pkg = applicationRoot()?.packageName?.toString()
+        return Store.entries.firstOrNull { it.pkg == pkg }
+    }
+
+    internal fun comparePage(site: Store): CompareLive {
+        if (!compareReady()) throw CompareHold("请解锁手机后继续")
+        if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
+        val windows = windows
+        val root = applicationRoot(windows)?.takeIf { it.packageName?.toString() == site.pkg }
+            ?: throw CompareHold("请切到" + site.title + "再继续")
+        val app = windows.singleOrNull { it.id == root.windowId }
+            ?: throw CompareHold("请回到购物页面")
+        if (windows.any { it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                it.id != app.id && it.root?.packageName?.toString() != site.pkg })
+            throw CompareHold("请先关闭分屏或小窗")
+        if (!root.refresh()) throw CompareHold("页面正在变化，请稍后继续")
+        val list = nodes(root)
+        if (list.any { it.live.isPassword }) throw CompareHold("请先完成登录或验证")
+        val page = ComparePage(snapshot(shops, root, list), ++compareFrame)
+        return CompareLive(page, list.associate { it.json.getString("ref") to it.live })
+    }
+
+    internal fun compareCovered(state: JSONObject, box: Box) = pointCovered(state,box.x,box.y)
+
+    internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit): Bitmap {
+        val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
+        if (wait > 0) delay(wait)
+        guard()
+        val visible = windows
+        val active = visible.singleOrNull { it.id == window } ?: throw CompareHold("请回到商品页面")
+        val pane = Rect().also { active.getBoundsInScreen(it) }
+        val inner = Rect(pane.left,pane.top+pane.height()/12,pane.right,pane.bottom-pane.height()/12)
+        if (compareStore() != site || applicationRoot(visible)?.windowId != window ||
+            visible.any { w -> w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                w.layer > active.layer && Rect.intersects(inner,Rect().also { w.getBoundsInScreen(it) }) })
+            throw CompareHold("请收起键盘或遮挡商品的浮窗")
+        return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
     }
     private val epoch = UUID.randomUUID().toString()
     private var revision = 0L
@@ -156,7 +196,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             skuAddMode.clicked(event.packageName.toString(), labels, android.os.SystemClock.elapsedRealtime())
         }
         recordTransient(event)
-        if (event != null) quick.event(event)
+        if (event != null) comparison?.event(event)
         if (event?.eventType in setOf(AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             revision++; lastEvent = android.os.SystemClock.elapsedRealtime()
@@ -206,7 +246,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             .firstOrNull { it != null && SelectedSkuCart.receipt.matches(it.toString().trim()) }
         if (feedback != null) transientTexts.record(source, pkg, listOf(feedback), now)
     }
-    override fun onInterrupt() { quick.close(); pauseAfterPermissionLoss() }
+    override fun onInterrupt() { comparison?.disconnect(); pauseAfterPermissionLoss() }
     override fun onUnbind(intent: Intent?): Boolean {
         handler.removeCallbacksAndMessages(overlayRestoreToken); reference.clear(); removeOverlay(); pauseAfterPermissionLoss()
         // Losing the service ends phone control; persist the pause in the task itself
@@ -1544,7 +1584,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             it.optString("status")=="HUMAN_WAIT" && it.optString("cart_selection_owner")!="user" &&
                 it.optString("stage") in setOf("add","cart_wait","cart_follow") }
         if (cartWatch == null) handler.removeCallbacks(cartChanged)
-        quick.taskChanged(status)
+        comparison?.taskChanged(status)
         taskOverlay.update(status, overlayAllowed())
         screenAwake.hold(screenReady() && OverlayProgress.keepsScreenOn(status))
     }
@@ -1573,5 +1613,5 @@ class PhoneAccessibilityService : AccessibilityService() {
         return result
     }
     fun showProgress() = taskOverlay.show()
-    private fun removeOverlay() { quick.close(); taskOverlay.close(); screenAwake.release() }
+    private fun removeOverlay() { comparison?.disconnect(); taskOverlay.close(); screenAwake.release() }
 }

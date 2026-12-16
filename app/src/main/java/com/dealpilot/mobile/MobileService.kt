@@ -56,11 +56,28 @@ class MobileService : Service() {
             .addAction(Notification.Action.Builder(null, "显示进度", progress).build())
             .addAction(Notification.Action.Builder(null, "暂停任务", pause).build()).build()
     }
+    private var comparePhone: PhoneAccessibilityService? = null
+    private fun bindComparison() {
+        val phone = PhoneAccessibilityService.instance
+        if (phone === comparePhone && phone?.comparison != null) return
+        comparePhone?.comparison?.disconnect()
+        comparePhone?.comparison = null
+        comparePhone = phone
+        if (phone != null) phone.comparison = FloatingCompare(this, phone)
+    }
+
     override fun onCreate() {
         super.onCreate()
         val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notifications.createNotificationChannel(NotificationChannel("mobile-task", "手机任务运行", NotificationManager.IMPORTANCE_LOW))
         startForeground(71, notification(null))
+        scope.launch(Dispatchers.Main) {
+            while (true) {
+                bindComparison()
+                comparePhone?.comparison?.tick()
+                delay(300)
+            }
+        }
         scope.launch {
             var lastStart = 0L
             while (true) {
@@ -157,6 +174,9 @@ class MobileService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         controller.bridge.owner = "PAUSED"
+        comparePhone?.comparison?.disconnect()
+        comparePhone?.comparison = null
+        comparePhone = null
         scope.cancel()
         // Persist the pause independently of the service job being cancelled.
         CoroutineScope(Dispatchers.IO).launch { runCatching { controller.control("pause") } }

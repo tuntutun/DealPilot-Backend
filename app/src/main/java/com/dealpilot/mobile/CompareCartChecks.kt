@@ -1,9 +1,9 @@
 package com.dealpilot.mobile
 
 /** Some web carts draw their selectors. Only nominate a round ring or a filled disc with a white tick.
- * The model must still associate the control with a product, never a store header or the footer. */
-internal object QuickCartChecks {
-    fun detect(width:Int, height:Int, pixels:IntArray, stride:Int, top:Int):List<QuickChoice> {
+ * The local reader must still associate the control with a product, never a store header or the footer. */
+internal object CompareCartChecks {
+    fun detect(width:Int, height:Int, pixels:IntArray, stride:Int, top:Int):List<Cell> {
         if (stride<=0 || pixels.size%stride!=0) return emptyList()
         val rows=pixels.size/stride
         val minSize=maxOf(10,width/46)
@@ -23,7 +23,7 @@ internal object QuickCartChecks {
             }
         }
         val queue=IntArray(pixels.size)
-        val result=mutableListOf<QuickChoice>()
+        val result=mutableListOf<Cell>()
         for (start in field.indices) {
             val color=field[start]
             if (color.toInt()==0)continue
@@ -78,7 +78,7 @@ internal object QuickCartChecks {
                 }
                 if (hits<13 || white(16,7) || white(16,25))continue
             } else if ((11..21).any { x -> (11..21).any { y -> !white(x,y) } })continue
-            result.add(QuickChoice(if(checked)"已选复选框" else "未选复选框",l,t+top,r+1,b+1+top,check=checked))
+            result.add(Cell(if(checked)"已选复选框" else "未选复选框",Box(l,t+top,r+1,b+1+top),checked=checked))
         }
         return result
     }
