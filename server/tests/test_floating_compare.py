@@ -104,6 +104,75 @@ class CompareTest(unittest.TestCase):
             self.assertTrue(self.control('stop', 2)['ok'])
             self.assertIsNone(self.session.source_selection)
 
+    def replay(self, add='same', check=True):
+        self.assertTrue(self.begin(mode='cartReplay', add=add, check=check)['ok'])
+        self.cart = dict(mode='cartSku', qty=2, selected=['黑色', '42'])
+        self.vision('selection', self.cart, self.product, 2)
+        self.assertTrue(self.control('target', 1)['ok'])
+        self.assertFalse(self.vision('cart_match', dict(self.cart, source=self.product), {}, 3)['ok'])
+        card = dict(id=1, shop='品牌自营', title='X201 跑鞋')
+        rank = dict(cards=[card], source=self.product)
+        self.assertFalse(self.vision('rank', dict(rank, source=dict(self.product, qty=1)), {}, 2)['ok'])
+        self.assertTrue(self.vision('rank', rank, dict(items=[self.pick]), 2)['ok'])
+        panel = dict(self.pick, shop='品牌自营', item='X201', specs=['曜石黑', 'EU42'], equivalent=True, optionIds=[8])
+        del panel['id']
+        data = dict(source=self.product, title=card['title'], shop=card['shop'], candidate=self.pick, controls=[{'id': 8}])
+        self.assertFalse(self.vision('panel', dict(data, shop='别家'), panel, 2)['ok'])
+        self.assertTrue(self.vision('panel', data, panel, 2)['ok'])
+        self.audit = dict(source=self.product, plan=panel, qty=2, selected=panel['specs'], candidate=1)
+        self.answer = dict(match='same', evidence='实际选中框', reason='尺码对应', specs=panel['specs'], qty=2, confirmed=True)
+
+    def operation(self, **params):
+        payload = dict(self.tag, kind='add', operation='e'*32, candidate=1, target='jd', qty=2, action='prepare')
+        payload.update(params)
+        return self.session.call('compare_control', payload)
+
+    def test_replay_uses_five_bound_reads_and_each_permit_only_once(self):
+        self.replay()
+        self.assertFalse(self.operation()['ok'])
+        key = self.vision('preadd', self.audit, self.answer, 2)['requestId']
+        for invalid in (dict(candidate=2), dict(qty=1), dict(target='tb'), dict(kind='pay'), dict(revision=2)):
+            self.assertFalse(self.operation(audit=key, **invalid)['ok'])
+        self.assertTrue(self.operation(audit=key)['ok'])
+        self.assertFalse(self.operation(audit=key)['ok'])
+        self.assertFalse(self.operation(kind='check', operation='f'*32)['ok'])
+        self.assertFalse(self.operation(action='receipt', outcome='observed', operation='f'*32)['ok'])
+        self.assertTrue(self.operation(action='receipt', outcome='observed')['ok'])
+        self.assertFalse(self.operation(audit=key, operation='b'*32)['ok'])
+        self.assertTrue(self.operation(kind='check', operation='f'*32)['ok'])
+        self.assertTrue(self.operation(kind='check', operation='f'*32, action='receipt', outcome='observed')['ok'])
+        self.assertFalse(self.operation(kind='check', operation='b'*32)['ok'])
+        result = dict(self.audit['plan'], qty=2, origin='selected')
+        del result['optionIds']
+        final = self.vision('cart_match', dict(self.cart, source=self.product), result, 3)
+        self.assertEqual(final['calls'], 5)
+        self.assertTrue(final['ok'])
+        self.assertFalse(self.control('skip', 2)['ok'])
+
+    def test_scope_and_stale_audit(self):
+        self.replay(check=False)
+        self.assertFalse(self.operation(kind='check')['ok'])
+        for change in (dict(confirmed=False), dict(match='near'), dict(qty=1)):
+            key = self.vision('preadd', self.audit, dict(self.answer, **change), 2)['requestId']
+            self.assertFalse(self.operation(audit=key)['ok'])
+        key = self.vision('preadd', self.audit, self.answer, 2)['requestId']
+        self.now += 13
+        self.assertFalse(self.operation(audit=key)['ok'])
+        self.control('pause', 2)
+        self.control('resume', 3)
+        self.assertFalse(self.operation(audit=key)['ok'])
+
+    def test_lost_receipt_blocks_new_run_until_reviewed_even_after_restart(self):
+        self.replay(add='off')
+        self.assertFalse(self.vision('preadd', self.audit, self.answer, 2)['ok'])
+        self.assertTrue(self.operation(kind='check')['ok'])
+        self.session = CompareSession(self.ark, self.session.directory, self.clock, self.clock)
+        args = dict(task='f'*32, mode='cartReplay', add='same', check=True)
+        self.assertEqual('pending', self.begin(**args)['error'])
+        self.assertFalse(self.begin(**args, reviewed='0'*32)['ok'])
+        self.assertTrue(self.begin(**args, reviewed='e'*32)['ok'])
+        self.assertFalse(self.operation(kind='check', action='receipt', outcome='observed')['ok'])
+
     def test_limit_and_restart(self):
         self.begin()
         self.control('stop', 1)

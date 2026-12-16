@@ -45,6 +45,20 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var job: Job? = null
     private var generation = 0
     private var expanded = false
+    private var minimized = false
+    private var setup = false
+    private var add = "off"
+    private var mark = false
+    private var reviewed = ""
+    private val journal = object : ReplayJournal {
+        override fun store(operation: String, site: Store, kind: String): Boolean =
+            prefs.edit().putString("pending",operation).putString("pendingSite",site.title)
+                .putString("pendingKind",kind).commit()
+        override fun clear(operation: String) {
+            if (prefs.getString("pending","")==operation)
+                prefs.edit().remove("pending").remove("pendingSite").remove("pendingKind").commit()
+        }
+    }
     private var hidden = false
     private var tip = ""
     private var finishNote = ""
@@ -194,12 +208,23 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val same = memorySite == site && memoryWindow == phone.rootInActiveWindow?.windowId
         val run = CompareRun(site,other,CompareClock(SystemClock::elapsedRealtime),
             if (!cart && same) memory else emptyList(), if (!cart && same) memoryQty else 0, cart)
+        if (cart) {
+            val previous = prefs.getString("pending","").orEmpty()
+            if (previous.isNotBlank() && previous != reviewed) {
+                tip = "请先核对上次操作"
+                return
+            }
+            run.replay = CartReplay(add,mark,journal,reviewed)
+            reviewed = ""
+        }
+        setup = false
+        minimized = false
         active = run
         last = null
         tip = ""
         expanded = false
         needsRestart = false
-        trace(run,if (cart) "start cartSku" else "start detail")
+        trace(run,if (cart) "start cartReplay add=$add check=$mark" else "start detail")
         drive(run)
     }
 
@@ -231,6 +256,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (r.pause.isNotEmpty()) return
         invalidate()
         r.revision++
+        r.replay?.proof = null
         r.clock.pause()
         r.pause = note
         trace(r,"pause "+note)
@@ -239,7 +265,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         render()
     }
     private fun timeout(r: CompareRun) {
-        if (!r.cartMode && !r.clock.onTarget && r.selection != null) {
+        if (!r.clock.onTarget && r.selection != null && !needsRestart) {
             invalidate()
             r.firstNote = "原店核价超时"
             r.step = CompareStep.OPEN
@@ -270,11 +296,17 @@ internal class FloatingCompare(private val service: MobileService, private val p
             guard()
             if (answer.has("calls")) r.calls = maxOf(r.calls,answer.getInt("calls"))
             if (!answer.optBoolean("ok")) {
+                if (answer.optString("error")=="pending" && answer.optString("operation").matches(Regex("[0-9a-f]{32}"))) {
+                    val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target
+                    journal.store(answer.getString("operation"),site,"unknown")
+                }
                 trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error"))
                 throw CompareExit(when(answer.optString("error")) {
                     "busy" -> "已有任务在运行，请稍后再试"
                     "limit" -> "本机 10 分钟最多 2 次，每天最多 10 次"
-                    "model" -> if (r.cartMode) "未能确认"+r.current.title+"购物车的已选规格，未用默认款替代" else "未能确认商品或选项，已停止"
+                    "pending" -> "上次操作待确认，请先核对目标购物车"
+                    "scope" -> "当前选择或授权已变化，已停止操作"
+                    "model" -> if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET)) "未能确认"+r.current.title+"购物车的已选规格，未用默认款替代" else "未能确认商品或选项，已停止"
                     "budget" -> "已达到本轮时间或识别次数上限"
                     "stale" -> "本轮已失效，请重新比价"
                     else -> "当前版本暂不支持悬浮比价"
@@ -315,7 +347,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     e is CompareExit -> finish(e.hint)
                     e is java.io.IOException -> finish(if (r.step==CompareStep.START && e.message?.contains("HTTP")==true)
                         "当前版本暂不支持悬浮比价" else "网络中断，保留已核结果")
-                    else -> finish("暂时读不到这一页，请返回商品页重试")
+                    else -> finish("暂时读不到这一页，请检查"+r.current.title+"当前页面")
                 }
             }
         }
@@ -324,14 +356,20 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private fun action(command: String) {
         val r = active
         when (command) {
-            "menu","expand" -> { expanded = true; tip = "" }
-            "fold" -> expanded = false
-            "read" -> start(true)
+            "menu","expand" -> { minimized = false; expanded = true; tip = "" }
+            "fold" -> { minimized = true; expanded = false; setup = false; reviewed = ""; tip = "" }
+            "read" -> { setup = true; tip = ""; add = "off"; mark = false }
+            "scope" -> add = when (add) { "off" -> "same"; "same" -> "near"; else -> "off" }
+            "mark" -> mark = !mark
+            "reviewed" -> reviewed = prefs.getString("pending","").orEmpty()
+            "begin" -> if (setup) start(true)
+            "cancelSetup" -> { setup = false; tip = "" }
             "detail" -> start(false)
             "pause" -> hold("已暂停，你可以接手")
             "stop" -> finish("已结束")
             "resume" -> if (r != null && r.pause.isNotEmpty() && allowed()) {
                 if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_SOURCE_TOTAL)) needsRestart = true
+                if (r.step==CompareStep.RESTORE && r.replay?.locked==false) r.step=CompareStep.INVENTORY
                 if (r.cartMode && r.step == CompareStep.CART_TARGET_TOTAL) {
                     r.step = CompareStep.CART_TARGET
                     r.panel = null
@@ -346,7 +384,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 expanded = false
                 drive(r,if (r.step == CompareStep.START) null else "resume")
             }
-            "skip" -> if (r != null && r.candidate != null) {
+            "skip" -> if (r != null && r.canSkip) {
                 invalidate()
                 r.skip("手动跳过")
                 r.pause = ""
@@ -368,7 +406,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 }
             }
             "restart" -> restart()
-            "adjust" -> { expanded=false; last=null; tip="" }
+            "adjust" -> { expanded=true; last=null; tip="" }
             "hide" -> {
                 if (active != null) finish("已关闭")
                 prefs.edit().putBoolean("enabled",false).remove("notice").apply()
@@ -436,7 +474,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val r = active
         val done = last
         val actions = mutableListOf<Pair<String,String>>()
+        val pending = prefs.getString("pending","").orEmpty()
         val title = when {
+            minimized -> ""
             r != null -> {
                 val note = if (r.pause.isNotEmpty()) r.pause else r.status
                 val subtotal = r.first?.let { "\n"+r.source.title+"已核 ¥"+CompareResult.money(it.cents) }.orEmpty()
@@ -446,15 +486,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     if (r.pause.isEmpty()) actions += "pause" to "暂停并接管"
                     else actions += "resume" to when {
                         needsRestart && !r.clock.onTarget -> "按当前选择重比"
-                        r.cartMode && r.step!=CompareStep.START -> "已调整，重读"+r.current.title+"购物车"
+                        r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET,CompareStep.RECONCILE,CompareStep.INVENTORY) -> "重读"+r.current.title+"购物车"
                         else -> "继续"
                     }
                     if (!r.cartMode && !r.clock.onTarget && r.pause.isNotEmpty() && r.step != CompareStep.START && !needsRestart)
                         actions += "restart" to "按当前选择重比"
-                    if (r.candidate != null) actions += "skip" to "跳过这件"
+                    if (r.canSkip) actions += "skip" to "跳过这件"
                     if (!r.cartMode && r.selection != null) actions += "platform" to "跳过这个平台"
                     actions += "stop" to "结束比价"
-                    actions += "fold" to "收起"
                 }
                 val saved = if (r.cartMode && r.clock.onTarget && !note.contains(r.itemText))
                     "\n"+r.source.title+"已选 "+r.itemText else ""
@@ -464,21 +503,40 @@ internal class FloatingCompare(private val service: MobileService, private val p
             done != null -> {
                 if (done.first != null) actions += "source" to "查看"+done.source.title+"购物车"
                 if (done.second != null) actions += "target" to "查看"+done.target.title+"购物车"
-                if (done.second == null) actions += "adjust" to "我来调整"
-                actions += "adjust" to "返回悬浮球"
-                actions += "fold" to "收起结果"
+                actions += "adjust" to "再比一单"
                 done.result(finishNote,System.currentTimeMillis())
+            }
+            setup && pending.isNotBlank() && pending != reviewed -> {
+                actions += "reviewed" to "我已核对购物车，开始新一单"
+                actions += "cancelSetup" to "先不比了"
+                val kind = when (prefs.getString("pendingKind","")) {
+                    "add" -> "加购"; "check" -> "勾选"; else -> "操作"
+                }
+                "上次" + kind + "待确认。请先查看" + prefs.getString("pendingSite","") + "购物车，避免重复操作。"
+            }
+            setup -> {
+                val scope = when (add) { "same" -> "仅同款"; "near" -> "同款和近似款"; else -> "关闭" }
+                actions += "scope" to "自动加购 · $scope  ›"
+                actions += "mark" to ("只勾选目标行 · "+if (mark) "开启" else "关闭")
+                actions += "begin" to "按以上选择开始"
+                actions += "cancelSetup" to "返回"
+                tip.ifBlank { "只对本次有效，点选可切换。自动搜索、选规格和件数。不会改原购物车、领券或下单。" }
             }
             else -> {
                 actions += "read" to "标品比价"
                 actions += "detail" to "非标品 · 从详情页比价"
                 if (prefs.contains("last")) actions += "history" to "看已有结果"
-                actions += "fold" to "收起"
                 actions += "hide" to "关闭悬浮球"
-                tip.ifBlank { "两边购物车各勾选要比的一行。\n点「标品比价」，我会打开两边的灰色规格箭头，核对已选项和件数。" }
+                tip.ifBlank { "只在当前购物车勾选要比的一行。\n我会从灰色箭头读出规格和件数，去另一家搜同款。" }
             }
         }
-        if (!window.show(title,actions)) {
+        val badge = when {
+            r != null && r.pause.isNotEmpty() -> "暂停"
+            r != null -> "比价中"
+            done != null -> "结果"
+            else -> "比价"
+        }
+        if (!window.show(title,actions,badge)) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
             if (r != null) finish("悬浮窗已关闭")

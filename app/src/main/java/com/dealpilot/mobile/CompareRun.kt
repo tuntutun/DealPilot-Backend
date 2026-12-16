@@ -19,9 +19,11 @@ internal class CompareClock(private val now: () -> Long) {
     fun resume() { paused?.let { idle += now()-it }; paused = null }
 }
 
-internal enum class CompareStep { START, CART_SOURCE, CART_SOURCE_TOTAL, CART_TARGET, CART_TARGET_TOTAL, READ, SOURCE_CART, OPEN, SEARCH, COLLECT, RANK, NEXT, PANEL, TARGET_CART }
+internal enum class CompareStep { START, CART_SOURCE, CART_SOURCE_TOTAL, CART_TARGET, CART_TARGET_TOTAL, READ, SOURCE_CART, OPEN, SEARCH, COLLECT, RANK, NEXT, PANEL, INVENTORY, RESTORE, RECONCILE, TARGET_CART }
 internal class CompareRun(val source: Store, val target: Store, val clock: CompareClock,
                           val memory: List<String>, val memoryQty: Int, val cartMode: Boolean = false) {
+    var replay: CartReplay? = null
+    val canSkip get() = candidate!=null && replay?.locked!=true
     var cartRow: SkuRow? = null
     val id = UUID.randomUUID().toString().replace("-","")
     var revision = 0
@@ -53,6 +55,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     }.orEmpty()
     fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision)
     fun skip(reason: String) {
+        check(canSkip)
+        replay?.apply { plan=null; proof=null; labels=emptyList(); note="未加购" }
         lastSkip = "第${index+1}件，$reason"
         secondNote = reason
         candidate = null
@@ -72,13 +76,14 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
             CompareResult.line(source,first,firstNote,now),CompareResult.line(target,second,secondNote,now),
             if (cartMode && panel!=null) target.title+"已选 "+panel!!.specs().joinToString(" ")+" "+panel!!.getInt("qty")+unit else "",
             reason,lastSkip,if (left > 0) "已看 $count 件，剩余 $left 件未查" else "",
-            "两边均未加购或改勾选 · 模型 $calls 次","任务 "+id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
+            ((replay?.let { target.title+it.status() } ?: "两边均未加购或改勾选")+" · 模型 $calls 次"),"任务 "+id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
     }
 }
 
 internal class CompareHarness(private val run: CompareRun,private val ui: ComparePort,
                               private val request: suspend (String,JSONObject) -> JSONObject,
                               private val status: (String) -> Unit, private val log: (String) -> Unit) {
+    private val engine=ReplayEngine(run,ui,request,status,log)
     private val source get() = run.source
     private val target get() = run.target
 
@@ -97,9 +102,14 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
             try {
                 when (run.step) {
                     CompareStep.START -> {
-                        request("start_compare",run.token().put("source",source.code).put("target",target.code)
+                        val permission=run.replay
+                        val start=run.token().put("source",source.code).put("target",target.code)
                             .put("enabled",true).put("installed",true)
-                            .put("mode",if (run.cartMode) "cartSku" else "detail"))
+                            .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
+                        if (permission!=null) start.put("add",permission.add).put("check",permission.check)
+                            .put("reviewed",permission.reviewed)
+                        request("start_compare",start)
+                        if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
                         run.step = if (run.cartMode) CompareStep.CART_SOURCE else CompareStep.READ
                     }
                     CompareStep.CART_SOURCE -> {
@@ -122,6 +132,10 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                     }
                     CompareStep.CART_TARGET -> {
                         val evidence = cartSelection(target)
+                        run.replay?.let {
+                            if (!it.target(run.qty).owns(evidence.row) || evidence.row.qty!=run.qty)
+                                throw CompareHold("请只勾选刚才找到的商品，核对规格和件数后继续")
+                        }
                         status("按${source.title}的选择核对${target.title}规格\n${run.itemText}")
                         val context = cartContext(evidence).put("source",run.selection)
                         val item = model("cart_match",context,
@@ -130,6 +144,8 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         if (item.getString("match")!="skip" &&
                             (CompareResult.conflicts(run.selection!!.specs(),item.specs()) || item.getInt("qty") != run.qty))
                             item.put("equivalent",false).put("match","near").put("reason","两边尺码或件数不同")
+                        if (run.replay?.near==true && item.optString("match")=="same")
+                            item.put("match","near").put("equivalent",false).put("reason",run.replay!!.plan!!.getString("reason"))
                         run.panel = item
                         run.cartRow = evidence.row
                         log("matched "+item.getString("match")+" specs="+item.specs().size+" qty="+evidence.row.qty)
@@ -142,6 +158,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                     CompareStep.CART_TARGET_TOTAL -> {
                         status("${target.title}已选 "+run.panel!!.specs().joinToString(" ")+" · 正在核对合计")
                         run.second = cartPrice(target,run.panel!!)
+                        if (run.second!=null && run.replay?.note=="已加购，合计待核") run.replay?.note="已加购"
                         run.secondNote = if (run.second==null) "未读到稳定合计" else ""
                         return if (run.first==null || run.second==null) "两边规格已核对，价格未核全" else "两边购物车已核对"
                     }
@@ -178,7 +195,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         }
                         status("正在打开"+target.title)
                         ui.launch(target)
-                        run.step = if (run.cartMode) CompareStep.CART_TARGET else CompareStep.SEARCH
+                        run.step = if (run.cartMode && run.replay==null) CompareStep.CART_TARGET else CompareStep.SEARCH
                     }
                     CompareStep.SEARCH -> {
                         val q = run.selection!!.getString("query")
@@ -215,8 +232,10 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                     CompareStep.PANEL -> {
                         status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
                         panel()
-                        run.step = CompareStep.TARGET_CART
+                        run.step = if (run.replay!=null) CompareStep.INVENTORY else CompareStep.TARGET_CART
                     }
+                    CompareStep.INVENTORY, CompareStep.RECONCILE -> engine.inspect()
+                    CompareStep.RESTORE -> engine.restore()
                     CompareStep.TARGET_CART -> {
                         val item = run.panel!!
                         status("${target.title}核购物车 · "+item.getString("reason"))
@@ -227,7 +246,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                     }
                 }
             } catch (e: CompareNext) {
-                if (run.candidate == null) throw CompareHold(e.hint)
+                if (!run.canSkip) throw CompareHold(e.hint)
                 run.skip(e.hint)
                 log("skip "+run.lastSkip)
                 status(run.lastSkip)
@@ -301,8 +320,12 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                 ui.act(target,p,ReadAction.FOCUS,q=query)
                 p = ui.page(target)
             }
-            if (ui.act(target,p,ReadAction.TYPE,q=query)) {
+            if (p.searchField?.optString("value")==query || ui.act(target,p,ReadAction.TYPE,q=query)) {
                 p = ui.page(target)
+                if (p.searchField?.optString("value")!=query) {
+                    delay(350)
+                    p=ui.page(target)
+                }
                 if (p.searchField?.optString("value") == query &&
                     ui.act(target,p,ReadAction.SUBMIT,q=query)) {
                     ui.waitPage(target) { !it.suggestions && (it.listings().isNotEmpty() ||
@@ -310,9 +333,12 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                     return
                 }
             }
+            log("search attempt=$i focused="+p.searchField?.optBoolean("focused")+" readBack="+
+                (p.searchField?.optString("value")==query)+" submit="+(p.find(ReadAction.SUBMIT)!=null))
+            delay(420)
             p = ui.page(target)
         }
-        throw CompareHold("未能确认搜索词，点开全站搜索框后继续")
+        throw CompareHold("请在${target.title}全站搜索框输入“$query”，点继续")
     }
 
     private suspend fun collect() {
@@ -330,7 +356,8 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
         var p = ui.page(target)
         for (i in 0..3) {
             if (p.listings().isNotEmpty()) break
-            if (!p.cart && !p.detail) throw CompareHold("请回到刚才的搜索列表再继续")
+            if (!p.cart && !p.headedCart && !p.detail && !p.state.optBoolean("cartHeaderCandidate"))
+                throw CompareHold("请回到刚才的搜索列表再继续")
             ui.back(target)
             p = ui.page(target)
         }
@@ -353,6 +380,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
     private suspend fun panel() {
         val p = ui.page(target)
         if (!p.detail || p.cart) throw CompareHold("请回到候选商品详情再继续")
+        if (run.replay!=null && !p.sheet) throw CompareHold("请在目标商品点开已选规格后继续")
         val product = ui.product(target,p)
         val options = p.options()
         val controls = JSONArray(options.mapIndexed { i,n ->
@@ -366,12 +394,24 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
         if (item.getString("match") == "skip") throw CompareNext(item.getString("reason"))
         if (CompareResult.conflicts(run.selection!!.specs(),item.specs())) throw CompareNext("没有原选尺码")
         if (listing.shop.isNotBlank() && item.getString("shop").isNotBlank() &&
-            listing.shop.keyText() != item.getString("shop").keyText()) throw CompareNext("详情店铺已变")
+            listing.shop.storeKey() != item.getString("shop").storeKey()) throw CompareNext("详情店铺已变")
         val refreshed = ui.page(target)
         if (refreshed.identity != p.identity || refreshed.selected != p.selected || !refreshed.detail ||
             refreshed.cart || refreshed.headedCart) throw CompareNext("商品详情已更新")
         val ids = item.getJSONArray("optionIds")
         val labels = (0 until ids.length()).map { p.label(options[ids.getInt(it)-1]) }
+        val replay=run.replay
+        if (replay!=null) {
+            if (item.optString("shop").isBlank()) item.put("shop",listing.shop)
+            val expected=CartTarget(item.getString("shop"),item.getString("item"),item.specs(),run.qty)
+            if (expected.shop.isBlank() || expected.item.keyText().length<2 || expected.specs.isEmpty())
+                throw CompareNext("未能确认店铺、商品和规格")
+            if (labels.isEmpty() && !expected.specs.all { p.chosen(it) }) throw CompareNext("未找到对应规格控件")
+            replay.plan=item
+            replay.labels=labels.ifEmpty { expected.specs }
+            replay.window=p.window
+            return
+        }
         val completed = mutableListOf<String>()
         for (label in labels) {
             val page = ui.page(target)

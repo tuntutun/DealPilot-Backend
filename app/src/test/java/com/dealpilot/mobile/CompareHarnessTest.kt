@@ -11,6 +11,29 @@ class CompareHarnessTest {
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var standard = false
+        var replay = false
+        var present = false
+        var marked = false
+        var loseReply = false
+        var near = false
+        var incomplete = false
+        var adds = 0
+        var checks = 0
+        var qty = 1
+        var color = false
+        var size = false
+        val journal = mutableSetOf<String>()
+        val permissions = mutableListOf<String>()
+        fun harness(add:String="same", check:Boolean=true):Pair<CompareRun,CompareHarness> {
+            replay=true
+            scene="sourceCart"
+            val run=CompareRun(orig,dest,CompareClock { 0 },emptyList(),0,true)
+            run.replay=CartReplay(add,check,object: ReplayJournal {
+                override fun store(operation:String,site:Store,kind:String)=journal.add(operation)
+                override fun clear(operation:String) { assertTrue(journal.remove(operation)) }
+            })
+            return run to CompareHarness(run,this,{n,p -> request(n,p)},{},{})
+        }
         var missing = false
         var different = false
         var skip = false
@@ -23,6 +46,14 @@ class CompareHarnessTest {
         override fun page(store: Store): ComparePage {
             frame++
             return when (scene) {
+                "sheet" -> screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
+                    node("颜色",45,504),node("曜石黑",120,600,270,80,true).put("selected",color),
+                    node("尺码",45,780),node("EU42",120,870,200,70,true).put("selected",size),
+                    node("数量",45,1430),node("−",600,1430,80,60,true),node(qty.toString(),700,1430,60,60),
+                    node("+",785,1430,80,60,true),node("加入购物车",120,1760,740,120,true))
+                "item" -> screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
+                    node("选规格",120,650,780,90,true),node("加入购物车",240,1750,340,80,true),
+                    node("购物车",60,1750,120,80,true))
                 "source","detail" -> screen(store,frame,node("X201运动鞋黑色42码",50,400),
                     node("加入购物车",240,1750,340,80,true),node("购物车",60,1750,120,80,true))
                 "sourceCart" -> sampleCart(store,frame,sku="黑色 42")
@@ -52,7 +83,43 @@ class CompareHarnessTest {
             assertEquals(dest,store)
             scene=if (standard) "targetCart" else "search"
         }
-        override suspend fun back(site: Store) = error("unexpected back")
+        override suspend fun back(site: Store) {
+            assertEquals(dest,site)
+            scene=when (scene) {
+                "targetCart","sheet" -> "item"
+                "item" -> "list"
+                else -> error("unexpected back")
+            }
+        }
+        override suspend fun inventory(site: Store,target: CartTarget): Inventory {
+            assertEquals(dest,site)
+            assertEquals("targetCart",scene)
+            val box=Box(50,85,410,154)
+            val row=SkuRow("X201跑鞋","曜石黑 EU42","跑鞋旗舰店",2,box,box,null)
+            return Inventory(if (present) CartMark(row,box,marked) else null,if(marked) 2 else 0,!present && !incomplete)
+        }
+        override suspend fun addOne(site: Store,target: CartTarget,sheet: ReplaySheet): Boolean {
+            assertEquals(dest,site)
+            assertEquals("add",permissions.last())
+            assertEquals(1,journal.size)
+            assertEquals(2,qty)
+            assertTrue(color && size)
+            assertEquals(sheet,page(site).binding(target,sheet.options,sheet.proof))
+            adds++
+            present=true
+            scene="item"
+            if (loseReply) throw CompareHold("lost")
+            return true
+        }
+        override suspend fun checkOne(site: Store,target: CartTarget,mark: CartMark): Boolean {
+            assertEquals(dest,site)
+            assertEquals("check",permissions.last())
+            assertEquals(1,journal.size)
+            assertFalse(mark.checked)
+            marked=true
+            checks++
+            return true
+        }
         override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String): Boolean {
             actions += op
             when (op) {
@@ -61,8 +128,15 @@ class CompareHarnessTest {
                 ReadAction.SUBMIT -> { assertEquals(text,q); scene="list" }
                 ReadAction.DETAIL -> {
                     assertEquals(845,n!!.box().top)
-                    scene="detail"
+                    scene=if (replay) "item" else "detail"
                 }
+                ReadAction.PANEL -> { assertEquals("选规格",old.label(n!!)); scene="sheet" }
+                ReadAction.OPTION -> when (old.label(n!!)) {
+                    "曜石黑" -> color=true
+                    "EU42" -> size=true
+                    else -> error("wrong control")
+                }
+                ReadAction.MORE -> { assertEquals("+",old.label(n!!));qty++ }
                 ReadAction.FORWARD -> return false
                 else -> error("not permitted: "+op.name)
             }
@@ -88,7 +162,14 @@ class CompareHarnessTest {
         override fun pair(images: List<ByteArray>,first: Int) = "pair"
         fun request(name:String,payload:JSONObject):JSONObject {
             if (name=="start_compare" && standard) assertEquals("cartSku",payload.getString("mode"))
-            if (name!="compare_vision") return JSONObject().put("ok",true)
+            if (name=="start_compare" && replay) assertEquals("cartReplay",payload.getString("mode"))
+            if (name!="compare_vision") {
+                if (payload.optString("action")=="prepare") {
+                    assertTrue(journal.contains(payload.getString("operation")))
+                    permissions+=payload.getString("kind")
+                }
+                return JSONObject().put("ok",true).put("operation",payload.optString("operation"))
+            }
             val stage = payload.getString("stage")
             calls += stage
             if (standard) {
@@ -114,13 +195,15 @@ class CompareHarnessTest {
                     sorted=true
                     JSONObject().put("items",JSONArray(listOf(1,2).map { JSONObject().put("id",it).put("match","same") }))
                 }
-                "panel" -> product().put("match","same").put("specs",JSONArray(listOf("曜石黑","EU42")))
-                    .put("equivalent",true).put("optionIds",JSONArray()).put("reason","尺码对应").put("evidence","款号和颜色一致")
+                "preadd" -> JSONObject().put("match",if(near) "near" else "same").put("qty",qty)
+                    .put("confirmed",color && size).put("specs",JSONArray(listOf("曜石黑","EU42")))
+                "panel" -> product().put("match",if(near) "near" else "same").put("specs",JSONArray(listOf("曜石黑","EU42")))
+                    .put("equivalent",true).put("optionIds",if (replay) JSONArray(listOf(1,2)) else JSONArray()).put("reason","尺码对应").put("evidence","款号和颜色一致")
                 else -> error("unexpected model")
             }
             if (skip && stage=="cart_match") value.put("match","skip").put("equivalent",false)
             if (missing && stage=="selection") value.put("specs",JSONArray())
-            return JSONObject().put("result",value).put("calls",calls.size)
+            return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
         }
     }
     @Test fun bothDirectionsReacquireSameShopAndUseThreeReads() = runBlocking {
@@ -172,6 +255,62 @@ class CompareHarnessTest {
         assertEquals("另一边勾选的商品不匹配",result)
         assertEquals("skip",r.panel!!.getString("match"))
         assertNull(r.second)
+    }
+
+    @Test fun cartReplaySearchesThenSelectsBothDimensionsAndQuantityThenChecksTheFinalArrow() = runBlocking {
+        for ((source,target) in listOf(Store.TB to Store.JD, Store.JD to Store.TB, Store.TM to Store.JD)) {
+            val phone=Replay(source,target)
+            val (run,harness)=phone.harness()
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(listOf("selection","rank","panel","preadd","cart_match"),phone.calls)
+            assertEquals(listOf(source,target),phone.opened)
+            assertEquals(listOf("add","check"),phone.permissions)
+            assertEquals(1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertTrue(phone.journal.isEmpty())
+            assertTrue(run.result("成功",System.currentTimeMillis()).contains(target.title+" 2双 便宜40"))
+        }
+    }
+
+    @Test fun existingCartSkipsWritesAndUnknownInventoryWillNotAdd() = runBlocking {
+        for (existing in listOf(true,false)) {
+            val phone=Replay(Store.JD,Store.TB).apply { present=existing; marked=existing; incomplete=!existing }
+            val (_,harness)=phone.harness()
+            if (existing) {
+                harness.execute()
+                assertEquals(listOf("selection","rank","panel","cart_match"),phone.calls)
+            } else {
+                try { harness.execute();fail("unknown inventory") } catch (e:CompareHold) {
+                    assertTrue(e.hint.contains("还没确认"))
+                }
+            }
+            assertTrue(phone.permissions.isEmpty())
+        }
+    }
+
+    @Test fun pauseAfterDispatchReconcilesWithoutASecondAdd() = runBlocking {
+        val phone=Replay(Store.JD,Store.TB).apply { loseReply=true }
+        val (run,harness)=phone.harness()
+        try { harness.execute();fail("lost receipt") } catch (e:CompareHold) { assertEquals("lost",e.hint) }
+        assertFalse(run.canSkip)
+        assertEquals(CompareStep.RECONCILE,run.step)
+        assertEquals(1,phone.journal.size)
+        harness.execute()
+        assertEquals(1,phone.adds)
+        assertTrue(phone.journal.isEmpty())
+    }
+
+    @Test fun independentPermissionsAndNearResults() = runBlocking {
+        for ((scope,check) in listOf("off" to true,"same" to true,"near" to false,"near" to true)) {
+            val phone=Replay(Store.TB,Store.JD).apply { near=true }
+            val (run,harness)=phone.harness(scope,check)
+            try { harness.execute();assertTrue(scope=="near" && check) } catch (_:CompareHold) {
+                assertTrue(scope!="near" || !check)
+            }
+            assertEquals(if(scope=="near") 1 else 0,phone.adds)
+            assertEquals(if(scope=="near" && check) 1 else 0,phone.checks)
+            assertFalse(run.result("成功",System.currentTimeMillis()).contains("便宜"))
+        }
     }
 
     @Test fun emptyListNeverCallsRank() = runBlocking {

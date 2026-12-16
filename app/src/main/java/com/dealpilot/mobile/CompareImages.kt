@@ -39,12 +39,14 @@ internal object CompareImages {
             .map { it.box() }.filter { it.width > w*.18 && it.height > w*.16 && it.height < h*.6 &&
                 it.bottom <= stop && it.top >= h*.025 && it.right <= w && it.left >= 0 }
             .maxByOrNull { it.width * it.height }
-        if (image != null) return image
+        if (image != null && !p.sheet) return image
         if (p.sheet) {
             val anchor = words.filter { it.y in h/6..h*79/100 &&
-                Regex("^已选|^选择规格|^颜色分类|^购买数量|^尺码").containsMatchIn(it.label) }
+                Regex("^已选|^选择规格|^颜色|^购买数量|^尺码|^版本|^款式|^尺寸|^容量|^型号|^套餐|^机身颜色|^存储").containsMatchIn(it.label) }
                 .minOfOrNull { it.rect.top } ?: throw CompareHold("请展开已选规格后继续")
-            return Box(w/24,maxOf(safe.top,anchor-h/7),w*23/24,minOf(stop,anchor+h/7))
+            val bottom = minOf(h*91/100,words.filter { it.y>anchor &&
+                it.label in setOf("加入购物车","立即购买","确定","确认") }.minOfOrNull { it.rect.top } ?: h*90/100)
+            return Box(w/32,maxOf(safe.top,anchor-h/12,bottom-h*67/100),w*31/32,bottom)
         }
         if (!p.detail || stop < h*.32) throw CompareHold("请回到商品主图或规格面板")
         return Box(w/18,h/8,w*17/18,minOf(stop,h*46/100))
