@@ -1,6 +1,6 @@
 package com.dealpilot.mobile
 
-import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.Color
 import android.provider.Settings
 import android.graphics.PixelFormat
@@ -17,20 +17,25 @@ import android.widget.TextView
 import kotlin.math.abs
 
 /** One touchable window, bounded to the control. Use the system overlay only after a user grant. */
-internal class QuickWindow(private val context: AccessibilityService, private val act: (String) -> Unit) {
+internal class CompareWindow(service: Context, private val act: (String) -> Unit) {
+    private val display = service.getSystemService(android.hardware.display.DisplayManager::class.java)
+        .getDisplay(android.view.Display.DEFAULT_DISPLAY)
+    private val context = service.createDisplayContext(display)
+        .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,null)
     private val wm = context.getSystemService(WindowManager::class.java)
     private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_SECURE,
         PixelFormat.TRANSLUCENT
     ).apply { gravity = Gravity.TOP or Gravity.START }
     private var window: View? = null
     private var current = ""
-    private var dockRight = true
-    private var orbTop = dp(140)
+    private val prefs = context.getSharedPreferences("dp_compare_read", Context.MODE_PRIVATE)
+    private var dockRight = prefs.getBoolean("dockRight", true)
+    private var orbTop = prefs.getInt("orbTop", dp(140))
     private val ink = Color.rgb(28,35,33)
     private val mint = Color.rgb(192,249,222)
     private fun background(color: Int, round: Int) = GradientDrawable().apply {
@@ -56,7 +61,7 @@ internal class QuickWindow(private val context: AccessibilityService, private va
     private fun orb(): View = button("dp", "menu", mint, ink).apply {
         textSize = 18f
         background = background(ink, 25)
-        contentDescription = "DP 快捷购物，点按展开，拖动贴边"
+        contentDescription = "DP 悬浮比价，点按展开，拖动贴边"
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var dx = 0f
         var dy = 0f
@@ -84,6 +89,7 @@ internal class QuickWindow(private val context: AccessibilityService, private va
                         dockRight = params.x > maxX / 2
                         params.x = if (dockRight) maxX else 0
                         orbTop = params.y
+                        prefs.edit().putInt("orbTop", orbTop).putBoolean("dockRight", dockRight).apply()
                         wm.updateViewLayout(view, params)
                     } else if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
                 }
@@ -105,7 +111,7 @@ internal class QuickWindow(private val context: AccessibilityService, private va
         params.x = if (ball) { if (dockRight) bounds.width()-dp(50) else 0 } else (bounds.width()-params.width)/2
         params.y = if (ball) minOf(orbTop, (bounds.height()-dp(94)).coerceAtLeast(0)) else dp(14)
         params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-        if (ball) params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        if (ball || actions.none { it.first == "pause" }) params.flags = params.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
         val view = if (ball) orb() else {
             val content = LinearLayout(context).apply {
                 if (compact) {
@@ -139,11 +145,11 @@ internal class QuickWindow(private val context: AccessibilityService, private va
         }
         params.flags = if (ball) params.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
             else params.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        fun attach(type: Int): Boolean {
-            params.type = type
-            return runCatching { wm.addView(view,params); window=view; current=key; true }.getOrDefault(false)
-        }
-        return (allowed && attach(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)) ||
-            attach(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        return allowed && runCatching {
+            wm.addView(view, params)
+            window = view
+            current = key
+            true
+        }.getOrDefault(false)
     }
 }

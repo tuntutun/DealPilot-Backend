@@ -2191,21 +2191,7 @@ def start(kernel_path, data_path, bridge, token, search_profiles=None, build_inf
     if search_profiles:
         seed_pc_search_profiles(runtime.visual_profiles, str(search_profiles))
 
-    from quick_shopping import dispatch as quick_dispatch
-
     class SessionHandler(server._Handler):
-        def _get(self, path, segments, query):
-            if path == '/api/quick-shopping':
-                return self._json(*quick_dispatch(bridge, runtime, {'action': 'status'}))
-            return super()._get(path, segments, query)
-
-        def _post(self, path, segments):
-            if path == '/api/quick-shopping':
-                if self.headers.get('X-DealPilot-Quick') != '1':
-                    raise server.RequestError(403, 'explicit_quick_request_required')
-                return self._json(*quick_dispatch(bridge, runtime, self._body()))
-            return super()._post(path, segments)
-
         def _guard(self):
             super()._guard()
             cookies = dict(pair.strip().split('=', 1) for pair in self.headers.get('Cookie', '').split(';') if '=' in pair)

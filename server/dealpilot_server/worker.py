@@ -70,6 +70,8 @@ class Worker:
         self.host = None
         self.info = None
         self._start_lock = threading.Lock()
+        from .floating_compare import CompareSession
+        self.compare = CompareSession(self.ark, self.data_dir)
 
     def start_kernel(self, build_info):
         with self._start_lock:
@@ -99,25 +101,12 @@ class Worker:
         if fn == 'check_search':
             from .checks import check_search
             return json.dumps(check_search(self.ark), ensure_ascii=False)
-        if fn == 'quick_catalog':
-            if self.host is None:
-                return json.dumps({'ok': False})
-            from quick_shopping import catalog
-            try:
-                state = json.loads(self.host.status())
-                if state.get('active_task_id') or state.get('queued_task_ids'):
-                    return json.dumps({'ok': False})
-                return json.dumps({'ok': True, 'routes': catalog()}, ensure_ascii=False)
-            except (OSError, TypeError, ValueError):
-                return json.dumps({'ok': False})
-        if fn == 'quick_vision':
-            from .quick_vision import read_frame
+        if fn in ('start_compare', 'compare_control', 'compare_vision'):
             if self.host is None or len(args) != 1 or not isinstance(args[0], dict):
-                return json.dumps({'ok': False})
-            try:
-                return json.dumps(read_frame(self.ark, self.data_dir, args[0]), ensure_ascii=False)
-            except (OSError, ValueError, KeyError, TypeError):
-                return json.dumps({'ok': False})
+                return json.dumps({'ok': False, 'error': 'upgrade'})
+            status = json.loads(self.host.status())
+            busy = bool(status.get('active_task_id') or status.get('queued_task_ids'))
+            return json.dumps(self.compare.call(fn, args[0], busy), ensure_ascii=False)
         if fn not in CALLS:
             raise ValueError('unknown call')
         if self.host is None:

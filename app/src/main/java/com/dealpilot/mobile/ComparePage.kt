@@ -1,0 +1,194 @@
+package com.dealpilot.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class CompareHold(val hint: String) : Exception(hint)
+internal class CompareExit(val hint: String) : Exception(hint)
+internal class CompareNext(val hint: String) : Exception(hint)
+
+internal fun JSONObject.box() = getJSONObject("bounds").let {
+    Box(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
+}
+internal enum class ReadAction { HOME, SEARCH, FOCUS, TYPE, SUBMIT, DETAIL, PANEL, OPTION, CART, FORWARD, BACKWARD }
+
+internal data class Listing(val shop: String, val title: String, val node: JSONObject) {
+    val key = shop.keyText() + "|" + title.keyText()
+}
+
+internal class ComparePage(val state: JSONObject, val frame: Long) {
+    val width = state.getInt("width")
+    val height = state.getInt("height")
+    val window = state.getInt("windowId")
+    val pkg = state.getString("packageName")
+    val nodes = state.getJSONArray("targets").objects()
+    private val byId = nodes.associateBy { it.getString("ref") }
+    fun node(id: String) = byId[id]
+    fun label(n: JSONObject) = GuidedSurface.navigationLabel(n.optString("text"))
+    val cells = nodes.map { n ->
+        Cell(n.optString("text").trim(), n.box(), if (n.isNull("checked")) null else n.getBoolean("checked"),
+            n.getString("ref"), n.optBoolean("selected"))
+    }
+    val cart = state.has("cartPageEvidence") || CartSurface.selectedCartTab(state) ||
+        CartSurface.hasHeading(state) && cells.any { it.y > height*.74 && it.text.contains("结算") }
+    val blocked = cells.any { limits.containsMatchIn(it.text) }
+    val protected = GuidedSurface.protectedShop(state) || cells.any { gate.containsMatchIn(it.text) }
+    val sheet = cells.any { heading.matches(it.label) } && cells.any {
+        it.label.matches(Regex("数量|购买数量|已选.*|确定|加入购物车")) }
+    val headedCart = CartSurface.hasHeading(state) && !sheet &&
+        cells.none { it.y > height*.65 && it.label in setOf("加入购物车","立即购买") }
+    private val resultsHeader = cells.any { it.y < height*.38 &&
+        Regex("^(综合|销量|筛选|价格排序|京东物流)$|显示模式[,，]|搜索栏内容").containsMatchIn(it.label) }
+    val detail = sheet || !resultsHeader && cells.any { it.y > height*.65 &&
+        it.label in setOf("加入购物车","加购物车","立即购买","选规格","加入购物袋") }
+    val searchField get() = nodes.singleOrNull { it.optBoolean("editable") && it.box().bottom < height*.28 }
+    val globalSearch = cells.none { it.y < height*.28 && localSearch.containsMatchIn(it.text) }
+    val suggestions = cells.any { it.label in setOf("历史搜索","搜索历史","猜你想搜","搜索发现","热门搜索","最近搜索","清空历史") }
+    val identity get() = listOf(pkg,window,width,height)
+    val selected get() = cells.filter { (it.selected || it.checked == true || it.label.startsWith("已选")) &&
+        safeText(it.text) && it.y < height*.94 && it.label !in setOf("商品","详情","评价","推荐") }.map { it.text }.distinct()
+    val qty get() = cells.mapNotNull { quantity.matchEntire(it.text.replace(" ",""))?.groupValues?.get(1)?.toIntOrNull() }
+        .distinct().singleOrNull() ?: cells.singleOrNull { n ->
+            sheet && n.text.matches(Regex("[1-9][0-9]{0,2}")) && n.x > width*.55 &&
+                cells.any { it.text in setOf("+","＋") && it.x>n.x && kotlin.math.abs(it.y-n.y)<height*.018 }
+        }?.text?.toIntOrNull() ?: 0
+
+    private fun clickable(n: JSONObject) = n.optBoolean("clickable") && n.optBoolean("enabled") &&
+        !n.optBoolean("editable") && n.isNull("checked") && Box(0,0,width,height).contains(n.box())
+    private fun descendant(n: JSONObject, root: JSONObject): Boolean {
+        var at = n
+        repeat(40) {
+            if (at === root) return true
+            at = byId[at.optString("parentRef")] ?: return false
+        }
+        return false
+    }
+
+    // Search-result cards must be independently actionable containers, never a price or + button.
+    fun listings(): List<Listing> {
+        if (cart || detail || !globalSearch || suggestions || !resultsHeader) return emptyList()
+        return nodes.mapNotNull { n ->
+            val r = n.box()
+            if (!clickable(n) || r.top < height*.095 || r.height !in height/10..height*59/100 ||
+                r.width < width*.34 || n.optString("className").endsWith("Button") ||
+                unsafe.containsMatchIn(label(n)) || n.optBoolean("scrollable")) return@mapNotNull null
+            val words = nodes.filter { descendant(it,n) && r.contains(it.box()) }.map(::label).filter { it.isNotBlank() }
+            if (words.none { Regex("[¥￥]\\s*\\d|\\d+(?:\\.\\d+)?元").containsMatchIn(it) }) return@mapNotNull null
+            val shop = words.firstOrNull { shopName.matches(it) && safeText(it) }.orEmpty().removePrefix("逛过的店")
+            val title = words.map { word ->
+                word.substringBefore('｜').substringBefore('￥').substringBefore('¥')
+                    .substringBefore("新人到手价").substringBefore("已售").take(110).trim()
+            }.filter { it != shop && it.length >= 5 && safeText(it) }
+                .maxByOrNull { it.length } ?: return@mapNotNull null
+            if (title.length < 4) return@mapNotNull null
+            Listing(shop,title,n)
+        }.sortedBy { it.node.box().top }.distinctBy { it.key }
+    }
+
+    fun scrollNode(forward: Boolean) = nodes.filter { it.optBoolean("verticalScroll") &&
+        it.optBoolean(if (forward) "scrollForward" else "scrollBackward") &&
+        it.box().width >= width*.63 && it.box().height > height*.35 }.maxByOrNull { it.box().height }
+
+    fun options(): List<JSONObject> = if (!sheet || cart) emptyList() else nodes.filter { n ->
+        val r = n.box()
+        clickable(n) && !heading.matches(label(n)) && !n.optString("className").endsWith("EditText") &&
+            cells.any { it.y <= r.top && heading.matches(it.label) } &&
+            !nodes.any { it !== n && descendant(it,n) && unsafe.containsMatchIn(label(it)) } &&
+            r.top > height*.18 && r.bottom < height*.90 && r.width < width*.75 &&
+            r.height < height*.13 && label(n).length in 1..38 && safeText(label(n)) &&
+            label(n) !in setOf("数量","返回","评价","商品","详情","更多","关闭","×","+","-","＋","－","店铺","购物车","首页","规格说明","尺码表")
+    }.take(60)
+
+    private fun parent(n: JSONObject) = byId[n.optString("parentRef")]
+    private fun homeLabel(n: JSONObject): String {
+        val holder = parent(n)
+        if (label(n).isBlank() && holder != null && !holder.optBoolean("clickable") &&
+            holder.box().contains(n.box()) && n.box().width > width*.55 && label(holder) == "搜索栏" &&
+            nodes.count { parent(it) === holder && clickable(it) && it.box().width > width*.55 } == 1)
+            return label(holder)
+        return label(n)
+    }
+    private fun entryState(n: JSONObject): JSONObject {
+        if (homeLabel(n)==label(n)) return state
+        // A standalone non-clickable search heading can own one full-width clickable child.
+        val copy = JSONObject(state.toString())
+        copy.getJSONArray("targets").objects().single { it.getString("ref")==n.getString("ref") }
+            .put("text",homeLabel(n))
+        return copy
+    }
+    private fun containedLabel(n: JSONObject, accept: (String) -> Boolean): Boolean {
+        if (accept(label(n))) return true
+        if (label(n).isNotBlank()) return false
+        val children = nodes.filter { parent(it) === n && label(it).isNotBlank() }
+        val child = children.singleOrNull() ?: return false
+        return !child.optBoolean("clickable") && n.box().contains(child.box()) && accept(label(child))
+    }
+
+    fun find(op: ReadAction): JSONObject? = when (op) {
+        ReadAction.FORWARD, ReadAction.BACKWARD -> scrollNode(op == ReadAction.FORWARD)
+        ReadAction.FOCUS, ReadAction.TYPE -> searchField
+        else -> nodes.filter { n ->
+            val name = label(n)
+            val r = n.box()
+            clickable(n) && !unsafe.containsMatchIn(name) && when (op) {
+                ReadAction.HOME -> name in setOf("首页","首页未选中","首页 未选中") && r.top > height*.76
+                ReadAction.SEARCH -> globalSearch && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") && r.top < height*.25
+                ReadAction.SUBMIT -> globalSearch && containedLabel(n) { it == "搜索" } && r.bottom < height*.28 && searchField != null
+                ReadAction.CART -> !cart && !sheet && containedLabel(n) { GuidedSurface.namedCartControl(it) } &&
+                    (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38
+                ReadAction.PANEL -> detail && !sheet && !cart && Regex("^(?:选规格|选择规格|已选|选择颜色|选择尺码|规格)(?:[:： ，,].*)?$").matches(name)
+                else -> false
+            }
+        }.let { found ->
+            if (op == ReadAction.SEARCH) found.filter { n ->
+                found.none { outer -> outer !== n && descendant(n,outer) && outer.box() == n.box() }
+            }.singleOrNull() else found.singleOrNull()
+        }
+    }
+
+    /** Bind to a fresh node in the same window, and check its role again immediately before dispatch. */
+    fun rebind(old: ComparePage, n: JSONObject, op: ReadAction, query: String): JSONObject? {
+        if (protected || blocked || identity != old.identity || !state.optBoolean("screenReady") ||
+            old.node(n.optString("ref")) !== n || !globalSearch && op in searchOps) return null
+        val live = nodes.singleOrNull { BoundButton.same(n,it) && it.optBoolean("enabled") &&
+            it.optBoolean("editable") == n.optBoolean("editable") && it.optBoolean("clickable") == n.optBoolean("clickable") }
+            ?: return null
+        if (cart && op !in setOf(ReadAction.HOME,ReadAction.FORWARD,ReadAction.BACKWARD)) return null
+        val allowed = when (op) {
+            ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
+                listings().count { it.key == item.key && it.node === live } == 1
+            } == true
+            ReadAction.OPTION -> old.options().any { it === n } && options().any { it === live } &&
+                !live.optBoolean("selected") && old.selected == selected
+            ReadAction.SEARCH -> {
+                val fresh = entryState(live)
+                val bound = fresh.getJSONArray("targets").objects().single { it.getString("ref")==live.getString("ref") }
+                old.find(op) === n && find(op) === live && SearchEntryGuard.stable(old.entryState(n),fresh,bound)
+            }
+            ReadAction.TYPE, ReadAction.SUBMIT, ReadAction.FOCUS -> {
+                val submit = op == ReadAction.SUBMIT
+                val field = searchField ?: return null
+                val intent = if (submit) "SUBMIT_SEARCH" else "TYPE_SEARCH"
+                (op == ReadAction.FOCUS || field.optBoolean("focused") || submit) &&
+                    (!submit || field.optString("value") == query) &&
+                    query.length in 1..60 && SearchInputGuard.stable(old.state,state,live,intent)
+            }
+            else -> find(op) === live && old.find(op) === n
+        }
+        return live.takeIf { allowed }
+    }
+
+    companion object {
+        val unsafe = Regex("购物袋|加购|加入|放入|领券|减购|领红包|自动|去使用|试用|退款|领补贴|收货|退货|修改|收取|清空|预订|抢购|保存|完成|换购|送礼|评价|客服|领用|优惠|领取|购买|下单|支付|结算|付款|确认|确定|提交|勾选|全选|删除|移除|开通|关注|收藏|分享|同意|授权|立即抢|订阅|拍下|兑换|去抢|一键|秒杀|切换账号|联系客服")
+        val limits = Regex("操作.{0,4}频繁|访问受限|账号异常|访问过于频繁")
+        val gate = Regex("验证码|安全验证|滑块|请先登录|请登录|立即登录|账号登录|短信登录|人脸识别|确认订单|收银台|输入密码")
+        val personal = Regex("地址|配送至|收货|送至|定位|电话|联系人|[0-9]{3}[*＊]{3,}|1[3-9][0-9]{9}|@|://|订单号|账号|隐私|昵称|小区|门牌")
+        val shopName = Regex("^.{1,40}(?:旗舰店|专卖店|专营店|自营店|自营|店铺|超市|商行|商城|官方店|小店|折扣店|品牌店)$")
+        private val heading = Regex("""(?:颜色分类|颜色|尺码|鞋码|尺寸|规格分类|套餐类型|选择规格|版本|款式|容量|型号|内存容量)(?:[（(]\d+[)）])?""")
+        private val localSearch = Regex("店内|搜本店|搜店铺|外卖搜索|秒送搜索|小时达搜索|附近门店搜索|搜索店内")
+        private val quantity = Regex("(?:购买)?数量[:：]?([1-9][0-9]{0,2})(?:件|双|个)?")
+        private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT)
+        fun safeText(s: String) = s.isNotBlank() && s.length <= 120 && !personal.containsMatchIn(s) &&
+            !gate.containsMatchIn(s) && !unsafe.containsMatchIn(s) && !limits.containsMatchIn(s)
+    }
+}
