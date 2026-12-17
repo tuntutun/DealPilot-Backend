@@ -71,6 +71,7 @@ class MobileService : Service() {
         val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notifications.createNotificationChannel(NotificationChannel("mobile-task", "手机任务运行", NotificationManager.IMPORTANCE_LOW))
         startForeground(71, notification(null))
+        scope.launch { runCatching { CompareHistory.migrate(this@MobileService) } }
         scope.launch(Dispatchers.Main) {
             while (true) {
                 bindComparison()
@@ -167,6 +168,7 @@ class MobileService : Service() {
             }
         }
         if (intent?.action == "show_progress") PhoneAccessibilityService.instance?.showProgress()
+        if (intent?.action=="pause" && comparePhone?.comparison?.pauseFromNotification()==true) return START_STICKY
         if (intent?.action in setOf("pause", "resume", "cancel")) scope.launch {
             runCatching { controller.control(intent!!.action!!) }
         }

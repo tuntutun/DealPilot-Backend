@@ -11,6 +11,7 @@ internal interface ReplayJournal {
 
 internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "") {
     var identified = false
+    var priceVerified = true
     var plan: JSONObject? = null
     var labels = listOf<String>()
     var window = -1
@@ -23,7 +24,8 @@ internal class CartReplay(val add: String, val check: Boolean, val journal: Repl
     var markTried = false
     var note = "未加购"
     val near get() = plan?.let { it.optString("match")!="same" || !it.optBoolean("equivalent") } ?: true
-    val canAdd get() = identified && (add=="near" || add=="same" && !near)
+    val verified get() = identified && priceVerified && plan?.optBoolean("needsEvidence") == false
+    val canAdd get() = verified && (add=="near" || add=="same" && !near)
     fun target(qty: Int): CartTarget {
         val p = requireNotNull(plan)
         return CartTarget(p.getString("shop"),p.getString("item"),p.specs(),qty)
@@ -71,7 +73,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
 
     private suspend fun once(kind: String, audit: String = "", send: suspend ()->Boolean) {
         if (replay.pending.isNotBlank() || kind=="add" && (!replay.canAdd || replay.locked) ||
-            kind=="check" && (!replay.identified || !replay.check || replay.markTried)) throw CompareExit("已停止重复操作")
+            kind=="check" && (!replay.verified || !replay.check || replay.markTried)) throw CompareExit("已停止重复操作")
         val id=UUID.randomUUID().toString().replace("-","")
         if (!replay.journal.store(id,site,kind)) throw CompareExit("未能保存操作记录，已停止")
         replay.locked=true
@@ -84,6 +86,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         val grant=request("compare_control",bound("prepare").put("audit",audit))
         if (grant.optString("operation")!=id) throw CompareExit("操作授权未确认")
         if (kind=="add") replay.note="加购待确认"
+        r.written=true
         log("dispatch $kind $id")
         if (!send()) {
             if (kind=="add") replay.note="未加购"
@@ -127,6 +130,15 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             if (after || replay.locked)
                 throw CompareHold("还没看到${site.title}目标商品，请核对购物车后继续，不会再加一次")
             if (!read.absent) throw CompareHold("还没确认车里有没有，请让目标行或完整购物车可见后继续")
+            if (!replay.verified) {
+                val reason=when {
+                    !replay.identified -> "原型号未确认"
+                    !replay.priceVerified -> "原购物车未核价"
+                    else -> "规格仍待确认"
+                }
+                replay.note="仅供参考，未加购或勾选"
+                throw CompareHold(reason+"，请核对"+wanted.item+" "+wanted.specs.joinToString(" ")+"，不会自动加购或勾选")
+            }
             r.step=CompareStep.RESTORE
             return
         }
@@ -143,7 +155,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         } else if (!after) replay.note="复用已有商品，未加购"
         if (!mark.checked) {
             if (read.selected!=0) throw CompareHold("请先确认其他商品未勾选，我不会改动其他行")
-            if (!replay.identified || !replay.check || replay.markTried) throw CompareHold("请在${site.title}只勾选这件商品后继续")
+            if (!replay.verified || !replay.check || replay.markTried) throw CompareHold("请在${site.title}只勾选这件商品后继续")
             status("正在勾选${site.title}的目标商品")
             once("check") { ui.checkOne(site,wanted,mark) }
             return
@@ -201,7 +213,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             replay.note="未自动加购"
             replay.locked=true
             r.step=CompareStep.RECONCILE
-            val reason=if (!replay.identified) "原型号未确认，请核实该候选" else if (replay.near) "近似款，"+replay.plan!!.getString("reason") else "规格和件数已选好"
+            val reason=if (!replay.priceVerified) "原购物车未核价，不自动加购或勾选" else if (!replay.identified) "原型号未确认，请核实该候选" else if (replay.near) "近似款，"+replay.plan!!.getString("reason") else "规格和件数已选好"
             throw CompareHold("$reason。若接受，请手动加购后继续")
         }
         if (r.calls>=10) throw CompareExit("识别次数不足以复核，未加购")
@@ -218,7 +230,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         val audit=answer.getString("requestId")
         log("model preadd $audit calls=${r.calls}")
         val result=answer.getJSONObject("result")
-        if (!result.getBoolean("confirmed") || result.getInt("qty")!=r.qty || result.specs().isEmpty() ||
+        if (result.optBoolean("needsEvidence") || !result.getBoolean("confirmed") || result.getInt("qty")!=r.qty || result.specs().isEmpty() ||
             result.getString("match")=="skip" || CompareResult.conflicts(r.selection!!.specs(),result.specs()))
             throw CompareNext("实际选择未通过复核，"+result.getString("reason"))
         if (result.getString("match")=="near") {

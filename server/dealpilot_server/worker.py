@@ -101,12 +101,17 @@ class Worker:
         if fn == 'check_search':
             from .checks import check_search
             return json.dumps(check_search(self.ark), ensure_ascii=False)
-        if fn in ('start_compare', 'compare_control', 'compare_vision'):
-            if self.host is None or len(args) != 1 or not isinstance(args[0], dict):
+        if fn in ('start_compare', 'compare_control', 'compare_vision', 'compare_status'):
+            if len(args) != 1 or not isinstance(args[0], dict):
                 return json.dumps({'ok': False, 'error': 'upgrade'})
-            status = json.loads(self.host.status())
-            busy = bool(not status.get('ready') or status.get('queued_task_ids') or
-                        status.get('active_task_id') and status.get('active_task_status') != 'PAUSED')
+            status = json.loads(self.host.status()) if self.host else {}
+            busy = False
+            if not status.get('ready'):
+                busy = ('offline', '')
+            elif status.get('active_task_id') and status.get('active_task_status') != 'PAUSED':
+                busy = ('chat', status['active_task_id'])
+            elif status.get('queued_task_ids'):
+                busy = ('queued', status['queued_task_ids'][0])
             return json.dumps(self.compare.call(fn, args[0], busy), ensure_ascii=False)
         if fn not in CALLS:
             raise ValueError('unknown call')

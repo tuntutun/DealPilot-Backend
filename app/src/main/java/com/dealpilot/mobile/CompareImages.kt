@@ -6,27 +6,47 @@ import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 
 /** No cart or full-display encoder. Cards and the main product are clipped before leaving the phone. */
+internal data class CompareShot(val bitmap: Bitmap, val mask: CompareMask)
+
 internal object CompareImages {
+    /** The display image is private and mutable. Mask before any OCR, crop or local pixel reads. */
+    fun isolate(bitmap: Bitmap, mask: CompareMask): CompareShot {
+        val canvas=Canvas(bitmap)
+        val pane=mask.pane
+        canvas.save()
+        canvas.clipOutRect(pane.left,pane.top,pane.right,pane.bottom)
+        canvas.drawColor(Color.WHITE)
+        canvas.restore()
+        val blank=Paint().apply { color=Color.WHITE }
+        for (layer in mask.layers) {
+            val b=layer.box
+            canvas.drawRect(b.left.toFloat(),b.top.toFloat(),b.right.toFloat(),b.bottom.toFloat(),blank)
+        }
+        return CompareShot(bitmap,mask)
+    }
+
     fun ocr(records: JSONArray) = records.objects().map {
         val b = it.getJSONArray("bounds")
         Cell(it.getString("text").trim(), Box(b.getInt(0), b.getInt(1), b.getInt(2), b.getInt(3)))
     }
 
-    fun cart(image: Bitmap, lines: List<Cell>, page: ComparePage): List<Cell> {
+    fun cart(image: Bitmap, lines: List<Cell>, page: ComparePage, mask: CompareMask?=null): List<Cell> {
         val w = image.width
         val h = image.height
         val stride = w * 15 / 100
         val top = h / 10
         val pixels = IntArray(stride * (h*75/100))
         image.getPixels(pixels,0,stride,0,top,stride,h*75/100)
-        val checks = page.cells.filter { it.checked != null && it.x < w*.18 }
+        val native=mask?.visible(page.cells) ?: page.cells
+        val checks = native.filter { it.checked != null && it.x < w*.18 }
         val found = if (checks.none { it.y < h*.8 }) CompareCartChecks.detect(w,h,pixels,stride,top) else checks
         // Preserve native quantity and +/- labels if the OCR engine lost the row stepper.
-        val quantity = page.cells.filter { c ->
+        val quantity = native.filter { c ->
             c.x > w*.6 && c.y < h*.84 && c.text.matches(Regex("""(?:数量[:：]?|[xX×])?[0-9]{1,3}|[+＋−-]""")) &&
                 lines.none { it.rect.overlaps(c.rect) && it.text == c.text }
         }
-        return lines + found + quantity
+        val cells=lines+found+quantity
+        return mask?.visible(cells) ?: cells
     }
 
     fun productBox(p: ComparePage, words: List<Cell>): Box {

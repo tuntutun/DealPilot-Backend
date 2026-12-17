@@ -98,7 +98,13 @@ internal class ObservedSearch(
             }
             // Set first so cancellation after dispatch cannot cause a second submission.
             state.submitted=true
-            if (ui.act(site,p,op,q=q)) {
+            val sent=try { ui.act(site,p,op,q=q) } catch (hold: CompareHold) {
+                // A visibility or binding hold happens before performAction. A cancellation
+                // has no such guarantee, so leave submitted=true if cancellation escapes.
+                state.submitted=false
+                throw hold
+            }
+            if (sent) {
                 submittedHere=true
                 status("已提交，正在等${site.title}搜索结果")
             } else state.submitted=false

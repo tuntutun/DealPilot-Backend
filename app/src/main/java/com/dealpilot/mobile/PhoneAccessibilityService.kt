@@ -7,6 +7,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.Region
+import android.graphics.RegionIterator
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -92,9 +94,62 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     internal fun compareCovered(state: JSONObject, box: Box) = pointCovered(state,box.x,box.y)
 
+    /** Re-query at dispatch. Never let masked pixels make an unsafe tap permissible. */
+    internal fun compareMask(site: Store, window: Int): CompareMask {
+        if (!compareReady()) throw CompareHold("请解锁手机后继续")
+        val stack=windows
+        val active=stack.singleOrNull { it.id==window } ?: throw CompareHold("请回到刚才的购物页面")
+        val app=applicationRoot(stack)
+        if (app?.windowId!=window || app.packageName?.toString()!=site.pkg)
+            throw CompareHold("请切回"+site.title)
+        if (active.displayId!=Display.DEFAULT_DISPLAY) throw CompareHold("请回到手机主屏")
+        val pane=Rect().also { active.getBoundsInScreen(it) }
+        if (pane.isEmpty) throw CompareHold("请让购物页面完整显示")
+        val layers=mutableListOf<CompareLayer>()
+        for (w in stack) {
+            if (w.id==window || w.displayId!=active.displayId) continue
+            val owner=w.root?.packageName?.toString()
+            if (w.type==AccessibilityWindowInfo.TYPE_APPLICATION && owner!=site.pkg)
+                throw CompareHold("请先关闭分屏或小窗")
+            if (w.layer<=active.layer && w.type!=AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            val source=when {
+                w.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD -> CoverSource.KEYBOARD
+                CompareWindow.wasOurs(w.id) || owner==packageName -> CoverSource.OWN
+                w.type==AccessibilityWindowInfo.TYPE_SYSTEM && (owner==null || owner=="android" ||
+                    owner=="com.android.systemui") -> CoverSource.SYSTEM
+                else -> CoverSource.OTHER
+            }
+            // An accessibility menu can own a full-display surface with only a narrow active region.
+            val region=Region().also { w.getRegionInScreen(it) }
+            val bounds=Rect().also { w.getBoundsInScreen(it) }
+            if (region.isEmpty && bounds.isEmpty) throw CompareHold("无法确认上层窗口的范围，请稍后继续")
+            val iterator=RegionIterator(region)
+            val part=Rect()
+            val pieces=mutableListOf<Rect>()
+            while (pieces.size<=32 && iterator.next(part)) pieces+=Rect(part)
+            val areas=when {
+                pieces.isEmpty() -> listOf(bounds)
+                pieces.size>32 -> listOf(region.bounds)
+                else -> pieces
+            }
+            for (r in areas) {
+                if (!r.intersect(pane)) continue
+                layers+=CompareLayer(w.id,w.type,source,Box(r.left,r.top,r.right,r.bottom))
+            }
+        }
+        return CompareMask(Box(pane.left,pane.top,pane.right,pane.bottom),layers)
+    }
+
+    internal fun compareTarget(site: Store, window: Int, box: Box, field: String) {
+        val mask=compareMask(site,window)
+        if (!mask.pane.contains(box)) throw CompareHold("请让${field}完整显示")
+        mask.requireIsolated()
+        mask.requireVisible(box,field)
+    }
+
     /** The coordinate comes only from two independent local cart observations. No model coordinates. */
     internal suspend fun openCartSpec(site: Store, prior: ComparePage, current: ComparePage,
-                                      row: SkuRow, guard: () -> Unit): Boolean {
+                                      row: SkuRow, guard: () -> Unit, onDispatch: () -> Unit): Boolean {
         val arrow=row.arrow
         fun allowed(p: ComparePage) = p.pkg==site.pkg && p.identity==prior.identity && !p.blocked && !p.protected &&
             (p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")) && !p.sheet &&
@@ -103,8 +158,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             p.cells.none { c -> c.rect.overlaps(arrow) && (c.checked!=null ||
                 Regex("领券|优惠|明细|结算|支付|下单|删除|移除|全选|加购|购买|增加数量|减少数量|确认|保存|^[+＋−-]$").containsMatchIn(c.label)) }
         if (!allowed(current)) return false
-        val image=compareImage(site,current.window,guard)
+        val shot=compareImage(site,current.window,guard)
+        val image=shot.bitmap
         try {
+            shot.mask.requireVisible(arrow,"灰色规格箭头")
             if (image.width!=prior.width || image.height!=prior.height) return false
             val test=Box(arrow.left-prior.width/30,arrow.top-prior.height/180,arrow.right,arrow.bottom+prior.height/180)
             val check=CartSpecArrow.find(prior.width,prior.height,test,image::getPixel) ?: return false
@@ -112,10 +169,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         } finally { image.recycle() }
         val last=comparePage(site).page
         if (!allowed(last) || current.selected!=last.selected || current.qty!=last.qty) return false
-        return dispatchCompareMark(arrow,guard)
+        compareTarget(site,last.window,arrow,"灰色规格箭头")
+        return dispatchCompareMark(arrow,guard,onDispatch)
     }
 
-    internal suspend fun checkCompareRow(site: Store, p: ComparePage, mark: CartMark, guard: ()->Unit): Boolean {
+    internal suspend fun checkCompareRow(site: Store, p: ComparePage, mark: CartMark, guard: ()->Unit,
+                                         onDispatch: () -> Unit): Boolean {
         val box=mark.box
         val row=mark.row
         fun safe(page: ComparePage) = page.pkg==site.pkg && page.identity==p.identity && !page.sheet &&
@@ -126,8 +185,11 @@ class PhoneAccessibilityService : AccessibilityService() {
             page.cells.none { it.rect.overlaps(box) && (it.checked==true ||
                 Regex("店铺|全选|全店|领券|结算|支付|下单|删除|移除|数量|购买|确认|保存").containsMatchIn(it.label)) }
         if (!safe(p)) return false
-        val image=compareImage(site,p.window,guard)
+        val shot=compareImage(site,p.window,guard)
+        val image=shot.bitmap
         try {
+            shot.mask.requireVisible(box,"商品勾选框")
+            shot.mask.requireVisible(row.arrow,"灰色规格箭头")
             if (image.width!=p.width || image.height!=p.height) return false
             val stride=p.width*15/100
             val top=p.height/10
@@ -143,10 +205,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         } finally { image.recycle() }
         val last=comparePage(site).page
         if (!safe(last) || last.selected!=p.selected) return false
-        return dispatchCompareMark(box,guard)
+        compareTarget(site,last.window,box,"商品勾选框")
+        return dispatchCompareMark(box,guard,onDispatch)
     }
 
-    private suspend fun dispatchCompareMark(arrow: Box, guard: ()->Unit): Boolean {
+    private suspend fun dispatchCompareMark(arrow: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
         guard()
         val path=Path().apply { moveTo(arrow.x.toFloat(),arrow.y.toFloat()) }
         return withTimeout(2000) { suspendCancellableCoroutine { continuation ->
@@ -159,32 +222,33 @@ class PhoneAccessibilityService : AccessibilityService() {
                     if (continuation.isActive) continuation.resume(false)
                 }
             },null)
-            if (!sent && continuation.isActive) continuation.resume(false)
+            // Screenshot and tree verification can outlast the expected-click timeout.
+            // Register only after Android accepts this gesture on the service thread.
+            if (sent) onDispatch() else if (continuation.isActive) continuation.resume(false)
         } }
     }
 
-    internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit): Bitmap {
+    internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit): CompareShot {
         val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
         if (wait > 0) delay(wait)
         guard()
-        // Window removal can lag behind WM.removeViewImmediate. Wait for an unobscured frame.
-        repeat(4) { attempt ->
-            if (attempt>0) delay(140)
-            guard()
-            val visible = windows
-            val active = visible.singleOrNull { it.id == window } ?: throw CompareHold("请回到刚才的购物页面")
-            if (compareStore()!=site || applicationRoot(visible)?.windowId!=window)
-                throw CompareHold("请切回"+site.title)
-            val pane = Rect().also { active.getBoundsInScreen(it) }
-            val inner = Rect(pane.left,pane.top+pane.height()/12,pane.right,pane.bottom-pane.height()/12)
-            val obstruction = visible.firstOrNull { w -> w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
-                w.layer > active.layer && Rect.intersects(inner,Rect().also { w.getBoundsInScreen(it) }) }
-            if (obstruction==null)
-                return try { screenshotOnce() } finally { lastScreenshotAt = android.os.SystemClock.elapsedRealtime() }
-            if (attempt==3 && obstruction.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD)
-                throw CompareHold("请收起键盘后继续")
+        val before=compareMask(site,window)
+        before.requireIsolated()
+        val image=try { screenshotOnce(mutable=true) } finally {
+            lastScreenshotAt=android.os.SystemClock.elapsedRealtime()
         }
-        throw CompareHold("请移开挡住商品的浮窗")
+        try {
+            guard()
+            val after=compareMask(site,window)
+            val mask=before.union(after)
+            mask.requireIsolated()
+            if (before.layers.toSet()!=after.layers.toSet())
+                throw CompareHold("上层窗口正在移动，正在重新观察","window_moving")
+            return CompareImages.isolate(image,mask)
+        } catch (e: Throwable) {
+            image.recycle()
+            throw e
+        }
     }
     private val epoch = UUID.randomUUID().toString()
     private var revision = 0L
@@ -635,12 +699,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private suspend fun screenshotOnce(): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
+    private suspend fun screenshotOnce(mutable: Boolean=false): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 val buffer = result.hardwareBuffer
                 val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                val copy = hardware?.copy(Bitmap.Config.ARGB_8888, false)
+                val copy = hardware?.copy(Bitmap.Config.ARGB_8888, mutable)
                 hardware?.recycle(); buffer.close()
                 if (continuation.isActive) {
                     if (copy != null) continuation.resume(copy) else continuation.resumeWithException(ScreenshotFailure(-1))

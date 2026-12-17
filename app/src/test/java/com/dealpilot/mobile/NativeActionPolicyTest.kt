@@ -8,6 +8,21 @@ class NativeActionPolicyTest {
     private fun action(command: String = "dealpilot://settings", source: String? = local, mainFrame: Boolean = true, gesture: Boolean = true) =
         NativeActionPolicy.action(command, source, local, mainFrame, gesture)
 
+    @Test fun historyActionsRequireAVisibleLocalMainFrameGestureAndAnExactTaskId() {
+        val id="f".repeat(32)
+        val url="dealpilot://compare-resume?id=$id"
+        fun parse(u:String=url,page:String=local,top:Boolean=true,gesture:Boolean=true) =
+            NativeActionPolicy.compareAction(u,page,local,top,gesture)
+        for (op in listOf("resume","pause","stop","repeat","archive","unarchive","delete","source","target"))
+            assertEquals(op to id,parse("dealpilot://compare-$op?id=$id"))
+        assertNull(parse(page="https://example.com/"))
+        assertNull(parse(page=local+"artifacts/index.html"))
+        assertNull(parse(gesture=false))
+        assertNull(parse(top=false))
+        for (bad in listOf(url+"0",url+"#",url+"&id="+id,url.replace("resume","checkout"),url.dropLast(1)))
+            assertNull(parse(bad))
+    }
+
     @Test fun taskRoutesAcceptOnlyBoundedRecordIdsNeverUrlsOrScripts() {
         assertEquals("0b218065-7bfe-4d11-a182-5b729f52d51c", NativeActionPolicy.taskId("0b218065-7bfe-4d11-a182-5b729f52d51c"))
         assertEquals("task_12", NativeActionPolicy.taskId("task_12"))
