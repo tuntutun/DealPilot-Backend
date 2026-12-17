@@ -147,15 +147,22 @@ internal object CartReader {
 }
 
 internal object CompareResult {
-    // A normalised EU size is a veto only for a direct contradiction. Other scales,
+    // Only explicit comparable sizes or storage capacities are vetoes. Other scales,
     // units, colours and missing labels are left to the multimodal evidence.
     fun conflicts(a: List<String>, b: List<String>): Boolean {
         val pattern = Regex("""^(?:鞋码|尺码|欧码|EU)?([2-5][0-9](?:\.5)?)(?:码)?$""", RegexOption.IGNORE_CASE)
         fun size(values: List<String>) = values.mapNotNull {
             pattern.matchEntire(it.keyText())?.groupValues?.get(1)
         }.distinct().singleOrNull()
-        val first = size(a) ?: return false
-        return size(b)?.let { it != first } ?: false
+        val first = size(a)
+        if (first != null && size(b)?.let { it != first } == true) return true
+        // Ignore unlabelled numbers and interchangeable units. Do not compare RAM to storage.
+        val storage = Regex("""^(?:存储容量|存储|容量|ROM)?(?:(?:\d{1,2})(?:GB|G)?\+)?(64|128|256|512|1024|2048)(?:GB|G)$""", RegexOption.IGNORE_CASE)
+        fun capacity(values: List<String>) = values.mapNotNull {
+            storage.matchEntire(it.keyText())?.groupValues?.get(1)
+        }.distinct().singleOrNull()
+        val capacityA = capacity(a) ?: return false
+        return capacity(b)?.let { it != capacityA } ?: false
     }
     fun money(value: Long) = BigDecimal.valueOf(value,2).stripTrailingZeros().toPlainString()
     fun line(site: Store, quote: Quote?, note: String, now: Long): String {
@@ -166,7 +173,7 @@ internal object CompareResult {
     }
 
     fun summary(source: Quote?, target: Quote?, other: Store, equivalent: Boolean, unit: String): String {
-        if (source == null || target == null || source.cents <= 0) return "只展示核实过的购物车合计"
+        if (source == null || target == null || source.cents <= 0 || target.cents <= 0) return "只展示核实过的购物车合计"
         if (!equivalent || source.target.qty != target.target.qty) return "规格或款式有差异，只列两边价格"
         val diff = source.cents - target.cents
         val pct = BigDecimal.valueOf(kotlin.math.abs(diff)).movePointRight(2)

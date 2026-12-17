@@ -10,6 +10,7 @@ import base64
 import hashlib
 import http.client
 import http.server
+import io
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parents[1]
@@ -41,6 +43,7 @@ class FakeArk(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     mode = 'ok'
     seen = []
+    gate = None
 
     def log_message(self, *a):
         pass
@@ -48,6 +51,10 @@ class FakeArk(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         FakeArk.seen.append({'auth': self.headers.get('Authorization'), 'body': body})
+        if FakeArk.gate:
+            entered, release = FakeArk.gate
+            entered.set()
+            release.wait(6)
         if FakeArk.mode == 'slow':
             time.sleep(2)
         if FakeArk.mode == '429':
@@ -234,6 +241,34 @@ class GatewayTests(ServerTestBase):
         self.assertEqual(self.request('GET', '/', {'Cookie': 'dp_mobile_session=nope'})[0], 401)
         self.assertEqual(self.request('POST', '/v1/device/call', {'Authorization': 'Bearer disabled-token'}, b'{}')[0], 401)
         self.assertEqual(self.request('GET', '/healthz')[0], 200)
+
+    def test_vision_does_not_block_heartbeat_through_gateway_and_worker(self):
+        self.assertTrue(self.phone.call('start', {})[1]['ok'])
+        tag = dict(task='b'*32, instance='c'*32, revision=0, protocol=2)
+        admission = dict(tag, source='tb', target='jd', mode='cartReplay',
+                         installed=True, enabled=True, add='off', check=False)
+        self.assertTrue(self.phone.call('start_compare', admission)[1]['ok'])
+        image = io.BytesIO()
+        Image.new('RGB', (80, 100)).save(image, format='JPEG')
+        crops = [base64.b64encode(image.getvalue()).decode()] * 2
+        row = dict(mode='cartSku', title='X201', shop='商场', rowSpec='黑色', qty=1)
+        vision = dict(tag, stage='selection', context=row, crops=crops)
+        entered, release = threading.Event(), threading.Event()
+        FakeArk.mode, FakeArk.gate = 'ok', (entered, release)
+        with ThreadPoolExecutor(1) as pool:
+            request = pool.submit(self.phone.call, 'compare_vision', vision)
+            try:
+                self.assertTrue(entered.wait(4))
+                heartbeat = dict(tag, action='heartbeat', checkpoint=dict(step='CART_SOURCE', seq=1))
+                status, reply = self.phone.post('/v1/device/call', dict(fn='compare_control', args=[heartbeat]), timeout=3)
+                self.assertEqual((200, True, 1), (status, reply['authorizationValid'], reply['calls']))
+                self.assertFalse(request.done())
+                self.assertEqual('CART_SOURCE', self.phone.call('compare_status', tag)[1]['step'])
+            finally:
+                FakeArk.gate = None
+                release.set()
+            self.assertEqual(200, request.result()[0])
+        self.assertTrue(self.phone.call('compare_control', dict(tag, action='stop', revision=1))[1]['ok'])
 
     def test_self_check_runs_on_server(self):
         self.phone.call('start', {})

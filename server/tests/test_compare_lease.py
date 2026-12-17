@@ -1,0 +1,284 @@
+"""Replay the interrupted cart and lost acknowledgements without a phone or a model."""
+import base64
+import io
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'server'), str(ROOT / 'kernel/DealPilot-Algorithm')]
+from dealpilot_server.floating_compare import CompareSession  # noqa: E402
+from dealpilot_server.worker import Worker  # noqa: E402
+
+
+class LeaseTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.clock = 0
+        self.ark = Mock()
+        self.token = dict(protocol=2, task='a'*32, instance='1'*32, revision=0)
+        self.start = dict(source='tb', target='jd', mode='cartReplay', installed=True, enabled=True,
+                          add='near', check=True)
+        self.reset()
+        out = io.BytesIO()
+        Image.new('RGB', (45, 60)).save(out, format='JPEG')
+        self.image = base64.b64encode(out.getvalue()).decode()
+
+    def reset(self):
+        self.session = CompareSession(self.ark, self.directory, lambda: self.clock, lambda: self.clock)
+
+    def admit(self, **kwargs):
+        return self.session.call('start_compare', {**self.token, **self.start, **kwargs})
+
+    def control(self, action, revision, **kwargs):
+        return self.session.call('compare_control', dict(self.token, action=action, revision=revision, **kwargs))
+
+    def status(self, instance='1'*32):
+        return self.session.call('compare_status', dict(protocol=2, instance=instance))
+
+    def vision(self, stage, revision, context, result, count=2):
+        self.ark.answer.return_value = dict(ok=True, content=json.dumps(result))
+        return self.session.call('compare_vision', dict(self.token, stage=stage, revision=revision,
+                                                        context=context, crops=[self.image]*count))
+
+    def source(self):
+        row = dict(mode='cartSku', qty=1, title='X201 跑鞋', shop='商场', rowSpec='黑色')
+        selected = dict(name='运动鞋', item='X201', shop='商场', specs=['黑色'], qty=1,
+                        unit='双', reason='选中框', modelKnown=True, origin='selected', query='X201跑鞋')
+        return row, selected
+
+    def test_dec17_pause_and_four_restarts_return_the_same_accepted_task(self):
+        self.assertTrue(self.admit()['ok'])
+        # Eight pauses at the original relative times, seven foreground continuations.
+        for rev, when in enumerate([.976, 2.297, 3.086, 8.008, 9.237, 12.509, 13.327, 14.863,
+                                    15.962, 20.049, 21.202, 24.480, 25.620, 29.487, 30.623], 1):
+            self.clock = when
+            self.assertTrue(self.control('pause' if rev % 2 else 'reselect', rev,
+                                         checkpoint=dict(step='CART_SOURCE', seq=rev, reason='勾选框'))['ok'])
+        for index, when in enumerate([91.448, 103.208, 106.011, 144.646], 2):
+            self.clock = when
+            response = self.admit(task=str(index)*32, instance=str(index)*32)
+            self.assertEqual(('busy', 'paused', 'a'*32, True),
+                             (response['error'], response['owner'], response['ownerTask'], response['canRecover']))
+            self.assertEqual('勾选框', response['checkpoint']['reason'])
+        self.assertEqual(1, len(self.session.ledger.data['starts']))
+        self.assertTrue(self.control('stop', 16, instance='5'*32)['ok'])
+        self.assertTrue(self.admit(task='b'*32, instance='5'*32)['ok'])
+        self.assertEqual('b'*32, self.status()['task'])
+        self.assertFalse(self.ark.answer.called)
+
+    def test_one_owner_across_simultaneous_admissions_and_double_tap(self):
+        with ThreadPoolExecutor(2) as pool:
+            replies = list(pool.map(lambda task: self.admit(task=task), ['a'*32, 'b'*32]))
+        self.assertEqual(1, sum(r['ok'] for r in replies))
+        accepted = next(r for r in replies if r['ok'])
+        self.assertEqual(accepted, self.admit(task=accepted['task']))
+        self.assertEqual(1, len(self.session.ledger.data['starts']))
+        self.assertEqual('busy', self.admit(task=accepted['task'], instance='2'*32)['error'])
+
+    def test_heartbeat_checkpoint_instance_fencing_and_explicit_recover(self):
+        self.admit()
+        self.clock = 5
+        snapshot = dict(step='CART_SOURCE_TOTAL', seq=3, name='手机', specs=['白色'], qty=1,
+                        firstCents=699900, firstAt=45749, screenshot='not allowed', buttons=[1, 2])
+        self.assertTrue(self.control('heartbeat', 0, checkpoint=snapshot)['ok'])
+        self.control('heartbeat', 0, checkpoint=dict(seq=2, firstCents=0))
+        self.assertNotIn('screenshot', self.session.ledger.path.read_text())
+        self.clock = 19
+        self.assertEqual('running', self.status()['state'])
+        self.assertFalse(self.control('recover', 1, instance='2'*32)['ok'])
+        self.clock = 20
+        status = self.status()
+        self.assertEqual(('interrupted', 160000, 25000),
+                         (status['state'], status['remainingMs'], status['sideMs']))
+        self.assertEqual(699900, status['checkpoint']['firstCents'])
+        self.assertFalse(status['authorizationValid'])
+        self.assertFalse(self.control('resume', 1)['ok'])
+        self.assertFalse(self.control('heartbeat', 0)['ok'])
+        self.clock = 30
+        recovery = self.control('recover', 1, instance='2'*32, add='near', check=True)
+        self.assertTrue(recovery['ok'])
+        self.assertEqual((160000, 25000, 'off', False),
+                         (recovery['remainingMs'], recovery['sideMs'], recovery['add'], recovery['check']))
+        self.assertFalse(self.control('stop', 2)['ok'])
+        self.assertTrue(self.control('pause', 2, instance='2'*32)['ok'])
+        self.assertFalse(self.control('recover', 3)['ok'])
+        self.assertFalse(self.control('stop', 3)['ok'])
+
+    def test_server_restart_keeps_checkpoints_and_budget_but_no_permissions(self):
+        self.admit()
+        self.clock = 3
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        self.control('heartbeat', 0, checkpoint=dict(seq=1, step='OPEN', firstCents=699900))
+        self.clock = 6
+        self.reset()
+        reply = self.status()
+        self.assertEqual('interrupted', reply['state'])
+        self.assertFalse(reply['authorizationValid'])
+        self.assertEqual((1, 174000, 699900), (reply['calls'], reply['remainingMs'], reply['checkpoint']['firstCents']))
+        self.assertFalse(self.control('heartbeat', 0)['ok'])
+        self.assertTrue(self.control('recover', 1, instance='2'*32)['ok'])
+        self.token['instance'] = '2'*32
+        self.assertEqual(2, self.vision('selection', 1, *self.source())['calls'])
+
+    def test_selection_saved_before_next_heartbeat_and_stale_data_cannot_replace_it(self):
+        self.admit()
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        self.assertEqual(['黑色'], self.session.ledger.data['current']['checkpoint']['specs'])
+        self.control('heartbeat', 0, checkpoint=dict(step='CART_SOURCE', seq=1, specs=['蓝色'], qty=2))
+        self.reset()
+        checkpoint = self.status()['checkpoint']
+        self.assertEqual((['黑色'], 1, 'X201'), (checkpoint['specs'], checkpoint['qty'], checkpoint['item']))
+        self.assertNotIn('query', checkpoint)
+
+    def test_target_without_current_price_is_read_only_despite_prior_checkpoint(self):
+        self.admit()
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        self.control('heartbeat', 0, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))
+        self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=2))['ok'])
+        self.assertEqual(('off', False), (self.status()['add'], self.status()['check']))
+        self.assertNotIn('firstCents', self.status()['checkpoint'])
+
+    def test_offline_stop_is_idempotent_after_restart_and_cannot_stop_a_new_task(self):
+        self.admit()
+        self.control('pause', 1)
+        reply = self.control('stop', 2)
+        self.reset()
+        self.assertTrue(self.admit(task='b'*32)['ok'])
+        self.assertEqual(reply, self.control('stop', 2))
+        self.assertFalse(self.control('stop', 3)['ok'])
+        self.assertEqual('b'*32, self.status()['task'])
+        self.assertTrue(self.control('stop', 1, task='b'*32)['ok'])
+        self.assertEqual(600000, self.admit(task='c'*32)['retryAfterMs'])
+
+    def test_after_five_minutes_paused_the_old_stop_can_still_be_acknowledged(self):
+        self.admit()
+        self.control('pause', 1)
+        self.clock = 298
+        self.reset()
+        self.assertEqual('interrupted', self.status()['state'])
+        self.clock = 300
+        self.assertEqual('idle', self.status()['state'])
+        self.assertTrue(self.control('stop', 2)['ok'])
+
+    def test_worker_distinguishes_chat_queue_connection_and_comparison(self):
+        worker = Worker.__new__(Worker)
+        worker.compare = self.session
+        worker.host = Mock()
+        for owner, task, status in [('offline', '', {}), ('queued', 'q', dict(ready=True, queued_task_ids=['q'])),
+                                    ('chat', 'c', dict(ready=True, active_task_id='c'))]:
+            worker.host.status.return_value = json.dumps(status)
+            reply = json.loads(worker.call('compare_status', [self.token]))
+            self.assertEqual((owner, task), (reply['owner'], reply['ownerTask']))
+            self.assertEqual('busy', json.loads(worker.call('start_compare', [self.token]))['error'])
+        self.admit()
+        self.assertEqual('chat', json.loads(worker.call('compare_status', [self.token]))['owner'])
+        worker.host.status.return_value = json.dumps(dict(ready=True))
+        self.assertEqual('interrupted', json.loads(worker.call('compare_status', [self.token]))['owner'])
+        self.assertIsNone(json.loads(worker.call('status', [])).get('active_task_id'))
+
+    def test_recover_rechecks_source_without_resetting_either_budget(self):
+        self.admit()
+        self.clock = 10
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        self.clock = 20
+        self.reset()
+        self.clock = 40
+        self.reset()
+        self.assertEqual(160000, self.status()['remainingMs'])
+        self.token['instance'] = '2'*32
+        self.assertEqual(35000, self.control('recover', 2)['sideMs'])
+        self.clock = 45
+        self.assertTrue(self.vision('selection', 2, *self.source())['ok'])
+        self.assertTrue(self.control('target', 3)['ok'])
+        self.assertEqual(125000, self.status()['sideMs'])
+
+    def mapped_plan(self, verdict='equal'):
+        self.assertTrue(self.admit()['ok'])
+        source = self.vision('selection', 0, *self.source())['result']
+        quote = dict(step='OPEN', seq=1, firstCents=5000, firstAt=1)
+        self.assertTrue(self.control('target', 1, checkpoint=quote)['ok'])
+        cards = [dict(id=1, title='X201', shop='')]
+        ranked = dict(items=[dict(id=1, match='near', reason='配色待核', evidence='X201', needsEvidence=True)])
+        candidate = self.vision('rank', 1, dict(source=source, cards=cards), ranked)['result']['items'][0]
+        detail = dict(source=source, candidate=candidate, controls=[dict(id=1)], title='X201', shop='')
+        mapping = dict(match='same', specs=['曜石黑'], identity='same', evidence='款号 X201', reason='选中黑色款',
+                       dimensions=[dict(source='黑色', target='曜石黑', verdict=verdict, evidence='配色图对应')])
+        panel = dict(mapping, equivalent=True, optionIds=[1], shop='', item='X201')
+        plan = self.vision('panel', 1, detail, panel)['result']
+        audit_data = dict(source=source, plan=plan, qty=1, selected=['曜石黑'], candidate=1)
+        audit = self.vision('preadd', 1, audit_data, dict(mapping, qty=1, confirmed=True))
+        self.assertEqual(4, audit['calls'])
+        self.operation = dict(kind='add', operation='e'*32, candidate=1, target='jd', qty=1, audit=audit['requestId'])
+        return plan, audit['result']
+
+    def test_unresolved_mapping_cannot_be_used_to_write_even_with_near_permission(self):
+        plan, audit = self.mapped_plan('unknown')
+        self.assertTrue(plan['needsEvidence'])
+        self.assertEqual('near', plan['match'])
+        self.assertFalse(audit['confirmed'])
+        for kind in ('add', 'check'):
+            self.assertEqual('scope', self.control('prepare', 1, **dict(self.operation, kind=kind))['error'])
+        self.assertFalse(self.status()['written'])
+
+    def test_equivalent_cross_shop_item_and_repeat_receipts(self):
+        plan, audit = self.mapped_plan()
+        self.assertEqual('same', plan['match'])
+        self.assertTrue(audit['confirmed'])
+        self.assertTrue(self.control('prepare', 1, **self.operation)['ok'])
+        self.assertFalse(self.control('prepare', 1, **self.operation)['ok'])
+        reply = self.control('receipt', 1, **self.operation, outcome='observed')
+        self.assertTrue(reply['ok'])
+        self.assertEqual(reply, self.control('receipt', 1, **self.operation, outcome='observed'))
+        self.assertFalse(self.control('receipt', 1, **self.operation, outcome='failed')['ok'])
+        self.assertTrue(self.status()['written'])
+        self.assertIsNone(self.status()['pending'])
+        self.assertTrue(self.control('stop', 2)['ok'])
+        self.reset()
+        self.assertEqual(reply, self.control('receipt', 1, **self.operation, outcome='observed'))
+
+    def test_crash_after_permit_requires_cart_review_instead_of_repeating_write(self):
+        self.mapped_plan()
+        self.assertTrue(self.control('prepare', 1, **self.operation)['ok'])
+        self.reset()
+        status = self.status()
+        self.assertTrue(status['written'])
+        self.assertFalse(status['canRecover'])
+        self.assertEqual('e'*32, status['pending']['operation'])
+        self.assertFalse(self.control('recover', 2, instance='2'*32)['ok'])
+        self.assertTrue(self.control('stop', 2, instance='2'*32)['ok'])
+        self.assertEqual('pending', self.admit(task='b'*32)['error'])
+        self.assertTrue(self.admit(task='b'*32, reviewed='e'*32)['ok'])
+        self.assertFalse(self.status()['written'])
+
+    def test_late_model_cannot_advance_an_expired_lease(self):
+        began = threading.Event()
+        done = threading.Event()
+        row, selected = self.source()
+        self.admit()
+
+        def slow_model(_):
+            began.set()
+            done.wait(3)
+            return dict(ok=True, content=json.dumps(selected))
+
+        self.ark.answer.side_effect = slow_model
+        with ThreadPoolExecutor(1) as pool:
+            old = pool.submit(self.vision, 'selection', 0, row, selected)
+            self.assertTrue(began.wait(2))
+            self.clock = 16
+            self.assertTrue(self.control('recover', 1, instance='2'*32)['ok'])
+            done.set()
+            self.assertEqual('stale', old.result()['error'])
+        self.assertEqual('selection', self.session.phase)
+        self.assertEqual(1, self.status()['calls'])

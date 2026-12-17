@@ -40,11 +40,21 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
     val pausableTask get() = gate.task
     val ownsOverlay get() = enabled && !busy && Settings.canDrawOverlays(service)
-    private var active: CompareRun? = null
+    private var active: CompareRun? = restoreComparison(CompareHistory.current(service),null,CompareClock(SystemClock::elapsedRealtime))
+    private var syncing:Job?=null
+    private var heartbeat:Job?=null
+    private var pauseCall:Job?=null
+    private var checked=false
+    private var nextSync=0L
+    private var lastContact=0L
+    private var waiting=""
+    private var repeatFrom:JSONObject?=null
+    private var preferred:Store?=null
+    private var needsRefresh=false
     private var last: CompareRun? = null
     private var job: Job? = null
     private var generation = 0
-    private var expanded = false
+    private var expanded = active!=null
     private var minimized = false
     private var setup = false
     private var add = "off"
@@ -88,11 +98,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
 
     fun event(e: AccessibilityEvent) {
+        val r = active
+        if (r!=null && r.pause.isEmpty() && e.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED) r.changes.signal()
         if (!enabled || busy || e.packageName?.toString() == service.packageName) return
         val pkg = e.packageName?.toString() ?: return
         val site = Store.entries.firstOrNull { it.pkg == pkg }
         val state = e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        val r = active
         if (r == null) {
             if (state && (memorySite != site || e.windowId != memoryWindow)) {
                 memory = emptyList()
@@ -115,7 +126,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             val b = Rect().also { node.getBoundsInScreen(it) }
             Box(b.left,b.top,b.right,b.bottom)
         }
-        if (expected?.accepts(pkg,e.eventType,SystemClock.elapsedRealtime(),region,e.text.firstOrNull()?.toString().orEmpty()) == true) {
+        if (expected?.accepts(pkg,e.eventType,SystemClock.elapsedRealtime(),region,e.text.firstOrNull()?.toString().orEmpty(),e.windowId) == true) {
             if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) expected = null
             return
         }
@@ -134,12 +145,15 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (busy) yieldToChat()
     }
     fun yieldToChat() {
-        if (active != null) finish("已有对话任务，悬浮比价已结束")
+        if (active?.pause?.isEmpty()==true) hold(if (gate.state=="waiting") "服务连接中断，已暂停" else "对话选购正在使用手机，已暂停比价")
         window.hide()
     }
 
     private fun invalidate() {
         generation++
+        heartbeat?.cancel()
+        heartbeat=null
+        waiting=""
         job?.cancel()
         job = null
         expected = null
@@ -147,7 +161,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
 
     fun disconnect() {
-        if (active != null) finish("屏幕辅助已断开，比价结束")
+        active?.let { r ->
+            r.interrupted=true
+            r.pause="屏幕辅助已断开，恢复后请核对原选择"
+            r.event("interrupt",r.pause)
+            CompareHistory.save(service,r)
+        }
         invalidate()
         observe?.cancel()
         window.hide()
@@ -170,9 +189,15 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
     private fun allowed() = enabled && Settings.canDrawOverlays(service) && !busy && phone.compareReady()
     fun tick() {
+        val now=SystemClock.elapsedRealtime()
+        if (controller.url!=null && now>=nextSync && syncing?.isActive!=true &&
+            (CompareHistory.stopRequest(service)!=null || !checked || active?.interrupted==true || needsRefresh))
+            sync()
         val r = active
         if (!enabled || busy || !Settings.canDrawOverlays(service)) {
-            if (r != null) finish("权限或任务状态变化，比价结束")
+            if (r!=null && r.pause.isEmpty())
+                hold(if (!enabled || !Settings.canDrawOverlays(service)) "悬浮球已关闭，重新开启后可继续" else "连接或任务状态变化，已暂停")
+            if (r?.clock?.expiredPause()==true) finish("暂停已超过 5 分钟")
             if (enabled && !Settings.canDrawOverlays(service)) {
                 prefs.edit().putBoolean("enabled",false).putString("notice","请重新允许上层显示").apply()
             }
@@ -182,7 +207,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             return
         }
         if (r != null) {
-            if (!phone.compareReady() && r.pause.isEmpty()) hold("解锁后点继续")
+            if (r.pause.isEmpty() && !phone.compareReady()) hold("解锁后点继续")
+            if (r.pause.isEmpty() && lastContact>0 && r.accepted && SystemClock.elapsedRealtime()-lastContact>=14000)
+                interrupt(r,"与服务失联，已停止操作，请核对后继续")
             if (r.clock.expiredPause()) finish("暂停已超过 5 分钟")
             else if (r.pause.isEmpty() && r.clock.remaining <= 0) timeout(r)
         }
@@ -193,12 +220,26 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
     }
 
+    private fun target(site:Store):Store? {
+        fun installed(s:Store)=service.packageManager.getLaunchIntentForPackage(s.pkg)!=null
+        return preferred?.takeIf { site==Store.JD && it!=Store.JD && installed(it) } ?: site.other(::installed)
+    }
+
     private fun blocked(site: Store) = prefs.getString("blocked_"+site.code,"") == LocalDate.now().toString()
     private fun start(cart: Boolean) {
         if (active != null || !allowed()) return
         val site = phone.compareStore()
         if (site == null) { tip = if (cart) "请先打开淘宝、天猫或京东的购物车" else "请先打开商品详情"; return }
-        val other = site.other { service.packageManager.getLaunchIntentForPackage(it.pkg) != null }
+        val other = target(site)
+        if (!checked || CompareHistory.stopRequest(service)!=null || needsRefresh) {
+            tip="正在确认上次比价状态，请稍后点开始"
+            sync()
+            return
+        }
+        if (repeatFrom?.optString("source")?.let { it!=site.code }==true) {
+            tip="请先回到原平台的购物车"
+            return
+        }
         if (other == null) {
             tip = if (site == Store.JD) "未检测到淘宝或天猫" else "未检测到京东"
             return
@@ -217,10 +258,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 return
             }
             run.replay = CartReplay(add,mark,journal,reviewed)
+            run.previousId=repeatFrom?.optString("id").orEmpty()
+            run.resumeSelection=repeatFrom?.takeIf { it.optInt("qty")>0 && it.optJSONArray("specs")?.length()!=0 }
             reviewed = ""
         }
         setup = false
         minimized = false
+        preferred=null
+        repeatFrom=null
         active = run
         last = null
         tip = ""
@@ -230,38 +275,166 @@ internal class FloatingCompare(private val service: MobileService, private val p
         drive(run)
     }
 
-    private fun cancelRemote(r: CompareRun,action: String) {
-        val data = r.token().put("action",action)
-        scope.launch(Dispatchers.IO) { runCatching { controller.server.call("compare_control",data,timeoutMs=5000) } }
+    private fun sync() {
+        if (syncing?.isActive==true) return
+        nextSync=SystemClock.elapsedRealtime()+4500
+        syncing=scope.launch {
+            val before=active
+            val stop=CompareHistory.stopRequest(service)
+            if (stop!=null) {
+                val reply=call("compare_control",stop)
+                if (reply?.optBoolean("ok")==true && reply.optString("task")==stop.optString("task"))
+                    CompareHistory.acknowledge(service,stop.getString("task"))
+            }
+            if (before!=null && !before.interrupted || before!==active) return@launch
+            val status=call("compare_status",JSONObject().put("protocol",2)) ?: return@launch
+            if (!status.optBoolean("ok") || status.optInt("protocol")!=2 || active!==before) return@launch
+            val remote=status.optString("task")
+            if (stop!=null) {
+                if (remote==stop.optString("task")) {
+                    CompareHistory.alignStop(service,remote,status.optInt("revision")+1)
+                    return@launch
+                }
+                CompareHistory.acknowledge(service,stop.getString("task"))
+            }
+            if (CompareHistory.stopRequest(service)!=null) return@launch
+            checked=true
+            needsRefresh=false
+            val pending=status.optJSONObject("pending")
+            if (pending!=null && comparisonId.matches(pending.optString("operation"))) {
+                storeOf(pending.optString("target"))?.let { journal.store(pending.getString("operation"),it,pending.optString("kind")) }
+            }
+            if (before!=null && before.id!=remote) {
+                before.event("interrupt","上次比价已失效，保留已核金额")
+                CompareHistory.finish(service,before.record(if (before.first==null && before.second==null) "failed" else "partial",
+                    "上次比价已失效，请按原规格重新比价"),null)
+                active=null
+            }
+            if (remote.isNotEmpty()) {
+                val restored=restoreComparison(CompareHistory.current(service),status,CompareClock(SystemClock::elapsedRealtime)) ?: return@launch
+                if (before!=null && before.id==remote) {
+                    before.revision=restored.revision
+                    before.calls=maxOf(before.calls,restored.calls)
+                    if (!before.written && restored.written) {
+                        before.written=true
+                        before.pause=restored.pause
+                        CompareHistory.save(service,before)
+                    }
+                } else {
+                    active=restored
+                    last=null
+                    setup=false
+                    minimized=false
+                    expanded=true
+                    CompareHistory.save(service,restored)
+                }
+            }
+            render()
+        }
     }
-    private fun finish(note: String) {
+
+    private suspend fun call(fn:String,payload:JSONObject):JSONObject? = withContext(Dispatchers.IO) {
+        try { controller.server.call(fn,payload,timeoutMs=4000) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+    }
+
+    private fun pulse(r:CompareRun) {
+        lastContact=SystemClock.elapsedRealtime()
+        heartbeat?.cancel()
+        heartbeat=scope.launch {
+            while (r===active && r.pause.isEmpty()) {
+                delay(5000)
+                val revision=r.revision
+                val reply=call("compare_control",r.token().put("action","heartbeat").put("checkpoint",r.checkpoint()))
+                if (r!==active || r.revision!=revision || r.pause.isNotEmpty()) continue
+                if (reply?.optBoolean("ok")==true && reply.optString("task")==r.id &&
+                    reply.optBoolean("authorizationValid") && reply.optInt("revision")==revision) {
+                    lastContact=SystemClock.elapsedRealtime()
+                    r.clock.align(reply)
+                    r.calls=maxOf(r.calls,reply.optInt("calls"))
+                } else if (reply!=null || SystemClock.elapsedRealtime()-lastContact>=10000L) {
+                    interrupt(r,"服务连接中断，已停止操作，请核对后继续")
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun interrupt(r:CompareRun,note:String) {
+        if (r!==active) return
+        invalidate()
+        if (!r.accepted) {
+            active=null
+            tip=note
+            needsRefresh=true
+        } else {
+            r.interrupted=true
+            r.clock.pause()
+            r.pause=note
+            r.event("interrupt",note)
+            CompareHistory.save(service,r)
+        }
+        expanded=true
+        nextSync=0
+        render()
+    }
+
+    private fun cancelRemote(r: CompareRun,action: String) {
+        val data = r.token().put("action",action).put("checkpoint",r.checkpoint())
+        pauseCall=scope.launch {
+            val reply=call("compare_control",data)
+            if (r===active && r.pause.isNotEmpty() && reply?.optBoolean("ok")!=true)
+                interrupt(r,"暂停已生效，服务连接恢复后请核对原选择")
+        }
+    }
+    private fun finish(note: String, stopped:Boolean=false) {
         val r = active ?: return
         invalidate()
         active = null
         r.revision++
-        cancelRemote(r,"stop")
         trace(r,"end "+note)
+        if (!r.accepted) {
+            expanded=true
+            minimized=false
+            tip=note
+            notice(note)
+            needsRefresh=true
+            nextSync=0
+            render()
+            return
+        }
+        r.event("end",note)
+        CompareHistory.finish(service,r.record(r.finalState(stopped),note),r.token().put("action","stop"))
+        nextSync=0
+        sync()
         r.cards.clear()
         r.cartRow = null
         r.reference = ""
+        minimized=false
         finishNote = note
         last = r
         expanded = true
         memory = emptyList()
         memoryQty = 0
-        prefs.edit().putString("last",r.result(note,System.currentTimeMillis())).putLong("saved",System.currentTimeMillis()).apply()
+        if (r.first!=null || r.second!=null)
+            prefs.edit().putString("last",r.result(note,System.currentTimeMillis())).putLong("saved",System.currentTimeMillis()).apply()
         render()
     }
 
     private fun hold(note: String) {
         val r = active ?: return
         if (r.pause.isNotEmpty()) return
+        if (!r.accepted) { interrupt(r,note); return }
         invalidate()
         r.revision++
         r.replay?.proof = null
         r.clock.pause()
         r.pause = note
         trace(r,"pause "+note)
+        r.event("pause",note)
+        CompareHistory.save(service,r)
+        minimized=false
         cancelRemote(r,"pause")
         expanded = true
         render()
@@ -270,6 +443,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (!r.clock.onTarget && r.selection != null && !needsRestart) {
             invalidate()
             r.firstNote = "原店核价超时"
+            r.replay?.priceVerified=false
             r.step = CompareStep.OPEN
             r.clock.switch()
             r.revision++
@@ -282,15 +456,25 @@ internal class FloatingCompare(private val service: MobileService, private val p
         fun guard() {
             if (generation != owner || r !== active || r.pause.isNotEmpty()) throw CancellationException()
             if (!allowed()) throw CompareHold("已暂停，请确认权限和当前页面")
+            if (r.accepted && lastContact>0L && SystemClock.elapsedRealtime()-lastContact>=14000L)
+                throw java.io.IOException("heartbeat")
             if (r.clock.remaining <= 0) throw CompareExit("时间到了")
         }
         val ui = CompareTools(phone,::guard,{ on ->
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
         },{ expected = it },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null)
+        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null,awaitRelease=window::awaitRelease,waiting={ message ->
+            if (owner==generation) {
+                waiting=message
+                if (message.isNotEmpty()) r.event("waiting",message)
+                render()
+            }
+        })
         suspend fun request(fn: String, data: JSONObject): JSONObject {
             guard()
+            val transition=fn=="compare_control" && data.optString("action") in setOf("skip","target")
+            if (transition) heartbeat?.cancel()
             val timeout = minOf(r.clock.remaining,if (fn == "compare_vision") 29000L else 9000L)
             val answer = withContext(Dispatchers.IO) {
                 controller.server.call(fn,data,timeoutMs=timeout.coerceAtLeast(1))
@@ -303,9 +487,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     journal.store(answer.getString("operation"),site,"unknown")
                 }
                 trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error")+" "+answer.optString("issue"))
+                if (r.accepted && answer.optString("error") in setOf("stale","busy","paused")) {
+                    interrupt(r,if (answer.optString("error")=="busy") rejectionMessage(answer) else "上次连接已断开，核对原选择后继续")
+                    throw CancellationException()
+                }
                 throw CompareExit(when(answer.optString("error")) {
-                    "busy" -> "已有任务在运行，请稍后再试"
-                    "limit" -> "本机 10 分钟最多 2 次，每天最多 10 次"
+                    "busy","limit" -> rejectionMessage(answer)
                     "pending" -> "上次操作待确认，请先核对目标购物车"
                     "scope" -> "当前选择或授权已变化，已停止操作"
                     "model" -> if (answer.optString("issue")=="insufficient_identity")
@@ -318,20 +505,59 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             if (answer.optInt("protocol")!=2 || answer.optString("task")!=r.id ||
                 answer.optInt("revision")!=r.revision) throw CompareExit("任务版本已变，已停止")
+            lastContact=SystemClock.elapsedRealtime()
+            r.clock.align(answer)
+            if (transition) pulse(r)
+            if (fn=="start_compare") {
+                r.accepted=true
+                prefs.edit().remove("notice").apply()
+                pulse(r)
+            }
             return answer
         }
         job = scope.launch {
             try {
-                if (control != null) request("compare_control",r.token().put("action",control))
+                if (control != null) {
+                    pauseCall?.join()
+                    lastContact=0
+                    val payload=r.token().put("action",control)
+                    if (control=="target") payload.put("checkpoint",r.checkpoint())
+                    if (control=="recover") payload.put("add","off").put("check",false)
+                    request("compare_control",payload)
+                    if (control !in setOf("skip","target")) pulse(r)
+                }
                 val done = CompareHarness(r,ui,::request,{ text ->
                     guard()
                     r.status = text
+                    r.event("progress",text)
                     trace(r,"progress")
+                    CompareHistory.save(service,r)
                     render()
-                },{ trace(r,it) }).execute()
+                },{ detail ->
+                    trace(r,detail)
+                    when {
+                        detail=="accepted" -> r.event("start",r.source.title+" → "+r.target.title)
+                        detail.startsWith("quote ") -> r.event("price",r.current.title+"已核价",detail.split(" ").getOrNull(2)
+                            ?.toLongOrNull()?.let { "¥"+CompareResult.money(it) }.orEmpty())
+                        detail.startsWith("dispatch ") -> r.event("action",if (detail.startsWith("dispatch add")) "已发出加购，等待核对" else "已发出勾选，等待核对")
+                        detail.startsWith("receipt ") -> r.event("receipt","已收到购物车操作回执",r.replay?.status().orEmpty())
+                    }
+                    if (detail.startsWith("model ")) {
+                        val stage=when (detail.split(" ").getOrNull(1)) {
+                            "selection" -> "读取已选规格"
+                            "rank" -> "对照候选商品"
+                            "panel" -> "核对候选规格"
+                            "preadd" -> "加购前复核"
+                            else -> "核对目标购物车"
+                        }
+                        r.event("model",stage,"本单已识别 "+r.calls+" 次")
+                    }
+                    if (detail=="accepted" || detail=="source total" || detail.startsWith("dispatch ") ||
+                        detail.startsWith("receipt ") || detail.startsWith("saved source")) CompareHistory.save(service,r)
+                }).execute()
                 if (owner==generation) finish(done)
             } catch (e: TimeoutCancellationException) {
-                if (owner == generation) hold("系统截图超时，请稍后继续")
+                if (owner == generation) hold("这一步等待超时，请确认当前页面再继续")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (owner != generation) return@launch
@@ -350,11 +576,112 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         hold(e.hint)
                     }
                     e is CompareExit -> finish(e.hint)
-                    e is java.io.IOException -> finish(if (r.step==CompareStep.START && e.message?.contains("HTTP")==true)
-                        "当前版本暂不支持悬浮比价" else "网络中断，保留已核结果")
+                    e is java.io.IOException -> interrupt(r,"网络中断，保留已核结果，请在恢复连接后继续")
                     else -> finish("暂时读不到这一页，请检查"+r.current.title+"当前页面")
                 }
             }
+        }
+    }
+
+    fun pauseFromNotification():Boolean {
+        if (active==null || busy) return false
+        hold("通知栏已暂停比价")
+        return true
+    }
+    fun onDpHome() {
+        if (active?.pause?.isEmpty()==true) hold("已回到 DP，继续时请先回到购物平台")
+    }
+    fun control(command:String,id:String):Boolean {
+        val r=active?.takeIf { it.id==id } ?: return false
+        if (command=="resume") {
+            if (!allowed()) return false
+            if (r.pause.isEmpty()) return true
+            if (r.interrupted && r.written) {
+                openPaused(r.target)
+                return true
+            }
+            val site=if (r.interrupted) r.source else r.current
+            if (phone.compareStore()!=site) {
+                openPaused(site)
+                return true
+            }
+        }
+        if (command !in setOf("pause","stop","resume")) return false
+        action(command)
+        return true
+    }
+    private fun openPaused(store:Store) {
+        val intent=service.packageManager.getLaunchIntentForPackage(store.pkg)
+        if (intent==null) { toast("未检测到"+store.title); return }
+        expanded=true
+        minimized=false
+        runCatching { service.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { toast("请打开"+store.title+"后点浮窗继续") }
+        render()
+    }
+    private fun toast(message:String) = android.widget.Toast.makeText(service,message,android.widget.Toast.LENGTH_SHORT).show()
+
+    fun forget(id:String) {
+        if (last?.id==id) last=null
+        if (repeatFrom?.optString("id")==id) { repeatFrom=null; setup=false }
+        render()
+    }
+    fun openPlatform(code:String,record:JSONObject?=null) {
+        val site=storeOf(code) ?: return
+        if (active!=null || !allowed()) { toast("请先确认悬浮球已就绪，且没有未完成的比价"); return }
+        if (service.packageManager.getLaunchIntentForPackage(site.pkg)==null) {
+            toast("未检测到"+site.title)
+            return
+        }
+        last=null
+        setup=false
+        add="off"
+        mark=false
+        reviewed=""
+        tip=""
+        repeatFrom=record
+        preferred=record?.let { storeOf(it.optString("target")) }
+        expanded=false
+        minimized=false
+        visit(site)
+    }
+
+    private fun recover(r:CompareRun) {
+        if (r.written) { openPaused(r.target); return }
+        if (phone.compareStore()!=r.source) { openPaused(r.source); return }
+        if (pauseCall?.isActive==true || syncing?.isActive==true) { toast("正在核对任务状态，请稍后点继续"); return }
+        invalidate()
+        val owner=generation
+        job=scope.launch {
+            val status=call("compare_status",JSONObject().put("protocol",2))
+            if (active!==r || generation!=owner) return@launch
+            if (status==null || !status.optBoolean("ok") || status.optString("task")!=r.id || !status.optBoolean("canRecover")) {
+                r.pause=when {
+                    status==null -> "还没连上服务，连接后请重试"
+                    status.optBoolean("written") -> "上次可能已操作购物车，请核对后结束"
+                    status.optLong("leaseMs")>0 -> "正在确认旧连接已断开，${(status.optLong("leaseMs")+999)/1000} 秒后可继续"
+                    else -> "上次任务不能继续，请结束后重新比价"
+                }
+                if (status?.optBoolean("written")==true) r.written=true
+                CompareHistory.save(service,r)
+                nextSync=0
+                render()
+                return@launch
+            }
+            val fresh=restoreComparison(CompareHistory.current(service),status,CompareClock(SystemClock::elapsedRealtime)) ?: return@launch
+            fresh.revision=status.getInt("revision")+1
+            fresh.interrupted=false
+            fresh.pause=""
+            fresh.clock.resume()
+            fresh.step=if (fresh.cartMode) CompareStep.CART_SOURCE else CompareStep.READ
+            if (fresh.cartMode) fresh.replay=CartReplay("off",false,journal)
+            fresh.event("resume","回到原平台重新核对，自动加购和勾选均已关闭")
+            fresh.status="正在核对原选择"
+            active=fresh
+            needsRestart=false
+            expanded=false
+            CompareHistory.save(service,fresh)
+            drive(fresh,"recover")
         }
     }
 
@@ -362,17 +689,34 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val r = active
         when (command) {
             "menu","expand" -> { minimized = false; expanded = true; tip = "" }
-            "fold" -> { minimized = true; expanded = false; setup = false; reviewed = ""; tip = "" }
-            "read" -> { setup = true; tip = ""; add = "off"; mark = false }
-            "scope" -> add = when (add) { "off" -> "same"; "same" -> "near"; else -> "off" }
+            "fold" -> {
+                minimized=true
+                expanded=false
+                setup=false
+                repeatFrom=null
+                preferred=null
+                reviewed=""
+                tip=""
+            }
+            "read" -> {
+                if (phone.compareStore()==null) { tip="先去淘宝、天猫或京东的购物车，只勾选要比的那一行" }
+                else { setup = true; tip = ""; add = "off"; mark = false }
+            }
+            "off","same","near" -> if (setup) add=command
+            "switchTarget" -> if (setup && phone.compareStore()==Store.JD)
+                preferred=if (target(Store.JD)==Store.TB) Store.TM else Store.TB
             "mark" -> mark = !mark
             "reviewed" -> reviewed = prefs.getString("pending","").orEmpty()
             "begin" -> if (setup) start(true)
-            "cancelSetup" -> { setup = false; tip = "" }
+            "cancelSetup" -> { setup = false; tip = ""; repeatFrom=null; preferred=null; reviewed="" }
             "detail" -> start(false)
             "pause" -> hold("已暂停，你可以接手")
-            "stop" -> finish("已结束")
+            "stop" -> finish("已结束",true)
+            "assist" -> r?.let { openPaused(it.target) }
             "resume" -> if (r != null && r.pause.isNotEmpty() && allowed()) {
+                if (r.interrupted) { recover(r); return }
+                if (pauseCall?.isActive==true) { toast("正在同步暂停，请稍后继续"); return }
+                if (phone.compareStore()!=r.current && r.step!=CompareStep.OPEN) { openPaused(r.current); return }
                 if (r.cartMode && r.step == CompareStep.CART_SOURCE) needsRestart = true
                 if (r.step==CompareStep.RESTORE && r.replay?.locked==false) r.step=CompareStep.INVENTORY
                 if (r.cartMode && r.step == CompareStep.CART_TARGET_TOTAL) {
@@ -385,6 +729,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 invalidate()
                 r.pause = ""
                 r.clock.resume()
+                r.event("resume","继续比价")
+                CompareHistory.save(service,r)
                 r.revision++
                 expanded = false
                 drive(r,if (r.step == CompareStep.START) null else "resume")
@@ -411,16 +757,16 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 }
             }
             "restart" -> restart()
-            "adjust" -> { expanded=true; last=null; tip="" }
+            "adjust" -> { expanded=true; last=null; tip=""; add="off"; mark=false; reviewed=""; repeatFrom=null }
             "hide" -> {
                 if (active != null) finish("已关闭")
                 prefs.edit().putBoolean("enabled",false).remove("notice").apply()
                 window.hide()
             }
             "history" -> {
-                val age = System.currentTimeMillis() - prefs.getLong("saved",0)
-                tip = prefs.getString("last","暂无比价记录").orEmpty() +
-                    if (age>600000) "\n历史记录，请重新核价" else ""
+                expanded=false
+                minimized=true
+                runCatching { CompareHistory.route(service,last?.id) }.onFailure { toast("请回 DP 查看比价记录") }
             }
             "source","target" -> last?.let { previous ->
                 val store = if (command=="source") previous.source else previous.target
@@ -444,10 +790,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
         r.clock.resume()
         r.pause = ""
         r.selection = null
+        r.rowStamp=""
         r.replay?.identified=false
         r.reselected = true
         r.sourceShop = ""
-        r.first = null
+        if (r.resumeSelection==null) r.first = null
         r.reference = ""
         r.step = if (r.cartMode) CompareStep.CART_SOURCE else CompareStep.READ
         r.cartRow = null
@@ -466,8 +813,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
             try {
                 ui.launch(site)
                 val p = ui.page(site)
-                if (!p.cart && !ui.act(site,p,ReadAction.CART)) throw CompareHold("请在"+site.title+"点购物车")
-                ui.waitPage(site) { it.cart }
+                if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate") && !ui.act(site,p,ReadAction.CART)) throw CompareHold("请在"+site.title+"点购物车")
+                ui.waitPage(site) { it.cart || it.headedCart || it.state.optBoolean("cartHeaderCandidate") }
+                if (repeatFrom!=null && ticket==generation) {
+                    setup=true
+                    expanded=true
+                    render()
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 android.widget.Toast.makeText(service,"请在"+site.title+"打开购物车",android.widget.Toast.LENGTH_SHORT).show()
@@ -484,21 +836,23 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val title = when {
             minimized -> ""
             r != null -> {
-                val note = if (r.pause.isNotEmpty()) r.pause else r.status
+                val note = r.pause.ifBlank { waiting.ifBlank { r.status } }
                 val subtotal = r.first?.let { "\n"+r.source.title+"已核 ¥"+CompareResult.money(it.cents) }.orEmpty()
                 if (!expanded) {
                     actions += "expand" to "操作"
                 } else {
                     if (r.pause.isEmpty()) actions += "pause" to "暂停并接管"
+                    else if (r.interrupted && r.written) actions += "assist" to "去"+r.target.title+"核对"
                     else actions += "resume" to when {
+                        r.interrupted -> "继续上次"
                         needsRestart && !r.clock.onTarget -> "按当前选择重比"
                         r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET,CompareStep.RECONCILE,CompareStep.INVENTORY) -> "重读"+r.current.title+"购物车"
                         else -> "继续"
                     }
-                    if (!r.cartMode && !r.clock.onTarget && r.pause.isNotEmpty() && r.step != CompareStep.START && !needsRestart)
+                    if (!r.interrupted && !r.cartMode && !r.clock.onTarget && r.pause.isNotEmpty() && r.step != CompareStep.START && !needsRestart)
                         actions += "restart" to "按当前选择重比"
-                    if (r.canSkip) actions += "skip" to "跳过这件"
-                    if (!r.cartMode && r.selection != null) actions += "platform" to "跳过这个平台"
+                    if (r.canSkip && !r.interrupted) actions += "skip" to "跳过这件"
+                    if (!r.interrupted && !r.cartMode && r.selection != null) actions += "platform" to "跳过这个平台"
                     actions += "stop" to "结束比价"
                 }
                 val saved = if (r.cartMode && r.clock.onTarget && !note.contains(r.itemText))
@@ -507,10 +861,19 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             !expanded -> ""
             done != null -> {
-                if (done.first != null) actions += "source" to "查看"+done.source.title+"购物车"
-                if (done.second != null) actions += "target" to "查看"+done.target.title+"购物车"
+                fun card(site:Store,q:Quote?) = if (q==null) site.title+" 未核价" else
+                    site.title+" ¥"+CompareResult.money(q.cents)+"\n"+q.target.specs.joinToString(" ")+" × "+q.target.qty
+                actions += "source" to card(done.source,done.first)
+                actions += "target" to card(done.target,done.second)
+                actions += "history" to "回 DP 看详情"
                 actions += "adjust" to "再比一单"
-                done.result(finishNote,System.currentTimeMillis())
+                val now=System.currentTimeMillis()
+                val difference=(done.first?.cents ?: 0L)-(done.second?.cents ?: 0L)
+                val lead=if (done.exact(now) && difference!=0L)
+                    (if (difference>0) done.target else done.source).title+"便宜 ¥"+CompareResult.money(kotlin.math.abs(difference))
+                    else if (done.first!=null && done.second!=null) done.headline(now) else finishNote
+                listOf(lead,done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
+                    done.replay?.status().orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
             }
             setup && pending.isNotBlank() && pending != reviewed -> {
                 actions += "reviewed" to "我已核对购物车，开始新一单"
@@ -521,17 +884,27 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 "上次" + kind + "待确认。请先查看" + prefs.getString("pendingSite","") + "购物车，避免重复操作。"
             }
             setup -> {
-                val scope = when (add) { "same" -> "仅同款"; "near" -> "同款和近似款"; else -> "关闭" }
-                actions += "scope" to "自动加购 · $scope  ›"
+                val from=phone.compareStore()
+                val to=from?.let(::target)
+                if (from==Store.JD && listOf(Store.TB,Store.TM).all { service.packageManager.getLaunchIntentForPackage(it.pkg)!=null })
+                    actions += "switchTarget" to if (to==Store.TB) "切换到天猫" else "切换到淘宝"
+                for ((cmd,text) in listOf("off" to "关闭","same" to "仅同款","near" to "含近似款"))
+                    actions += cmd to (if (cmd==add) "✓ "+text else text)
                 actions += "mark" to ("只勾选目标行 · "+if (mark) "开启" else "关闭")
-                actions += "begin" to "按以上选择开始"
+                actions += "begin" to "开始比价"
                 actions += "cancelSetup" to "返回"
-                tip.ifBlank { "只对本次有效，点选可切换。自动搜索、选规格和件数。不会改原购物车、领券或下单。" }
+                val old=repeatFrom?.let {
+                    listOf(it.optString("name"),it.specs().joinToString(" "),it.optInt("qty").toString()+it.optString("unit"))
+                        .joinToString(" ")+"，将重新核对购物车。\n"
+                }.orEmpty()
+                val heading=if (from!=null && to!=null) from.title+" → "+to.title else "请先打开购物车"
+                val effect=if (add=="off") "需要加购时请你操作。" else "允许加到"+(to?.title ?: "目标平台")+"，结束后保留。"
+                heading+"\n"+tip.ifBlank { old+effect+"不会改原购物车、领券或下单。" }
             }
             else -> {
                 actions += "read" to "标品比价"
                 actions += "detail" to "非标品 · 从详情页比价"
-                if (prefs.contains("last")) actions += "history" to "看已有结果"
+                actions += "history" to "比价记录"
                 actions += "hide" to "关闭悬浮球"
                 tip.ifBlank { "只在当前购物车勾选要比的一行。\n我会从灰色箭头读出规格和件数，去另一家搜同款。" }
             }
@@ -542,10 +915,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             done != null -> "结果"
             else -> "比价"
         }
-        if (!window.show(title,actions,badge)) {
+        if (!window.show(title,actions,badge,r?.step?.stage ?: -1)) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
-            if (r != null) finish("悬浮窗已关闭")
+            if (r != null && r.pause.isEmpty()) hold("悬浮窗已关闭，请重新开启后继续")
         }
     }
 }

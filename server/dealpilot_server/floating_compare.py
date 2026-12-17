@@ -7,18 +7,20 @@ import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from PIL import Image
 
+from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
+                            retry_after, safe_checkpoint, write_record)
+
+
+def selection_summary(item):
+    return {k: item[k] for k in ('name', 'item', 'specs', 'qty', 'unit', 'shop', 'modelKnown')}
+
 
 def denied(reason):
     return {'ok': False, 'error': reason, 'protocol': 2}
-
-
-def today(t):
-    return datetime.fromtimestamp(t, timezone(timedelta(hours=8))).date()
 
 
 class CompareSession:
@@ -32,6 +34,117 @@ class CompareSession:
         self.revision = 0
         self.count = 0
         self.deadline = 0
+        self.instance = ''
+        self.retired = set()
+        self.lease_end = 0
+        self.interrupted = False
+        self.checkpoint = {}
+        self.ledger = ComparisonLedger(self.directory)
+        if self.ledger.data['current']:
+            self._restore(self.ledger.data['current'])
+            self._save()
+
+    def _restore(self, item):
+        # Never restore a live action, an old window, a model request or a permission.
+        now = self.clock()
+        elapsed = max(0, self.wall() - item['savedAt'])
+        lost = 0 if item['paused'] else min(elapsed, item['lease'])
+        self.task, self.revision, self.count = item['task'], item['revision'], item['calls']
+        self.instance = item['instance']
+        self.retired = set(item.get('retired', []))
+        self.origin, self.destination, self.mode = item['source'], item['target'], item['mode']
+        self.checkpoint = item['checkpoint']
+        self.issued = set(item['issued'])
+        self.replay = self.mode == 'cartReplay'
+        self.cart_mode = self.mode in ('cartReplay', 'cartSku')
+        self.observing = item['observing']
+        self.add, self.check = 'off', False
+        self.plan = self.audit = self.chosen = self.source_selection = None
+        self.phase = 'interrupted'
+        self.interrupted = True
+        self.paused = now - (elapsed - lost + item['idle'])
+        self.deadline = self.paused + item['remaining'] - lost
+        self.side_end = self.paused + item['side'] - lost
+        self.on_target = item['onTarget']
+        self.source_left, self.target_left = item['sourceLeft'], item['targetLeft']
+
+    def _save(self, *, start=None, stop=None):
+        if not (start or stop or self.instance):
+            return
+        wall, now = self.wall(), self.clock()
+        active = None
+        if self.task and self.instance:
+            end = now if self.paused is None else self.paused
+            active = dict(task=self.task, instance=self.instance, source=self.origin,
+                          target=self.destination, mode=self.mode, observing=self.observing,
+                          revision=self.revision, calls=self.count, checkpoint=self.checkpoint,
+                          remaining=self.deadline-end, side=self.side_end-end, idle=now-end,
+                          onTarget=self.on_target, sourceLeft=self.source_left, targetLeft=self.target_left,
+                          paused=self.paused is not None, savedAt=wall,
+                          lease=max(0, self.lease_end-now), issued=sorted(self.issued),
+                          retired=sorted(self.retired))
+        self.ledger.commit(active, wall, start=start, stop=stop)
+
+    def _interrupt(self, at):
+        self.ark.cancel('compare-' + self.task)
+        self.pending = self.audit = None
+        self.interrupted = True
+        self.paused = at
+        self.lease_end = 0
+        self._save()
+
+    def _expire(self, now, busy=False):
+        if not self.task:
+            return
+        if not self.instance and busy:
+            self._end()
+            return
+        if self.instance and self.paused is None and (busy or now >= self.lease_end):
+            self._interrupt(min(now, self.lease_end))
+        end = now if self.paused is None else self.paused
+        if end >= self.deadline or now - end >= PAUSE_SECONDS:
+            self._end(stop=dict(self._receipt(), state='expired'))
+
+    def _status(self, busy=False, instance=''):
+        now = self.clock()
+        end = now if self.paused is None else self.paused
+        log = self._journal()
+        pending = {k: log.get(k) for k in ('operation', 'task', 'kind', 'target', 'qty')} if log.get('pending') else None
+        state = ('idle' if not self.task else 'interrupted' if self.interrupted else
+                 'paused' if self.paused is not None else 'running')
+        owner, owner_task = ('pending' if pending else state), self.task or ''
+        if pending:
+            owner_task = pending['task']
+        if busy:
+            owner, owner_task = busy if isinstance(busy, tuple) else ('chat', '')
+        written = bool(pending or self.task and self.issued)
+        valid = bool(self.task and self.instance and self.instance == instance and not self.interrupted and not busy)
+        response = dict(ok=True, protocol=2, owner=owner, ownerTask=owner_task,
+                        state=state, task=self.task or '', pending=pending,
+                        canRecover=False, revision=0, calls=0, checkpoint={}, leaseMs=0,
+                        written=written, authorizationValid=valid,
+                        add=self.add if valid else 'off', check=self.check if valid else False)
+        if self.task:
+            response.update(source=self.origin, target=self.destination, mode=self.mode,
+                            revision=self.revision, calls=self.count, step=self.checkpoint.get('step', ''),
+                            checkpoint=self.checkpoint, sameInstance=self.instance == instance,
+                            remainingMs=max(0, int(1000*(self.deadline-end))),
+                            sideMs=max(0, int(1000*(self.side_end-end))),
+                            leaseMs=max(0, int(1000*(self.lease_end-now))) if self.paused is None else 0,
+                            canRecover=bool(self.instance and self.paused is not None and self.side_end > end and
+                                            self.source_left > 0 and self.target_left > 0 and
+                                            not (written or busy) and self.count < 11))
+        return response
+
+    def _update(self, req):
+        if 'checkpoint' not in req or not self.instance:
+            return
+        data = safe_checkpoint(req['checkpoint'])
+        if data and data.get('seq', 0) > self.checkpoint.get('seq', -1):
+            # A heartbeat sent before the model response can arrive after it.
+            if self.source_selection:
+                data.update(selection_summary(self.source_selection))
+            self.checkpoint = data
 
     def _admit(self, req):
         origin, other = req.get('source'), req.get('target')
@@ -39,34 +152,41 @@ class CompareSession:
             return denied('platform')
         if req.get('installed') is not True or req.get('enabled') is not True:
             return denied('platform')
+        instance = req.get('instance', '')
+        if instance and req['revision'] != 0:
+            return denied('stale')
         if self.task:
-            return self._receipt() if self.task == req['task'] else denied('busy')
+            if self.task == req['task'] and self.instance == instance and self.paused is None:
+                return self._receipt()
+            return dict(self._status(instance=instance), ok=False, error='busy')
         mode = req.get('mode', 'detail')
         if mode not in ('detail', 'cartSku', 'cartReplay'):
             return denied('upgrade')
-        self.replay = mode == 'cartReplay'
-        self.observing = self.replay and req.get('observeCart') is True
-        self.retry_row = None
-        if self.replay:
+        if mode == 'cartReplay':
             if req.get('add') not in ('off', 'same', 'near') or type(req.get('check')) is not bool:
                 return denied('scope')
-            self.add, self.check, self.destination = req['add'], req['check'], other
-            previous = self._journal()
-            if previous.get('pending'):
-                if req.get('reviewed') != previous['pending']:
-                    return dict(denied('pending'), operation=previous['pending'], target=previous['target'])
-                self._record(dict(previous, pending='', outcome='reviewed'))
+        previous = self._journal()
+        if previous.get('pending') and (mode != 'cartReplay' or req.get('reviewed') != previous['pending']):
+            return dict(self._status(), ok=False, error='pending',
+                        operation=previous['pending'], target=previous['target'])
         now = self.wall()
-        ledger = self.directory / 'compare-starts.json'
-        events = json.loads(ledger.read_text()) if ledger.exists() else []
+        events = self.ledger.data['starts']
         if any(key == req['task'] for key, _ in events):
             return denied('stale')
-        if sum(now - t < 600 for _, t in events) >= 2 or sum(today(t) == today(now) for _, t in events) >= 10:
-            return denied('limit')
-        events = [[key, t] for key, t in events if now - t < 86400]
-        tmp = ledger.with_suffix('.new')
-        tmp.write_text(json.dumps(events + [[req['task'], now]]))
-        tmp.replace(ledger)
+        wait = retry_after(events, now)
+        if wait:
+            return dict(denied('limit'), retryAfterMs=wait)
+        if previous.get('pending'):
+            self._record(dict(previous, pending='', outcome='reviewed'))
+        self.instance, self.origin, self.destination, self.mode = instance, origin, other, mode
+        self.retired = set()
+        self.lease_end = self.clock() + LEASE_SECONDS if instance else 0
+        self.interrupted = False
+        self.checkpoint = {}
+        self.replay = mode == 'cartReplay'
+        self.observing = self.replay and (bool(instance) or req.get('observeCart') is True)
+        self.retry_row = None
+        self.add, self.check = req.get('add', 'off'), req.get('check', False)
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.phase = 0, 'selection'
@@ -76,29 +196,29 @@ class CompareSession:
         self.issued = set()
         self.source_selection = None
         self.deadline = self.clock() + 180
-        self.side_end = self.clock() + 45
+        self.on_target, self.source_left, self.target_left = False, 45, 135
+        self.side_end = self.clock() + self.source_left
         self.candidates = set()
+        self._update(req)
+        self._save(start=self.task)
         return self._receipt()
 
     def _receipt(self):
         return dict(ok=True, protocol=2, task=self.task, revision=self.revision, calls=self.count)
 
-    def _end(self):
+    def _end(self, stop=None):
         self.ark.cancel('compare-' + self.task)
         self.task = self.pending = self.paused = self.source_selection = None
+        self._save(stop=stop)
+        self.instance, self.checkpoint = '', {}
+        self.interrupted = False
 
     def _journal(self):
         path = self.directory / 'compare-operations.json'
         return json.loads(path.read_text()) if path.exists() else {}
 
     def _record(self, record):
-        path = self.directory / 'compare-operations.json'
-        temp = path.with_suffix('.new')
-        with temp.open('w') as out:
-            json.dump(record, out)
-            out.flush()
-            os.fsync(out.fileno())
-        temp.replace(path)
+        write_record(self.directory / 'compare-operations.json', record)
 
     def _operation(self, req, now):
         # No UI selector, coordinate or price is ever accepted from the model.
@@ -109,15 +229,17 @@ class CompareSession:
                 or req.get('qty') != self.source_selection['qty']):
             return denied('scope')
         log = self._journal()
+        history = log.get('receipts', {}) if log.get('task') == self.task else {}
         if req['action'] == 'receipt':
             if (log.get('pending') != key or log['task'] != self.task or log['kind'] != op
                     or req.get('outcome') not in ('observed', 'unsent', 'failed')):
                 return denied('stale')
-            self._record(dict(log, pending='', outcome=req['outcome']))
+            history[key] = dict(request=self._receipt_key(req), calls=self.count)
+            self._record(dict(log, pending='', outcome=req['outcome'], receipts=history))
         else:
-            if self.observing and not self.source_selection['modelKnown']:
+            if self.observing and (not self.source_selection['modelKnown'] or self.plan.get('needsEvidence')):
                 return denied('scope')
-            if op in self.issued or log.get('pending') or self.count >= 11:
+            if op in self.issued or log.get('pending') or self.count >= 11 or key in history:
                 return denied('stale')
             if op == 'add':
                 if (self.issued or self.add == 'off' or not self.audit or self.audit[0] != req.get('audit')
@@ -128,19 +250,59 @@ class CompareSession:
             elif not self.check:
                 return denied('scope')
             self._record(dict(task=self.task, operation=key, kind=op, candidate=self.chosen, target=self.destination,
-                              qty=req['qty'], pending=key, outcome='pending'))
+                              qty=req['qty'], pending=key, outcome='pending', receipts=history))
             self.issued.add(op)
             self.audit = None
+            self._save()
         return dict(self._receipt(), operation=key)
+
+    @staticmethod
+    def _receipt_key(req):
+        return {k: req.get(k) for k in ('task', 'instance', 'revision', 'target', 'kind', 'candidate', 'qty', 'outcome')}
+
+    def _recover(self, req, now):
+        if (not req.get('instance') or req['instance'] in self.retired or not self._status()['canRecover']
+                or req['revision'] != self.revision + 1):
+            return denied('stale')
+        # Explicit cold resume. Reacquire original evidence. Neither prior approval
+        # nor recovery parameters can authorize a cart mutation.
+        self.deadline += now - self.paused
+        if self.on_target:
+            self.target_left = self.side_end - self.paused
+        else:
+            self.source_left = self.side_end - self.paused
+        self.on_target = False
+        self.side_end = min(self.deadline, now + self.source_left)
+        self.paused = self.retry_row = self.source_selection = None
+        self.plan = self.audit = self.chosen = None
+        self.ranked, self.listings, self.candidates = {}, {}, set()
+        self.add, self.check = 'off', False
+        if self.instance != req['instance']:
+            self.retired.add(self.instance)
+        self.instance, self.revision = req['instance'], req['revision']
+        self.interrupted = False
+        self.lease_end = now + LEASE_SECONDS
+        self.phase = 'selection'
+        self._save()
+        return self._status(instance=self.instance)
 
     def _control(self, req, now):
         cmd = req.get('action')
         if cmd in ('prepare', 'receipt'):
             return self._operation(req, now)
         if cmd == 'stop':
-            result = self._receipt()
-            self._end()
+            if self.instance and req['revision'] <= self.revision:
+                return denied('stale')
+            result = dict(self._receipt(), revision=req['revision'], state='stopped')
+            self._end(stop=result)
             return result
+        if cmd == 'heartbeat' and self.instance:
+            if req['revision'] != self.revision or self.paused is not None:
+                return denied('stale')
+            self._update(req)
+            self.lease_end = now + LEASE_SECONDS
+            self._save()
+            return self._status(instance=self.instance)
         if cmd not in ('pause', 'resume', 'target', 'skip', 'reselect') or req['revision'] <= self.revision:
             return denied('stale')
         if self.paused is not None and cmd not in ('resume', 'reselect', 'skip'):
@@ -168,13 +330,27 @@ class CompareSession:
             self.paused = now
         elif cmd == 'target':
             self.phase = 'cart_match' if self.cart_mode and not self.replay else 'rank'
-            self.side_end = min(self.deadline, now + 135)
+            self.on_target = True
+            self.source_left = max(0, self.side_end-now)
+            self.side_end = min(self.deadline, now + self.target_left)
+            if self.instance and self.replay:
+                # No verified source price means reference-only, even if a
+                # previous heartbeat or a recovered checkpoint had a price.
+                quote = safe_checkpoint(req.get('checkpoint', {}))
+                if not quote.get('firstCents') or not quote.get('firstAt'):
+                    self.add, self.check = 'off', False
         elif cmd == 'reselect':
             self.retry_row = None
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
             self.side_end = min(self.deadline, self.side_end, now + 45)
+        self._update(req)
+        if self.instance:
+            self.lease_end = now + LEASE_SECONDS if self.paused is None else 0
+            self._save()
+            if cmd == 'target':
+                return self._status(instance=self.instance)
         return self._receipt()
 
     def call(self, fn, req, busy=False):
@@ -186,16 +362,44 @@ class CompareSession:
     def _call(self, fn, req, busy):
         with self.lock:
             now = self.clock()
-            if self.task and (busy or (now >= self.deadline if self.paused is None else now - self.paused >= 300)):
-                self._end()
-            if busy:
-                return denied('busy')
-            if (req.get('protocol') != 2 or not re.fullmatch('[0-9a-f]{32}', req.get('task', ''))
-                    or type(req.get('revision')) is not int or os.environ.get('DP_FLOAT_COMPARE', '1') != '1'):
+            instance = req.get('instance', '')
+            if (req.get('protocol') != 2 or 'instance' in req and not ID.fullmatch(instance) or
+                    os.environ.get('DP_FLOAT_COMPARE', '1') != '1'):
                 return denied('upgrade')
+            self._expire(now, busy)
+            if fn == 'compare_status':
+                return self._status(busy, instance)
+            if (not ID.fullmatch(req.get('task', '')) or type(req.get('revision')) is not int or
+                    not 0 <= req['revision'] < 2**31):
+                return denied('upgrade')
+            if 'checkpoint' in req and not isinstance(req['checkpoint'], dict):
+                return denied('invalid')
+            action = req.get('action') if fn == 'compare_control' else None
+            if action == 'stop':
+                stopped = self.ledger.data['stopped'].get(req['task'])
+                if stopped and stopped['reply']['state'] == 'expired':
+                    return dict(stopped['reply'], revision=req['revision'])
+                if stopped and req['revision'] == stopped['reply']['revision']:
+                    return stopped['reply']
+            if action == 'receipt':
+                log = self._journal()
+                receipt = log.get('receipts', {}).get(req.get('operation'))
+                if receipt and receipt['request'] == self._receipt_key(req):
+                    return dict(ok=True, protocol=2, task=req['task'], revision=req['revision'],
+                                calls=receipt['calls'], operation=req['operation'])
+            if busy and action != 'stop':
+                return dict(self._status(busy, instance), ok=False, error='busy')
             if fn == 'start_compare':
                 return self._admit(req)
             if req['task'] != self.task or req['revision'] < self.revision:
+                return denied('stale')
+            if action == 'recover':
+                return self._recover(req, now)
+            if self.instance != instance and not (action == 'stop' and self.paused is not None and
+                                                  instance and instance not in self.retired and
+                                                  req['revision'] == self.revision + 1):
+                return denied('stale')
+            if self.interrupted and action != 'stop':
                 return denied('stale')
             if fn == 'compare_control':
                 return self._control(req, now)
@@ -255,9 +459,11 @@ class CompareSession:
                 count = 2
             if len(req['crops']) != count:
                 return denied('images')
+            mapped = bool(self.instance and self.replay)
             key = self.pending = uuid.uuid4().hex
         try:
-            from dealpilot_algorithm.floating_compare import CartReadError, PROMPTS, SCHEMAS, validate
+            from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
+            prompt, schema = model_contract(stage, mapped)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -271,21 +477,24 @@ class CompareSession:
                         image.verify()
                     paths.append(str(path))
                 with self.lock:
+                    self._expire(self.clock())
                     remaining = int((min(self.deadline, self.side_end) - self.clock()) * 1000)
                     if self.pending != key or remaining < 500:
                         return denied('stale')
                     self.count += 1
+                    self._save()
                 response = self.ark.answer(dict(task_id='compare-' + req['task'], request_id=key,
-                    role='compare_' + stage, input=data, instructions=PROMPTS[stage], schema=SCHEMAS[stage],
+                    role='compare_' + stage, input=data, instructions=prompt, schema=schema,
                     images=paths, direct_image_result=True, request_budget_ms=min(24000, remaining),
-                    max_output_tokens=2500 if stage == 'rank' else 850))
+                    max_output_tokens=2500 if stage == 'rank' else 1800 if mapped else 850))
                 with self.lock:
+                    self._expire(self.clock())
                     if self.pending != key or self.clock() >= min(self.deadline, self.side_end):
                         return denied('stale')
                     result, issue = None, 'provider'
                     try:
                         if response.get('ok'):
-                            result = validate(stage, json.loads(response['content']), data)
+                            result = validate(stage, json.loads(response['content']), data, mapped=mapped)
                     except CartReadError as exc:
                         issue = str(exc)
                     except json.JSONDecodeError:
@@ -305,6 +514,9 @@ class CompareSession:
                         self.phase = 'target'
                         if self.cart_mode:
                             self.source_selection = result
+                            if self.instance:
+                                self.checkpoint.update(selection_summary(result))
+                                self._save()
                     elif stage == 'rank':
                         self.candidates = {r['id'] for r in result['items'] if r['match'] != 'skip'}
                         self.ranked = {r['id']: r for r in result['items']}
