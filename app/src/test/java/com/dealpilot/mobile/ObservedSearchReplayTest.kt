@@ -30,6 +30,19 @@ class ObservedSearchReplayTest {
         val actions = mutableListOf<ReadAction>()
         val progress = SearchProgress()
         var waitForResults = 2
+        var firstFrames: List<ComparePage> = emptyList()
+        var inspections = 0
+        var backs = 0
+        var afterReturn = 0
+        override suspend fun inspectJdLanding(p:ComparePage):JdLanding {
+            inspections++
+            return JdSearchLanding.classify(p,p.cells)
+        }
+        override suspend fun leaveJdDetail(old:ComparePage,returning:JdSearchReturn) {
+            backs++
+            returning.begin(old.window,1000)
+            assertTrue(returning.deferScroll(Store.JD,CompareStep.SEARCH,old.window,0,399,1306,1306))
+        }
         private var frame = 0L
         private var sample = 0
         private var ignoredAt = 0
@@ -55,6 +68,8 @@ class ObservedSearchReplayTest {
 
         override suspend fun next(store: Store): ComparePage {
             sample++
+            if (sample<=firstFrames.size) return firstFrames[sample-1]
+            if (backs>0 && actions.isEmpty()) afterReturn++
             if (typed && screen == IDLE && !labelOnly) screen = READY
             if (progress.submitted && waitForResults-- <= 0) screen = RESULTS
             return page(store).also { p ->
@@ -129,6 +144,39 @@ class ObservedSearchReplayTest {
         override suspend fun product(site: Store, p: ComparePage) = error("product")
         override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>) = error("cards")
         override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget) = error("cart")
+    }
+
+    @Test fun restoredMainWithASingleFeedButtonDoesNotBackOut() = runBlocking {
+        val phone=Phone(HOME_CARDS)
+        phone.firstFrames=List(3) { frame ->
+            val p=screen(Store.JD,frame.toLong(),node("加入购物车",810,1530,110,90,true))
+            ComparePage(p.state.put("windowId",3023),p.frame,true)
+        }
+        phone.search()
+        assertEquals(1,phone.inspections)
+        assertEquals(0,phone.backs)
+        assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+    }
+
+    @Test fun aRealDetailBackObservesTwoHomeFramesBeforeSearch() = runBlocking {
+        val phone=Phone(HOME_CARDS)
+        phone.firstFrames=List(3) { frame ->
+            screen(Store.JD,frame.toLong(),node("商品",80,60),node("详情",390,60),
+                node("加入购物车",355,1780,300,100,true),node("立即购买",655,1780,320,100,true))
+        }
+        phone.search()
+        assertEquals(1,phone.backs)
+        assertEquals(2,phone.afterReturn)
+        assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+    }
+
+    @Test fun noBackOrTapWhenTheWholeFeedRemainsAmbiguous() = runBlocking {
+        val phone=Phone(HOME_CARDS)
+        phone.firstFrames=List(22) { screen(Store.JD,it.toLong(),node("加入购物车",810,1530,110,90,true)) }
+        try { phone.search(); fail("unexpected navigation") } catch (_:CompareHold) {}
+        assertEquals(1,phone.inspections)
+        assertEquals(0,phone.backs)
+        assertTrue(phone.actions.isEmpty())
     }
 
     @Test fun cartToResultsViaHomeWithAddButtons() = runBlocking {

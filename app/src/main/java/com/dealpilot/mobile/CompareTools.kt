@@ -33,6 +33,10 @@ internal interface ComparePort : ReplayPort {
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
     suspend fun back(site: Store)
+    suspend fun inspectJdLanding(p:ComparePage):JdLanding = JdLanding.UNKNOWN
+    suspend fun leaveJdDetail(old:ComparePage, returning:JdSearchReturn) {
+        throw CompareHold("请回到京东首页后继续")
+    }
     suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject? = old.find(op), q: String = ""): Boolean
     suspend fun product(site: Store, p: ComparePage): ProductRead
     suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate>
@@ -153,7 +157,8 @@ internal class CompareTools(
 
     override suspend fun launch(store: Store) {
         beforeInteraction()
-        if (service.compareStore() == store) return
+        if (withContext(Dispatchers.IO) { service.compareStore() } == store) return
+        check()
         val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
         expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
@@ -173,6 +178,37 @@ internal class CompareTools(
             }
         }
         throw CompareHold("请打开"+store.title+"后继续")
+    }
+
+    override suspend fun inspectJdLanding(p:ComparePage):JdLanding {
+        if (!JdSearchLanding.canInspect(p)) return JdLanding.UNKNOWN
+        return capture(Store.JD,p,true) { _,lines,_ -> JdSearchLanding.classify(p,lines) }
+    }
+
+    override suspend fun leaveJdDetail(old:ComparePage, returning:JdSearchReturn) {
+        beforeInteraction()
+        hide(true)
+        try {
+            delay(150)
+            check()
+            val fresh=service.observeCompare(Store.JD)
+            check()
+            if (!JdSearchLanding.stillDetail(old,fresh))
+                throw CompareHold("京东页面已变化，请确认后继续","jd_detail_changed")
+            val physical=service.compareMask(Store.JD,fresh.window)
+            physical.requireIsolated()
+            if (physical.layers.any { it.box.overlaps(Box(0,fresh.height/10,fresh.width,fresh.height*93/100)) })
+                throw CompareHold("请处理京东页面上方的浮窗后继续","jd_detail_covered")
+            check()
+            returning.begin(fresh.window,SystemClock.uptimeMillis())
+            expect(ExpectedEvent(Store.JD,AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,SystemClock.elapsedRealtime()+800))
+            if (!service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)) {
+                returning.cancel()
+                throw CompareHold("请手动返回京东首页","jd_back_failed")
+            }
+            trace("jd_back from="+fresh.window)
+        } finally { hide(false) }
+        delay(530)
     }
 
     override suspend fun back(site: Store) {

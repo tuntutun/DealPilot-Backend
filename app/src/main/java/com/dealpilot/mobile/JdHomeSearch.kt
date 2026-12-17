@@ -12,6 +12,16 @@ internal object JdHomeSearch {
     private val separators=Regex("[,，\\s]")
     private fun compact(p:ComparePage,n:JSONObject)=p.label(n).replace(separators,"")
 
+    fun hasNavigation(p:ComparePage, words:List<Cell>):Boolean {
+        val items=words.filter { it.y > p.height*.78 }.mapNotNull { word ->
+            val label=word.label.replace(separators,"")
+            tabs.firstOrNull { it.matches(label) }?.let { it to word.y }
+        }
+        return items.any { (tab,y) -> items.any { (other,dy) ->
+            tab!=other && kotlin.math.abs(dy-y)<p.height/18
+        } }
+    }
+
     private fun usable(p:ComparePage)=p.pkg==Store.JD.pkg && p.state.optBoolean("screenReady") &&
         !p.state.optBoolean("protectedShop") && !p.state.optBoolean("truncated") &&
         !p.protected && !p.blocked && !p.sheet && p.globalSearch && !p.resultsHeader &&
@@ -31,7 +41,7 @@ internal object JdHomeSearch {
         // When a warm start restores the cart, its header search is local to that cart.
         if (p.isCartSurface() || GuidedSurface.isCart(p.state))
             return home.takeIf { GuidedSurface.searchHomeTarget(p.state,it) }
-        if (p.detail || !Box(0,0,p.width,p.height).contains(home.box())) return null
+        if (p.detail && !p.jdMainFrame || !Box(0,0,p.width,p.height).contains(home.box())) return null
         val adjacent=p.nodes.filter { it.box().left>=home.box().right &&
             kotlin.math.abs(it.box().top-home.box().top)<p.height*.015 }.map { compact(p,it) }
         return home.takeIf { tabs.drop(1).all { pattern -> adjacent.any(pattern::matches) } }
@@ -49,8 +59,8 @@ internal object JdHomeSearch {
         val bottom=footer.minOf { it.second }
         // JD's home feed can have a small add icon above the tabs. A purchase bar is a different page.
         if (p.cells.any { c -> c.y>p.height*.65 && when (c.label) {
-                "加入购物车","加购物车" -> c.rect.bottom>bottom || c.rect.width>p.width*.18 || c.rect.height>p.height*.08
-                "立即购买","选规格","加入购物袋","马上购买" -> true
+                "加入购物车","加购物车","选规格" -> c.rect.bottom>bottom || c.rect.width>p.width*.18 || c.rect.height>p.height*.08
+                "立即购买","加入购物袋","马上购买" -> true
                 else -> false
             } }) return null
         val candidates=linkedSetOf<JSONObject>()

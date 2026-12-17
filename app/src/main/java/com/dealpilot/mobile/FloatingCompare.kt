@@ -47,6 +47,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var checked=false
     private var nextSync=0L
     private var lastContact=0L
+    private val liveness=CompareLiveness()
     private var waiting=""
     private var repeatFrom:JSONObject?=null
     private var preferred:Store?=null
@@ -116,8 +117,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (r.pause.isNotEmpty()) return
         if (site==r.current) r.changes.signal()
         if (state) {
-            if (site != r.current && phone.compareStore() != r.current &&
-                !(r.step == CompareStep.OPEN && site == r.source)) hold("已切换页面，点继续前请回到"+r.current.title)
+            if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
+                r.searchState.jdReturn.destination(e.windowId)
+            if (site != r.current && !(r.step == CompareStep.OPEN && site == r.source) &&
+                phone.compareStore() != r.current) hold("已切换页面，点继续前请回到"+r.current.title)
             return
         }
         if (e.eventType !in setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_SCROLLED,
@@ -130,7 +133,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.changes.signal()
             return
         }
-        val region = e.source?.let { node ->
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.replay!=null && r.current==Store.JD &&
+            r.searchState.jdReturn.deferScroll(site,r.step,e.windowId,e.scrollDeltaX,e.scrollDeltaY,
+                e.eventTime,SystemClock.uptimeMillis())) {
+            trace(r,"jd_return recheck window="+e.windowId+" dy="+e.scrollDeltaY)
+            return
+        }
+        val region = if (expected?.type!=e.eventType) null else e.source?.let { node ->
             val b = Rect().also { node.getBoundsInScreen(it) }
             Box(b.left,b.top,b.right,b.bottom)
         }
@@ -145,7 +154,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
             memoryQty = 0
         }
         trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY}")
-        hold("检测到手动操作，已暂停")
+        hold(if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)
+            "页面发生滚动，请确认位置后继续" else "检测到手动操作，已暂停")
     }
 
     fun taskChanged(status: JSONObject) {
@@ -165,6 +175,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         job?.cancel()
         job = null
         expected = null
+        active?.searchState?.jdReturn?.cancel()
         hidden = false
     }
 
@@ -196,8 +207,24 @@ internal class FloatingCompare(private val service: MobileService, private val p
         prefs.edit().putString("notice",message).apply()
     }
     private fun allowed() = enabled && Settings.canDrawOverlays(service) && !busy && phone.compareReady()
+    private fun overdue(r:CompareRun):CompareInterruption? {
+        if (!r.accepted || r.pause.isNotEmpty() || lastContact<=0L) return null
+        return liveness.check(SystemClock.uptimeMillis(),SystemClock.elapsedRealtime()-lastContact)
+    }
+
+    private fun expired(r:CompareRun,failure:CompareInterruption) {
+        trace(r,"interrupted reason="+failure.causeCode+" ms="+failure.elapsed)
+        interrupt(r,failure.hint)
+    }
+
     fun tick() {
         val now=SystemClock.elapsedRealtime()
+        val late=active?.let { overdue(it) }
+        liveness.tick(SystemClock.uptimeMillis())
+        if (late!=null) {
+            active?.let { expired(it,late) }
+            return
+        }
         if (controller.url!=null && now>=nextSync && syncing?.isActive!=true &&
             (CompareHistory.stopRequest(service)!=null || !checked || active?.interrupted==true || needsRefresh))
             sync()
@@ -216,8 +243,6 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         if (r != null) {
             if (r.pause.isEmpty() && !phone.compareReady()) hold("解锁后点继续")
-            if (r.pause.isEmpty() && lastContact>0 && r.accepted && SystemClock.elapsedRealtime()-lastContact>=14000)
-                interrupt(r,"与服务失联，已停止操作，请核对后继续")
             if (r.clock.expiredPause()) finish("暂停已超过 5 分钟")
             else if (r.pause.isEmpty() && r.clock.remaining <= 0) timeout(r)
         }
@@ -356,13 +381,16 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 val revision=r.revision
                 val reply=call("compare_control",r.token().put("action","heartbeat").put("checkpoint",r.checkpoint()))
                 if (r!==active || r.revision!=revision || r.pause.isNotEmpty()) continue
+                val failure=overdue(r)
+                if (failure!=null) { expired(r,failure); return@launch }
                 if (reply?.optBoolean("ok")==true && reply.optString("task")==r.id &&
                     reply.optBoolean("authorizationValid") && reply.optInt("revision")==revision) {
                     lastContact=SystemClock.elapsedRealtime()
                     r.clock.align(reply)
                     r.calls=maxOf(r.calls,reply.optInt("calls"))
                 } else if (reply!=null || SystemClock.elapsedRealtime()-lastContact>=10000L) {
-                    interrupt(r,"服务连接中断，已停止操作，请核对后继续")
+                    trace(r,"interrupted reason="+if (reply==null) "heartbeat_unanswered" else "heartbeat_rejected")
+                    interrupt(r,if (reply==null) "比价服务未响应，已暂停，请核对后继续" else "比价状态已变化，请核对后继续")
                     return@launch
                 }
             }
@@ -463,12 +491,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
 
     private fun drive(r: CompareRun, control: String? = null) {
         val owner = ++generation
+        liveness.tick(SystemClock.uptimeMillis())
         if (control!=null) trace(r,"drive control=$control")
         fun guard() {
             if (generation != owner || r !== active || r.pause.isNotEmpty()) throw CancellationException()
             if (!allowed()) throw CompareHold("已暂停，请确认权限和当前页面")
-            if (r.accepted && lastContact>0L && SystemClock.elapsedRealtime()-lastContact>=14000L)
-                throw java.io.IOException("heartbeat")
+            overdue(r)?.let { throw it }
             if (r.clock.remaining <= 0) throw CompareExit("时间到了")
         }
         val ui = CompareTools(phone,::guard,{ on ->
@@ -574,6 +602,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 if (owner != generation) return@launch
                 trace(r,"exception "+e.javaClass.simpleName)
                 when {
+                    e is CompareInterruption -> expired(r,e)
                     r.clock.remaining<=0 -> timeout(r)
                     e is CompareHold -> {
                         if (e.observation.isNotEmpty()) trace(r,"hold "+e.observation)
@@ -588,7 +617,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         hold(e.hint)
                     }
                     e is CompareExit -> finish(e.hint)
-                    e is java.io.IOException -> interrupt(r,"网络中断，保留已核结果，请在恢复连接后继续")
+                    e is java.io.IOException -> {
+                        val failure=overdue(r)
+                        if (failure!=null && failure.causeCode=="main_delayed") expired(r,failure)
+                        else {
+                            trace(r,"interrupted reason=io_error type="+e.javaClass.simpleName)
+                            interrupt(r,"连接或读写失败，保留已核结果，请检查连接后继续")
+                        }
+                    }
                     else -> finish("暂时读不到这一页，请检查"+r.current.title+"当前页面")
                 }
             }

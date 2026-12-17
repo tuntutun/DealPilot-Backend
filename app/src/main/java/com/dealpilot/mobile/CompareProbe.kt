@@ -23,7 +23,8 @@ internal object CompareProbe {
         System.currentTimeMillis()-File(context.cacheDir,"compare-probe").lastModified() in 0L..600_000L
 
     private data class Sample(val lines:Set<String>,val elapsed:Long,val engine:String,
-                              val panel:Boolean,val inCover:Int,val anchors:Int,val matches:Int)
+                              val panel:Boolean,val inCover:Int,val anchors:Int,val matches:Int,
+                              val landing:JdLanding?)
 
     /** Optional controlled obstruction when the manufacturer's shortcut isn't
      * present. It never receives input. Only these two test reads know its bounds. */
@@ -88,7 +89,7 @@ internal object CompareProbe {
         val layers=baseline.layers.filter { it.box.overlaps(interior) }
         log("start task=$id site="+site.code+" version="+BuildConfig.VERSION_NAME+" window="+start.window+" controlled="+(marker!=null))
         layers.forEach { log("cover "+it.diagnostic()) }
-        suspend fun stable() {
+        suspend fun stable():ComparePage {
             check()
             val p=phone.observeCompare(site)
             check()
@@ -97,6 +98,7 @@ internal object CompareProbe {
                 p.sheet!=start.sheet || p.isCartSurface()!=start.isCartSurface() ||
                 p.resultsHeader!=start.resultsHeader || mask()!=baseline)
                 throw CompareHold("页面变化，未采用这组截图")
+            return p
         }
         suspend fun sample(mode:ShotMode):Sample {
             stable()
@@ -115,9 +117,19 @@ internal object CompareProbe {
                         b.rect.overlaps(a.rect) && b.text.keyText()==a.text.keyText() } }
                     Sample(lines.map { it.text.keyText() }.toSet(),ms,bridge.lastOcrEngine,
                         CartSku.panel(lines+shot.mask.visible(start.cells),start.width,start.height)!=null,
-                        lines.count { c -> layers.any { it.box.overlaps(c.rect) } },anchors.size,matches)
+                        lines.count { c -> layers.any { it.box.overlaps(c.rect) } },anchors.size,matches,
+                        if (site==Store.JD) JdSearchLanding.classify(start,lines) else null)
                 }
-                stable()
+                val fresh=stable()
+                if (site==Store.JD) {
+                    val entry=start.find(ReadAction.SEARCH)
+                    val bound=entry?.let { fresh.rebind(start,it,ReadAction.SEARCH,"") }
+                    val point=bound?.let { JdHomeSearch.point(fresh,it,baseline.layers.map { l -> l.box }) }
+                    log("jd_landing method=$mode decision="+result.landing+" main="+start.jdMainFrame+
+                        " navigation="+JdHomeSearch.hasNavigation(start,start.cells)+
+                        " truncated="+start.state.optBoolean("truncated")+" entry="+(entry!=null)+
+                        " rebound="+(bound!=null)+" safePoint="+(point!=null))
+                }
                 log("read method=$mode ms="+result.elapsed+" engine="+result.engine+" distinct="+result.lines.size+
                     " inCover="+result.inCover+" panel="+result.panel+" anchorMatches="+result.matches+"/"+result.anchors)
                 return result
