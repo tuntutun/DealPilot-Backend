@@ -6,9 +6,22 @@ import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 
 /** No cart or full-display encoder. Cards and the main product are clipped before leaving the phone. */
-internal data class CompareShot(val bitmap: Bitmap, val mask: CompareMask)
+internal data class CompareShot(val bitmap: Bitmap, val mask: CompareMask, val mode:ShotMode=ShotMode.DISPLAY)
 
 internal object CompareImages {
+    /** Consumes the window buffer and restores screen coordinates for native nodes. */
+    fun placeWindow(source:Bitmap,pane:Box,display:Box):Bitmap {
+        val region=windowPlacement(display,pane,source.width,source.height)
+            ?: throw CompareCaptureFailure(CompareCaptureFault.COPY)
+        if (region==display) return source
+        val result=Bitmap.createBitmap(display.width,display.height,Bitmap.Config.ARGB_8888)
+        val canvas=Canvas(result)
+        canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(source,null,Rect(region.left,region.top,region.right,region.bottom),null)
+        source.recycle()
+        return result
+    }
+
     /** The display image is private and mutable. Mask before any OCR, crop or local pixel reads. */
     fun isolate(bitmap: Bitmap, mask: CompareMask): CompareShot {
         val canvas=Canvas(bitmap)

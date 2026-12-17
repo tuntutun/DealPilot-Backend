@@ -260,6 +260,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
             secondary.put(button(text,cmd,transparent,dim,12f).apply { contentDescription=value },0,40,1f)
         }
         put(secondary,gap=5)
+        actions["probe"]?.let { put(button(it,"probe"),h=40,gap=5) }
     }
 
     private fun LinearLayout.setup(title: String, actions: Map<String,String>) {

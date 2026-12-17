@@ -59,7 +59,8 @@ internal class CompareTools(
     private val observedSearch: Boolean = false,
     private val awaitRelease: suspend () -> Unit = {},
     private val waiting: (String) -> Unit = {},
-    private val cartFlow:CartReadFlow=CartReadFlow()
+    private val cartFlow:CartReadFlow=CartReadFlow(),
+    private val query:()->String={ "" }
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
     private val coverWait=CoverWait(SystemClock::elapsedRealtime, {
@@ -72,14 +73,18 @@ internal class CompareTools(
         check()
     }
 
-    private suspend fun <T> visible(site: Store, p: ComparePage, work: suspend ()->T): T {
+    private suspend fun <T> visible(site: Store, p: ComparePage, cards:List<Listing>?=null, work: suspend ()->T): T {
         var first=true
+        fun unchanged(fresh:ComparePage):Boolean {
+            if (cards!=null) return p.sameResults(fresh,cards,query())
+            return p.identity==fresh.identity && p.selected==fresh.selected && p.qty==fresh.qty &&
+                p.cart==fresh.cart && p.sheet==fresh.sheet
+        }
         return coverWait.read({ service.compareMask(site,p.window) }) {
             beforeInteraction()
             if (!first) {
                 val fresh=next(site)
-                if (p.identity!=fresh.identity || p.selected!=fresh.selected || p.qty!=fresh.qty ||
-                    p.cart!=fresh.cart || p.sheet!=fresh.sheet)
+                if (!unchanged(fresh))
                     throw CompareHold("页面或所选商品已变化，请核对后继续")
             }
             first=false
@@ -89,8 +94,7 @@ internal class CompareTools(
                 if (e.observation!="window_moving") throw e
                 trace("cover frame_discarded")
                 val next=next(site)
-                if (next.identity!=p.identity || next.qty!=p.qty || next.selected!=p.selected ||
-                    p.cart!=next.cart || p.sheet!=next.sheet) throw CompareHold("页面或商品已变化，请重新核对")
+                if (!unchanged(next)) throw CompareHold("页面或商品已变化，请重新核对")
                 beforeInteraction()
                 work()
             }
@@ -186,7 +190,15 @@ internal class CompareTools(
     override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String): Boolean {
         n ?: return false
         if (old.pkg != site.pkg) return false
-        return visible(site,old) { dispatch(site,old,op,n,q) }
+        return try {
+            visible(site,old) { dispatch(site,old,op,n,q) }
+        } catch (hold:CompareHold) {
+            // compareMask/rebind reported a switch before any action was sent.
+            if (!observedSearch || hold.observation!="window_switch" ||
+                op !in setOf(ReadAction.SEARCH,ReadAction.HOME,ReadAction.FOCUS,ReadAction.TYPE)) throw hold
+            trace("search reobserve op=$op reason=window_switch sent=false")
+            false
+        }
     }
 
     private suspend fun dispatch(site: Store, old: ComparePage, op: ReadAction, n: JSONObject, q: String): Boolean {
@@ -203,8 +215,20 @@ internal class CompareTools(
                 trace("$op blocked=no_safe_point frame=${current.page.frame}")
                 return false
             }
-            val area=hit.area
+            var area=hit.area
+            if (op==ReadAction.SEARCH && site==Store.JD && hit.gesture) {
+                val liveMask=service.compareMask(site,old.window)
+                if (liveMask.covers(area)) {
+                    val alternative=JdHomeSearch.point(current.page,fresh,liveMask.layers.map { it.box })
+                    if (alternative!=null) {
+                        val (x,y)=alternative
+                        area=Box(x,y,x+1,y+1)
+                        trace("search alternate_point=$x,$y")
+                    }
+                }
+            }
             val field=when (op) {
+                ReadAction.DISMISS_AD -> "广告关闭按钮"
                 ReadAction.TYPE,ReadAction.FOCUS,ReadAction.IME,ReadAction.SEARCH -> "搜索框"
                 ReadAction.SUBMIT -> "搜索按钮"
                 ReadAction.HOME -> "${site.title}首页按钮"
@@ -276,11 +300,19 @@ internal class CompareTools(
     }
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, cartRead:Boolean=false,
-                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p) {
+                                    cards:List<Listing>?=null, process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
+        fun verify(now:ComparePage) {
+            if (cards!=null) {
+                if (!p.sameResults(now,cards,query()))
+                    throw CompareHold("搜索结果正在变化，请稍后继续","result_moving")
+            } else if (p.identity!=now.identity || p.selected!=now.selected || p.qty!=now.qty ||
+                p.sheet!=now.sheet || p.isCartSurface()!=now.isCartSurface())
+                throw CompareHold("画面或所选商品变了，请确认后继续",if (cartRead) "frame_changed" else "")
+        }
         hide(true)
         val shot=try {
             delay(150)
-            service.compareImage(store,p.window,check,trace)
+            service.compareImage(store,p.window,check,trace,p)
         } finally { hide(false) }
         val bitmap=shot.bitmap
         val mask=shot.mask
@@ -289,8 +321,8 @@ internal class CompareTools(
             val before=service.observeCompare(store)
             check()
             validate(store,before)
-            if (p.identity!=before.identity || p.selected!=before.selected || p.qty!=before.qty ||
-                bitmap.width!=p.width || bitmap.height!=p.height) throw CompareHold("画面变了，请确认后继续",if (cartRead) "frame_changed" else "")
+            verify(before)
+            if (bitmap.width!=p.width || bitmap.height!=p.height) CompareForeground.switching()
             val start=SystemClock.elapsedRealtime()
             val result=withContext(Dispatchers.Default) {
                 val lines=if (ocr) {
@@ -302,6 +334,8 @@ internal class CompareTools(
                         if (!cartRead) throw e
                         throw CompareHold("截图已取得，暂时无法识别文字","ocr_error")
                     }
+                    trace("ocr frame="+p.frame+" method="+shot.mode+" lines="+text.length()+
+                        " ms="+(SystemClock.elapsedRealtime()-start))
                     mask.visible(CompareImages.ocr(text))
                 } else emptyList()
                 if (lines.any { ComparePage.gate.containsMatchIn(it.text) }) throw CompareHold("请先完成登录或验证")
@@ -315,8 +349,7 @@ internal class CompareTools(
             val latest=service.observeCompare(store)
             check()
             validate(store,latest)
-            if (latest.identity!=p.identity || latest.selected!=p.selected || latest.qty!=p.qty)
-                throw CompareHold("商品选择变了，请重新确认",if (cartRead) "frame_changed" else "")
+            verify(latest)
             result
         } finally { bitmap.recycle() }
     }
@@ -326,7 +359,7 @@ internal class CompareTools(
         return capture(site,p,p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12) { picture, lines, mask ->
             val all = mask.visible(p.cells) + lines
             val box = CompareImages.productBox(p, all)
-            mask.requireVisible(box,if (p.sheet) "规格面板" else "商品主图")
+            mask.readRegion(box,if (p.sheet) "规格面板" else "商品主图",p.cells,all,p.sheet)
             p.cells.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
                 .forEach { mask.requireVisible(it.rect,"已选规格") }
             val stop = all.filter { it.y > p.height*.18 && Regex("为你推荐|猜你喜欢|看了又看").containsMatchIn(it.text) }
@@ -342,16 +375,12 @@ internal class CompareTools(
     }
 
     override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate> {
-        val out = capture(site,p,false) { image, _, mask ->
+        return capture(site,p,false,cards=cards) { image, _, mask ->
             cards.map {
                 mask.requireVisible(it.node.box(),"候选商品")
                 Candidate(it,CompareImages.crop(image,it.node.box(),p.cells))
             }
         }
-        val fresh = page(site).listings()
-        if (cards.any { card -> fresh.none { card.key == it.key && it.node.box() == card.node.box() } })
-            throw CompareHold("搜索结果正在变化，请稍后继续")
-        return out
     }
 
     private suspend fun slice(site: Store, p: ComparePage): CartSlice {
@@ -517,6 +546,7 @@ internal class CompareTools(
     override suspend fun stableRow(site:Store,saved:SkuRow?):CartFrame {
         var previous:Pair<ComparePage,RowFrame>?=null
         var prior:SkuRow?=null
+        var mismatch=false
         val (screen,confirmed)=observeCartRows<Pair<ComparePage,RowFrame>>(site,
             info={ it.second.info },trace=trace) { confirm ->
             if (!confirm) previous=null
@@ -527,8 +557,18 @@ internal class CompareTools(
                 if (!current.isCartSurface() || current.sheet && saved!=null) return@waitForCart null
                 current to row(site,current,confirm,afterReturn=saved!=null)
             }
-            if (saved!=null && !saved.sameProduct(frame.info))
-                throw CompareHold("返回后商品、规格或件数已变化，请重新核对","row_changed",true)
+            if (saved!=null && !saved.sameProduct(frame.info)) {
+                val item=frame.info
+                trace("row mismatch title="+(saved.title.keyText()!=item.title.keyText())+
+                    " spec="+(saved.sku.keyText()!=item.sku.keyText())+" shop="+
+                    (saved.shop.keyText()!=item.shop.keyText())+" qty="+(saved.qty!=item.qty))
+                if (mismatch || saved.qty!=item.qty || saved.sku.keyText()!=item.sku.keyText())
+                    throw CompareHold("返回后商品、规格或件数已变化，请重新核对","row_changed",true)
+                // A single torn title/shop read cannot replace the original. Require two
+                // fresh matching observations even if the next frame matches again.
+                mismatch=true
+                throw CompareHold("正在重新核对原商品","frame_changed")
+            }
             if (confirm && previous?.first?.identity!=p.identity) {
                 previous=null
                 throw CompareHold("购物车窗口还在变化","window_switch")
@@ -603,7 +643,7 @@ internal class CompareTools(
                     }
                 } else {
                     val box=CartSku.panel(words,p.width,p.height) ?: return@capture null
-                    mask.requireVisible(box,"已选规格面板")
+                    mask.readRegion(box,"已选规格面板",p.cells,words,true,row.sku)
                     val inside=words.filter { box.contains(it.rect) && ComparePage.safeText(it.text) }
                     val selected=inside.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
                         .map { it.text }.distinct().take(14)

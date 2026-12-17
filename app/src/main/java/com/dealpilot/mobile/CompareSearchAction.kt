@@ -28,3 +28,7 @@ internal fun SearchProgress.refreshDuringEntry(step: CompareStep, eventSite: Sto
     if (submitted || readBack || types>0 || step !in setOf(CompareStep.OPEN,CompareStep.SEARCH)) return false
     return eventSite==source || eventSite==Store.JD && deltaY==0
 }
+
+/** No movement in either axis while the search view rebinds is not evidence of a drag. */
+internal fun passiveSearchRefresh(step:CompareStep, site:Store?, dx:Int, dy:Int) =
+    site==Store.JD && dx==0 && dy==0 && (step==CompareStep.SEARCH || step==CompareStep.COLLECT)

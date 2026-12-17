@@ -15,6 +15,7 @@ class CompareHarnessTest {
         var buttonAt=0L
         var ime=false
         var stuck=false
+        var unstableFrames=0
         var retry=false
         var supplemented=0
         var unknown=false
@@ -66,6 +67,8 @@ class CompareHarnessTest {
                     node("加入购物车",240,1750,340,80,true),node("购物车",60,1750,120,80,true))
                 "sourceCart" -> sampleCart(store,frame,sku="黑色 42")
                 "targetCart" -> sampleCart(store,frame,"1158")
+                "ad" -> screen(store,frame,node("",50,300,900,1050).put("className","Dialog"),
+                    node("关闭广告",780,350,60,60,true).put("parentRef","n0"))
                 "search" -> screen(store,frame,node("搜索",800,105,120,60,frame>=buttonAt),
                     node(text,100,105,650,60).put("editable",true).put("focused",true).put("value",text).put("imeEnter",ime))
                 "list" -> {
@@ -132,6 +135,10 @@ class CompareHarnessTest {
         override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String): Boolean {
             actions += op
             when (op) {
+                ReadAction.DISMISS_AD -> {
+                    assertEquals("关闭广告",old.label(n!!))
+                    if (!stuck) scene="search"
+                }
                 ReadAction.CART -> { assertEquals("购物车",n?.optString("text")); scene=if (site==orig) "sourceCart" else "targetCart" }
                 ReadAction.TYPE -> { assertEquals(dest,site); text=q }
                 ReadAction.SUBMIT,ReadAction.IME -> { assertEquals(text,q); if (!stuck) scene="list" }
@@ -171,7 +178,13 @@ class CompareHarnessTest {
             return if(site==orig)119800L else 115800L
         }
         override suspend fun product(site: Store,p: ComparePage) = ProductRead(byteArrayOf(5),listOf("X201","黑色42"))
-        override suspend fun cards(site: Store,p: ComparePage,cards: List<Listing>) = cards.map { Candidate(it,byteArrayOf(1)) }
+        override suspend fun cards(site: Store,p: ComparePage,cards: List<Listing>):List<Candidate> {
+            if (unstableFrames>0) {
+                unstableFrames--
+                throw CompareHold("moving","result_moving")
+            }
+            return cards.map { Candidate(it,byteArrayOf(1)) }
+        }
         override suspend fun readCart(site: Store,p: ComparePage,target: CartTarget) =
             CartReader.read(p.frame,site,target,p.cells,p.width,p.height)
         override fun encode(bytes: ByteArray) = "reference"
@@ -228,6 +241,33 @@ class CompareHarnessTest {
             return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
         }
     }
+    @Test fun searchDismissesOneVerifiedAdAndNeverRepeatsOnResume() = runBlocking {
+        for (stall in listOf(false,true)) {
+            val phone=Replay(Store.TB,Store.JD).apply { scene="ad"; stuck=stall }
+            val search=ObservedSearch(Store.JD,phone,SearchProgress(),{},{})
+            if (stall) {
+                repeat(2) {
+                    try { search.execute("X201"); fail("unexpected recovery") } catch (_:CompareHold) {}
+                }
+                assertEquals(listOf(ReadAction.DISMISS_AD),phone.actions)
+            } else {
+                search.execute("X201")
+                assertEquals(listOf(ReadAction.DISMISS_AD,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+            }
+        }
+    }
+
+    @Test fun threeUnstableCapturesRetryWithoutTypingSubmittingOrRankingAgain() = runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply { unstableFrames=3 }
+        val (_,harness)=phone.harness(add="off",check=false)
+        try { harness.execute(); fail("missing manual handoff") }
+        catch (hold:CompareHold) { assertTrue(hold.hint,hold.hint.contains("手动加购")) }
+        assertEquals(1,phone.actions.count { it==ReadAction.TYPE })
+        assertEquals(1,phone.actions.count { it==ReadAction.SUBMIT })
+        assertEquals(1,phone.calls.count { it=="rank" })
+        assertEquals(0,phone.adds+phone.checks)
+    }
+
     @Test fun delayedButtonImeOrManualResultsDoNotRepeatTyping() = runBlocking {
         for (key in listOf(true,false)) {
             val phone=Replay(Store.TB,Store.JD).apply {

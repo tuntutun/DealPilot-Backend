@@ -80,3 +80,36 @@ internal suspend fun <T> captureWithRetry(trace: (String) -> Unit, wait: suspend
         }
     }
 }
+
+internal enum class ShotMode { AUTO, WINDOW, DISPLAY }
+
+/** A window buffer uses window coordinates. Only an exact 1:1 mapping is safe.
+ * A dialog can have a non-zero origin. Never stretch a buffer to make it fit. */
+internal fun windowPlacement(display:Box, pane:Box, w:Int, h:Int):Box? =
+    pane.takeIf { w>0 && h>0 && display.contains(it) && it.width==w && it.height==h }
+
+/** A window capture excludes independent system surfaces. Keep the IME, other
+ * application windows and unidentified overlays out of the readable area. The
+ * physical mask is always queried separately before a touch. */
+internal fun CompareMask.forWindowRead() = copy(layers=layers.filterNot {
+    it.source==CoverSource.SYSTEM || it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+        it.source==CoverSource.OTHER
+})
+
+/** Neither failed access nor a protected, lost or replaced window permits a display retry. */
+internal suspend fun <T> chooseCompareShot(mode:ShotMode, api:Int, trace:(String)->Unit,
+                                          read:suspend (ShotMode)->T):T {
+    if (mode==ShotMode.DISPLAY || api<34) {
+        if (mode==ShotMode.WINDOW) throw CompareHold("当前系统不支持单独读取窗口")
+        return read(ShotMode.DISPLAY)
+    }
+    return try {
+        read(ShotMode.WINDOW)
+    } catch (failure:CompareCaptureFailure) {
+        if (failure.reason==CompareCaptureFault.WINDOW) CompareForeground.switching()
+        if (mode!=ShotMode.AUTO || failure.reason !in setOf(CompareCaptureFault.COPY,
+                CompareCaptureFault.INTERNAL,CompareCaptureFault.TIMEOUT)) throw failure
+        trace("shot fallback=display reason="+failure.reason.tag)
+        read(ShotMode.DISPLAY)
+    }
+}

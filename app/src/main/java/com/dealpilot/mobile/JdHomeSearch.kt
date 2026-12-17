@@ -92,7 +92,7 @@ internal object JdHomeSearch {
         return false
     }
 
-    fun point(p:ComparePage, entry:JSONObject):Pair<Int,Int>? {
+    fun point(p:ComparePage, entry:JSONObject, avoid:List<Box> = emptyList()):Pair<Int,Int>? {
         if (this.entry(p)!==entry) return null
         val bar=entry.box()
         // Exclude structural wrappers and the full-width non-clickable hint. The hot-word
@@ -117,7 +117,14 @@ internal object JdHomeSearch {
             .minOfOrNull { it.left } ?: edge
         val left=obstacles.map { it.box() }.filter { it.left<right }.maxOfOrNull { it.right } ?: bar.left
         if (right-left<40) return null
-        return (left+right)/2 to bar.y
+        var gaps=listOf(left to right)
+        for (box in avoid) {
+            if (bar.y !in box.top until box.bottom) continue
+            gaps=gaps.flatMap { (l,r) -> listOf(l to minOf(r,box.left),maxOf(l,box.right) to r) }
+                .filter { (l,r) -> r-l>=40 }
+        }
+        val (l,r)=gaps.maxByOrNull { it.second-it.first } ?: return null
+        return (l+r)/2 to bar.y
     }
 }
 

@@ -276,46 +276,65 @@ class PhoneAccessibilityService : AccessibilityService() {
         } }
     }
 
+    // Callers verifying a pending action purposely use the physical display.
     internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit,
-                                      trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) }): CompareShot =
+                                      trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) },
+                                      page: ComparePage?=null, mode:ShotMode=ShotMode.AUTO,
+                                      marker:CompareProbe.Marker?=null): CompareShot =
         captureWithRetry(trace) { attempt ->
-            val wait=350-(android.os.SystemClock.elapsedRealtime()-lastScreenshotAt)
-            if (wait>0) delay(wait)
-            guard()
-            if (attempt>1) {
-                val page=observeCompare(site)
+            chooseCompareShot(if (page==null) ShotMode.DISPLAY else mode,
+                android.os.Build.VERSION.SDK_INT,trace) { chosen ->
+                val wait=350-(android.os.SystemClock.elapsedRealtime()-lastScreenshotAt)
+                if (wait>0) delay(wait)
                 guard()
-                if (page.blocked) throw CompareExit(site.title+"今天限制访问，已停止")
-                if (page.protected) throw CompareHold("请先完成登录或验证")
-                if (page.window!=window) CompareForeground.switching()
-            }
-            val before=compareMask(site,window)
-            before.requireIsolated()
-            val image=try {
-                screenshotOnce(mutable=true)
-            } catch (e: ScreenshotFailure) {
-                throw CompareCaptureFailure(CompareCaptureFault.fromCode(e.code))
-            } catch (_: SecurityException) {
-                throw CompareCaptureFailure(CompareCaptureFault.ACCESS)
-            } catch (e: TimeoutCancellationException) {
-                // Only a timeout inside screenshotOnce is a failed frame. Respect a cancelled owner.
-                currentCoroutineContext().ensureActive()
-                throw CompareCaptureFailure(CompareCaptureFault.TIMEOUT)
-            } finally {
-                lastScreenshotAt=android.os.SystemClock.elapsedRealtime()
-            }
-            try {
-                guard()
-                val after=compareMask(site,window)
-                if (before.pane!=after.pane) CompareForeground.switching()
-                val mask=before.union(after)
-                mask.requireIsolated()
-                if (before.layers.toSet()!=after.layers.toSet())
-                    throw CompareHold("上层窗口正在移动，正在重新观察","window_moving")
-                CompareImages.isolate(image,mask)
-            } catch (e: Throwable) {
-                image.recycle()
-                throw e
+                if (attempt>1 || chosen==ShotMode.DISPLAY && page!=null && android.os.Build.VERSION.SDK_INT>=34) {
+                    val fresh=observeCompare(site)
+                    guard()
+                    if (fresh.blocked) throw CompareExit(site.title+"今天限制访问，已停止")
+                    if (fresh.protected) throw CompareHold("请先完成登录或验证")
+                    if (fresh.window!=window || page!=null && page.identity!=fresh.identity) CompareForeground.switching()
+                }
+                fun mask()=compareMask(site,window).let { marker?.mask(it) ?: it }
+                val before=mask()
+                before.requireIsolated()
+                val start=android.os.SystemClock.elapsedRealtime()
+                val byWindow=chosen==ShotMode.WINDOW
+                var image=try {
+                    screenshotOnce(mutable=true,windowId=if (byWindow) window else null)
+                } catch (e:ScreenshotFailure) {
+                    throw CompareCaptureFailure(CompareCaptureFault.fromCode(e.code))
+                } catch (_:SecurityException) {
+                    throw CompareCaptureFailure(CompareCaptureFault.ACCESS)
+                } catch (_:TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    throw CompareCaptureFailure(CompareCaptureFault.TIMEOUT)
+                } finally {
+                    lastScreenshotAt=android.os.SystemClock.elapsedRealtime()
+                }
+                try {
+                    guard()
+                    val after=mask()
+                    if (before.pane!=after.pane) CompareForeground.switching()
+                    val physical=before.union(after)
+                    physical.requireIsolated()
+                    if (before.layers.toSet()!=after.layers.toSet())
+                        throw CompareHold("上层窗口正在移动，正在重新观察","window_moving")
+                    val ms=android.os.SystemClock.elapsedRealtime()-start
+                    trace("shot method=$chosen window=$window size="+image.width+"x"+image.height+
+                        " layers="+physical.layers.size+" ms=$ms")
+                    physical.layers.filter { it.box.top>0 && it.box.bottom<physical.pane.bottom }
+                        .take(4).forEach { trace("layer "+it.diagnostic()) }
+                    val mask=if (byWindow) {
+                        requireNotNull(page)
+                        image=CompareImages.placeWindow(image,physical.pane,Box(0,0,page.width,page.height))
+                        physical.forWindowRead()
+                    } else physical
+                    if (marker!=null) trace("marker method=$chosen present="+marker.present(image))
+                    CompareImages.isolate(image,mask).copy(mode=chosen)
+                } catch (error:Throwable) {
+                    image.recycle()
+                    throw error
+                }
             }
         }
 
@@ -768,13 +787,14 @@ class PhoneAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private suspend fun screenshotOnce(mutable: Boolean=false): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
-        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+    private suspend fun screenshotOnce(mutable: Boolean=false, windowId:Int?=null): Bitmap = withTimeout(5000) { suspendCancellableCoroutine<Bitmap> { continuation ->
+        val callback=object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 val buffer = result.hardwareBuffer
-                val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                val copy = hardware?.copy(Bitmap.Config.ARGB_8888, mutable)
-                hardware?.recycle(); buffer.close()
+                val copy = try {
+                    val hardware=Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)
+                    try { hardware?.copy(Bitmap.Config.ARGB_8888,mutable) } finally { hardware?.recycle() }
+                } catch (_:RuntimeException) { null } finally { buffer.close() }
                 if (continuation.isActive) {
                     if (copy != null) continuation.resume(copy) else continuation.resumeWithException(ScreenshotFailure(-1))
                 } else copy?.recycle()
@@ -782,7 +802,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             override fun onFailure(errorCode: Int) {
                 if (continuation.isActive) continuation.resumeWithException(ScreenshotFailure(errorCode))
             }
-        })
+        }
+        if (windowId!=null && android.os.Build.VERSION.SDK_INT>=34)
+            takeScreenshotOfWindow(windowId,mainExecutor,callback)
+        else takeScreenshot(Display.DEFAULT_DISPLAY,mainExecutor,callback)
     } }
 
     private class ScreenshotFailure(val code: Int) : IllegalStateException("系统截图暂不可用（$code）")

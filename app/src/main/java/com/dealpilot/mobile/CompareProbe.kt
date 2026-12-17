@@ -1,0 +1,137 @@
+package com.dealpilot.mobile
+
+import android.content.Context
+import android.os.SystemClock
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import kotlinx.coroutines.delay
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Local, explicitly tapped A/B measurement. No navigation, remote requests,
+ * cart operations or saved image/text. Never part of an ordinary comparison. */
+internal object CompareProbe {
+    // A temporary flag in the debug build's private cache exposes the button
+    // for 10 minutes. The flag alone can never take a screenshot.
+    fun enabled(context:Context) = BuildConfig.DEBUG && android.os.Build.VERSION.SDK_INT>=34 &&
+        System.currentTimeMillis()-File(context.cacheDir,"compare-probe").lastModified() in 0L..600_000L
+
+    private data class Sample(val lines:Set<String>,val elapsed:Long,val engine:String,
+                              val panel:Boolean,val inCover:Int,val anchors:Int,val matches:Int)
+
+    /** Optional controlled obstruction when the manufacturer's shortcut isn't
+     * present. It never receives input. Only these two test reads know its bounds. */
+    class Marker(private val view:View) {
+        val layer:CompareLayer get() {
+            val xy=IntArray(2)
+            view.getLocationOnScreen(xy)
+            val b=Box(xy[0],xy[1],xy[0]+view.width,xy[1]+view.height)
+            if (!view.isAttachedToWindow || b.width<30 || b.height<30) throw CompareHold("测试浮层还未稳定")
+            return CompareLayer(view.createAccessibilityNodeInfo()?.windowId ?: -1,4,CoverSource.OTHER,b)
+        }
+        fun mask(base:CompareMask):CompareMask {
+            val mark=layer
+            return base.copy(layers=base.layers.filterNot {
+                it.id==mark.id && it.type==mark.type && it.source==CoverSource.OWN && it.box==mark.box
+            }+mark)
+        }
+        fun present(bitmap:Bitmap):Boolean {
+            val b=layer.box
+            if (!Box(0,0,bitmap.width,bitmap.height).contains(b)) throw CompareHold("测试浮层位置已变")
+            val pixel=bitmap.getPixel(b.x,b.y)
+            return Color.red(pixel)>220 && Color.green(pixel)<35 && Color.blue(pixel)>220
+        }
+    }
+
+    suspend fun run(phone:PhoneAccessibilityService, site:Store, check:()->Unit):String {
+        check()
+        if (!enabled(phone)) throw CompareHold("请重新打开对比工具")
+        if (File(phone.cacheDir,"compare-probe").readText().trim()!="marker") return pair(phone,site,check,null)
+        val p=phone.observeCompare(site)
+        check()
+        if (p.protected || p.blocked) throw CompareHold("请回到购物页面")
+        val wm=phone.getSystemService(WindowManager::class.java)
+        val v=View(phone).apply {
+            setBackgroundColor(Color.MAGENTA)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val params=WindowManager.LayoutParams(p.width*157/1280,p.height*294/2772,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.OPAQUE).apply {
+                gravity=Gravity.START or Gravity.CENTER_VERTICAL
+            }
+        wm.addView(v,params)
+        try {
+            delay(200)
+            return pair(phone,site,check,Marker(v))
+        } finally { wm.removeViewImmediate(v) }
+    }
+
+    private suspend fun pair(phone:PhoneAccessibilityService,site:Store,check:()->Unit,marker:Marker?):String {
+        val id=UUID.randomUUID().toString().replace("-","")
+        val output=File(phone.filesDir,"compare-probes/$id.log")
+        output.parentFile?.mkdirs()
+        fun log(line:String) { output.appendText(System.currentTimeMillis().toString()+" "+line+"\n") }
+        val bridge=(phone.application as MobileApplication).controller.bridge
+        val start=phone.observeCompare(site)
+        fun mask()=phone.compareMask(site,start.window).let { marker?.mask(it) ?: it }
+        val baseline=mask()
+        baseline.requireIsolated()
+        val interior=Box(0,start.height/12,start.width,start.height*93/100)
+        val layers=baseline.layers.filter { it.box.overlaps(interior) }
+        log("start task=$id site="+site.code+" version="+BuildConfig.VERSION_NAME+" window="+start.window+" controlled="+(marker!=null))
+        layers.forEach { log("cover "+it.diagnostic()) }
+        suspend fun stable() {
+            check()
+            val p=phone.observeCompare(site)
+            check()
+            if (p.blocked || p.protected || start.blocked || start.protected || p.identity!=start.identity ||
+                p.selected!=start.selected || p.qty!=start.qty || p.detail!=start.detail ||
+                p.sheet!=start.sheet || p.isCartSurface()!=start.isCartSurface() ||
+                p.resultsHeader!=start.resultsHeader || mask()!=baseline)
+                throw CompareHold("页面变化，未采用这组截图")
+        }
+        suspend fun sample(mode:ShotMode):Sample {
+            stable()
+            val shot=phone.compareImage(site,start.window,check,::log,start,mode,marker)
+            try {
+                stable()
+                val result=withContext(Dispatchers.Default) {
+                    val t=SystemClock.elapsedRealtime()
+                    val lines=shot.mask.visible(CompareImages.ocr(bridge.imageText(shot.bitmap)))
+                    val ms=SystemClock.elapsedRealtime()-t
+                    if (lines.any { ComparePage.gate.containsMatchIn(it.text) || ComparePage.limits.containsMatchIn(it.text) })
+                        throw CompareHold("当前页面不适合做截图对比")
+                    val anchors=start.cells.filter { it.text.length in 3..40 && ComparePage.safeText(it.text) &&
+                        interior.contains(it.rect) && it.rect.height in 1..start.height/15 }
+                    val matches=anchors.count { a -> lines.any { b ->
+                        b.rect.overlaps(a.rect) && b.text.keyText()==a.text.keyText() } }
+                    Sample(lines.map { it.text.keyText() }.toSet(),ms,bridge.lastOcrEngine,
+                        CartSku.panel(lines+shot.mask.visible(start.cells),start.width,start.height)!=null,
+                        lines.count { c -> layers.any { it.box.overlaps(c.rect) } },anchors.size,matches)
+                }
+                stable()
+                log("read method=$mode ms="+result.elapsed+" engine="+result.engine+" distinct="+result.lines.size+
+                    " inCover="+result.inCover+" panel="+result.panel+" anchorMatches="+result.matches+"/"+result.anchors)
+                return result
+            } finally { shot.bitmap.recycle() }
+        }
+        try {
+            val window=sample(ShotMode.WINDOW)
+            val display=sample(ShotMode.DISPLAY)
+            log("complete common="+window.lines.intersect(display.lines).size+" windowOnly="+
+                (window.lines-display.lines).size+" displayOnly="+(display.lines-window.lines).size)
+            return id.take(10)
+        } catch (error:Exception) {
+            log("aborted reason="+error.javaClass.simpleName+" code="+(error as? CompareHold)?.observation.orEmpty())
+            throw error
+        } finally { log("end") }
+    }
+}

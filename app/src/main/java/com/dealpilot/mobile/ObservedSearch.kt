@@ -20,6 +20,7 @@ internal class SearchProgress {
     var types=0
     var submitted=false
     var readBack=false
+    var adAttempted=false
 }
 
 /** Retry only the same navigation control on the same, still-visible screen. */
@@ -34,8 +35,8 @@ internal class EntryAttempt {
         if (sample!=lastSample+1 || key!=target) repeats=0
         lastSample=sample
         if (attempts>0) {
-            if (attempts>=2 || page.pkg!=Store.JD.pkg || key!=target) return false
-            if (++repeats<5) return false
+            if (attempts>=2 || page.pkg!=Store.JD.pkg || target!=null && key!=target) return false
+            if (target!=null && ++repeats<5) return false
         }
         target=key
         attempts++
@@ -44,6 +45,7 @@ internal class EntryAttempt {
     fun dispatched(site:Store, sent:Boolean) {
         // Other platforms retain the existing behaviour when a stale binding prevented a tap.
         if (!sent && site!=Store.JD) attempts=0
+        if (!sent && site==Store.JD && attempts==1) target=null
     }
 }
 
@@ -59,6 +61,7 @@ internal class ObservedSearch(
         var focused=false
         var typedAt=-10
         var submittedHere=false
+        var popupWait=0
         var matches=0
         var buttons=0
         var imeTried=false
@@ -77,6 +80,19 @@ internal class ObservedSearch(
             log("search frame=${p.frame} sample=$i ms=$ms field=${field!=null} focused=${field?.optBoolean("focused")} "+
                 "readBack=$ready submit=${submit!=null} ime=${ime!=null} sent=${state.submitted} results=$list "+
                 "window=${p.window} cart=${p.cart} detail=${p.detail} header=${p.resultsHeader}")
+            if (ComparePopup.modal(p)) {
+                val close=p.find(ReadAction.DISMISS_AD)
+                if (close==null || state.types>0 || state.readBack || state.submitted)
+                    throw CompareHold("请处理当前弹窗后继续搜索")
+                if (!state.adAttempted) {
+                    state.adAttempted=true
+                    status("正在关闭搜索页广告")
+                    val sent=ui.act(site,p,ReadAction.DISMISS_AD,close)
+                    log("search ad_close sent=$sent window="+p.window)
+                    if (!sent) throw CompareHold("广告关闭按钮已变化，请手动关闭后继续")
+                } else if (++popupWait>=4) throw CompareHold("请手动关闭广告后继续搜索")
+                continue
+            }
             if (!p.globalSearch) throw CompareHold("请打开${site.title}首页的全站搜索框")
             if (list) {
                 val match=p.resultQueryMatches(q)
