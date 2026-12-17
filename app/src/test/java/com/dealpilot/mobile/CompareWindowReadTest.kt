@@ -1,0 +1,164 @@
+package com.dealpilot.mobile
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Geometry and steps from the 0.6.11 trial; no shopping screenshots or OCR text. */
+class CompareWindowReadTest {
+    private val display=Box(0,0,1280,2772)
+    private val left=CompareLayer(2902,3,CoverSource.SYSTEM,Box(0,972,157,1266))
+    private val lower=left.copy(box=Box(0,2102,157,2396))
+    private val sku=Cell("已选 白色",Box(320,1140,650,1220),selected=true)
+    private val sheet=Box(40,900,1240,2430)
+
+    @Test fun windowFirstWithStrictFallbackBoundaries() = runBlocking {
+        val modes=mutableListOf<ShotMode>()
+        suspend fun run(api:Int,fault:CompareCaptureFault?=null,mode:ShotMode=ShotMode.AUTO):ShotMode {
+            modes.clear()
+            return chooseCompareShot(mode,api,{}) {
+                modes+=it
+                if (it==ShotMode.WINDOW && fault!=null) throw CompareCaptureFailure(fault)
+                it
+            }
+        }
+        assertEquals(ShotMode.DISPLAY,run(33))
+        assertEquals(ShotMode.WINDOW,run(34))
+        assertEquals(ShotMode.WINDOW,run(36))
+        assertEquals(ShotMode.DISPLAY,run(36,mode=ShotMode.DISPLAY))
+        assertEquals(listOf(ShotMode.DISPLAY),modes)
+        for (fault in CompareCaptureFault.entries) {
+            try {
+                val result=run(36,fault)
+                assertTrue(fault in setOf(CompareCaptureFault.COPY,CompareCaptureFault.INTERNAL,CompareCaptureFault.TIMEOUT))
+                assertEquals(ShotMode.DISPLAY,result)
+                assertEquals(listOf(ShotMode.WINDOW,ShotMode.DISPLAY),modes)
+            } catch (hold:CompareHold) {
+                assertEquals(CompareCaptureFault.WINDOW,fault)
+                assertEquals("window_switch",hold.observation)
+                assertEquals(listOf(ShotMode.WINDOW),modes)
+            } catch (failure:CompareCaptureFailure) {
+                assertEquals(fault,failure.reason)
+                assertEquals(listOf(ShotMode.WINDOW),modes)
+            }
+        }
+        try { run(36,CompareCaptureFault.INTERNAL,ShotMode.WINDOW); fail("probe silently switched") }
+        catch (_:CompareCaptureFailure) { assertEquals(listOf(ShotMode.WINDOW),modes) }
+    }
+
+    @Test fun dialogOriginMapsExactlyOrIsDiscarded() {
+        val dialog=Box(20,850,1260,2640)
+        assertEquals(dialog,windowPlacement(display,dialog,1240,1790))
+        assertNull(windowPlacement(display,dialog,1280,2772))
+        assertNull(windowPlacement(display,dialog,620,895))
+        assertNull(windowPlacement(display,Box(-1,0,1279,2772),1280,2772))
+    }
+
+    @Test fun windowEvidenceIsSeparateFromPhysicalTouch() {
+        val keyboard=CompareLayer(32,2,CoverSource.KEYBOARD,Box(0,2080,1280,2772))
+        val app=CompareLayer(2964,1,CoverSource.OTHER,Box(0,152,1279,438))
+        val mask=CompareMask(display,listOf(left,keyboard,app))
+        val image=mask.forWindowRead()
+        assertFalse(image.covers(left.box))
+        assertTrue(image.covers(keyboard.box))
+        assertTrue(image.covers(Box(819,365,820,366)))
+        assertThrows(CompareObstruction::class.java) { mask.requireVisible(left.box,"点击位置") }
+        assertThrows(CompareObstruction::class.java) { mask.copy(layers=listOf(left.copy(box=display))).requireIsolated() }
+    }
+
+    @Test fun edgeObstructionNeedsReadableEvidenceAndCannotHideSelection() {
+        for (menu in listOf(left,lower)) {
+            val mask=CompareMask(display,listOf(menu))
+            assertTrue(mask.covers(sheet))
+            mask.readRegion(sheet,"已选规格面板",listOf(sku),listOf(sku),true)
+            val option=sku.copy(text="白色",selected=false)
+            mask.readRegion(sheet,"已选规格面板",listOf(option),listOf(option),true,"白色")
+            assertThrows(CompareObstruction::class.java) {
+                mask.readRegion(sheet,"已选规格面板",listOf(option),listOf(option),true,"黑色")
+            }
+            assertThrows(CompareObstruction::class.java) {
+                mask.readRegion(sheet,"已选规格面板",listOf(sku.copy(rect=menu.box)),listOf(sku),true)
+            }
+        }
+    }
+
+    @Test fun headerOrCardChangesInvalidateTheFrameButAnUnrelatedBadgeDoesNot() {
+        fun results(extra:JSONObject?=null):ComparePage {
+            val state=recordedSearchState("jd-results-091")
+            if (extra!=null) state.getJSONArray("targets").put(extra.put("ref","badge"))
+            return ComparePage(state,1)
+        }
+        val original=results()
+        val cards=original.listings()
+        assertTrue(cards.isNotEmpty())
+        val badge=results(node("每日推荐",300,310).put("selected",true))
+        assertNotEquals(original.selected,badge.selected)
+        assertTrue(original.sameResults(badge,cards,"小米手环"))
+        assertFalse(original.sameResults(badge,cards,"蓝牙耳机"))
+        assertFalse(original.sameResults(results(node("安全验证",0,0)),cards,"小米手环"))
+        val moved=results()
+        val first=moved.listings().first()
+        first.node.getJSONObject("bounds").put("top",first.node.box().top+10)
+        assertFalse(original.sameResults(moved,cards,"小米手环"))
+    }
+
+    @Test fun retryBudgetIsOnlyForTransientReads() = runBlocking {
+        val trace=mutableListOf<String>()
+        val n=observeResults({ trace+=it }) { if(it<3) throw CompareHold("moving","result_moving") else it }
+        assertEquals(3,n)
+        assertTrue(trace.last().contains("recovered"))
+        for (reason in listOf("window_switch","window_moving","result_moving","guard","cancel")) {
+            var calls=0
+            try {
+                observeResults<Unit>({}) {
+                    calls++
+                    if (reason=="cancel") throw CancellationException()
+                    throw CompareHold("stop",reason)
+                }
+                fail("unbounded retry")
+            } catch (_:CancellationException) { assertEquals("cancel",reason) }
+            catch (e:CompareHold) { assertEquals(reason,e.observation) }
+            assertEquals(if (reason in listOf("guard","cancel")) 1 else 4,calls)
+        }
+    }
+
+    @Test fun onlyStationaryJdSearchRefreshCanBeIgnored() {
+        for (step in CompareStep.entries) {
+            assertEquals(step in setOf(CompareStep.SEARCH,CompareStep.COLLECT),passiveSearchRefresh(step,Store.JD,0,0))
+            assertFalse(passiveSearchRefresh(step,Store.JD,4,0))
+            assertFalse(passiveSearchRefresh(step,Store.JD,0,-2))
+            assertFalse(passiveSearchRefresh(step,Store.TB,0,0))
+        }
+    }
+
+    @Test fun useOnlyAnUnobscuredGapWithinTheSameSearchBar() {
+        val p=ComparePage(recordedSearchState("jd-home-045"),1)
+        val entry=requireNotNull(p.find(ReadAction.SEARCH))
+        val (x,y)=p.jdEntryPoint(entry)!!
+        val small=Box(x-12,y-20,x+12,y+20)
+        val other=JdHomeSearch.point(p,entry,listOf(small))!!
+        assertTrue(entry.box().contains(Box(other.first,y,other.first+1,y+1)))
+        assertFalse(other.first in small.left..small.right)
+        assertNull(JdHomeSearch.point(p,entry,listOf(Box(0,152,1279,438))))
+    }
+
+    @Test fun onlyUniqueBoundAdDismissalSurvivesFreshObservation() {
+        fun page(label:String="关闭", body:String="广告",vararg extra:JSONObject)=screen(Store.TB,1,
+            node("",80,400,850,900).put("resourceId","poplayer"),
+            node(body,180,550).put("parentRef","n0"),
+            node(label,710,460,76,76,true).put("parentRef","n0"),*extra)
+        val op=ReadAction.DISMISS_AD
+        val p=page()
+        val close=requireNotNull(p.find(op))
+        assertNotNull(page().rebind(p,close,op,""))
+        assertNull(page("领取").rebind(p,close,op,""))
+        for (body in listOf("安全验证","选择规格","开通会员","已选 红色","金额明细","请确认")) {
+            assertNull(page("关闭",body).find(op))
+        }
+        assertNull(page("关闭","广告",node("×",310,470,72,72,true).put("parentRef","n0")).find(op))
+        assertNull(page("关闭","广告",node("立即登录",30,1600)).find(op))
+        assertNull(sampleCart(Store.JD,1).find(op))
+    }
+}

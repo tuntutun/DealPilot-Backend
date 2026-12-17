@@ -123,8 +123,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (e.eventType !in setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.replay!=null && r.current==Store.JD &&
-            r.searchState.refreshDuringEntry(r.step,site,r.source,e.scrollDeltaY) &&
+            (r.searchState.refreshDuringEntry(r.step,site,r.source,e.scrollDeltaY) && e.scrollDeltaX==0 ||
+                passiveSearchRefresh(r.step,site,e.scrollDeltaX,e.scrollDeltaY)) &&
             (site==r.current || phone.compareStore()==r.current)) {
+            trace(r,"refresh scroll window="+e.windowId+" dy="+e.scrollDeltaY)
             r.changes.signal()
             return
         }
@@ -461,6 +463,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
 
     private fun drive(r: CompareRun, control: String? = null) {
         val owner = ++generation
+        if (control!=null) trace(r,"drive control=$control")
         fun guard() {
             if (generation != owner || r !== active || r.pause.isNotEmpty()) throw CancellationException()
             if (!allowed()) throw CompareHold("已暂停，请确认权限和当前页面")
@@ -472,7 +475,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
         },{ expected = it },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null,cartFlow=r.cartRead,awaitRelease=window::awaitRelease,waiting={ message ->
+        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null,cartFlow=r.cartRead,query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
                 if (message.isNotEmpty()) r.event("waiting",message)
@@ -694,6 +697,33 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
     }
 
+    private var probe:Job?=null
+    private fun measureScreens() {
+        if (!CompareProbe.enabled(service) || !allowed() || active!=null || probe?.isActive==true) return
+        val site=phone.compareStore() ?: run { tip="请先打开购物页面"; return }
+        probe=scope.launch {
+            hidden=true
+            window.hide()
+            try {
+                delay(250)
+                val id=withTimeout(18_000) {
+                    CompareProbe.run(phone,site) {
+                        if (!allowed() || active!=null || !CompareProbe.enabled(service)) throw CompareHold("已停止对比")
+                    }
+                }
+                tip="只读对比完成 · "+id
+            } catch (_:TimeoutCancellationException) {
+                tip="对比超时，请待页面稳定后重试"
+            } catch (e:CancellationException) { throw e }
+            catch (e:CompareHold) { tip=e.hint }
+            catch (_:Exception) { tip="暂时无法对比当前窗口" }
+            finally {
+                hidden=false
+                render()
+            }
+        }
+    }
+
     private fun action(command: String) {
         val r = active
         when (command) {
@@ -718,6 +748,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             "reviewed" -> reviewed = prefs.getString("pending","").orEmpty()
             "begin" -> if (setup) start(true)
             "cancelSetup" -> { setup = false; tip = ""; repeatFrom=null; preferred=null; reviewed="" }
+            "probe" -> measureScreens()
             "detail" -> start(false)
             "pause" -> hold("已暂停，你可以接手")
             "stop" -> finish("已结束",true)
@@ -738,6 +769,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 invalidate()
                 r.pause = ""
                 r.clock.resume()
+                trace(r,"resume step="+r.step)
                 r.event("resume","继续比价")
                 CompareHistory.save(service,r)
                 r.revision++
@@ -867,7 +899,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 }
                 val saved = if (r.cartMode && r.clock.onTarget && !note.contains(r.itemText))
                     "\n"+r.source.title+"已选 "+r.itemText else ""
-                note+saved+subtotal
+                note+saved+subtotal+if (expanded) "\n任务 "+r.id.take(10) else ""
             }
             !expanded -> ""
             done != null -> {
@@ -883,7 +915,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     (if (difference>0) done.target else done.source).title+"便宜 ¥"+CompareResult.money(kotlin.math.abs(difference))
                     else if (done.first!=null && done.second!=null) done.headline(now) else finishNote
                 listOf(lead,done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
-                    done.replay?.status().orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
+                    done.replay?.status().orEmpty(),"任务 "+done.id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
             }
             setup && pending.isNotBlank() && pending != reviewed -> {
                 actions += "reviewed" to "我已核对购物车，开始新一单"
@@ -912,6 +944,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 heading+"\n"+tip.ifBlank { old+effect+"不会改原购物车、领券或下单。" }
             }
             else -> {
+                if (CompareProbe.enabled(service)) actions += "probe" to "只读截图对比"
                 actions += "read" to "标品比价"
                 actions += "detail" to "非标品 · 从详情页比价"
                 actions += "history" to "比价记录"

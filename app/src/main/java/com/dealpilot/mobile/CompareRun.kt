@@ -427,12 +427,23 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
     }
 
     private suspend fun collect() {
+        val query=run.selection!!.getString("query")
         for (i in 0..7) {
-            val p = ui.page(target)
-            val batch = p.listings().filter { it.key !in run.cards && it.node.box().bottom <= p.height*.96 }
-                .take(8-run.cards.size)
-            if (batch.isEmpty()) break
-            ui.cards(target,p,batch).forEach { run.cards[it.listing.key] = it }
+            val (p,cards)=observeResults(log) { attempt ->
+                val page=if (i==0 && attempt==1) ui.page(target) else ui.next(target)
+                if (ComparePopup.modal(page)) throw CompareHold("请处理当前弹窗后继续查看搜索结果")
+                if (page.resultQueryMatches(query)==false)
+                    throw CompareHold("搜索词已变，请回到本次搜索结果再继续")
+                val empty=page.cells.any { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") }
+                val listings=page.listings()
+                if (!empty && listings.isEmpty())
+                    throw CompareHold("搜索结果还没稳定，请查看列表后继续","result_moving")
+                val batch=listings.filter { it.key !in run.cards && it.node.box().bottom <= page.height*.96 }
+                    .take(8-run.cards.size)
+                page to if (batch.isEmpty()) emptyList() else ui.cards(target,page,batch)
+            }
+            if (cards.isEmpty()) break
+            cards.forEach { run.cards[it.listing.key] = it }
             if (run.cards.size >= 8 || p.scrollNode(true) == null || !ui.act(target,p,ReadAction.FORWARD)) break
         }
     }

@@ -10,7 +10,7 @@ internal class CompareNext(val hint: String) : Exception(hint)
 internal fun JSONObject.box() = getJSONObject("bounds").let {
     Box(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
 }
-internal enum class ReadAction { HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
+internal enum class ReadAction { DISMISS_AD, HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
 
 internal data class Listing(val shop: String, val title: String, val node: JSONObject) {
     val key = shop.keyText() + "|" + title.keyText()
@@ -199,6 +199,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
     }
 
     fun find(op: ReadAction): JSONObject? = when (op) {
+        ReadAction.DISMISS_AD -> ComparePopup.close(this)
         ReadAction.FORWARD, ReadAction.BACKWARD -> scrollNode(op == ReadAction.FORWARD)
         ReadAction.FOCUS, ReadAction.TYPE -> searchField
         ReadAction.IME -> searchField?.takeIf { it.optBoolean("imeEnter") && it.optBoolean("focused") }
@@ -240,6 +241,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
             ?: return null
         if (cart && op !in setOf(ReadAction.HOME,ReadAction.FORWARD,ReadAction.BACKWARD)) return null
         val allowed = when (op) {
+            ReadAction.DISMISS_AD -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty
             ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
                 listings().count { it.key == item.key && it.node === live } == 1
             } == true
