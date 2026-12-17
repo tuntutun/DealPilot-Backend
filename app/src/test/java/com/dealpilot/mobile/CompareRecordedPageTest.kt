@@ -5,22 +5,28 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-class CompareRecordedPageTest {
-    private fun fixture(name:String): ComparePage {
-        val data = JSONObject(requireNotNull(javaClass.getResourceAsStream("/$name.json")).bufferedReader().use { it.readText() })
-        if (data.has("targets")) return ComparePage(data,1)
-        val nodes = data.getJSONArray("controls").objects().map { c ->
-            val b=c.getJSONArray("bounds")
-            node(c.optString("text"),b.getInt(0),b.getInt(1),b.getInt(2)-b.getInt(0),b.getInt(3)-b.getInt(1),c.optBoolean("clickable"))
-                .put("ref",c.optString("id")).put("parentRef",c.optString("parent_id"))
-                .put("resourceId",c.optString("resource_id")).put("className",c.optString("class"))
-                .put("editable",c.optBoolean("editable")).put("focused",c.optBoolean("editable"))
-                .put("value",c.optString("text"))
-        }
-        return ComparePage(JSONObject().put("packageName",data.getString("package")).put("screenReady",true)
-            .put("observerEpoch","test").put("targets",JSONArray(nodes)).put("windowId",12)
-            .put("width",data.optInt("width",1080)).put("height",data.optInt("height",2340)),1)
+/** Convert the archived controls to a fresh tree for every observation and action check. */
+internal fun recordedSearchState(name: String): JSONObject {
+    val raw=requireNotNull(ComparePage::class.java.getResourceAsStream("/$name.json"))
+        .bufferedReader().use { it.readText() }
+    val data=JSONObject(raw)
+    data.optJSONObject("state")?.let { return it }
+    if (data.has("targets")) return data
+    val nodes = data.getJSONArray("controls").objects().map { c ->
+        val b=c.getJSONArray("bounds")
+        node(c.optString("text"),b.getInt(0),b.getInt(1),b.getInt(2)-b.getInt(0),b.getInt(3)-b.getInt(1),c.optBoolean("clickable"))
+            .put("ref",c.optString("id")).put("parentRef",c.optString("parent_id"))
+            .put("resourceId",c.optString("resource_id")).put("className",c.optString("class"))
+            .put("editable",c.optBoolean("editable")).put("focused",c.optBoolean("editable"))
+            .put("value",c.optString("text"))
     }
+    return JSONObject().put("packageName",data.getString("package")).put("screenReady",true)
+        .put("observerEpoch","test").put("targets",JSONArray(nodes)).put("windowId",12)
+        .put("width",data.optInt("width",1080)).put("height",data.optInt("height",2340))
+}
+
+class CompareRecordedPageTest {
+    private fun fixture(name:String)=ComparePage(recordedSearchState(name),1)
 
     @Test fun bothJdHomesBindOnlyTheCartTabNeverTheAdjacentAddButton() {
         for (name in listOf("jd-home-045","jd-home-chips-091")) {

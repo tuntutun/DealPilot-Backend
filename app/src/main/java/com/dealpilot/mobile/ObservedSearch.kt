@@ -3,6 +3,7 @@ package com.dealpilot.mobile
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /** Retain just a wake-up, never the event, input text, screenshot or node handles. */
 internal class ObservationPulse {
@@ -21,14 +22,40 @@ internal class SearchProgress {
     var readBack=false
 }
 
+/** Retry only the same navigation control on the same, still-visible screen. */
+internal class EntryAttempt {
+    private var target: Pair<Int,Box>?=null
+    private var repeats=0
+    private var lastSample=0
+    var attempts=0
+        private set
+    fun allow(page: ComparePage, node: JSONObject, sample: Int): Boolean {
+        val key=page.window to node.box()
+        if (sample!=lastSample+1 || key!=target) repeats=0
+        lastSample=sample
+        if (attempts>0) {
+            if (attempts>=2 || page.pkg!=Store.JD.pkg || key!=target) return false
+            if (++repeats<5) return false
+        }
+        target=key
+        attempts++
+        return true
+    }
+    fun dispatched(site:Store, sent:Boolean) {
+        // Other platforms retain the existing behaviour when a stale binding prevented a tap.
+        if (!sent && site!=Store.JD) attempts=0
+    }
+}
+
 internal class ObservedSearch(
     private val site: Store, private val ui: ComparePort, private val state: SearchProgress,
     private val status: (String)->Unit, private val log: (String)->Unit
 ) {
     suspend fun execute(q: String) {
         val started=System.nanoTime()
-        var opened=false
-        var home=false
+        val entryAttempt=EntryAttempt()
+        val homeAttempt=EntryAttempt()
+        var backed=false
         var focused=false
         var typedAt=-10
         var submittedHere=false
@@ -48,7 +75,8 @@ internal class ObservedSearch(
             val list=!p.suggestions && (empty || p.listings().isNotEmpty())
             val ms=(System.nanoTime()-started)/1000000
             log("search frame=${p.frame} sample=$i ms=$ms field=${field!=null} focused=${field?.optBoolean("focused")} "+
-                "readBack=$ready submit=${submit!=null} ime=${ime!=null} sent=${state.submitted} results=$list")
+                "readBack=$ready submit=${submit!=null} ime=${ime!=null} sent=${state.submitted} results=$list "+
+                "window=${p.window} cart=${p.cart} detail=${p.detail} header=${p.resultsHeader}")
             if (!p.globalSearch) throw CompareHold("请打开${site.title}首页的全站搜索框")
             if (list) {
                 val match=p.resultQueryMatches(q)
@@ -58,15 +86,22 @@ internal class ObservedSearch(
             }
             if (state.submitted) continue
             if (field==null) {
-                if (opened || state.readBack || state.types>0 || p.resultsHeader) continue
+                if (state.readBack || state.types>0 || p.resultsHeader || p.sheet) continue
                 val entry=p.find(ReadAction.SEARCH)
+                val home=p.find(ReadAction.HOME)
                 if (entry!=null && !p.cart && !p.detail) {
-                    opened=ui.act(site,p,ReadAction.SEARCH,entry,q)
-                } else if (!home && p.find(ReadAction.HOME)!=null) {
-                    home=ui.act(site,p,ReadAction.HOME,q=q)
-                } else if (!home && i>=3 && p.detail && !p.sheet) {
+                    if (entryAttempt.allow(p,entry,i)) {
+                        status(if (entryAttempt.attempts==1) "正在打开${site.title}搜索框" else "搜索框没打开，正在重新定位")
+                        entryAttempt.dispatched(site,ui.act(site,p,ReadAction.SEARCH,entry,q))
+                    }
+                } else if (entryAttempt.attempts==0 && home!=null && !backed && !p.jdSearchHome) {
+                    if (homeAttempt.allow(p,home,i)) {
+                        status("正在回到${site.title}首页搜索")
+                        homeAttempt.dispatched(site,ui.act(site,p,ReadAction.HOME,home,q))
+                    }
+                } else if (!backed && entryAttempt.attempts==0 && homeAttempt.attempts==0 && i>=3 && p.detail) {
                     ui.back(site)
-                    home=true
+                    backed=true
                 }
                 continue
             }
@@ -81,6 +116,7 @@ internal class ObservedSearch(
                 if (!field.optBoolean("focused")) {
                     if (!focused) focused=ui.act(site,p,ReadAction.FOCUS,field,q)
                 } else if (state.types<2) {
+                    if (state.types==0) status("正在填写${site.title}搜索词")
                     state.types++
                     typedAt=i
                     ui.act(site,p,ReadAction.TYPE,field,q)
@@ -113,6 +149,8 @@ internal class ObservedSearch(
             state.submitted -> "已提交搜索，请等结果出现后点继续"
             state.readBack -> manual
             state.types>0 -> results
+            entryAttempt.attempts>0 -> "没能打开${site.title}搜索框，请点开首页搜索栏后继续"
+            homeAttempt.attempts>0 -> "还没找到全站搜索栏，请回到${site.title}首页后继续"
             else -> "请打开${site.title}首页的全站搜索框后点继续"
         })
     }

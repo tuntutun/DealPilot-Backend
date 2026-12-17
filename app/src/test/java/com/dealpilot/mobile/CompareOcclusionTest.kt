@@ -24,6 +24,49 @@ class CompareOcclusionTest {
         catch (e: CompareObstruction) { assertTrue(e.hint,e.hint.contains(field)) }
     }
 
+    @Test fun jdHomeIsNotObstructedByTheBottomGestureStripButAnActualCoverStillStopsIt() {
+        val data=javaClass.getResourceAsStream("/jd-cart-search-home-070.json")!!.bufferedReader().use { it.readText() }
+        val page=ComparePage(JSONObject(data).getJSONObject("state"),1)
+        val home=requireNotNull(page.find(ReadAction.HOME))
+        val hit=requireNotNull(page.actionHit(ReadAction.HOME,home))
+        val gesture=bars.last().copy(source=CoverSource.OTHER)
+        val layer=CompareMask(display,listOf(gesture))
+        assertEquals(27,home.box().bottom-gesture.box.top)
+        assertTrue(layer.covers(home.box()))
+        assertEquals(Box(128,2638,129,2639),hit.area)
+        assertFalse(hit.gesture)
+        layer.requireVisible(hit.area,"京东首页按钮")
+        for (source in CoverSource.entries) {
+            val covered=layer.copy(layers=listOf(menu.copy(source=source,box=Box(64,2600,160,2670))))
+            assertThrows(CompareObstruction::class.java) { covered.requireVisible(hit.area,"京东首页按钮") }
+        }
+        // Transactional actions still require their whole target to be visible.
+        assertEquals(home.box(),page.actionHit(ReadAction.OPTION,home)!!.area)
+    }
+
+    @Test fun searchGestureAcceptsOnlyTheTappedChildInTheBoundWindow() {
+        val tap=Box(661,270,662,271)
+        val event=ExpectedEvent(Store.JD,1,800,Box(0,218,1080,322),window=18,tap=tap)
+        assertTrue(event.accepts(Store.JD.pkg,1,799,Box(561,220,762,318),"",18))
+        assertFalse(event.accepts(Store.JD.pkg,1,799,Box(763,220,840,318),"",18))
+        assertFalse(event.accepts(Store.JD.pkg,1,799,display,"",18))
+        assertFalse(event.accepts(Store.JD.pkg,1,799,tap,"",19))
+        assertFalse(event.accepts(Store.JD.pkg,1,801,tap,"",18))
+    }
+
+    @Test fun carouselRefreshOnlyAppliesWhileEnteringJdSearch() {
+        val progress=SearchProgress()
+        for (step in listOf(CompareStep.OPEN,CompareStep.SEARCH)) {
+            assertTrue(progress.refreshDuringEntry(step,Store.JD,Store.TB,0))
+            assertTrue(progress.refreshDuringEntry(step,Store.TB,Store.TB,14))
+            assertFalse(progress.refreshDuringEntry(step,Store.JD,Store.TB,12))
+            assertFalse(progress.refreshDuringEntry(step,null,Store.TB,0))
+        }
+        assertFalse(progress.refreshDuringEntry(CompareStep.COLLECT,Store.JD,Store.TB,0))
+        progress.types=1
+        assertFalse(progress.refreshDuringEntry(CompareStep.SEARCH,Store.JD,Store.TB,0))
+    }
+
     @Test fun edgeMenuIsNotEvidenceAndDoesNotBlockAnotherRow() {
         val mask=masks(menu)
         val oldMiddle=Box(0,display.height/12,display.width,display.height-display.height/12)

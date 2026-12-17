@@ -246,6 +246,17 @@ class PhoneAccessibilityService : AccessibilityService() {
         return dispatchCompareMark(box,guard,onDispatch)
     }
 
+    /** Once Android accepts a search tap, observe the next page even if its callback is cancelled. */
+    internal suspend fun tapSearchPoint(point: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
+        require(point.width==1 && point.height==1)
+        var accepted=false
+        dispatchCompareMark(point,guard) {
+            accepted=true
+            onDispatch()
+        }
+        return accepted
+    }
+
     private suspend fun dispatchCompareMark(arrow: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
         guard()
         val path=Path().apply { moveTo(arrow.x.toFloat(),arrow.y.toFloat()) }
