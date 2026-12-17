@@ -19,10 +19,11 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
                                 val detailTitles: List<String> = emptyList())
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
-                                  val box: Box? = null, val value: String? = null, val window: Int? = null) {
+                                  val box: Box? = null, val value: String? = null, val window: Int? = null,
+                                  val tap: Box? = null) {
     fun accepts(pkg: String, kind: Int, at: Long, region: Box?, text: String, windowId: Int? = null): Boolean =
         pkg == site.pkg && type == kind && at <= until && (window==null || windowId==window) &&
-            (box == null || region == box) &&
+            (box == null || region == box || tap!=null && region!=null && box.contains(region) && region.contains(tap)) &&
             (value == null || value == text)
 }
 
@@ -117,8 +118,9 @@ internal class CompareTools(
                 validate(store,p)
                 return p
             } catch (e: CompareHold) {
-                if (e.observation!="tree_timeout" || attempt==2) throw e
-                trace("tree_timeout attempt=${attempt+1}")
+                if (attempt==2 || !(e.observation=="tree_timeout" ||
+                        observedSearch && store==Store.JD && e.observation=="window_switch")) throw e
+                trace("${e.observation} attempt=${attempt+1}")
             } finally {
                 val ms=SystemClock.elapsedRealtime()-start
                 if (ms>800) trace("observation ms=$ms")
@@ -197,18 +199,24 @@ internal class CompareTools(
                 return false
             }
             val target=fresh.box()
-            val area=if (op==ReadAction.FORWARD || op==ReadAction.BACKWARD)
-                Box(target.x,target.y,target.x+1,target.y+1) else target
+            val hit=current.page.actionHit(op,fresh) ?: run {
+                trace("$op blocked=no_safe_point frame=${current.page.frame}")
+                return false
+            }
+            val area=hit.area
             val field=when (op) {
                 ReadAction.TYPE,ReadAction.FOCUS,ReadAction.IME,ReadAction.SEARCH -> "搜索框"
                 ReadAction.SUBMIT -> "搜索按钮"
+                ReadAction.HOME -> "${site.title}首页按钮"
                 ReadAction.OPTION,ReadAction.PANEL -> "规格选项"
                 ReadAction.CART -> "购物车入口"
                 ReadAction.MORE,ReadAction.LESS -> "件数按钮"
                 else -> "当前操作位置"
             }
+            if (op in setOf(ReadAction.HOME,ReadAction.SEARCH,ReadAction.SUBMIT))
+                trace("$op check frame=${current.page.frame} window=${old.window} point=${area.x},${area.y} gesture=${hit.gesture}")
             service.compareTarget(site,old.window,area,field)
-            if (service.compareCovered(current.page.state,target)) return false
+            if (service.compareCovered(current.page.state,area)) return false
             val view = current.views[fresh.getString("ref")] ?: return false
             if (!view.refresh() || !view.isVisibleToUser || view.isPassword || view.packageName?.toString() != site.pkg ||
                 view.windowId != old.window || !view.isEnabled || view.isCheckable) return false
@@ -216,6 +224,23 @@ internal class CompareTools(
             val text = listOfNotNull(view.text?.toString(),view.contentDescription?.toString()).distinct().joinToString(" ").take(300)
             if (fresh.box() != Box(b.left,b.top,b.right,b.bottom) || fresh.optString("text") != text ||
                 service.compareStore() != site) return false
+            if (op==ReadAction.SUBMIT && site==Store.JD) {
+                val editor=current.page.searchField ?: return false
+                val input=current.views[editor.getString("ref")] ?: return false
+                if (!input.refresh() || input.windowId!=old.window || input.packageName?.toString()!=site.pkg ||
+                    input.isPassword || !input.isVisibleToUser || !input.isEnabled || !input.isEditable ||
+                    input.isShowingHintText || input.text?.toString()!=q) return false
+            }
+            if (hit.gesture) {
+                check()
+                service.compareTarget(site,old.window,area,field)
+                val sent=service.tapSearchPoint(area,check) {
+                    expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
+                        target,window=old.window,tap=area))
+                }
+                trace("$op frame=${current.page.frame} window=${old.window} sent=$sent")
+                return sent
+            }
             val action = when (op) {
                 ReadAction.IME -> {
                     val enter=AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id

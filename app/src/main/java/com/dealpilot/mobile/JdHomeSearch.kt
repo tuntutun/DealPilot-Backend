@@ -1,0 +1,124 @@
+package com.dealpilot.mobile
+
+import org.json.JSONObject
+
+/** Only the floating comparison uses this resolver. The chat's navigation guard stays separate. */
+internal object JdHomeSearch {
+    private val bars=setOf("搜索栏","搜索框","搜索商品","搜索宝贝")
+    private val tabs=listOf(Regex("首页(?:首页)?(?:已选中|未选中)*"),Regex("购物车(?:\\d+\\+?)?(?:已选中|未选中)*"),
+        Regex("我的(?:京东)?(?:已选中|未选中)*"))
+    private val modal=Regex("poplayer|dialog|popupwindow|modal",RegexOption.IGNORE_CASE)
+    private val hazard=Regex("活动|开心收下|subscribe|checkout",RegexOption.IGNORE_CASE)
+    private val separators=Regex("[,，\\s]")
+    private fun compact(p:ComparePage,n:JSONObject)=p.label(n).replace(separators,"")
+
+    private fun usable(p:ComparePage)=p.pkg==Store.JD.pkg && p.state.optBoolean("screenReady") &&
+        !p.state.optBoolean("protectedShop") && !p.state.optBoolean("truncated") &&
+        !p.protected && !p.blocked && !p.sheet && p.globalSearch && !p.resultsHeader &&
+        !GuidedSurface.popupClose(p.state) && !GuidedSurface.offerSurface(p.state) &&
+        p.nodes.none { n ->
+            n.optBoolean("editable") && n.box().top<p.height*.28 ||
+                modal.containsMatchIn(n.optString("className")+" "+n.optString("resourceId"))
+        }
+
+    fun homeTab(p:ComparePage):JSONObject? {
+        if (!usable(p) || p.jdSearchHome) return null
+        val home=p.nodes.singleOrNull { n ->
+            compact(p,n) in setOf("首页","首页未选中") && n.box().top>p.height*.78 &&
+                n.box().right<=p.width*.3 && n.optBoolean("clickable") && n.optBoolean("enabled") &&
+                !n.optBoolean("editable") && !n.optBoolean("selected") && n.isNull("checked")
+        } ?: return null
+        // When a warm start restores the cart, its header search is local to that cart.
+        if (p.isCartSurface() || GuidedSurface.isCart(p.state))
+            return home.takeIf { GuidedSurface.searchHomeTarget(p.state,it) }
+        if (p.detail || !Box(0,0,p.width,p.height).contains(home.box())) return null
+        val adjacent=p.nodes.filter { it.box().left>=home.box().right &&
+            kotlin.math.abs(it.box().top-home.box().top)<p.height*.015 }.map { compact(p,it) }
+        return home.takeIf { tabs.drop(1).all { pattern -> adjacent.any(pattern::matches) } }
+    }
+
+    fun entry(p:ComparePage):JSONObject? {
+        if (p.isCartSurface() || CartSurface.hasHeading(p.state) || !usable(p) || GuidedSurface.isCart(p.state))
+            return null
+        val footer=p.nodes.filter { it.box().top>p.height*.78 }.mapNotNull { n ->
+            val label=compact(p,n)
+            val tab=tabs.firstOrNull { it.matches(label) } ?: return@mapNotNull null
+            tab to n.box().top
+        }
+        if (footer.distinctBy { it.first }.size<2) return null
+        val bottom=footer.minOf { it.second }
+        // JD's home feed can have a small add icon above the tabs. A purchase bar is a different page.
+        if (p.cells.any { c -> c.y>p.height*.65 && when (c.label) {
+                "加入购物车","加购物车" -> c.rect.bottom>bottom || c.rect.width>p.width*.18 || c.rect.height>p.height*.08
+                "立即购买","选规格","加入购物袋","马上购买" -> true
+                else -> false
+            } }) return null
+        val candidates=linkedSetOf<JSONObject>()
+        fun add(n:JSONObject) {
+            val b=n.box()
+            if (n.optBoolean("clickable") && n.optBoolean("enabled") && !n.optBoolean("editable") &&
+                n.isNull("checked") && b.left>=0 && b.right<=p.width && b.top>=0 && b.bottom<=p.height*.28 &&
+                b.width>=p.width*.55 && b.height in 1..p.height/10 &&
+                !ComparePage.unsafe.containsMatchIn(p.label(n)) && !hazard.containsMatchIn(p.label(n)))
+                candidates+=n
+        }
+        for (n in p.nodes) {
+            if (n.box().top>=p.height*.28) continue
+            val label=p.label(n)
+            if (label in bars || n.optString("className").substringAfterLast('.')=="SearchBoxDynamic") add(n)
+            val parent=p.node(n.optString("parentRef"))
+            if (parent!=null && p.label(parent) in bars && parent.box().contains(n.box()) &&
+                label.isBlank() && !parent.optBoolean("clickable")) add(n)
+            if (label!="搜索") continue
+            var child=n
+            for (depth in 1..5) {
+                val owner=p.node(child.optString("parentRef")) ?: break
+                if (!owner.box().contains(child.box())) break
+                add(owner)
+                child=owner
+            }
+        }
+        // Collapse the two nested clickable wrappers of the same JD search bar.
+        if (candidates.map { it.box() }.distinct().size!=1) return null
+        return candidates.singleOrNull { root -> candidates.all { it===root || descendant(p,it,root) } }
+    }
+
+    private fun descendant(p:ComparePage, node:JSONObject, ancestor:JSONObject):Boolean {
+        var current=node
+        repeat(40) {
+            current=p.node(current.optString("parentRef")) ?: return false
+            if (current===ancestor) return true
+        }
+        return false
+    }
+
+    fun point(p:ComparePage, entry:JSONObject):Pair<Int,Int>? {
+        if (this.entry(p)!==entry) return null
+        val bar=entry.box()
+        // Exclude structural wrappers and the full-width non-clickable hint. The hot-word
+        // chips have their own, smaller hit boxes, including the empty wrapper around the text.
+        val obstacles=p.nodes.filter { n ->
+            val b=n.box()
+            if (n===entry || !b.overlaps(bar) || b.top>bar.y+bar.height/10 || b.bottom<=bar.y-bar.height/10)
+                return@filter false
+            val label=p.label(n)
+            if (b.contains(bar) && descendant(p,entry,n)) return@filter false
+            if (b==bar && descendant(p,n,entry) && (label in bars || label.isBlank() ||
+                    !n.optBoolean("clickable") && label.endsWith("搜索栏"))) return@filter false
+            // JD also exports the feed and its full-screen frame separately from the header.
+            if (b==Box(0,0,p.width,p.height) && label.isBlank() &&
+                (!n.optBoolean("clickable") || p.nodes.any { it.optString("parentRef")==n.optString("ref") &&
+                    !it.box().overlaps(bar) })) return@filter false
+            true
+        }
+        val edge=obstacles.filter { it.box().left>bar.x && p.label(it) in setOf("拍照购","拍照搜索","搜索") }
+            .minOfOrNull { it.box().left } ?: bar.right
+        val right=obstacles.map { it.box() }.filter { it.left>bar.x && it.left<=edge && it.right>=edge }
+            .minOfOrNull { it.left } ?: edge
+        val left=obstacles.map { it.box() }.filter { it.left<right }.maxOfOrNull { it.right } ?: bar.left
+        if (right-left<40) return null
+        return (left+right)/2 to bar.y
+    }
+}
+
+internal fun ComparePage.jdEntryPoint(entry:JSONObject):Pair<Int,Int>?=JdHomeSearch.point(this,entry)

@@ -122,6 +122,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         if (e.eventType !in setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.replay!=null && r.current==Store.JD &&
+            r.searchState.refreshDuringEntry(r.step,site,r.source,e.scrollDeltaY) &&
+            (site==r.current || phone.compareStore()==r.current)) {
+            r.changes.signal()
+            return
+        }
         val region = e.source?.let { node ->
             val b = Rect().also { node.getBoundsInScreen(it) }
             Box(b.left,b.top,b.right,b.bottom)
@@ -136,7 +142,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             memory = emptyList()
             memoryQty = 0
         }
-        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box}")
+        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY}")
         hold("检测到手动操作，已暂停")
     }
 

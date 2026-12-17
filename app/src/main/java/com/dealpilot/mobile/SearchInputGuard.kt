@@ -7,8 +7,10 @@ internal object SearchInputGuard {
     private fun nodes(s: JSONObject) = s.optJSONArray("targets")?.let { rows ->
         (0 until rows.length()).map { rows.getJSONObject(it) }
     }.orEmpty()
-    private fun label(n: JSONObject) = GuidedSurface.navigationLabel(n.optString("text"))
-        .replace(Regex("[,，\\s]"), "")
+    private val separators=Regex("[,，\\s]")
+    private val dismiss=Regex("^(?:关闭(?:按钮|弹窗|广告|浮层|窗口)?|跳过(?:广告)?|[×✕✖])$")
+    private val dialog=Regex("poplayer|dialog|popupwindow|modal", RegexOption.IGNORE_CASE)
+    private fun label(n: JSONObject) = GuidedSurface.navigationLabel(n.optString("text")).replace(separators, "")
     private fun signature(n: JSONObject): List<Any?> {
         val r = n.optJSONObject("bounds")
         return listOf(n.optString("text"), n.optString("value"), n.optString("resourceId"),
@@ -29,16 +31,84 @@ internal object SearchInputGuard {
             maxOf(a.optInt("top"), b.optInt("top")) < minOf(a.optInt("bottom"), b.optInt("bottom"))
     }
     private data class Chrome(val field: JSONObject, val submit: JSONObject?, val rows: List<List<Any?>>)
-    private fun chrome(s: JSONObject, compare: Boolean): Chrome? {
+    private val back = Regex("返回(?:上一页|按钮)?")
+    private const val jd = "com.jingdong.app.mall"
+
+    private fun header(s: JSONObject, all: List<JSONObject>): List<JSONObject> {
         val w = s.optInt("width"); val h = s.optInt("height")
-        if (w <= 0 || h <= 0 || s.optBoolean("truncated")) return null
-        val all = nodes(s)
-        val top = all.filter { n -> n.optJSONObject("bounds")?.let { r ->
+        if (w <= 0 || h <= 0 || s.optBoolean("truncated")) return emptyList()
+        return all.filter { n -> n.optJSONObject("bounds")?.let { r ->
             r.optInt("left") >= 0 && r.optInt("right") <= w && r.optInt("left") < r.optInt("right") &&
                 r.optInt("top") >= 0 && r.optInt("bottom") <= h * .28 && r.optInt("top") < r.optInt("bottom")
         } == true }
+    }
+
+    /** Floating comparison only. Return the actual observed node, never a suggestion
+     * or a synthetic point. The caller still has to rebind and verify the exact query. */
+    fun submitTarget(s: JSONObject): JSONObject? {
+        val all=nodes(s)
+        if (s.optString("packageName")!=jd) return null
+        val top=header(s,all)
+        val field=top.singleOrNull { it.optBoolean("editable") } ?: return null
+        if (top.any { ComparePage.localSearch.containsMatchIn(label(it)) }) return null
+        val candidates=top.filter { n -> n.optBoolean("clickable") && n.optBoolean("enabled") &&
+            !n.optBoolean("editable") && n.isNull("checked") && compareSubmit(n,top) }
+        if (!field.optBoolean("enabled",true) || !s.optBoolean("screenReady") ||
+            s.optBoolean("protectedShop") || GuidedSurface.protectedShop(s) ||
+            all.any { modal(it) || it!==field && it.optBoolean("editable") } ||
+            listOf("searchScope","search_scope").any { s.has(it) && s.optString(it)!="GLOBAL" }) return null
+        val named=top.singleOrNull { !it.optBoolean("editable") && label(it) in setOf("搜索","搜索按钮") } ?: return null
+        if (!named.optBoolean("enabled") || !named.isNull("checked")) return null
+        val target=if (candidates.isNotEmpty()) candidates.singleOrNull() ?: return null
+            else jdLabel(s,all,top,field,named) ?: return null
+        if (overlaps(field,target) || all.any { it!==target && it.optBoolean("clickable") && overlaps(it,target) })
+            return null
+        // Higher windows are checked against live regions at dispatch, after hiding
+        // DP's own overlay. Snapshot window rectangles may include inactive pixels.
+        return target
+    }
+
+    /** JD sometimes exposes only a visible, enabled "搜索 按钮" without an action.
+     * It must be the isolated right-hand control of the global search editor. */
+    private fun jdLabel(s:JSONObject, all:List<JSONObject>, top:List<JSONObject>,
+                        field:JSONObject, target:JSONObject):JSONObject? {
+        if (field.optString("value").isBlank() || field.optBoolean("hintShown") ||
+            target.optBoolean("clickable") || !target.has("clickable") || target.optBoolean("selected") ||
+            target.optString("text").replace(separators,"") !in setOf("搜索","搜索按钮") ||
+            top.count { back.matches(label(it)) }!=1 || all.none {
+                it.optString("resourceId").startsWith("com.jd.lib.search.feature:id/") ||
+                    it in top && (label(it)=="拍照购" || label(it).startsWith("AI搜索") ||
+                        label(it).startsWith("智能模式") || label(it).startsWith("搜索京东商品"))
+            }) return null
+        val w=s.getInt("width"); val h=s.getInt("height")
+        val box=target.box(); val editor=field.box()
+        if (box.x<w*.62 || box.width !in w/20..w/3 || box.height !in h/80..h/11 ||
+            editor.width<w*.3 || box.y-editor.y !in -h/32..h/10) return null
+        // Do not fall through a disabled, actionable or unrelated wrapper to its child.
+        var child=target
+        val seen=mutableSetOf<String>()
+        while (true) {
+            val ref=child.optString("ref")
+            if (ref.isBlank() || !seen.add(ref) || all.count { it.optString("ref")==ref }!=1) return null
+            val parent=child.optString("parentRef")
+            if (parent.isBlank() || parent=="null") break
+            child=all.singleOrNull { it.optString("ref")==parent }?.takeIf {
+                !it.optBoolean("clickable") && !it.optBoolean("editable") && it.optBoolean("enabled") &&
+                    it.isNull("checked") && label(it).isBlank() && contains(it,child)
+            } ?: return null
+        }
+        if (all.any { it!==target && overlaps(it,target) && label(it).isNotBlank() }) return null
+        return target
+    }
+
+    private fun modal(n:JSONObject) = dismiss.matches(label(n)) ||
+        dialog.containsMatchIn(n.optString("resourceId") + " " + n.optString("className"))
+
+    private fun chrome(s: JSONObject, compare: Boolean): Chrome? {
+        val all = nodes(s)
+        val top = header(s,all)
         val field = top.singleOrNull { it.optBoolean("editable") && it.optBoolean("enabled", true) } ?: return null
-        if (top.none { Regex("返回(?:上一页|按钮)?").matches(label(it)) }) return null
+        if (top.none { back.matches(label(it)) }) return null
         if (top.any { Regex("店内|搜本店|外卖搜索|秒送搜索|小时达搜索|附近门店搜索").containsMatchIn(label(it)) }) return null
         val submit = if (compare) {
             val candidates = top.filter { n -> n.optBoolean("clickable") && !n.optBoolean("editable") &&
@@ -50,7 +120,7 @@ internal object SearchInputGuard {
                         node in top && (label(node)=="拍照购" || label(node).startsWith("AI搜索") ||
                             node===field && label(node).startsWith("搜索"))
                 }) return null
-            candidates.singleOrNull()
+            if (s.optString("packageName")==jd) submitTarget(s) else candidates.singleOrNull()
         } else top.singleOrNull { n -> n.optBoolean("clickable") && !n.optBoolean("editable") && n.optBoolean("enabled", true) &&
             (Regex("搜索(?:按钮)?").matches(label(n)) || label(n).isBlank() && top.any { child ->
                 child.optString("parentRef") == n.optString("ref") &&
@@ -89,13 +159,17 @@ internal object SearchInputGuard {
         if (old.rows != current.rows) return false
         val bound = if (intent == "TYPE_SEARCH") current.field else current.submit ?: return false
         if (!GuidedSurface.exactTarget(target, bound)) return false
+        if (compare && intent=="SUBMIT_SEARCH" && after.optString("packageName")==jd) {
+            val prior=old.submit ?: return false
+            if (!GuidedSurface.exactTarget(prior,bound) || prior.optBoolean("clickable")!=bound.optBoolean("clickable") ||
+                target.optBoolean("clickable")!=bound.optBoolean("clickable")) return false
+            if (!bound.optBoolean("clickable") && (current.field.optString("value").isBlank() ||
+                    old.field.optBoolean("hintShown") || current.field.optBoolean("hintShown"))) return false
+        }
         val all = nodes(after)
         // A modal can retain the editor under its backdrop. Never treat its
         // close button or a second input as ordinary suggestion-list motion.
-        if (all.any { n -> n.optBoolean("editable") && n !== current.field ||
-                Regex("^(?:关闭(?:按钮|弹窗|广告|浮层|窗口)?|跳过(?:广告)?|[×✕✖])$").matches(label(n)) ||
-                Regex("poplayer|dialog|popupwindow|modal", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(n.optString("resourceId") + " " + n.optString("className")) }) return false
+        if (all.any { n -> n.optBoolean("editable") && n !== current.field || modal(n) }) return false
         val previous = nodes(before).map(::signature).toSet()
         // A tall same-window layer may cover only the tap point or one edge of
         // the control. Any intersection is unsafe, even below the chrome cutoff.
