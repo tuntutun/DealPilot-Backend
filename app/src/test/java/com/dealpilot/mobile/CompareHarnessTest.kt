@@ -12,6 +12,13 @@ class CompareHarnessTest {
         var scene = "source"
         var standard = false
         var replay = false
+        var buttonAt=0L
+        var ime=false
+        var stuck=false
+        var retry=false
+        var unknown=false
+        var quoteMiss=false
+        var header=""
         var present = false
         var marked = false
         var loseReply = false
@@ -58,11 +65,12 @@ class CompareHarnessTest {
                     node("加入购物车",240,1750,340,80,true),node("购物车",60,1750,120,80,true))
                 "sourceCart" -> sampleCart(store,frame,sku="黑色 42")
                 "targetCart" -> sampleCart(store,frame,"1158")
-                "search" -> screen(store,frame,node("搜索",800,105,120,60,true),
-                    node(text,100,105,650,60).put("editable",true).put("focused",true).put("value",text))
+                "search" -> screen(store,frame,node("搜索",800,105,120,60,frame>=buttonAt),
+                    node(text,100,105,650,60).put("editable",true).put("focused",true).put("value",text).put("imeEnter",ime))
                 "list" -> {
                     if (empty) return screen(store,frame,node("无搜索结果",120,450))
                     val rows = mutableListOf(node("综合",32,182))
+                    if (header.isNotEmpty()) rows+=node("搜索栏内容 "+header,100,90,600)
                     val order = if (sorted) listOf(2,1) else listOf(1,2)
                     for ((i,num) in order.withIndex()) {
                         val top = 320+i*525
@@ -125,7 +133,7 @@ class CompareHarnessTest {
             when (op) {
                 ReadAction.CART -> { assertEquals("购物车",n?.optString("text")); scene=if (site==orig) "sourceCart" else "targetCart" }
                 ReadAction.TYPE -> { assertEquals(dest,site); text=q }
-                ReadAction.SUBMIT -> { assertEquals(text,q); scene="list" }
+                ReadAction.SUBMIT,ReadAction.IME -> { assertEquals(text,q); if (!stuck) scene="list" }
                 ReadAction.DETAIL -> {
                     assertEquals(845,n!!.box().top)
                     scene=if (replay) "item" else "detail"
@@ -148,10 +156,11 @@ class CompareHarnessTest {
             val sku=if (site==orig)"黑色 42" else "曜石黑 EU42"
             val box=Box(50,85,410,154)
             val row=SkuRow("X201跑鞋",sku,"跑鞋旗舰店",2,box,box,null)
-            return CartEvidence(row,byteArrayOf(2),byteArrayOf(3),listOf(sku),listOf("尺码","颜色"))
+            return CartEvidence(row,byteArrayOf(2),byteArrayOf(3),listOf(sku),listOf("尺码","颜色"),detailPhoto=byteArrayOf(9))
         }
         override suspend fun cartTotal(site:Store,row:SkuRow): Long {
             assertEquals(site,opened.last())
+            if (quoteMiss) { quoteMiss=false; throw CompareHold("未看到勾选","check_missing") }
             return if(site==orig)119800L else 115800L
         }
         override suspend fun product(site: Store,p: ComparePage) = ProductRead(byteArrayOf(5),listOf("X201","黑色42"))
@@ -172,6 +181,10 @@ class CompareHarnessTest {
             }
             val stage = payload.getString("stage")
             calls += stage
+            if (retry && stage=="selection") {
+                if (calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1)
+                assertEquals(3,payload.getJSONArray("crops").length())
+            }
             if (standard) {
                 val data=payload.getJSONObject("context")
                 assertEquals("cartSku",data.getString("mode"))
@@ -185,7 +198,7 @@ class CompareHarnessTest {
             fun product()=JSONObject().put("shop","跑鞋旗舰店").put("item","X201")
             val value = when (stage) {
                 "selection" -> product().put("qty",2).put("unit","双").put("name","运动鞋").put("query","X201")
-                    .put("modelKnown",true).put("origin","selected").put("specs",JSONArray(listOf("黑色","42")))
+                    .put("modelKnown",!unknown).put("origin","selected").put("specs",JSONArray(listOf("黑色","42")))
                 "cart_match" -> product().put("match","same").put("origin","selected").put("qty",2)
                     .put("specs",JSONArray(listOf("曜石黑",if (different) "EU41" else "EU42")))
                     .put("equivalent",true).put("reason","按选中项核对").put("evidence","两边均有已选标志")
@@ -206,6 +219,53 @@ class CompareHarnessTest {
             return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
         }
     }
+    @Test fun delayedButtonImeOrManualResultsDoNotRepeatTyping() = runBlocking {
+        for (key in listOf(true,false)) {
+            val phone=Replay(Store.TB,Store.JD).apply {
+                scene="search"; buttonAt=if (key) Long.MAX_VALUE else 4; ime=key
+            }
+            ObservedSearch(Store.JD,phone,SearchProgress(),{},{ }).execute("X201")
+            assertEquals(listOf(ReadAction.TYPE,if (key) ReadAction.IME else ReadAction.SUBMIT),phone.actions)
+        }
+        val phone=Replay(Store.TB,Store.JD).apply { scene="search"; text="X201"; buttonAt=Long.MAX_VALUE }
+        val search=ObservedSearch(Store.JD,phone,SearchProgress(),{},{})
+        try { search.execute("X201"); fail("missing button") }
+        catch (e:CompareHold) { assertTrue(e.hint.contains("键盘")) }
+        phone.scene="list"
+        phone.header="X201 Pro"
+        try { search.execute("X201"); fail("different results") } catch (_:CompareHold) {}
+        phone.header="X201"
+        search.execute("X201")
+        assertTrue(phone.actions.isEmpty())
+    }
+
+    @Test fun delayedResultsNeverCauseDuplicateDispatchOrOverwrite() = runBlocking {
+        val phone=Replay(Store.JD,Store.TB).apply { scene="search"; text="X201"; stuck=true }
+        val search=ObservedSearch(Store.TB,phone,SearchProgress(),{},{})
+        repeat(2) {
+            try { search.execute("X201"); fail("waiting") } catch (e:CompareHold) { assertTrue(e.hint.contains("已提交")) }
+        }
+        assertEquals(listOf(ReadAction.SUBMIT),phone.actions)
+        phone.scene="list"
+        phone.header="X201"
+        search.execute("X201")
+        phone.scene="search"; phone.text="其他商品"
+        try { ObservedSearch(Store.TB,phone,SearchProgress(),{},{}).execute("X201"); fail("other query") }
+        catch (_:CompareHold) {}
+        assertEquals(listOf(ReadAction.SUBMIT),phone.actions)
+    }
+
+    @Test fun secondLookOnlyOnceAndResumeAfterMissDoesNotRereadOrWriteUnknownItem() = runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply { retry=true; unknown=true; quoteMiss=true }
+        val (r,harness)=phone.harness("near",true)
+        try { harness.execute(); fail("miss") } catch(e:CompareHold) { assertFalse(e.restart) }
+        assertEquals(CompareStep.CART_SOURCE_TOTAL,r.step)
+        try { harness.execute(); fail("unknown") } catch(e:CompareHold) { assertTrue(e.hint.contains("型号未确认")) }
+        assertEquals(listOf("selection","selection","rank","panel"),phone.calls)
+        assertEquals(listOf(Store.TB),phone.opened)
+        assertTrue(phone.permissions.isEmpty())
+    }
+
     @Test fun bothDirectionsReacquireSameShopAndUseThreeReads() = runBlocking {
         for ((source,target) in listOf(Store.TB to Store.JD,Store.JD to Store.TB,Store.TM to Store.JD)) {
             val r=CompareRun(source,target,CompareClock { 0 },listOf(),0)

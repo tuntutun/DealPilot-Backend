@@ -52,12 +52,12 @@ internal object CompareImages {
         return Box(w/18,h/8,w*17/18,minOf(stop,h*46/100))
     }
 
-    fun crop(image: Bitmap, region: Box, words: List<Cell>): ByteArray {
+    fun crop(image: Bitmap, region: Box, words: List<Cell>, limit: Int=760): ByteArray {
         if (region.width < 30 || region.height < 30 || region.height > image.height*.68 ||
             region.top < image.height*.023 || region.bottom > image.height*.965 ||
             !Box(0,0,image.width,image.height).contains(region))
             throw CompareHold("请让商品完整显示后继续")
-        val scale = minOf(1f,760f/maxOf(region.width,region.height))
+        val scale = minOf(1f,limit.toFloat()/maxOf(region.width,region.height))
         val out = Bitmap.createBitmap((region.width*scale).toInt(),(region.height*scale).toInt(),Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(out)

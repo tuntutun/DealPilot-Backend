@@ -12,6 +12,35 @@ internal data class SkuRow(
     fun stable(b: SkuRow) = sameProduct(b) && abs(arrow.x-b.arrow.x)<=3 && abs(arrow.y-b.arrow.y)<=3
 }
 
+/** A failed read breaks the pair. Never bridge a changed row or accept a partial total. */
+internal suspend fun <T> observeCartRows(site: Store, saved: SkuRow? = null, quote: Boolean = false,
+                                          info: (T)->SkuRow, trace: (String)->Unit,
+                                          read: suspend (confirm: Boolean)->T): T {
+    var prior: SkuRow?=null
+    var last: CompareHold?=null
+    repeat(6) { i ->
+        val frame=try { read(prior!=null) } catch (e: CompareHold) {
+            if (e.observation.isEmpty() || e.restart) throw e
+            trace("cart ${site.code} sample=${i+1} ${e.observation}")
+            prior=null
+            last=e
+            return@repeat
+        }
+        val row=info(frame)
+        if (saved!=null && !saved.sameProduct(row))
+            throw CompareHold("勾选商品、规格或件数已变化，请重新核对","row_changed",restart=true)
+        val before=prior
+        val match=before!=null && if (quote) before.total!=null && before.total==row.total
+            else before.stable(row)
+        trace("cart ${site.code} sample=${i+1} qty=${row.qty} total=${row.total!=null} stable=$match")
+        if (match || saved!=null && !quote) return frame
+        prior=row
+        last=null
+    }
+    throw last ?: if (quote) CompareHold("合计仍在变化，请等价格稳定后继续","unstable_total")
+        else CompareHold("购物车还在变化，请让已勾选商品完整显示后继续")
+}
+
 internal object CartSku {
     private val ignore = Regex("赠品|赠送|明细|立减|换新|优惠|到手价|结算|运费|补贴|降价|价保|已售|满减|下架|失效|售罄|无货|领券|退货|包邮|分期|[¥￥]")
     private val checkout = Regex("""^(?:去|领券)?结算[(（](\d+)[)）]$""")
@@ -53,18 +82,20 @@ internal object CartSku {
     fun locate(site: Store, w: Int, h: Int, cells: List<Cell>,
                stepper: (Cell)->Boolean = { false }, find: (Cell)->Box?): SkuRow {
         val foot = cells.singleOrNull { it.y>h*.74 && it.x>w*.6 && checkout.matches(plain(it)) }
-            ?: throw CompareHold("请在${site.title}购物车单独勾选要比的商品，露出底部合计")
+            ?: throw CompareHold("请在${site.title}购物车单独勾选要比的商品，露出底部合计","footer_missing")
         val count = checkout.matchEntire(plain(foot))!!.groupValues[1].toIntOrNull()
         val body = cells.filter { it.y>h*.09 && it.y<minOf(foot.rect.top-h/80,h*85/100) }
         val checks = body.filter { it.checked==true && it.x<w*.16 && !Regex("店铺|全选").containsMatchIn(it.text) }
-        if (checks.isEmpty()) throw CompareHold("请把${site.title}购物车中已勾选的商品移到屏幕中间")
+        if (checks.isEmpty()) throw CompareHold("请把${site.title}购物车中已勾选的商品移到屏幕中间","check_missing")
         val rows = scan(site,w,h,cells,body,checks,foot,stepper,find).map { it.row }
-        if (rows.isEmpty()) throw CompareHold("请让勾选商品的名称、灰色规格箭头和件数都露出来")
+        if (rows.isEmpty()) throw CompareHold("请让勾选商品的名称、灰色规格箭头和件数都露出来","row_missing checks=${checks.size}")
         val row = rows.singleOrNull() ?: throw CompareHold("勾选了多件商品，请只保留要比的这一行")
-        if (count != row.qty || checks.any { check ->
+        if (count != row.qty) throw CompareHold("底部结算件数和商品行不一致，请核对件数",
+            "count_mismatch footer=$count row=${row.qty}")
+        if (checks.any { check ->
                 check.y !in row.crop.top..row.crop.bottom+h/24 && body.none { s ->
                     s.rect.left in w/12..w/4 && abs(s.y-check.y)<h*.02 && store.containsMatchIn(s.text) }
-            }) throw CompareHold("请在${site.title}只勾选这件商品，核对件数")
+            }) throw CompareHold("还看到其他勾选标记，请让商品行和店铺名称一起露出来","extra_check checks=${checks.size}")
         return row
     }
 

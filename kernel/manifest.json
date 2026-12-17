@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "2ec942654090346c594db813cf81f4ec287fefe5d7936ac9f1e9ea441ff03337",
+  "kernel_id": "9cb84d65786aa23662478322baab1892af167e5fa2a7b974d55b88fa5f5bb966",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -71,7 +71,7 @@
     "DealPilot-Algorithm/dealpilot_algorithm/offer_capture.py": "acdff47abd0818befc73de028669be4caca2c34694b4e65e4d4ea1ca129fc737",
     "DealPilot-Algorithm/dealpilot_algorithm/offer_browse_contract.py": "6223bb61198e5c4181f4958a5ddb35578089bcbd6601bea7f47e9cf1074dbd5e",
     "DealPilot-Algorithm/dealpilot_algorithm/quote_review.py": "a462e4f438ff53c428dc4c4279b719863241f412a970cda3900bf2b377d44a4d",
-    "DealPilot-Algorithm/dealpilot_algorithm/floating_compare.py": "47e9d8cae9d6c1cc150f33072c97ac6e858e78c6642d02f114a314ef2600b183",
+    "DealPilot-Algorithm/dealpilot_algorithm/floating_compare.py": "879aa37e369a8f79ca4686594a06b9a72c9411efaad40d961fb8a5ae2eebb1df",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/product_matcher.txt": "4e2e9703e44866e7e38ac398004e8c8315e2c7d02dc508560f35c2e1e9c84f88",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/promotion.txt": "47b599cf81de9f3cee19ec4620ba7a83a10cb50935148ff797e8b7036dacdd7c",
     "DealPilot-Algorithm/dealpilot_algorithm/prompts/diagnosis.txt": "6ad25701948701fb2fd2707c9cf0c231ba766c83ef8235bc9dce63c4a95af553",
@@ -102,7 +102,7 @@
   ],
   "component_commits": {
     "frontend": "fa5dfcd643b052391313d53df963bd23517a898f",
-    "algorithm": "a64d86df7b45f093116f57eb8d5107f35ed455ce"
+    "algorithm": "184c838c53b9aa742e7691948b171a2db32d0cf6"
   },
   "compatible_cart_recovery": [
     "567b0b446c0920df0f9386edd032ff16b7d4b276",

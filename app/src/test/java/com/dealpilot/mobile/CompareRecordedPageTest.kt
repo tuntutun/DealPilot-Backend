@@ -60,6 +60,44 @@ class CompareRecordedPageTest {
             assertNotNull(name,next.rebind(p,requireNotNull(p.find(ReadAction.SUBMIT)),ReadAction.SUBMIT,term))
         }
     }
+    @Test fun missingSubmitDoesNotPreventTypingAndOnlyFocusedConfirmedQueryCanUseIme() {
+        for (name in listOf("jd-search-parent-native-096","jd-search-suggestions-086")) {
+            val data=JSONObject(javaClass.getResourceAsStream("/$name.json")!!.bufferedReader().readText())
+            fun noButton(key:String):ComparePage {
+                val p=ComparePage(data.getJSONObject(key),1)
+                p.find(ReadAction.SUBMIT)!!.put("enabled",false)
+                p.searchField!!.put("imeEnter",true)
+                return p
+            }
+            val p=noButton("before")
+            val next=noButton("after")
+            val field=p.searchField!!
+            val q=field.getString("value")
+            assertNull(next.find(ReadAction.SUBMIT))
+            assertFalse(SearchInputGuard.stable(p.state,next.state,next.searchField,"TYPE_SEARCH"))
+            assertNotNull(name,next.rebind(p,field,ReadAction.TYPE,q))
+            assertNotNull(name,next.rebind(p,field,ReadAction.IME,q))
+            assertNull(next.rebind(p,field,ReadAction.IME,q+"2"))
+            next.searchField!!.put("imeEnter",false)
+            assertNull(next.rebind(p,field,ReadAction.IME,q))
+            next.searchField!!.put("imeEnter",true).put("focused",false)
+            assertNull(next.rebind(p,field,ReadAction.IME,q))
+            next.searchField!!.put("focused",true)
+            next.state.put("truncated",true)
+            assertNull(next.rebind(p,field,ReadAction.IME,q))
+            next.state.put("truncated",false)
+            next.nodes.last().put("resourceId","dialog")
+            assertNull(next.rebind(p,field,ReadAction.TYPE,q))
+            assertNull(next.rebind(p,field,ReadAction.IME,q))
+        }
+    }
+
+    @Test fun resultHeaderReadsTheExactSearchTermAndIgnoresClearButton() {
+        val p=fixture("jd-results-091")
+        assertEquals(true,p.resultQueryMatches("小米手环"))
+        assertEquals(false,p.resultQueryMatches("小米"))
+    }
+
     @Test fun productCardNextToCartButtonsBindsTheContainerOnly() {
         val p=fixture("jd-results-091")
         val listing = p.listings().first()

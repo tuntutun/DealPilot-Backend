@@ -16,6 +16,33 @@ class CartSkuTest {
         val height = image.javaClass.getMethod("getHeight").invoke(image) as Int
         fun getRGB(x:Int,y:Int) = rgb.invoke(image,x,y) as Int
     }
+    @Test fun missesBreakThePairAndChangesRequireNewSelection() = kotlinx.coroutines.runBlocking {
+        val box=Box(0,1,90,40)
+        val item=SkuRow("手机","白色 512GB","旗舰店",1,box,box,699900L)
+        val frames=listOf(null,null,null,item,item)
+        var i=0
+        val observed=observeCartRows<SkuRow>(Store.TB,info={it},trace={}) {
+            frames[i++] ?: throw CompareHold("重读","extra_check")
+        }
+        assertEquals(item,observed)
+        assertEquals(5,i)
+        i=0
+        val totals=listOf(item,null,item,item.copy(total=599900L),item.copy(total=599900L))
+        assertEquals(599900L, observeCartRows<SkuRow>(Store.JD,item,true,{it},{}) {
+            totals[i++] ?: throw CompareHold("重读","check_missing")
+        }.total)
+        assertEquals(5,i)
+        try {
+            observeCartRows<SkuRow>(Store.TB,item,true,{it},{}) { item.copy(qty=2) }
+            fail("changed quantity")
+        } catch (e:CompareHold) { assertTrue(e.restart) }
+        i=0
+        try {
+            observeCartRows<SkuRow>(Store.TB,info={it},trace={}) { i++; throw CompareHold("请先完成登录") }
+            fail("protected")
+        } catch (e:CompareHold) { assertEquals(1,i) }
+    }
+
     @Test fun recordedGreyArrowsAreNotOfferLinks() {
         for ((path,rect,expected) in listOf(
             Triple("taobao-cart-048.png",Box(495,665,903,704),899),
@@ -51,7 +78,10 @@ class CartSkuTest {
         assertTrue(item.crop.bottom<740)
         assertFails { read(words+qty) }
         assertFails { read(words+checks) }
-        assertFails { read(words+checks+qty.copy(text="×2")) }
+        try { read(words+checks+qty.copy(text="×2")); fail("count") }
+        catch (e:CompareHold) { assertTrue(e.observation.startsWith("count_mismatch")) }
+        try { read(words+checks+qty+Cell("已选复选框",Box(40,1800,85,1845),true)); fail("extra") }
+        catch (e:CompareHold) { assertTrue(e.observation.startsWith("extra_check")) }
     }
 
     @Test fun recordedJdGreyBarUsesActualStepperAndRefusesMissingDecimal() {

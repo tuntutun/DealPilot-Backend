@@ -103,6 +103,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             return
         }
         if (r.pause.isNotEmpty()) return
+        if (site==r.current) r.changes.signal()
         if (state) {
             if (site != r.current && phone.compareStore() != r.current &&
                 !(r.step == CompareStep.OPEN && site == r.source)) hold("已切换页面，点继续前请回到"+r.current.title)
@@ -124,6 +125,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             memory = emptyList()
             memoryQty = 0
         }
+        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box}")
         hold("检测到手动操作，已暂停")
     }
 
@@ -286,7 +288,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
         },{ expected = it },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) })
+        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null)
         suspend fun request(fn: String, data: JSONObject): JSONObject {
             guard()
             val timeout = minOf(r.clock.remaining,if (fn == "compare_vision") 29000L else 9000L)
@@ -300,13 +302,15 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target
                     journal.store(answer.getString("operation"),site,"unknown")
                 }
-                trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error"))
+                trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error")+" "+answer.optString("issue"))
                 throw CompareExit(when(answer.optString("error")) {
                     "busy" -> "已有任务在运行，请稍后再试"
                     "limit" -> "本机 10 分钟最多 2 次，每天最多 10 次"
                     "pending" -> "上次操作待确认，请先核对目标购物车"
                     "scope" -> "当前选择或授权已变化，已停止操作"
-                    "model" -> if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET)) "未能确认"+r.current.title+"购物车的已选规格，未用默认款替代" else "未能确认商品或选项，已停止"
+                    "model" -> if (answer.optString("issue")=="insufficient_identity")
+                        "原商品名称不完整，补看后仍无法确认，未用残缺型号搜索"
+                    else if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET)) "未能确认"+r.current.title+"购物车的已选规格，未用默认款替代" else "未能确认商品或选项，已停止"
                     "budget" -> "已达到本轮时间或识别次数上限"
                     "stale" -> "本轮已失效，请重新比价"
                     else -> "当前版本暂不支持悬浮比价"
@@ -335,8 +339,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 when {
                     r.clock.remaining<=0 -> timeout(r)
                     e is CompareHold -> {
+                        if (e.observation.isNotEmpty()) trace(r,"hold "+e.observation)
                         if (r.step == CompareStep.READ && e.hint.contains("变化") ||
-                            r.step == CompareStep.CART_SOURCE_TOTAL) needsRestart = true
+                            r.step == CompareStep.CART_SOURCE_TOTAL && e.restart) needsRestart = true
                         if (r.step == CompareStep.CART_TARGET_TOTAL) {
                             r.step = CompareStep.CART_TARGET
                             r.cartRow = null
@@ -368,7 +373,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             "pause" -> hold("已暂停，你可以接手")
             "stop" -> finish("已结束")
             "resume" -> if (r != null && r.pause.isNotEmpty() && allowed()) {
-                if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_SOURCE_TOTAL)) needsRestart = true
+                if (r.cartMode && r.step == CompareStep.CART_SOURCE) needsRestart = true
                 if (r.step==CompareStep.RESTORE && r.replay?.locked==false) r.step=CompareStep.INVENTORY
                 if (r.cartMode && r.step == CompareStep.CART_TARGET_TOTAL) {
                     r.step = CompareStep.CART_TARGET
@@ -439,6 +444,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         r.clock.resume()
         r.pause = ""
         r.selection = null
+        r.replay?.identified=false
         r.reselected = true
         r.sourceShop = ""
         r.first = null

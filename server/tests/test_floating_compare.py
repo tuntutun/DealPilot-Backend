@@ -173,6 +173,34 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(self.begin(**args, reviewed='e'*32)['ok'])
         self.assertFalse(self.operation(kind='check', action='receipt', outcome='observed')['ok'])
 
+    def test_cart_observer_requests_one_extra_look_at_same_product_only(self):
+        self.assertTrue(self.begin(mode='cartReplay', observeCart=True, add='same', check=True)['ok'])
+        data = dict(mode='cartSku', qty=1, title='【补贴】小米1', shop='数码专营店', rowSpec='白色 12GB+512GB')
+        product = dict(self.product, name='小米1', item='小米1', query='小米1', qty=1,
+                       specs=['白色', '12GB+512GB'], modelKnown=False)
+        first = self.vision('selection', data, product, 2)
+        self.assertTrue(first['retrySelection'])
+        self.assertEqual('short_identity', first['issue'])
+        self.assertFalse(self.control('target', 1)['ok'])
+        self.tag['revision'] = 0
+        self.assertFalse(self.vision('selection', dict(data, rowSpec='黑色'), product, 3)['ok'])
+        again = self.vision('selection', data, product, 3)
+        self.assertEqual(2, again['calls'])
+        self.assertEqual('小米 白色 12GB+512GB', again['result']['query'])
+        self.assertFalse(again['result']['modelKnown'])
+        self.assertTrue(self.ark.answer.call_args.args[0]['input']['secondLook'])
+        self.assertTrue(self.control('target', 1)['ok'])
+
+    def test_invalid_selection_has_a_private_reason_and_no_retry_loop(self):
+        self.begin(mode='cartReplay', observeCart=True, add='off', check=False)
+        data = dict(mode='cartSku', qty=2, title='运动鞋', shop='品牌店', rowSpec='42')
+        invalid = dict(self.product, specs=[])
+        self.assertTrue(self.vision('selection', data, invalid, 2)['retrySelection'])
+        again = self.vision('selection', data, invalid, 2)
+        self.assertFalse(again['ok'])
+        self.assertEqual('missing_specs', again['issue'])
+        self.assertNotIn('运动鞋', json.dumps(again, ensure_ascii=False))
+
     def test_limit_and_restart(self):
         self.begin()
         self.control('stop', 1)

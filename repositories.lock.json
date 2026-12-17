@@ -9,7 +9,7 @@
     "algorithm": {
       "directory": "DealPilot-Algorithm",
       "repository": "https://github.com/tuntutun/DealPilot-Algorithm.git",
-      "commit": "a64d86df7b45f093116f57eb8d5107f35ed455ce"
+      "commit": "184c838c53b9aa742e7691948b171a2db32d0cf6"
     }
   }
 }

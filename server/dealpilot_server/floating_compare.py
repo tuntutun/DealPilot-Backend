@@ -45,6 +45,8 @@ class CompareSession:
         if mode not in ('detail', 'cartSku', 'cartReplay'):
             return denied('upgrade')
         self.replay = mode == 'cartReplay'
+        self.observing = self.replay and req.get('observeCart') is True
+        self.retry_row = None
         if self.replay:
             if req.get('add') not in ('off', 'same', 'near') or type(req.get('check')) is not bool:
                 return denied('scope')
@@ -113,6 +115,8 @@ class CompareSession:
                 return denied('stale')
             self._record(dict(log, pending='', outcome=req['outcome']))
         else:
+            if self.observing and not self.source_selection['modelKnown']:
+                return denied('scope')
             if op in self.issued or log.get('pending') or self.count >= 11:
                 return denied('stale')
             if op == 'add':
@@ -166,6 +170,7 @@ class CompareSession:
             self.phase = 'cart_match' if self.cart_mode and not self.replay else 'rank'
             self.side_end = min(self.deadline, now + 135)
         elif cmd == 'reselect':
+            self.retry_row = None
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
@@ -214,6 +219,15 @@ class CompareSession:
                 if stage == 'cart_match' and data.get('source') != self.source_selection:
                     return denied('selection')
                 count = 2 if stage == 'selection' else 3
+                if stage == 'selection' and self.observing:
+                    anchor = tuple(data.get(k) for k in ('title', 'shop', 'rowSpec', 'qty'))
+                    if not all(isinstance(v, str) and len(v) <= 160 for v in anchor[:3]) or not anchor[0]:
+                        return denied('selection')
+                    if self.retry_row is not None and self.retry_row != anchor:
+                        return denied('selection')
+                    data = dict(data, observeCart=True, secondLook=self.retry_row is not None)
+                    if self.retry_row is not None and len(req['crops']) == 3:
+                        count = 3
             elif data.get('mode') == 'cartSku':
                 return denied('selection')
             if stage == 'rank':
@@ -243,7 +257,7 @@ class CompareSession:
                 return denied('images')
             key = self.pending = uuid.uuid4().hex
         try:
-            from dealpilot_algorithm.floating_compare import PROMPTS, SCHEMAS, validate
+            from dealpilot_algorithm.floating_compare import CartReadError, PROMPTS, SCHEMAS, validate
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -268,13 +282,25 @@ class CompareSession:
                 with self.lock:
                     if self.pending != key or self.clock() >= min(self.deadline, self.side_end):
                         return denied('stale')
+                    result, issue = None, 'provider'
                     try:
-                        result = validate(stage, json.loads(response['content']), data) if response.get('ok') else None
-                    except (KeyError, TypeError, ValueError):
-                        result = None
+                        if response.get('ok'):
+                            result = validate(stage, json.loads(response['content']), data)
+                    except CartReadError as exc:
+                        issue = str(exc)
+                    except json.JSONDecodeError:
+                        issue = 'invalid_json'
+                    except (KeyError, TypeError, ValueError) as exc:
+                        issue = {'unconfirmed cart specification': 'missing_specs',
+                                 'incomplete or changed selection': 'incomplete_or_qty',
+                                 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
                     receipt = dict(self._receipt(), requestId=key)
                     if result is None:
-                        return dict(receipt, ok=False, error='model')
+                        if (self.observing and stage == 'selection' and self.retry_row is None
+                                and self.count < 11 and self.side_end - self.clock() > 2):
+                            self.retry_row = anchor
+                            return dict(receipt, retrySelection=True, issue=issue)
+                        return dict(receipt, ok=False, error='model', issue=issue)
                     if stage == 'selection':
                         self.phase = 'target'
                         if self.cart_mode:

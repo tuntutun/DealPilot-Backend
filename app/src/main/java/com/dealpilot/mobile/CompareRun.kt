@@ -23,6 +23,8 @@ internal enum class CompareStep { START, CART_SOURCE, CART_SOURCE_TOTAL, CART_TA
 internal class CompareRun(val source: Store, val target: Store, val clock: CompareClock,
                           val memory: List<String>, val memoryQty: Int, val cartMode: Boolean = false) {
     var replay: CartReplay? = null
+    val searchState = SearchProgress()
+    val changes = ObservationPulse()
     val canSkip get() = candidate!=null && replay?.locked!=true
     var cartRow: SkuRow? = null
     val id = UUID.randomUUID().toString().replace("-","")
@@ -51,7 +53,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     val unit get() = selection?.optString("unit")?.ifBlank { "件" } ?: "件"
     val itemText get() = selection?.let {
         listOf(it.getString("name"),it.specs().joinToString(" "),qty.toString()+unit).joinToString(" ") +
-            if (!it.getBoolean("modelKnown")) "\n原商品未标型号，按外观和已选项找" else ""
+            if (!it.getBoolean("modelKnown")) "\n原型号未确认，只按已知信息找候选，不自动加购或勾选" else ""
     }.orEmpty()
     fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision)
     fun skip(reason: String) {
@@ -93,6 +95,10 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
             .put("crops",JSONArray(images)))
         run.calls = answer.getInt("calls")
         log("model $stage ${answer.optString("requestId")} calls=${run.calls}")
+        if (stage=="selection" && answer.optBoolean("retrySelection")) {
+            log("selection retry "+answer.optString("issue"))
+            return answer
+        }
         return answer.getJSONObject("result")
     }
 
@@ -106,7 +112,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         val start=run.token().put("source",source.code).put("target",target.code)
                             .put("enabled",true).put("installed",true)
                             .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
-                        if (permission!=null) start.put("add",permission.add).put("check",permission.check)
+                        if (permission!=null) start.put("observeCart",true).put("add",permission.add).put("check",permission.check)
                             .put("reviewed",permission.reviewed)
                         request("start_compare",start)
                         if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
@@ -117,8 +123,18 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         val row = evidence.row
                         run.reference = ui.encode(evidence.rowPhoto)
                         status("正在读${source.title}的已选规格和件数")
-                        val selected = model("selection",cartContext(evidence),listOf(run.reference,ui.encode(evidence.sheetPhoto)))
+                        val context=cartContext(evidence)
+                        val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
+                        var selected=model("selection",context,images)
+                        if (selected.optBoolean("retrySelection") && run.replay!=null) {
+                            status("正在补看原商品图和标题，确认型号")
+                            val detail=evidence.detailPhoto?.let { listOf(ui.encode(it)) }.orEmpty()
+                            selected=model("selection",context,images+detail)
+                            if (selected.optBoolean("retrySelection")) throw CompareExit("补看后还没确认商品，请核实原购物车")
+                        }
                         verifySelection(selected,evidence)
+                        run.replay?.identified=selected.optBoolean("modelKnown")
+                        log("identity known="+selected.optBoolean("modelKnown")+" queryChars="+selected.optString("query").length)
                         run.selection = selected
                         run.cartRow = row
                         log("saved source specs="+selected.specs().size+" qty="+row.qty)
@@ -191,7 +207,10 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         if (!run.clock.onTarget) {
                             run.clock.switch()
                             run.revision++
+                            val before=System.nanoTime()
+                            log("target control begin")
                             request("compare_control",run.token().put("action","target"))
+                            log("target control ms="+(System.nanoTime()-before)/1000000)
                         }
                         status("正在打开"+target.title)
                         ui.launch(target)
@@ -200,7 +219,8 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                     CompareStep.SEARCH -> {
                         val q = run.selection!!.getString("query")
                         status("${target.title}全站搜索“$q”")
-                        search(q)
+                        if (run.replay!=null) ObservedSearch(target,ui,run.searchState,status,log).execute(q)
+                        else search(q)
                         run.step = CompareStep.COLLECT
                     }
                     CompareStep.COLLECT -> {
@@ -281,7 +301,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
     private fun cartContext(evidence: CartEvidence) = JSONObject().put("mode","cartSku")
         .put("qty",evidence.row.qty).put("title",evidence.row.title).put("shop",evidence.row.shop)
         .put("rowSpec",evidence.row.sku).put("selected",JSONArray(evidence.selected))
-        .put("visible",JSONArray(evidence.visible))
+        .put("visible",JSONArray(evidence.visible)).put("titleEvidence",JSONArray(evidence.titles))
 
     private fun verifySelection(item: JSONObject, evidence: CartEvidence) {
         if (item.optString("origin")!="selected" || item.specs().isEmpty() || item.optString("item").isBlank() ||
