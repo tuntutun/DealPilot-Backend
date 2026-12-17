@@ -50,6 +50,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     internal var comparison: FloatingCompare? = null
     private var compareFrame = 0L
+    private val jdWindows = JdMainWindow()
     internal fun compareReady() = screenReady() && instance === this
     internal fun compareStore(): Store? {
         if (!compareReady()) return null
@@ -76,7 +77,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
         val fresh=applicationRoot()
         CompareForeground.verify(site,root.windowId,fresh?.windowId,fresh?.packageName?.toString())
-        return ComparePage(state,++compareFrame)
+        return ComparePage(state,++compareFrame,jdWindows.matches(site,root.windowId))
     }
 
     private fun compareTree(site: Store): Pair<AccessibilityNodeInfo,List<Node>> {
@@ -438,10 +439,14 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) scrollProbe.record(event)
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            jdWindows.changed(event.packageName?.toString(),event.windowId,event.className?.toString())
             cartWindow.changed(event.packageName?.toString().orEmpty(), event.windowId, event.className?.toString().orEmpty())
         }
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-            event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) cartWindow.removed(event.windowId)
+            event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) {
+            jdWindows.removed(event.windowId)
+            cartWindow.removed(event.windowId)
+        }
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && event.packageName?.toString() in shops) {
             val labels = (event.text + listOf(event.contentDescription, event.source?.text, event.source?.contentDescription))
                 .filterNotNull().map { it.toString().trim() }

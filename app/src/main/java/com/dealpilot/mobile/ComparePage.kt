@@ -16,7 +16,7 @@ internal data class Listing(val shop: String, val title: String, val node: JSONO
     val key = shop.keyText() + "|" + title.keyText()
 }
 
-internal class ComparePage(val state: JSONObject, val frame: Long) {
+internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFrame:Boolean=false) {
     val width = state.getInt("width")
     val height = state.getInt("height")
     val window = state.getInt("windowId")

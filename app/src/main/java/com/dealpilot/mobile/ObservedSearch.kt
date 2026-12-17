@@ -1,17 +1,23 @@
 package com.dealpilot.mobile
 
-import kotlinx.coroutines.channels.Channel
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** Retain just a wake-up, never the event, input text, screenshot or node handles. */
-internal class ObservationPulse {
-    private val changed=Channel<Unit>(Channel.CONFLATED)
-    fun signal() { changed.trySend(Unit) }
+internal class ObservationPulse(private val wait:suspend (Long)->Unit = { delay(it) }) {
+    private val changed = AtomicBoolean(false)
+    fun signal() { changed.set(true) }
+
+    // Only one consumer. No queue, receive loop or timeout job on the UI thread.
+    // Keep the original 120 ms debounce and 380 ms maximum observation interval.
     suspend fun awaitChange() {
-        delay(120)
-        withTimeoutOrNull(260) { changed.receive() }
+        wait(120)
+        repeat(4) {
+            if (changed.getAndSet(false)) return
+            wait(65)
+        }
+        changed.set(false)
     }
 }
 
@@ -21,6 +27,7 @@ internal class SearchProgress {
     var submitted=false
     var readBack=false
     var adAttempted=false
+    val jdReturn=JdSearchReturn()
 }
 
 /** Retry only the same navigation control on the same, still-visible screen. */
@@ -57,7 +64,8 @@ internal class ObservedSearch(
         val started=System.nanoTime()
         val entryAttempt=EntryAttempt()
         val homeAttempt=EntryAttempt()
-        var backed=false
+        var backed=site==Store.JD && state.jdReturn.attempted
+        var inspected=false
         var focused=false
         var typedAt=-10
         var submittedHere=false
@@ -69,6 +77,11 @@ internal class ObservedSearch(
         val results="请在${site.title}打开“$q”的搜索结果后点继续"
         for (i in 1..22) {
             val p=ui.next(site)
+            if (site==Store.JD && state.jdReturn.pending) {
+                val ready=state.jdReturn.observe(p)
+                log("jd_return window="+p.window+" stable="+ready)
+                if (!ready) continue
+            }
             val field=p.searchField
             val value=field?.optString("value").orEmpty()
             val ready=value==q && field?.optBoolean("hintShown")==false
@@ -115,9 +128,22 @@ internal class ObservedSearch(
                         status("正在回到${site.title}首页搜索")
                         homeAttempt.dispatched(site,ui.act(site,p,ReadAction.HOME,home,q))
                     }
-                } else if (!backed && entryAttempt.attempts==0 && homeAttempt.attempts==0 && i>=3 && p.detail) {
-                    ui.back(site)
-                    backed=true
+                } else if (!backed && entryAttempt.attempts==0 && homeAttempt.attempts==0 && i>=3) {
+                    if (site==Store.JD) {
+                        if (!inspected && JdSearchLanding.canInspect(p)) {
+                            inspected=true
+                            val decision=ui.inspectJdLanding(p)
+                            log("jd_landing window="+p.window+" main="+p.jdMainFrame+
+                                " nav="+JdHomeSearch.hasNavigation(p,p.cells)+" decision="+decision)
+                            if (decision==JdLanding.PRODUCT && JdSearchLanding.detailBar(p)!=null) {
+                                ui.leaveJdDetail(p,state.jdReturn)
+                                backed=true
+                            }
+                        }
+                    } else if (p.detail) {
+                        ui.back(site)
+                        backed=true
+                    }
                 }
                 continue
             }
