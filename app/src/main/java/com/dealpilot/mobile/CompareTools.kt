@@ -14,7 +14,8 @@ import org.json.JSONObject
 internal data class CompareLive(val page: ComparePage, val views: Map<String, AccessibilityNodeInfo>)
 internal data class ProductRead(val crop: ByteArray, val words: List<String>)
 internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val sheetPhoto: ByteArray,
-                                val selected: List<String>, val visible: List<String>)
+                                val selected: List<String>, val visible: List<String>,
+                                val titles: List<String> = emptyList(), val detailPhoto: ByteArray? = null)
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null) {
@@ -25,6 +26,7 @@ internal data class ExpectedEvent(val site: Store, val type: Int, val until: Lon
 
 internal interface ComparePort : ReplayPort {
     fun page(store: Store): ComparePage
+    suspend fun next(store: Store): ComparePage = page(store)
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
     suspend fun back(site: Store)
@@ -46,21 +48,45 @@ internal class CompareTools(
     private val hide: (Boolean) -> Unit,
     private val expect: (ExpectedEvent) -> Unit,
     private val block: (Store) -> Unit,
-    private val trace: (String) -> Unit
+    private val trace: (String) -> Unit,
+    private val changes: ObservationPulse = ObservationPulse(),
+    private val observedSearch: Boolean = false
 ) : ComparePort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
     private fun live(store: Store): CompareLive {
         check()
         val snapshot = service.comparePage(store)
-        val p = snapshot.page
+        validate(store,snapshot.page)
+        return snapshot
+    }
+    private fun validate(store: Store, p: ComparePage) {
         if (p.blocked) { block(store); throw CompareExit(store.title+"今天限制访问，已停止") }
         if (p.protected) throw CompareHold("请在"+store.title+"完成登录或验证")
-        return snapshot
+    }
+    override suspend fun next(store: Store): ComparePage {
+        repeat(3) { attempt ->
+            changes.awaitChange()
+            check()
+            val start=SystemClock.elapsedRealtime()
+            try {
+                val p=service.observeCompare(store)
+                check()
+                validate(store,p)
+                return p
+            } catch (e: CompareHold) {
+                if (e.observation!="tree_timeout" || attempt==2) throw e
+                trace("tree_timeout attempt=${attempt+1}")
+            } finally {
+                val ms=SystemClock.elapsedRealtime()-start
+                if (ms>800) trace("observation ms=$ms")
+            }
+        }
+        throw CompareHold("页面加载较慢，请稍后继续")
     }
     override fun page(store: Store) = live(store).page
     override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage {
-        repeat(10) {
-            delay(330)
+        repeat(14) {
+            changes.awaitChange()
             check()
             if (service.compareStore() == store) {
                 val p = page(store)
@@ -77,8 +103,21 @@ internal class CompareTools(
             ?: throw CompareExit("未检测到"+store.title)
         expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
         trace("open_"+store.code)
+        val start=SystemClock.elapsedRealtime()
         runCatching { service.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        waitPage(store) { true }
+            .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
+        trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-start))
+        // Wait for the package first. Do not walk the whole tree while the app is starting.
+        repeat(22) {
+            changes.awaitChange()
+            check()
+            if (withContext(Dispatchers.IO) { service.compareStore() } == store) {
+                check()
+                trace("foreground "+store.code+" ms="+(SystemClock.elapsedRealtime()-start))
+                return
+            }
+        }
+        throw CompareHold("请打开"+store.title+"后继续")
     }
 
     override suspend fun back(site: Store) {
@@ -99,7 +138,10 @@ internal class CompareTools(
         val success = try {
             delay(80)
             val current = live(site)
-            val fresh = current.page.rebind(old,n,op,q) ?: return false
+            val fresh = current.page.rebind(old,n,op,q) ?: run {
+                trace("$op blocked=rebind frame=${current.page.frame}")
+                return false
+            }
             if (service.compareCovered(current.page.state,fresh.box())) return false
             val view = current.views[fresh.getString("ref")] ?: return false
             if (!view.refresh() || !view.isVisibleToUser || view.isPassword || view.packageName?.toString() != site.pkg ||
@@ -109,6 +151,12 @@ internal class CompareTools(
             if (fresh.box() != Box(b.left,b.top,b.right,b.bottom) || fresh.optString("text") != text ||
                 service.compareStore() != site) return false
             val action = when (op) {
+                ReadAction.IME -> {
+                    val enter=AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                    if (!view.isFocused || !view.isEditable || view.isShowingHintText ||
+                        view.text?.toString()!=q || view.actionList.none { it.id==enter }) return false
+                    enter
+                }
                 ReadAction.TYPE -> AccessibilityNodeInfo.ACTION_SET_TEXT
                 ReadAction.FOCUS -> AccessibilityNodeInfo.ACTION_FOCUS
                 ReadAction.FORWARD -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
@@ -128,7 +176,9 @@ internal class CompareTools(
             } else null
             view.performAction(action,args)
         } finally { hide(false) }
-        delay(if (op in listOf(ReadAction.FOCUS,ReadAction.TYPE)) 360 else 620)
+        // ObservedSearch waits for the next frame itself. Preserve the detail flow's timing.
+        if (!observedSearch || op !in setOf(ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME,ReadAction.SEARCH))
+            delay(if (op==ReadAction.FOCUS || op==ReadAction.TYPE) 360 else 620)
         return success
     }
 
@@ -262,7 +312,8 @@ internal class CompareTools(
         return sent
     }
 
-    private data class RowFrame(val info: SkuRow, val crop: ByteArray)
+    private data class RowFrame(val info: SkuRow, val crop: ByteArray,
+                                val titles: List<String>, val closeUp: ByteArray?)
     private fun localQty(image: Bitmap, p: ComparePage, lines: List<Cell>): List<Cell> {
         // Full-frame OCR often drops the small ×1 chip. Re-read just the quantity column locally.
         val left=p.width*76/100
@@ -316,7 +367,16 @@ internal class CompareTools(
             }
             val clip=if (photo) CompareImages.crop(image,item.crop,lines+p.cells) else ByteArray(0)
             val total=if (quote && item.total==null) focusedTotal(site,p,image,cells) else item.total
-            RowFrame(item.copy(total=total),clip)
+            val titles=if (photo) p.cells.filter { c ->
+                c.rect.overlaps(item.crop) && c.y in item.crop.top..item.arrow.y &&
+                    c.rect.height<p.height*.08 && c.rect.width>p.width*.17 &&
+                    ComparePage.safeText(c.text) && c.text.length>=4
+            }.map { it.text }.distinct().take(4) else emptyList()
+            // Preserve the row's vertical bounds. Only widen the title edge.
+            val region=item.crop.copy(right=p.width*99/100)
+            val extra=if (photo && region.bottom>region.top+30)
+                CompareImages.crop(image,region,lines+p.cells,limit=1200) else null
+            RowFrame(item.copy(total=total),clip,titles,extra)
         }
     }
 
@@ -324,8 +384,7 @@ internal class CompareTools(
                                   val visible: List<String>, val photo: ByteArray)
     private suspend fun sheet(site: Store): SheetFrame {
         repeat(4) {
-            delay(330)
-            val p=page(site)
+            val p=next(site)
             val read=capture(site,p,true) { image,lines ->
                 val words=lines+p.cells
                 val box=CartSku.panel(words,p.width,p.height) ?: return@capture null
@@ -341,20 +400,15 @@ internal class CompareTools(
 
     override suspend fun cartEvidence(site: Store, progress: (String)->Unit): CartEvidence {
         progress("正在找"+site.title+"勾选商品的灰色规格箭头")
-        var p=page(site)
-        val first=try { row(site,p,false) } catch (e: CompareHold) {
-            // Loading carts can expose their tab well before the row and footer are drawn.
-            if (!e.hint.contains("勾选") && !e.hint.contains("露出")) throw e
-            progress("正在等待"+site.title+"购物车加载")
-            delay(650)
-            p=page(site)
-            row(site,p,false)
+        var previous: ComparePage?=null
+        val (current,confirmed)=observeCartRows<Pair<ComparePage,RowFrame>>(site,
+            info={ it.second.info },trace=trace) { confirm ->
+            val p=next(site)
+            if (confirm && p.identity!=previous?.identity) throw CompareHold("购物车页面已变化，请重新核对")
+            previous=p
+            p to row(site,p,confirm)
         }
-        val current=page(site)
-        if (current.identity!=p.identity) throw CompareHold("购物车页面已变化，请重新核对")
-        val confirmed=row(site,current,true)
         val item=confirmed.info
-        if (!first.info.stable(item)) throw CompareHold("已选商品或件数变了，请重新核对")
         trace("sku_row qty="+item.qty+" frame="+current.frame)
         progress("正在打开"+site.title+"已选规格")
         hide(true)
@@ -376,23 +430,20 @@ internal class CompareTools(
         trace("sku_sheet selected="+sheet.selected.size+" frame="+sheet.page.frame)
         // Back dismisses the sheet. Never click any option or the confirmation button.
         back(site)
-        val returned=waitPage(site) { it.cart || it.headedCart || it.state.optBoolean("cartHeaderCandidate") }
-        if (!item.sameProduct(row(site,returned,false).info))
-            throw CompareHold("返回后已选商品发生变化，请重新核对")
-        return CartEvidence(item,confirmed.crop,sheet.photo,sheet.selected,sheet.visible)
+        waitPage(site) { it.cart || it.headedCart || it.state.optBoolean("cartHeaderCandidate") }
+        observeCartRows<SkuRow>(site,item,info={ it },trace=trace) { row(site,next(site),false).info }
+        return CartEvidence(item,confirmed.crop,sheet.photo,sheet.selected,sheet.visible,confirmed.titles,confirmed.closeUp)
     }
 
     override suspend fun cartTotal(site: Store, row: SkuRow): Long? {
-        var amount: Long? = null
-        repeat(4) {
-            val p=page(site)
-            val now=row(site,p,false,quote=true).info
-            if (!row.sameProduct(now)) throw CompareHold("勾选商品、规格或件数已变化，请重新核对")
-            if (amount!=null && amount==now.total) return amount
-            amount=now.total
-            delay(320)
+        return try {
+            observeCartRows<SkuRow>(site,row,quote=true,info={ it },trace=trace) {
+                row(site,next(site),false,quote=true).info
+            }.total
+        } catch (e: CompareHold) {
+            if (e.observation!="unstable_total") throw e
+            null
         }
-        return null
     }
 
     override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation {

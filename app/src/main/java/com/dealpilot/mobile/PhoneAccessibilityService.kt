@@ -52,7 +52,23 @@ class PhoneAccessibilityService : AccessibilityService() {
         return Store.entries.firstOrNull { it.pkg == pkg }
     }
 
+    // Read-only observations traverse the remote node tree off the overlay thread.
+    // Mutable snapshot state and action verification stay on the service thread.
+    internal suspend fun observeCompare(site: Store): ComparePage {
+        val (root,list)=withContext(Dispatchers.IO) { compareTree(site) }
+        val fresh=applicationRoot()
+        if (fresh?.windowId!=root.windowId || fresh.packageName?.toString()!=site.pkg)
+            throw CompareHold("页面正在切换，请确认后继续")
+        return ComparePage(snapshot(shops,root,list),++compareFrame)
+    }
+
     internal fun comparePage(site: Store): CompareLive {
+        val (root,list)=compareTree(site)
+        val page = ComparePage(snapshot(shops, root, list), ++compareFrame)
+        return CompareLive(page, list.associate { it.json.getString("ref") to it.live })
+    }
+
+    private fun compareTree(site: Store): Pair<AccessibilityNodeInfo,List<Node>> {
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
         if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
         val windows = windows
@@ -64,10 +80,14 @@ class PhoneAccessibilityService : AccessibilityService() {
                 it.id != app.id && it.root?.packageName?.toString() != site.pkg })
             throw CompareHold("请先关闭分屏或小窗")
         if (!root.refresh()) throw CompareHold("页面正在变化，请稍后继续")
-        val list = nodes(root)
+        val list = nodes(root, deadline=android.os.SystemClock.elapsedRealtime()+2400)
         if (list.any { it.live.isPassword }) throw CompareHold("请先完成登录或验证")
-        val page = ComparePage(snapshot(shops, root, list), ++compareFrame)
-        return CompareLive(page, list.associate { it.json.getString("ref") to it.live })
+        for (n in list) if (n.live.isEditable) {
+            n.json.put("hintShown",n.live.isShowingHintText)
+                .put("imeEnter",n.live.isFocused && n.live.actionList.any {
+                    it.id==AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id })
+        }
+        return root to list
     }
 
     internal fun compareCovered(state: JSONObject, box: Box) = pointCovered(state,box.x,box.y)
@@ -361,7 +381,11 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var lastGuidedReadonly = false
     private val readonlyOfferSession = ReadonlyOfferSession()
     private val maxNodes = 600
-    private fun nodes(root: AccessibilityNodeInfo?, diagnostics: JSONObject? = null): List<Node> {
+    private fun nodes(root: AccessibilityNodeInfo?, diagnostics: JSONObject? = null, deadline: Long? = null): List<Node> {
+        fun checkBudget() {
+            if (deadline!=null && android.os.SystemClock.elapsedRealtime()>=deadline)
+                throw CompareHold("页面加载较慢，请等加载好后继续","tree_timeout")
+        }
         if (root == null) return emptyList()
         val result = mutableListOf<Node>()
         var visited = 0
@@ -373,6 +397,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         var childReadMs = 0L
         var longestChildReadMs = 0L
         fun visit(node: AccessibilityNodeInfo, depth: Int, parent: String?) {
+            checkBudget()
             // Report only the existing limits; diagnostics never change traversal.
             if (depth > 40) {
                 if (diagnostics != null) depthLimitHit = true
@@ -407,7 +432,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
                 result += Node(json, node); nextParent = ref
             }
-            NodeChildTraversal.forEach(node.childCount, { result.size >= maxNodes },
+            NodeChildTraversal.forEach(node.childCount, { checkBudget(); result.size >= maxNodes },
                 { if (diagnostics != null) nodeLimitHit = true }) { index ->
                 val started = if (diagnostics != null) android.os.SystemClock.elapsedRealtime() else 0L
                 val child = node.getChild(index)

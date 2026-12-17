@@ -3,14 +3,14 @@ package com.dealpilot.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class CompareHold(val hint: String) : Exception(hint)
+internal class CompareHold(val hint: String, val observation: String = "", val restart: Boolean = false) : Exception(hint)
 internal class CompareExit(val hint: String) : Exception(hint)
 internal class CompareNext(val hint: String) : Exception(hint)
 
 internal fun JSONObject.box() = getJSONObject("bounds").let {
     Box(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
 }
-internal enum class ReadAction { HOME, SEARCH, FOCUS, TYPE, SUBMIT, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
+internal enum class ReadAction { HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
 
 internal data class Listing(val shop: String, val title: String, val node: JSONObject) {
     val key = shop.keyText() + "|" + title.keyText()
@@ -40,13 +40,25 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
         it.label.matches(Regex("数量|购买数量|已选.*|确定|加入购物车")) }
     val headedCart = CartSurface.hasHeading(state) && !sheet &&
         cells.none { it.y > height*.65 && it.label in setOf("加入购物车","立即购买") }
-    private val resultsHeader = cells.any { it.y < height*.38 &&
+    val resultsHeader = cells.any { it.y < height*.38 &&
         Regex("^(综合|销量|筛选|价格排序|京东物流)$|显示模式[,，]|搜索栏内容").containsMatchIn(it.label) }
     val detail = sheet || !resultsHeader && cells.any { it.y > height*.65 &&
         it.label in setOf("加入购物车","加购物车","立即购买","选规格","加入购物袋") }
     val searchField get() = nodes.singleOrNull { it.optBoolean("editable") && it.box().bottom < height*.28 }
     val globalSearch = cells.none { it.y < height*.28 && localSearch.containsMatchIn(it.text) }
     val suggestions = cells.any { it.label in setOf("历史搜索","搜索历史","猜你想搜","搜索发现","热门搜索","最近搜索","清空历史") }
+    fun resultQueryMatches(query: String): Boolean? {
+        val labels=nodes.filter { it.box().bottom<height*.28 }.mapNotNull { n ->
+            val label=label(n)
+            when {
+                n===searchField -> n.optString("value")
+                label.contains("搜索栏内容") && !label.startsWith("删除") ->
+                    label.substringAfter("搜索栏内容").trim().ifBlank { label.substringBefore("搜索栏内容") }
+                else -> null
+            }?.keyText()?.takeIf { it.isNotBlank() }
+        }
+        return if (labels.isEmpty()) null else labels.all { it==query.keyText() }
+    }
     val identity get() = listOf(pkg,window,width,height)
     val selected get() = cells.filter { (it.selected || it.checked == true || it.label.startsWith("已选")) &&
         safeText(it.text) && it.y < height*.94 && it.label !in setOf("商品","详情","评价","推荐") }.map { it.text }.distinct()
@@ -187,6 +199,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
     fun find(op: ReadAction): JSONObject? = when (op) {
         ReadAction.FORWARD, ReadAction.BACKWARD -> scrollNode(op == ReadAction.FORWARD)
         ReadAction.FOCUS, ReadAction.TYPE -> searchField
+        ReadAction.IME -> searchField?.takeIf { it.optBoolean("imeEnter") && it.optBoolean("focused") }
         else -> nodes.filter { n ->
             val name = label(n)
             val r = n.box()
@@ -194,7 +207,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
                 ReadAction.MORE,ReadAction.LESS -> stepButton(n,op==ReadAction.MORE)
                 ReadAction.HOME -> name in setOf("首页","首页未选中","首页 未选中") && r.top > height*.76
                 ReadAction.SEARCH -> globalSearch && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") && r.top < height*.25
-                ReadAction.SUBMIT -> globalSearch && containedLabel(n) { it in setOf("搜索","搜索按钮") } && r.bottom < height*.28 && searchField != null
+                ReadAction.SUBMIT -> globalSearch && SearchInputGuard.compareSubmit(n,nodes) && r.bottom < height*.28 && searchField != null
                 ReadAction.CART -> !cart && !sheet && containedLabel(n) { GuidedSurface.namedCartControl(it) } &&
                     (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38
                 ReadAction.PANEL -> detail && !sheet && !cart && Regex("^(?:选规格|选择规格|已选|选择颜色|选择尺码|规格)(?:[:： ，,].*)?$").matches(name)
@@ -228,13 +241,16 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
                 val bound = fresh.getJSONArray("targets").objects().single { it.getString("ref")==live.getString("ref") }
                 old.find(op) === n && find(op) === live && SearchEntryGuard.stable(old.entryState(n),fresh,bound)
             }
-            ReadAction.TYPE, ReadAction.SUBMIT, ReadAction.FOCUS -> {
+            ReadAction.TYPE, ReadAction.SUBMIT, ReadAction.FOCUS, ReadAction.IME -> {
                 val submit = op == ReadAction.SUBMIT
                 val field = searchField ?: return null
                 val intent = if (submit) "SUBMIT_SEARCH" else "TYPE_SEARCH"
                 (op == ReadAction.FOCUS || field.optBoolean("focused") || submit) &&
-                    (!submit || field.optString("value") == query) &&
-                    query.length in 1..60 && SearchInputGuard.stable(old.state,state,live,intent)
+                    old.globalSearch && !old.detail && !old.cart && !detail && !headedCart &&
+                    old.find(op) === n && find(op) === live &&
+                    (!(submit || op==ReadAction.IME) || field.optString("value")==query &&
+                        old.searchField?.optString("value")==query && !field.optBoolean("hintShown")) &&
+                    query.length in 1..60 && SearchInputGuard.stable(old.state,state,live,intent,compare=true)
             }
             else -> find(op) === live && old.find(op) === n
         }
@@ -250,7 +266,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
         private val heading = Regex("""(?:颜色分类|颜色|机身颜色|外观|尺码|鞋码|尺寸|规格分类|套餐类型|套餐|选择规格|商品规格|机身内存|版本|版本选择|款式|容量|型号|内存容量|存储容量|存储版本|包装)(?:[（(]\d+[)）])?""")
         private val localSearch = Regex("店内|搜本店|搜店铺|外卖搜索|秒送搜索|小时达搜索|附近门店搜索|搜索店内")
         private val quantity = Regex("(?:购买)?数量[:：]?([1-9][0-9]{0,2})(?:件|双|个)?")
-        private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT)
+        private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME)
         fun safeText(s: String) = s.isNotBlank() && s.length <= 120 && !personal.containsMatchIn(s) &&
             !gate.containsMatchIn(s) && !unsafe.containsMatchIn(s) && !limits.containsMatchIn(s)
     }
