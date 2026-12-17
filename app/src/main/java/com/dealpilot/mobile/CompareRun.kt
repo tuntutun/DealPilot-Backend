@@ -38,6 +38,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
                           val started: Long = System.currentTimeMillis()) {
     var replay: CartReplay? = null
     val searchState = SearchProgress()
+    val cartRead = CartReadFlow()
     val changes = ObservationPulse()
     val canSkip get() = candidate!=null && replay?.locked!=true
     var cartRow: SkuRow? = null
@@ -158,17 +159,24 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         log("accepted")
                     }
                     CompareStep.CART_SOURCE -> {
-                        val evidence = cartSelection(source)
+                        var evidence = cartSelection(source)
                         val row = evidence.row
                         run.reference = ui.encode(evidence.rowPhoto)
-                        status("正在读${source.title}的已选规格和件数")
-                        val context=cartContext(evidence)
                         val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
-                        var selected=model("selection",context,images)
+                        suspend fun identify():JSONObject {
+                            status("正在核对"+source.title+"的商品名称、已选规格和件数")
+                            return model("selection",cartContext(evidence),images+detailImages(evidence))
+                        }
+                        var selected=identify()
                         if (selected.optBoolean("retrySelection") && run.replay!=null) {
-                            status("正在补看原商品图和标题，确认型号")
-                            val detail=evidence.detailPhoto?.let { listOf(ui.encode(it)) }.orEmpty()
-                            selected=model("selection",context,images+detail)
+                            val issue=selected.optString("issue")
+                            if (evidence.detailPhoto==null && issue in setOf("model_unknown","short_identity","insufficient_identity","incomplete_or_qty")) {
+                                log("sku_title_retry reason=$issue")
+                                evidence=ui.supplementTitle(source,evidence,status)
+                                if (!row.sameProduct(evidence.row) || evidence.detailTitles.isEmpty() || evidence.detailPhoto==null)
+                                    throw CompareHold("没能确认详情页对应原商品，请核对购物车","detail_mismatch",true)
+                            }
+                            selected=identify()
                             if (selected.optBoolean("retrySelection")) throw CompareExit("补看后还没确认商品，请核实原购物车")
                         }
                         verifySelection(selected,evidence)
@@ -203,7 +211,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         status("按${source.title}的选择核对${target.title}规格\n${run.itemText}")
                         val context = cartContext(evidence).put("source",run.selection)
                         val item = model("cart_match",context,
-                            listOf(run.reference,ui.encode(evidence.rowPhoto),ui.encode(evidence.sheetPhoto)))
+                            listOf(run.reference,ui.encode(evidence.rowPhoto),ui.encode(evidence.sheetPhoto))+detailImages(evidence))
                         verifySelection(item,evidence)
                         if (item.getString("match")!="skip" &&
                             (CompareResult.conflicts(run.selection!!.specs(),item.specs()) || item.getInt("qty") != run.qty))
@@ -325,8 +333,10 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
     }
 
     private suspend fun cartSelection(site: Store): CartEvidence {
-        fun inCart(p: ComparePage) = p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")
-        var page=ui.page(site)
+        if (ui.pendingCartRead(site)) return ui.cartEvidence(site,status)
+        fun inCart(p: ComparePage) = p.isCartSurface()
+        var page=awaitCartRead("entry", { System.nanoTime()/1_000_000 },log,{ delay(120) },
+            hint="请等"+site.title+"购物车打开后继续") { ui.page(site) }
         if (!inCart(page)) {
             status("正在打开"+site.title+"购物车")
             if (page.sheet) throw CompareHold("请先收起规格面板，再打开"+site.title+"购物车")
@@ -350,10 +360,17 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
         .put("qty",evidence.row.qty).put("title",evidence.row.title).put("shop",evidence.row.shop)
         .put("rowSpec",evidence.row.sku).put("selected",JSONArray(evidence.selected))
         .put("visible",JSONArray(evidence.visible)).put("titleEvidence",JSONArray(evidence.titles))
+        .apply {
+            if (evidence.detailTitles.isNotEmpty()) put("detailTitles",JSONArray(evidence.detailTitles))
+        }
+
+    private fun detailImages(evidence:CartEvidence):List<String> =
+        evidence.detailPhoto?.takeIf { evidence.detailTitles.isNotEmpty() }?.let { listOf(ui.encode(it)) }.orEmpty()
 
     private fun verifySelection(item: JSONObject, evidence: CartEvidence) {
         if (item.optString("origin")!="selected" || item.specs().isEmpty() || item.optString("item").isBlank() ||
-            item.optInt("qty")!=evidence.row.qty || CompareResult.conflicts(evidence.selected,item.specs()))
+            item.optInt("qty")!=evidence.row.qty || CompareResult.conflicts(evidence.selected,item.specs()) ||
+            CompareResult.conflicts(listOf(evidence.row.sku),item.specs()))
             throw CompareExit("未确认已选规格和件数，请核对购物车后重比")
     }
 

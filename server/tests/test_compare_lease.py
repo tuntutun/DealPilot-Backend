@@ -140,6 +140,82 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual((['黑色'], 1, 'X201'), (checkpoint['specs'], checkpoint['qty'], checkpoint['item']))
         self.assertNotIn('query', checkpoint)
 
+    def test_detail_title_can_complete_first_read_without_changing_selected_spec(self):
+        self.assertTrue(self.admit(source='jd', target='tb')['ok'])
+        row, product = self.source()
+        row.update(title='【国补】小米1…', rowSpec='白色 12GB+512GB', selected=['白色', '12GB+512GB'],
+                   detailTitles=['小米 18 Pro 手机', '官方展示 黑色 256GB'])
+        product.update(name='小米 18 Pro 手机', item='小米 18 Pro', specs=row['selected'], unit='台',
+                       reason='已选摘要为白色 12GB+512GB', query='小米 18 Pro 512GB')
+        reply = self.vision('selection', 0, row, product, count=3)
+        self.assertEqual((1, product), (reply['calls'], reply['result']))
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual(3, len(request['images']))
+        self.assertFalse(request['input']['secondLook'])
+        self.assertEqual(row['detailTitles'], request['input']['detailTitles'])
+        self.assertIn('第三张图是从该购物车行进入的商品详情标题', request['instructions'])
+        self.assertNotIn('补充近照', request['instructions'])
+        self.assertNotIn('页面默认项', request['instructions'])
+        self.assertNotIn('官方展示', self.session.ledger.path.read_text())
+        self.assertEqual(row['selected'], self.status()['checkpoint']['specs'])
+
+    def test_retry_with_detail_is_bound_to_original_cart_row(self):
+        self.admit()
+        row, product = self.source()
+        row.update(title='【国补】小米1', rowSpec='白色', selected=['白色'])
+        product.update(name='小米1', item='小米1', specs=['白色'], query='小米1', modelKnown=False)
+        self.assertTrue(self.vision('selection', 0, row, product)['retrySelection'])
+        row['detailTitles'] = ['小米 18 Pro 手机']
+        product.update(name='小米 18 Pro 手机', item='小米 18 Pro', query='小米 18 Pro', modelKnown=True)
+        for change in (dict(title='小米 18 Pro 手机'), dict(rowSpec='黑色'), dict(qty=2), dict(shop='另一家')):
+            self.assertEqual('selection', self.vision('selection', 0, dict(row, **change), product, 3)['error'])
+        reply = self.vision('selection', 0, row, product, 3)
+        self.assertEqual((2, product), (reply['calls'], reply['result']))
+        self.assertTrue(self.ark.answer.call_args.args[0]['input']['secondLook'])
+
+    def test_detail_default_cannot_fill_missing_cart_selection(self):
+        self.admit()
+        row, product = self.source()
+        row['detailTitles'] = ['X201 跑鞋 白色 42码']
+        default = self.vision('selection', 0, row, dict(product, origin='default'), 3)
+        self.assertTrue(default['retrySelection'])
+        missing = self.vision('selection', 0, row, dict(product, specs=[]), 3)
+        self.assertEqual(('model', 'missing_specs', 2), (missing['error'], missing['issue'], missing['calls']))
+        self.assertIsNone(self.session.source_selection)
+        self.assertFalse(self.control('target', 1)['ok'])
+
+    def test_detail_titles_and_extra_crop_are_one_bounded_cart_only_supplement(self):
+        self.admit()
+        row, product = self.source()
+        for invalid in (None, 1, 'X201', [], [''], [' '], ['X201']*5, ['X'*121], ['X201', None],
+                        ['https://example.com'], ['13812345678'], ['点击立即购买'], ['地址'], ['X201\n点击']):
+            reply = self.vision('selection', 0, dict(row, detailTitles=invalid), product, 3)
+            self.assertEqual('selection', reply['error'])
+        for data, count in [(row, 3), (dict(row, detailTitles=['X201']), 2), (dict(row, detailTitles=['X201']), 4)]:
+            self.assertEqual('images', self.vision('selection', 0, data, product, count)['error'])
+        self.assertTrue(self.control('stop', 1)['ok'])
+        self.assertTrue(self.admit(mode='detail', task='b'*32)['ok'])
+        self.token['task'] = 'b'*32
+        self.assertEqual('selection', self.vision('selection', 0, dict(detailTitles=['X201']), product, 1)['error'])
+        self.assertFalse(self.ark.answer.called)
+
+    def test_target_cart_title_appends_a_fourth_crop_and_preserves_source(self):
+        self.mapped_plan()
+        row, source = self.source()
+        row.update(source=source, rowSpec='曜石黑', detailTitles=['X201 跑鞋'])
+        item = dict(item='X201', shop='商场', origin='selected', specs=['曜石黑'], qty=1, match='same',
+                    identity='same', equivalent=True, reason='勾选曜石黑', evidence='型号相同',
+                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='图示黑色')])
+        self.assertEqual('images', self.vision('cart_match', 1, row, item, 3)['error'])
+        changed = dict(row, source=dict(source, qty=2))
+        self.assertEqual('selection', self.vision('cart_match', 1, changed, item, 4)['error'])
+        reply = self.vision('cart_match', 1, row, item, 4)
+        self.assertEqual((5, 'same'), (reply['calls'], reply['result']['match']))
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual(4, len(request['images']))
+        self.assertIn('第四张图是从目标平台购物车该行进入的商品详情标题', request['instructions'])
+        self.assertIn('第三张是点开该行灰色规格箭头后的面板', request['instructions'])
+
     def test_target_without_current_price_is_read_only_despite_prior_checkpoint(self):
         self.admit()
         self.assertTrue(self.vision('selection', 0, *self.source())['ok'])

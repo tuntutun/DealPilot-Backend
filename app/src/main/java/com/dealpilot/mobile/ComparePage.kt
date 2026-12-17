@@ -34,6 +34,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long) {
     }
     val cart = state.has("cartPageEvidence") || CartSurface.selectedCartTab(state) ||
         CartSurface.hasHeading(state) && cells.any { it.y > height*.74 && it.text.contains("结算") }
+    fun isCartSurface()=cart || headedCart || state.optBoolean("cartHeaderCandidate")
     val blocked = cells.any { limits.containsMatchIn(it.text) }
     val protected = GuidedSurface.protectedShop(state) || cells.any { gate.containsMatchIn(it.text) }
     val sheet = cells.any { heading.matches(it.label) } && cells.any {

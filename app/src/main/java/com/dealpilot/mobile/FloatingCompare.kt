@@ -370,6 +370,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             needsRefresh=true
         } else {
             r.interrupted=true
+            r.cartRead.clear()
             r.clock.pause()
             r.pause=note
             r.event("interrupt",note)
@@ -408,6 +409,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         CompareHistory.finish(service,r.record(r.finalState(stopped),note),r.token().put("action","stop"))
         nextSync=0
         sync()
+        r.cartRead.clear()
         r.cards.clear()
         r.cartRow = null
         r.reference = ""
@@ -464,7 +466,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
         },{ expected = it },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null,awaitRelease=window::awaitRelease,waiting={ message ->
+        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null,cartFlow=r.cartRead,awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
                 if (message.isNotEmpty()) r.event("waiting",message)
@@ -566,6 +568,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     r.clock.remaining<=0 -> timeout(r)
                     e is CompareHold -> {
                         if (e.observation.isNotEmpty()) trace(r,"hold "+e.observation)
+                        if (e.restart) r.cartRead.clear()
                         if (r.step == CompareStep.READ && e.hint.contains("变化") ||
                             r.step == CompareStep.CART_SOURCE_TOTAL && e.restart) needsRestart = true
                         if (r.step == CompareStep.CART_TARGET_TOTAL) {
@@ -845,6 +848,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     else if (r.interrupted && r.written) actions += "assist" to "去"+r.target.title+"核对"
                     else actions += "resume" to when {
                         r.interrupted -> "继续上次"
+                        r.cartRead.pending(r.current) -> "继续读取"
                         needsRestart && !r.clock.onTarget -> "按当前选择重比"
                         r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET,CompareStep.RECONCILE,CompareStep.INVENTORY) -> "重读"+r.current.title+"购物车"
                         else -> "继续"

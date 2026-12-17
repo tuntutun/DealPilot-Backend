@@ -38,15 +38,43 @@ internal object CompareImages {
         val pixels = IntArray(stride * (h*75/100))
         image.getPixels(pixels,0,stride,0,top,stride,h*75/100)
         val native=mask?.visible(page.cells) ?: page.cells
-        val checks = native.filter { it.checked != null && it.x < w*.18 }
-        val found = if (checks.none { it.y < h*.8 }) CompareCartChecks.detect(w,h,pixels,stride,top) else checks
-        // Preserve native quantity and +/- labels if the OCR engine lost the row stepper.
-        val quantity = native.filter { c ->
-            c.x > w*.6 && c.y < h*.84 && c.text.matches(Regex("""(?:数量[:：]?|[xX×])?[0-9]{1,3}|[+＋−-]""")) &&
-                lines.none { it.rect.overlaps(c.rect) && it.text == c.text }
-        }
-        val cells=lines+found+quantity
+        val marks=CompareCartChecks.detect(w,h,pixels,stride,top)
+        val visible=mask?.visible(marks) ?: marks
+        val cells=cartCells(w,h,lines,native,visible)
         return mask?.visible(cells) ?: cells
+    }
+
+    /** Reconcile only cart controls and missing text in the item columns. Never
+     * import a full accessibility container or a native price into the OCR result. */
+    internal fun cartCells(w:Int, h:Int, lines:List<Cell>, native:List<Cell>, marks:List<Cell>):List<Cell> {
+        val checks=CompareCartChecks.reconcile(w,h,marks,native)
+        val values=lines.toMutableList()
+        val chip=Regex("""(?:数量[:：]?|[xX×])?[1-9][0-9]{0,2}|[+＋−-]""")
+        val buttonSuffix=Regex("""[,，、\s]*按钮$""")
+        val amount=Regex("合计|总计|实付|[¥￥]")
+        for (c in native) {
+            if (c.checked!=null || c.rect.left<0 || c.rect.right>w || c.rect.height !in 1..h/11) continue
+            val count=CartSku.checkoutCount(c,w,h)
+            if (count!=null) {
+                val prior=values.filter { CartSku.checkoutCount(it,w,h)!=null }
+                if (prior.isEmpty()) values+=c
+                else if (prior.any { CartSku.checkoutCount(it,w,h)!=count || !it.rect.overlaps(c.rect) })
+                    throw CompareHold("底部结算件数正在变化，请稍后继续","checkout_conflict")
+                continue
+            }
+            if (c.y !in h/10..h*84/100 || c.rect.height !in w/72..w/14 || c.rect.width<=0) continue
+            // navigationLabel strips the leading ×, + and − as decoration.
+            val label=c.text.trim().replace(buttonSuffix,"")
+            val quantity=c.x>w*.6 && chip.matches(label.replace(" ",""))
+            if (!quantity) {
+                if (c.rect.left !in w/11..w*54/100 || label.length !in 2..100 ||
+                    !ComparePage.safeText(label) || amount.containsMatchIn(label)) continue
+                if (c.rect.left<=w/4 && c.rect.right<w/5) continue
+            }
+            if (values.none { it.rect.overlaps(c.rect) && (!quantity || it.text==label) })
+                values+=if (quantity) c.copy(text=label) else c
+        }
+        return values+checks
     }
 
     fun productBox(p: ComparePage, words: List<Cell>): Box {
