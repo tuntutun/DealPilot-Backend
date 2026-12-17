@@ -6,10 +6,12 @@ import kotlin.math.abs
  * A price chevron, coloured label or neighbouring row must not supply a tap point. */
 internal object CartSpecArrow {
     fun find(w: Int, h: Int, line: Box, pixel: (Int,Int)->Int): Box? {
+        if (line.left<0 || line.top<0 || line.right>w || line.bottom>h || line.width<=0 || line.height<=0) return null
+        val padding=maxOf(3,w/260)
         val left = maxOf(line.left,line.right-w/30)
-        val top = maxOf(0,line.top-3)
+        val top = maxOf(0,line.top-padding)
         val width = minOf(w*96/100, line.right+w/12)-left
-        val height = minOf(h,line.bottom+3)-top
+        val height = minOf(h,line.bottom+padding)-top
         if (width<=0 || height<=0 || height>h/12 || width>w/7) return null
         val field=BooleanArray(width*height) { i ->
             val argb = pixel(left+i%width,top+i/width)
@@ -57,7 +59,16 @@ internal object CartSpecArrow {
                 if(axis>.77 && depth<.4)marks[1]=true
                 if(abs(axis-.5)<.18 && depth>.63)marks[2]=true
             }
-            if(marks.all { it } && fit>=end*.83)found+=rect
+            if (!marks.all { it } || fit<end*.83) continue
+            // The anti-aliased edges of a dark letter (e.g. "x" in a title)
+            // can form an isolated grey V. A real arrow has no dark ink core.
+            val ink=(rect.top until rect.bottom).any { y ->
+                (rect.left until rect.right).any { x ->
+                    val rgb=pixel(x,y)
+                    maxOf(rgb shr 16 and 255,rgb shr 8 and 255,rgb and 255)<77
+                }
+            }
+            if (!ink) found+=rect
         }
         return found.singleOrNull()
     }

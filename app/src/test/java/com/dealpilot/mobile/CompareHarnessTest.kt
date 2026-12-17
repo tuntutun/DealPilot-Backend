@@ -16,6 +16,7 @@ class CompareHarnessTest {
         var ime=false
         var stuck=false
         var retry=false
+        var supplemented=0
         var unknown=false
         var quoteMiss=false
         var header=""
@@ -156,7 +157,13 @@ class CompareHarnessTest {
             val sku=if (site==orig)"黑色 42" else "曜石黑 EU42"
             val box=Box(50,85,410,154)
             val row=SkuRow("X201跑鞋",sku,"跑鞋旗舰店",2,box,box,null)
-            return CartEvidence(row,byteArrayOf(2),byteArrayOf(3),listOf(sku),listOf("尺码","颜色"),detailPhoto=byteArrayOf(9))
+            return CartEvidence(row,byteArrayOf(2),byteArrayOf(3),listOf(sku),listOf("尺码","颜色"))
+        }
+        override suspend fun supplementTitle(site:Store,evidence:CartEvidence,progress:(String)->Unit):CartEvidence {
+            assertEquals(orig,site)
+            assertEquals("sourceCart",scene)
+            supplemented++
+            return evidence.copy(detailTitles=listOf("X201跑鞋 旗舰版"),detailPhoto=byteArrayOf(9))
         }
         override suspend fun cartTotal(site:Store,row:SkuRow): Long {
             assertEquals(site,opened.last())
@@ -182,7 +189,9 @@ class CompareHarnessTest {
             val stage = payload.getString("stage")
             calls += stage
             if (retry && stage=="selection") {
-                if (calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1)
+                if (calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1).put("issue","short_identity")
+                assertEquals("X201跑鞋",payload.getJSONObject("context").getString("title"))
+                assertEquals("X201跑鞋 旗舰版",payload.getJSONObject("context").getJSONArray("detailTitles").getString(0))
                 assertEquals(3,payload.getJSONArray("crops").length())
             }
             if (standard) {
@@ -262,6 +271,7 @@ class CompareHarnessTest {
         assertEquals(CompareStep.CART_SOURCE_TOTAL,r.step)
         try { harness.execute(); fail("unknown") } catch(e:CompareHold) { assertTrue(e.hint.contains("型号未确认")) }
         assertEquals(listOf("selection","selection","rank","panel"),phone.calls)
+        assertEquals(1,phone.supplemented)
         assertEquals(listOf(Store.TB),phone.opened)
         assertTrue(phone.permissions.isEmpty())
     }

@@ -3,6 +3,28 @@ package com.dealpilot.mobile
 /** Some web carts draw their selectors. Only nominate a round ring or a filled disc with a white tick.
  * The local reader must still associate the control with a product, never a store header or the footer. */
 internal object CompareCartChecks {
+    /** Prefer the pixel-sized control when both sources point to it. A native store
+     * checkbox must never hide a separate product checkbox, or vice versa. */
+    fun reconcile(width:Int, height:Int, pixels:List<Cell>, native:List<Cell>):List<Cell> {
+        val controls=pixels.toMutableList()
+        for (c in native) {
+            if (c.checked==null || c.x !in 1..width*16/100 || c.y !in height*9/100..height*85/100) continue
+            val nearby=controls.filter { other ->
+                c.rect.overlaps(other.rect) && kotlin.math.abs(other.y-c.y)<=width/40 &&
+                    kotlin.math.abs(other.x-c.x)<=width/32
+            }
+            if (nearby.isEmpty()) controls+=c
+            else {
+                val match=nearby.singleOrNull()
+                if (match==null || match.checked!=c.checked)
+                    throw CompareHold("勾选状态还在变化，请等购物车稳定后继续","check_conflict")
+                if (c.text.contains("全选") || c.text.contains("店铺") || c.text.contains("全店"))
+                    controls[controls.indexOf(match)]=match.copy(text=c.text)
+            }
+        }
+        return controls
+    }
+
     fun detect(width:Int, height:Int, pixels:IntArray, stride:Int, top:Int):List<Cell> {
         if (stride<=0 || pixels.size%stride!=0) return emptyList()
         val rows=pixels.size/stride
@@ -66,9 +88,18 @@ internal object CompareCartChecks {
                 }
             }
             if(outside> end/24 || sectors.any { !it } || !checked && border<end*.9)continue
+            // A translucent banner can dim the whole cart. For a filled control
+            // check the neutral stroke against its own coloured rim, not pure white.
+            val rim=pixels[(t+h/4)*stride+l+w/2]
+            val brightness=maxOf(rim shr 16 and 255,rim shr 8 and 255,rim and 255)
             fun white(x:Int,y:Int):Boolean {
                 val p=pixels[(t+y*h/32)*stride+l+x*w/32]
-                return minOf(p shr 16 and 255,p shr 8 and 255,p and 255)>222
+                val red=p shr 16 and 255
+                val green=p shr 8 and 255
+                val blue=p and 255
+                val min=minOf(red,green,blue)
+                if (!checked) return min>222
+                return min>=maxOf(170,brightness*4/5) && maxOf(red,green,blue)-min<38
             }
             if(checked) {
                 var hits=0
