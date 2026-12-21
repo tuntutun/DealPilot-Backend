@@ -62,7 +62,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     // Mutable snapshot state and action verification stay on the service thread.
     internal suspend fun observeCompare(site: Store, cartPhase:String?=null,
                                          trace:(String)->Unit={}): ComparePage {
-        val read=if (site==Store.JD && cartPhase!=null) CartTreeRead(cartPhase,android.os.Build.VERSION.SDK_INT) else null
+        val read=if (cartPhase!=null) CartTreeRead(cartPhase,android.os.Build.VERSION.SDK_INT) else null
         val (root,list)=try {
             withContext(Dispatchers.IO) { compareTree(site,read) }
         } finally {
@@ -181,7 +181,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val check=CartSpecArrow.find(prior.width,prior.height,test,image::getPixel) ?: return false
             if (check!=arrow) return false
         } finally { image.recycle() }
-        val last=if (site==Store.JD) observeCompare(site,"spec_check") else comparePage(site).page
+        val last=observeCompare(site,"spec_check")
         guard()
         if (!allowed(last) || current.selected!=last.selected || current.qty!=last.qty) return false
         compareTarget(site,last.window,arrow,"灰色规格箭头")
@@ -206,7 +206,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
         } finally { shot.bitmap.recycle() } ?: return false
         guard()
-        val last=if (site==Store.JD) observeCompare(site,"title_check") else comparePage(site).page
+        val last=observeCompare(site,"title_check")
         guard()
         val bound=CartTitleGuard.target(site,current,last,row,fresh) ?: return false
         if (!bound.contains(Box(title.x,title.y,title.x+1,title.y+1)) || compareCovered(last.state,title)) return false

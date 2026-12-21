@@ -1,14 +1,11 @@
 """Per-device comparison state. A worker owns one directory and serializes updates."""
 import json
-import math
 import os
 import re
-from datetime import datetime, timedelta, timezone
 
 
 LEASE_SECONDS = 15
 PAUSE_SECONDS = 300
-CHINA = timezone(timedelta(hours=8))
 ID = re.compile('[0-9a-f]{32}')
 
 
@@ -19,16 +16,6 @@ def write_record(path, record):
         out.flush()
         os.fsync(out.fileno())
     temp.replace(path)
-
-
-def retry_after(events, now):
-    """Only accepted tasks affect the rolling ten-minute and local-day limits."""
-    day = datetime.fromtimestamp(now, CHINA).replace(hour=0, minute=0, second=0, microsecond=0)
-    recent = sorted(t for _, t in events if now - t < 600)
-    until = recent[-2] + 600 if len(recent) >= 2 else 0
-    if sum(t >= day.timestamp() for _, t in events) >= 10:
-        until = max(until, (day + timedelta(days=1)).timestamp())
-    return max(0, math.ceil((until - now) * 1000))
 
 
 def safe_checkpoint(data):

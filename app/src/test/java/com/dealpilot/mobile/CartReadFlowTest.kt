@@ -18,7 +18,7 @@ class CartReadFlowTest {
         var missingTitle=false
         var transition=false
         private var frame=0L
-        override suspend fun stableRow(site:Store,saved:SkuRow?):CartFrame {
+        override suspend fun stableRow(site:Store,saved:SkuRow?,entry:ComparePage?):CartFrame {
             assertEquals(store,site)
             calls+="cart"
             val row=if (saved==null) item else after

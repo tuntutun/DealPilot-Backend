@@ -14,7 +14,18 @@ internal data class SkuRow(
 
 /** Only consecutive misses with the same visible evidence may shorten a read.
  * This never substitutes an old row for a fresh confirmation or quote. */
-internal data class MissingRow(val window:Int,val mask:CompareMask,val evidence:List<Cell>)
+internal data class MissingRow(val window:Int,val mask:CompareMask,val evidence:List<Cell>) {
+    companion object {
+        // A countdown or rotating banner far from the checked row should not buy
+        // another six captures. This key only stops failed reads, never accepts one.
+        fun from(p:ComparePage,mask:CompareMask,cells:List<Cell>):MissingRow {
+            val marks=cells.filter { it.checked==true && it.x<p.width*.16 }
+            val relevant=cells.filter { c -> c.checked!=null || c.y>=p.height*.74 ||
+                marks.any { mark -> abs(c.y-mark.y)<=p.width/2 } }
+            return MissingRow(p.window,mask,relevant)
+        }
+    }
+}
 
 /** A failed read breaks the pair. Never bridge a changed row or accept a partial total. */
 internal suspend fun <T> observeCartRows(site: Store, saved: SkuRow? = null, quote: Boolean = false,

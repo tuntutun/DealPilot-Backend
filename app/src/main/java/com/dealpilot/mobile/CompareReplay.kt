@@ -98,7 +98,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     private fun isCart(p: ComparePage) = p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")
 
     private suspend fun cart() {
-        var p=ui.page(site)
+        var p=ui.readCartEntry(site,log)
         if (isCart(p)) return
         if (p.sheet && p.detail) {
             ui.back(site)

@@ -9,22 +9,23 @@ internal class CompareClock(private val now: () -> Long) {
     private val start = now()
     private var idle = 0L
     private var paused: Long? = null
-    private var target: Long? = null
-    val onTarget get() = target != null
+    var onTarget = false
+        private set
     private val elapsed get() = (paused ?: now()) - start - idle
     private var totalDeadline=180000L
-    private var sideDeadline=45000L
+    // Only an older server may still report a shorter per-side budget.
+    private var sideDeadline=totalDeadline
     val remaining get() = minOf(totalDeadline,sideDeadline)-elapsed
     fun switch() {
-        if (target==null) {
-            target=elapsed
-            sideDeadline=elapsed+135000L
+        if (!onTarget) {
+            onTarget=true
+            sideDeadline=totalDeadline
         }
     }
     fun align(reply:JSONObject) {
         val time=elapsed
         if (reply.has("remainingMs")) totalDeadline=minOf(totalDeadline,time+reply.optLong("remainingMs").coerceIn(0,180000))
-        if (reply.has("sideMs")) sideDeadline=minOf(sideDeadline,time+reply.optLong("sideMs").coerceIn(0,135000))
+        if (reply.has("sideMs")) sideDeadline=minOf(sideDeadline,time+reply.optLong("sideMs").coerceIn(0,180000))
     }
     fun pause() { if (paused == null) paused = now() }
     fun expiredPause() = paused?.let { now() - it >= 300000 } ?: false
@@ -359,10 +360,10 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
             if (!inCart(page)) {
                 if (!ui.act(site,page,ReadAction.CART))
                     throw CompareHold("请打开"+site.title+"购物车，露出已勾选的商品")
-                ui.waitPage(site,::inCart)
+                page=ui.waitPage(site,::inCart)
             }
         }
-        return ui.cartEvidence(site,status)
+        return ui.cartEvidence(site,status,page)
     }
 
     private fun cartContext(evidence: CartEvidence) = JSONObject().put("mode","cartSku")

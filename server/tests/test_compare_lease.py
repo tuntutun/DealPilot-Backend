@@ -98,7 +98,7 @@ class LeaseTest(unittest.TestCase):
         self.assertFalse(self.control('recover', 1, instance='2'*32)['ok'])
         self.clock = 20
         status = self.status()
-        self.assertEqual(('interrupted', 160000, 25000),
+        self.assertEqual(('interrupted', 160000, 160000),
                          (status['state'], status['remainingMs'], status['sideMs']))
         self.assertEqual(699900, status['checkpoint']['firstCents'])
         self.assertFalse(status['authorizationValid'])
@@ -107,7 +107,7 @@ class LeaseTest(unittest.TestCase):
         self.clock = 30
         recovery = self.control('recover', 1, instance='2'*32, add='near', check=True)
         self.assertTrue(recovery['ok'])
-        self.assertEqual((160000, 25000, 'off', False),
+        self.assertEqual((160000, 160000, 'off', False),
                          (recovery['remainingMs'], recovery['sideMs'], recovery['add'], recovery['check']))
         self.assertFalse(self.control('stop', 2)['ok'])
         self.assertTrue(self.control('pause', 2, instance='2'*32)['ok'])
@@ -234,7 +234,7 @@ class LeaseTest(unittest.TestCase):
         self.assertFalse(self.control('stop', 3)['ok'])
         self.assertEqual('b'*32, self.status()['task'])
         self.assertTrue(self.control('stop', 1, task='b'*32)['ok'])
-        self.assertEqual(600000, self.admit(task='c'*32)['retryAfterMs'])
+        self.assertTrue(self.admit(task='c'*32)['ok'])
 
     def test_after_five_minutes_paused_the_old_stop_can_still_be_acknowledged(self):
         self.admit()
@@ -262,7 +262,7 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual('interrupted', json.loads(worker.call('compare_status', [self.token]))['owner'])
         self.assertIsNone(json.loads(worker.call('status', [])).get('active_task_id'))
 
-    def test_recover_rechecks_source_without_resetting_either_budget(self):
+    def test_recover_rechecks_source_without_resetting_shared_budget(self):
         self.admit()
         self.clock = 10
         self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
@@ -273,11 +273,11 @@ class LeaseTest(unittest.TestCase):
         self.reset()
         self.assertEqual(160000, self.status()['remainingMs'])
         self.token['instance'] = '2'*32
-        self.assertEqual(35000, self.control('recover', 2)['sideMs'])
+        self.assertEqual(160000, self.control('recover', 2)['sideMs'])
         self.clock = 45
         self.assertTrue(self.vision('selection', 2, *self.source())['ok'])
         self.assertTrue(self.control('target', 3)['ok'])
-        self.assertEqual(125000, self.status()['sideMs'])
+        self.assertEqual(155000, self.status()['sideMs'])
 
     def mapped_plan(self, verdict='equal'):
         self.assertTrue(self.admit()['ok'])

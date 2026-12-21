@@ -204,20 +204,24 @@ class CompareTest(unittest.TestCase):
         self.assertEqual('missing_specs', again['issue'])
         self.assertNotIn('运动鞋', json.dumps(again, ensure_ascii=False))
 
-    def test_limit_and_restart(self):
-        self.begin()
-        self.control('stop', 1)
-        self.session = CompareSession(self.ark, self.session.directory, self.clock, self.clock)
-        self.assertFalse(self.begin()['ok'])
-        for i in range(1, 10):
-            if i % 2 == 0:
-                self.now += 601
-            self.assertTrue(self.begin(task=('%032x' % i))['ok'])
-            self.session.call('compare_control', dict(self.tag, action='stop', task=('%032x' % i)))
-            if i == 1:
-                self.assertEqual(self.begin(task='d'*32)['error'], 'limit')
-        self.now += 601
-        self.assertEqual(self.begin(task='e'*32)['error'], 'limit')
+    def test_back_to_back_tasks_across_restart_still_reject_duplicates(self):
+        for i in range(14):
+            task = '%032x' % i
+            if i == 7:
+                self.session = CompareSession(self.ark, self.session.directory, self.clock, self.clock)
+                self.assertEqual('stale', self.begin(task='0'*32)['error'])
+            self.assertTrue(self.begin(task=task)['ok'])
+            self.assertTrue(self.session.call('compare_control', dict(self.tag, action='stop', task=task, revision=1))['ok'])
+
+    def test_both_directions_allow_selection_after_45s_and_share_remaining_time(self):
+        for i, (source, target) in enumerate([('jd', 'tb'), ('tb', 'jd')]):
+            self.tag.update(task='%032x' % i, revision=0)
+            self.assertTrue(self.begin(source=source, target=target, task=self.tag['task'])['ok'])
+            self.now += 51
+            self.assertTrue(self.vision('selection', {}, self.product)['ok'])
+            self.assertTrue(self.control('target', 1)['ok'])
+            self.assertEqual(129000, self.session.call('compare_status', self.tag)['sideMs'])
+            self.assertTrue(self.control('stop', 2)['ok'])
 
     def test_pause_during_model_ignores_late_reply(self):
         started, finish = threading.Event(), threading.Event()
@@ -247,8 +251,8 @@ class CompareTest(unittest.TestCase):
         self.begin()
         self.encoded = '!'
         self.assertFalse(self.vision('selection', {}, {})['ok'])
-        self.now = 45
-        self.assertEqual(self.vision('selection', {}, {})['error'], 'budget')
+        self.now = 180
+        self.assertEqual(self.vision('selection', {}, {})['error'], 'stale')
         self.assertFalse(self.ark.answer.called)
 
     def test_failed_responses_consume_budget(self):

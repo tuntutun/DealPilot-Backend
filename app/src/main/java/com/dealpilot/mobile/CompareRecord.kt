@@ -100,7 +100,7 @@ internal fun rejectionMessage(reply:JSONObject):String {
     val task=reply.optString("ownerTask").takeIf { comparisonId.matches(it) }?.take(8).orEmpty()
     return when (reply.optString("error")) {
         "limit" -> reply.optLong("retryAfterMs").takeIf { it>0 }?.let { "已达本机比价次数上限，约 ${(it+59999)/60000} 分钟后再试" }
-            ?: "本机 10 分钟最多 2 次，每天最多 10 次"
+            ?: "比价服务暂时无法接受本轮任务，请稍后再试"
         "pending" -> "上次操作待确认，请先核对目标购物车"
         else -> when (reply.optString("owner")) {
             "chat" -> "对话选购正在使用手机，请先回 DP 暂停对话"

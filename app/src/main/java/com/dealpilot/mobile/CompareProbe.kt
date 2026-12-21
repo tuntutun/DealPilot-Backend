@@ -22,7 +22,7 @@ internal object CompareProbe {
     fun enabled(context:Context) = BuildConfig.DEBUG && android.os.Build.VERSION.SDK_INT>=34 &&
         System.currentTimeMillis()-File(context.cacheDir,"compare-probe").lastModified() in 0L..600_000L
 
-    // The cart probe can involve seven independent native reads plus two OCR passes.
+    // Allow bounded retries for transient tree and screenshot errors.
     fun timeout(context:Context):Long =
         if (File(context.cacheDir,"compare-probe").readText().trim()=="cart") 40_000L else 18_000L
 
@@ -84,7 +84,7 @@ internal object CompareProbe {
     /** Run the production read through both row observations, stopping before any
      * navigation. No cart image, OCR text, title, quantity or price goes in this log. */
     private suspend fun cart(phone:PhoneAccessibilityService,site:Store,check:()->Unit):String {
-        if (site!=Store.JD) throw CompareHold("请先打开京东购物车")
+        if (site!=Store.JD && site!=Store.TB) throw CompareHold("请先打开京东或淘宝购物车")
         val id=UUID.randomUUID().toString().replace("-","")
         val file=File(phone.filesDir,"compare-probes/$id.log")
         file.parentFile?.mkdirs()
@@ -92,12 +92,12 @@ internal object CompareProbe {
         val allowed=setOf("cart_tree","cart_wait","cart_timeout","cart_ready","shot","ocr","capture","cart_capture")
         val trace:(String)->Unit={ line -> if (line.substringBefore(' ') in allowed) log(line) }
         val ui=CompareTools(phone,check,{}, { error("read only") }, {},trace)
-        log("start task=$id site=jd version="+BuildConfig.VERSION_NAME+" mode=cart")
+        log("start task=$id site="+site.code+" version="+BuildConfig.VERSION_NAME+" mode=cart")
         try {
             val entry=ui.readCartEntry(site,trace)
-            if (!entry.isCartSurface() || entry.sheet) throw CompareHold("请先打开京东购物车","not_cart")
+            if (!entry.isCartSurface() || entry.sheet) throw CompareHold("请先打开"+site.title+"购物车","not_cart")
             log("cart_entry window="+entry.window)
-            val frame=ui.stableRow(site,null)
+            val frame=ui.stableRow(site,null,entry)
             check()
             if (frame.page.identity!=entry.identity || !frame.row.stable(frame.prior))
                 throw CompareHold("购物车页面发生变化","row_changed")
