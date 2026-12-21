@@ -122,13 +122,17 @@ internal object CompareProbe {
                 }
                 val fresh=stable()
                 if (site==Store.JD) {
-                    val entry=start.find(ReadAction.SEARCH)
-                    val bound=entry?.let { fresh.rebind(start,it,ReadAction.SEARCH,"") }
-                    val point=bound?.let { JdHomeSearch.point(fresh,it,baseline.layers.map { l -> l.box }) }
+                    val home=if (result.landing==JdLanding.MAIN && start.find(ReadAction.SEARCH)==null)
+                        JdHomeSearch.afterMain(start,start.window) else start
+                    val current=if (home.confirmedHome) JdHomeSearch.afterMain(fresh,home.window) else fresh
+                    val entry=JdHomeSearch.entry(home) { log("jd_entry blocked=$it") }
+                    val bound=entry?.takeIf { home.confirmedHome==current.confirmedHome }
+                        ?.let { current.rebind(home,it,ReadAction.SEARCH,"") }
+                    val point=bound?.let { JdHomeSearch.point(current,it,baseline.layers.map { l -> l.box }) }
                     log("jd_landing method=$mode decision="+result.landing+" main="+start.jdMainFrame+
                         " navigation="+JdHomeSearch.hasNavigation(start,start.cells)+
                         " truncated="+start.state.optBoolean("truncated")+" entry="+(entry!=null)+
-                        " rebound="+(bound!=null)+" safePoint="+(point!=null))
+                        " rebound="+(bound!=null)+" safePoint="+(point!=null)+" recovery="+home.confirmedHome)
                 }
                 log("read method=$mode ms="+result.elapsed+" engine="+result.engine+" distinct="+result.lines.size+
                     " inCover="+result.inCover+" panel="+result.panel+" anchorMatches="+result.matches+"/"+result.anchors)

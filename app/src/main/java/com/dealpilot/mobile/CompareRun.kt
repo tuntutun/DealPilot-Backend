@@ -129,10 +129,13 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
 
     private suspend fun model(stage: String, context: JSONObject, images: List<String>): JSONObject {
         if (run.calls >= 11) throw CompareExit("达到识别次数上限")
+        val started=System.nanoTime()
         val answer = request("compare_vision",run.token().put("stage",stage).put("context",context)
             .put("crops",JSONArray(images)))
         run.calls = answer.getInt("calls")
-        log("model $stage ${answer.optString("requestId")} calls=${run.calls}")
+        val elapsed=(System.nanoTime()-started)/1_000_000
+        log("model $stage ${answer.optString("requestId")} calls=${run.calls} requestMs=$elapsed "+
+            "providerMs="+answer.optLong("providerMs",-1)+" images="+images.size)
         if (stage=="selection" && answer.optBoolean("retrySelection")) {
             log("selection retry "+answer.optString("issue"))
             return answer
@@ -290,9 +293,16 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
                         val cards = run.cards.values.toList()
                         val input = JSONArray(cards.mapIndexed { i,c -> JSONObject().put("id",i+1)
                             .put("title",c.listing.title).put("shop",c.listing.shop) })
-                        val pairs = withContext(Dispatchers.Default) { cards.chunked(2).mapIndexed { i, chunk ->
-                            ui.pair(chunk.map { it.photo },i*2+1)
-                        } }
+                        val packing=System.nanoTime()
+                        val pairs = withContext(Dispatchers.Default) {
+                            // Two JPEG canvases at most. Preserve input IDs and ordering.
+                            cards.chunked(2).withIndex().chunked(2).flatMap { batch ->
+                                batch.map { (i,chunk) ->
+                                    async { ui.pair(chunk.map { it.photo },i*2+1) }
+                                }.awaitAll()
+                            }
+                        }
+                        log("rank packMs="+(System.nanoTime()-packing)/1_000_000+" cards="+cards.size)
                         run.order = model("rank",JSONObject().put("source",run.selection).put("cards",input),
                             listOf(run.reference)+pairs).getJSONArray("items").objects()
                         run.step = CompareStep.NEXT

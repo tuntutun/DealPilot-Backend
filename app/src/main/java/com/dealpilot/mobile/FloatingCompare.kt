@@ -139,11 +139,21 @@ internal class FloatingCompare(private val service: MobileService, private val p
             trace(r,"jd_return recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED && r.current==Store.JD &&
+            r.searchState.assist.deferClick(site,r.step,e.windowId)) {
+            trace(r,"search manual_click recheck window="+e.windowId)
+            return
+        }
+        val received=SystemClock.uptimeMillis()
         val region = if (expected?.type!=e.eventType) null else e.source?.let { node ->
             val b = Rect().also { node.getBoundsInScreen(it) }
             Box(b.left,b.top,b.right,b.bottom)
         }
-        if (expected?.accepts(pkg,e.eventType,SystemClock.elapsedRealtime(),region,e.text.firstOrNull()?.toString().orEmpty(),e.windowId) == true) {
+        if (expected?.accepts(pkg,e.eventType,SystemClock.elapsedRealtime(),region,e.text.firstOrNull()?.toString().orEmpty(),
+                e.windowId,e.eventTime,received,e.scrollDeltaX,e.scrollDeltaY) == true) {
+            expected?.takeIf { it.scroll!=null && SystemClock.elapsedRealtime()>it.until }?.let {
+                trace(r,"scroll tail window="+e.windowId+" dy="+e.scrollDeltaY+" callbackMs="+(received-e.eventTime))
+            }
             if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) expected = null
             return
         }
@@ -153,7 +163,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             memory = emptyList()
             memoryQty = 0
         }
-        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY}")
+        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
         hold(if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)
             "页面发生滚动，请确认位置后继续" else "检测到手动操作，已暂停")
     }
@@ -176,6 +186,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         job = null
         expected = null
         active?.searchState?.jdReturn?.cancel()
+        active?.searchState?.assist?.cancel()
         hidden = false
     }
 
@@ -805,6 +816,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 invalidate()
                 r.pause = ""
                 r.clock.resume()
+                if (r.step==CompareStep.SEARCH && r.current==Store.JD) r.searchState.assist.resume()
                 trace(r,"resume step="+r.step)
                 r.event("resume","继续比价")
                 CompareHistory.save(service,r)

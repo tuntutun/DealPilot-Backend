@@ -281,9 +281,15 @@ class PhoneAccessibilityService : AccessibilityService() {
     internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit,
                                       trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) },
                                       page: ComparePage?=null, mode:ShotMode=ShotMode.AUTO,
-                                      marker:CompareProbe.Marker?=null): CompareShot =
+                                      marker:CompareProbe.Marker?=null, buffers:WindowBufferPolicy?=null): CompareShot =
         captureWithRetry(trace) { attempt ->
-            chooseCompareShot(if (page==null) ShotMode.DISPLAY else mode,
+            val requested=when {
+                page==null -> ShotMode.DISPLAY
+                mode!=ShotMode.AUTO || buffers==null || !buffers.hasMismatch || android.os.Build.VERSION.SDK_INT<34 -> mode
+                else -> buffers.mode(site,window,compareMask(site,window).pane,Box(0,0,page.width,page.height))
+                    .also { if (it==ShotMode.DISPLAY) trace("shot reuse=display reason=window_size window=$window") }
+            }
+            chooseCompareShot(requested,
                 android.os.Build.VERSION.SDK_INT,trace) { chosen ->
                 val wait=350-(android.os.SystemClock.elapsedRealtime()-lastScreenshotAt)
                 if (wait>0) delay(wait)
@@ -327,7 +333,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                         .take(4).forEach { trace("layer "+it.diagnostic()) }
                     val mask=if (byWindow) {
                         requireNotNull(page)
-                        image=CompareImages.placeWindow(image,physical.pane,Box(0,0,page.width,page.height))
+                        val display=Box(0,0,page.width,page.height)
+                        buffers?.observed(site,window,physical.pane,display,image.width,image.height)
+                        image=CompareImages.placeWindow(image,physical.pane,display)
                         physical.forWindowRead()
                     } else physical
                     if (marker!=null) trace("marker method=$chosen present="+marker.present(image))

@@ -20,11 +20,13 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null, val window: Int? = null,
-                                  val tap: Box? = null) {
-    fun accepts(pkg: String, kind: Int, at: Long, region: Box?, text: String, windowId: Int? = null): Boolean =
-        pkg == site.pkg && type == kind && at <= until && (window==null || windowId==window) &&
+                                  val tap: Box? = null, val scroll:CompareScroll? = null) {
+    fun accepts(pkg: String, kind: Int, at: Long, region: Box?, text: String, windowId: Int? = null,
+                eventAt:Long=0, received:Long=0, dx:Int=0, dy:Int=0): Boolean =
+        pkg == site.pkg && type == kind && (scroll!=null || at <= until) && (window==null || windowId==window) &&
             (box == null || region == box || tap!=null && region!=null && box.contains(region) && region.contains(tap)) &&
-            (value == null || value == text)
+            (value == null || value == text) &&
+            (scroll==null || scroll.accept(eventAt,received,dx,dy))
 }
 
 internal interface ComparePort : ReplayPort {
@@ -67,6 +69,7 @@ internal class CompareTools(
     private val query:()->String={ "" }
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
+    private val buffers=WindowBufferPolicy()
     private val coverWait=CoverWait(SystemClock::elapsedRealtime, {
         changes.awaitChange()
         check()
@@ -239,9 +242,18 @@ internal class CompareTools(
 
     private suspend fun dispatch(site: Store, old: ComparePage, op: ReadAction, n: JSONObject, q: String): Boolean {
         hide(true)
+        var motion:CompareScroll?=null
         val success = try {
             delay(80)
-            val current = live(site)
+            val tree=live(site)
+            val current=if (op==ReadAction.SEARCH && old.confirmedHome) {
+                val verified=JdHomeSearch.afterMain(tree.page,old.window)
+                if (!verified.confirmedHome) {
+                    trace("SEARCH blocked=home_changed")
+                    return false
+                }
+                CompareLive(verified,tree.views)
+            } else tree
             val fresh = current.page.rebind(old,n,op,q) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
                 return false
@@ -324,13 +336,30 @@ internal class CompareTools(
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,q)
             } else null
             service.compareTarget(site,old.window,area,field)
-            expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },old.window))
+            if (event==AccessibilityEvent.TYPE_VIEW_SCROLLED)
+                motion=CompareScroll(SystemClock.uptimeMillis(),op==ReadAction.FORWARD)
+            expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
+                old.window,scroll=motion))
             val dispatched=view.performAction(action,args)
+            if (!dispatched) motion?.failedDispatch()
             trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched")
             dispatched
         } finally { hide(false) }
         // ObservedSearch waits for the next frame itself. Preserve the detail flow's timing.
-        if (!observedSearch || op !in setOf(ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME,ReadAction.SEARCH))
+        if (success && motion!=null && op==ReadAction.FORWARD && old.resultsHeader) {
+            val since=SystemClock.uptimeMillis()
+            while (true) {
+                val now=SystemClock.uptimeMillis()
+                val left=620-(now-since)
+                if (left<=0) break
+                if (motion.quiet(now)) {
+                    trace("results scroll_quiet ms="+(now-since))
+                    break
+                }
+                delay(minOf(60L,left))
+                check()
+            }
+        } else if (!observedSearch || op !in setOf(ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME,ReadAction.SEARCH))
             delay(if (op==ReadAction.FOCUS || op==ReadAction.TYPE) 360 else 620)
         return success
     }
@@ -348,7 +377,7 @@ internal class CompareTools(
         hide(true)
         val shot=try {
             delay(150)
-            service.compareImage(store,p.window,check,trace,p)
+            service.compareImage(store,p.window,check,trace,p,buffers=buffers)
         } finally { hide(false) }
         val bitmap=shot.bitmap
         val mask=shot.mask
@@ -554,8 +583,14 @@ internal class CompareTools(
             val item=try { find(cells) } catch (missing: CompareHold) {
                 mask.missing(missing,p.cells+lines,p.width,p.height)
                 val extras=mask.visible(localQty(image,p,cells))
-                if (extras.isEmpty()) throw missing
-                find(cells+extras)
+                try {
+                    if (extras.isEmpty()) throw missing
+                    find(cells+extras)
+                } catch (failed:CompareHold) {
+                    if (quote || afterReturn || failed.restart || !failed.observation.startsWith("row_missing ")) throw failed
+                    throw CompareHold(failed.hint,failed.observation,
+                        missingRow=MissingRow(p.window,mask,cells+extras))
+                }
             }
             mask.row(item,p.width,p.height)
             val clip=if (photo) CompareImages.crop(image,item.crop,lines+p.cells) else ByteArray(0)

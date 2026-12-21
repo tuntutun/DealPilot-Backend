@@ -55,6 +55,39 @@ class JdHomeSearchTest {
             node("购物车11",600,1840,180,90,true),node("我的京东",810,1840,180,90,true),*extra)
     }
 
+    @Test fun recoveredWrapperNeedsASearchLabelAndCannotUseACameraAlone() {
+        fun recovered(label:String):ComparePage {
+            val p=synthetic(false,node("首页",12,1840,165,90,true).put("selected",true))
+            p.node("n1")!!.put("text",label).getJSONObject("bounds").put("left",80).put("right",465)
+            val raw=ComparePage(p.state,p.frame,true)
+            assertNull(raw.find(ReadAction.SEARCH))
+            return JdHomeSearch.afterMain(raw,1)
+        }
+        val p=recovered("搜索框")
+        assertNotNull(p.jdEntryPoint(requireNotNull(p.find(ReadAction.SEARCH))))
+        assertNull(recovered("拍照购").find(ReadAction.SEARCH))
+    }
+
+    @Test fun confirmedHomeNeverGrantsAStaleOrAmbiguousTap() {
+        fun home(vararg extra:JSONObject, selected:Boolean=true):ComparePage {
+            val p=synthetic(true,node("首页",12,1840,165,90,true).put("selected",selected),
+                node("立即购买",800,1520,145,65,true),*extra)
+            return ComparePage(p.state,p.frame,true)
+        }
+        assertNull(home().find(ReadAction.SEARCH))
+        val ok=JdHomeSearch.afterMain(home(),1)
+        val bar=requireNotNull(ok.find(ReadAction.SEARCH))
+        assertNotNull(ok.jdEntryPoint(bar))
+        assertFalse(JdHomeSearch.afterMain(home(),2).confirmedHome)
+        assertFalse(JdHomeSearch.afterMain(home(selected=false),1).confirmedHome)
+        for (bad in listOf(node("加入购物车",350,1520,335,65,true),
+            node("立即购买",640,1810,280,85,true),node("搜索栏",40,260,900,90,true),
+            node("搜本店",60,235),node("安全验证",60,530))) {
+            val fresh=JdHomeSearch.afterMain(home(bad),1)
+            assertNull(fresh.rebind(ok,bar,ReadAction.SEARCH,"耳机"))
+        }
+    }
+
     @Test fun dynamicWidgetAndSearchButtonAncestorBothBindToTheBar() {
         for (dynamic in listOf(true,false)) {
             val p=synthetic(dynamic)

@@ -28,6 +28,7 @@ internal class SearchProgress {
     var readBack=false
     var adAttempted=false
     val jdReturn=JdSearchReturn()
+    val assist=JdSearchAssist()
 }
 
 /** Retry only the same navigation control on the same, still-visible screen. */
@@ -66,6 +67,10 @@ internal class ObservedSearch(
         val homeAttempt=EntryAttempt()
         var backed=site==Store.JD && state.jdReturn.attempted
         var inspected=false
+        var mainWindow:Int?=null
+        var repeated=0
+        var lastBlock:String?=null
+        var assistedFrames=0
         var focused=false
         var typedAt=-10
         var submittedHere=false
@@ -76,7 +81,16 @@ internal class ObservedSearch(
         val manual="搜索词已填好，请点键盘上的搜索，看到结果后点继续"
         val results="请在${site.title}打开“$q”的搜索结果后点继续"
         for (i in 1..22) {
-            val p=ui.next(site)
+            val observed=ui.next(site)
+            if (state.assist.awaiting) {
+                // During a manual hand-off no navigation, dismissal or typing may race a click.
+                if (!state.assist.ready(observed)) {
+                    if (++assistedFrames>=5) throw CompareHold("请打开京东首页的全站搜索框后点继续")
+                    continue
+                }
+                log("search assisted window="+observed.window)
+            }
+            val p=mainWindow?.let { JdHomeSearch.afterMain(observed,it) } ?: observed
             if (site==Store.JD && state.jdReturn.pending) {
                 val ready=state.jdReturn.observe(p)
                 log("jd_return window="+p.window+" stable="+ready)
@@ -116,8 +130,24 @@ internal class ObservedSearch(
             if (state.submitted) continue
             if (field==null) {
                 if (state.readBack || state.types>0 || p.resultsHeader || p.sheet) continue
-                val entry=p.find(ReadAction.SEARCH)
+                var reason="unconfirmed"
+                val entry=if (site==Store.JD) JdHomeSearch.entry(p) { reason=it }?.takeIf {
+                    (p.jdEntryPoint(it)!=null).also { safe -> if (!safe) reason="no_safe_point" }
+                } else p.find(ReadAction.SEARCH)
                 val home=p.find(ReadAction.HOME)
+                if (site==Store.JD && entry==null && home==null && entryAttempt.attempts==0) {
+                    val key="${p.window}/$reason/${p.confirmedHome}"
+                    repeated=if (key==lastBlock) repeated+1 else 1
+                    lastBlock=key
+                    if (repeated==1) log("jd_entry blocked=$reason window=${p.window} recovery=${p.confirmedHome}")
+                    if (repeated >= (if (mainWindow==p.window) 3 else 6)) {
+                        if (mainWindow==p.window) state.assist.request(p.window)
+                        break
+                    }
+                } else {
+                    repeated=0
+                    lastBlock=null
+                }
                 if (entry!=null && !p.cart && !p.detail) {
                     if (entryAttempt.allow(p,entry,i)) {
                         status(if (entryAttempt.attempts==1) "正在打开${site.title}搜索框" else "搜索框没打开，正在重新定位")
@@ -128,13 +158,20 @@ internal class ObservedSearch(
                         status("正在回到${site.title}首页搜索")
                         homeAttempt.dispatched(site,ui.act(site,p,ReadAction.HOME,home,q))
                     }
-                } else if (!backed && entryAttempt.attempts==0 && homeAttempt.attempts==0 && i>=3) {
+                } else if (!backed && entryAttempt.attempts==0 &&
+                    (homeAttempt.attempts==0 || site==Store.JD && p.jdMainFrame && JdHomeSearch.hasNavigation(p,p.cells)) &&
+                    (i>=3 || site==Store.JD && repeated>=2 && p.jdMainFrame)) {
                     if (site==Store.JD) {
                         if (!inspected && JdSearchLanding.canInspect(p)) {
                             inspected=true
                             val decision=ui.inspectJdLanding(p)
                             log("jd_landing window="+p.window+" main="+p.jdMainFrame+
                                 " nav="+JdHomeSearch.hasNavigation(p,p.cells)+" decision="+decision)
+                            if (decision==JdLanding.MAIN) {
+                                mainWindow=p.window
+                                repeated=0
+                                lastBlock=null
+                            }
                             if (decision==JdLanding.PRODUCT && JdSearchLanding.detailBar(p)!=null) {
                                 ui.leaveJdDetail(p,state.jdReturn)
                                 backed=true

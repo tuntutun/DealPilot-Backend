@@ -72,7 +72,10 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(self.control('target', 1)['ok'])
         cards = [dict(id=i, shop='店'+str(i)) for i in range(1, 9)]
         order = {'items': [dict(self.pick, id=i) for i in range(1, 9)]}
-        self.assertTrue(self.vision('rank', dict(cards=cards), order, 5)['ok'])
+        receipt = self.vision('rank', dict(cards=cards), order, 5)
+        self.assertTrue(receipt['ok'])
+        self.assertGreaterEqual(receipt['providerMs'], 0)
+        self.assertNotIn('providerMs', receipt['result'])
         self.assertEqual(len(self.ark.answer.call_args[0][0]['images']), 5)
         panel = dict(self.pick, shop='京东店', item='X201', specs=['曜石黑', 'EU42'], equivalent=True, optionIds=[8])
         del panel['id']
