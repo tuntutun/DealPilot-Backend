@@ -1251,17 +1251,13 @@ class PhoneAccessibilityService : AccessibilityService() {
                     } ?: return receipt(false, false, "app_not_installed")
                     val intent = if (kind == "open_link") Intent(Intent.ACTION_VIEW, android.net.Uri.parse(args.getString("url"))).setPackage(pkg)
                         else packageManager.getLaunchIntentForPackage(pkg)!!
-                    if (kind == "open_app" && args.optBoolean("search_home"))
-                        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    intent.addFlags(ShopLaunch.flags(args.optBoolean("search_home"),kind))
                     startActivity(intent)
                     receipt(true, true)
                 }
                 "back" -> { val ok = performGlobalAction(GLOBAL_ACTION_BACK); receipt(ok, ok) }
                 "type_text" -> {
-                    val ok = rebound!!.live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, args.getString("text"))
-                    })
+                    val ok = rebound!!.live.setEditorText(args.getString("text"))
                     receipt(ok, ok)
                 }
                 else -> {

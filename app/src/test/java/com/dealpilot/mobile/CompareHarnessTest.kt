@@ -38,7 +38,8 @@ class CompareHarnessTest {
             run.interrupted=false
             harness.confirm(run)
             assertEquals("没有找到可核对的商品",harness.execute())
-            assertEquals(listOf(ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
             assertEquals("X201",phone.text)
             assertTrue(phone.permissions.isEmpty())
         }
@@ -46,6 +47,21 @@ class CompareHarnessTest {
 
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
+        var searchLaunches=0
+        var launchLanding="home"
+        var unsentTypes=0
+        var echo=true
+        var focused=true
+        val observations=mutableListOf<Boolean>()
+        override suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage {
+            observations+=immediate
+            return page(store)
+        }
+        override suspend fun launchSearchHome(store:Store) {
+            assertEquals(dest,store)
+            searchLaunches++
+            scene=launchLanding
+        }
         var standard = false
         var replay = false
         var buttonAt=0L
@@ -109,10 +125,13 @@ class CompareHarnessTest {
                     node("加入购物车",240,1750,340,80,true),node("购物车",60,1750,120,80,true))
                 "sourceCart" -> sampleCart(store,frame,sku="黑色 42")
                 "targetCart" -> sampleCart(store,frame,"1158")
+                "home" -> screen(store,frame,node("搜索栏",90,90,750,86,true),
+                    node("首页",20,1820,150,100,true).put("selected",true),
+                    node("购物车",570,1820,160,100,true),node("我的",800,1820,160,100,true))
                 "ad" -> screen(store,frame,node("",50,300,900,1050).put("className","Dialog"),
                     node("关闭广告",780,350,60,60,true).put("parentRef","n0"))
                 "search" -> screen(store,frame,node("搜索",800,105,120,60,frame>=buttonAt),
-                    node(text,100,105,650,60).put("editable",true).put("focused",true).put("value",text).put("imeEnter",ime))
+                    node(text,100,105,650,60).put("editable",true).put("focused",focused).put("value",text).put("imeEnter",ime))
                 "list" -> {
                     if (empty) return screen(store,frame,node("无搜索结果",120,450))
                     val rows = mutableListOf(node("综合",32,182))
@@ -182,7 +201,16 @@ class CompareHarnessTest {
                     if (!stuck) scene="search"
                 }
                 ReadAction.CART -> { assertEquals("购物车",n?.optString("text")); scene=if (site==orig) "sourceCart" else "targetCart" }
-                ReadAction.TYPE -> { assertEquals(dest,site); text=q }
+                ReadAction.SEARCH -> {
+                    assertEquals("home",scene)
+                    assertEquals("搜索栏",n?.optString("text"))
+                    scene="search"
+                }
+                ReadAction.TYPE -> {
+                    assertEquals(dest,site)
+                    if (unsentTypes>0) { unsentTypes--; return false }
+                    if (echo) text=q
+                }
                 ReadAction.SUBMIT,ReadAction.IME -> { assertEquals(text,q); if (!stuck) scene="list" }
                 ReadAction.DETAIL -> {
                     assertEquals(845,n!!.box().top)
@@ -285,6 +313,53 @@ class CompareHarnessTest {
             return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
         }
     }
+    @Test fun launchDoesNotUseAnOldEditorOrResultsAndResumeDoesNotRelaunch() = runBlocking {
+        for (landing in listOf("search","list","sheet")) {
+            val phone=Replay(Store.TB,Store.JD,true).apply { launchLanding=landing }
+            val (r,h)=phone.harness("off",false)
+            h.confirm(r)
+            try { h.execute(); fail("unverified landing") }
+            catch (e:CompareHold) { assertEquals("home_not_reached",e.observation) }
+            assertTrue(phone.actions.isEmpty())
+            phone.scene="home"
+            h.execute()
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+        }
+    }
+
+    @Test fun onlyUnsentFieldWritesCanRebindImmediately() = runBlocking {
+        val phone=Replay(Store.TB,Store.JD,true).apply { unsentTypes=1 }
+        val (r,h)=phone.harness("off",false)
+        h.confirm(r)
+        h.execute()
+        assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+        assertEquals(listOf(true,true,true,true,true),phone.observations)
+        assertEquals(1,r.searchState.types)
+    }
+
+    @Test fun directTypingDoesNotRequireASecondFocusTap() = runBlocking {
+        for (target in listOf(Store.TB,Store.JD,Store.TM)) {
+            val phone=Replay(if (target==Store.JD) Store.TB else Store.JD,target,true).apply { focused=false }
+            val (r,h)=phone.harness("off",false)
+            h.confirm(r)
+            h.execute()
+            assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+        }
+    }
+
+    @Test fun delayedEchoDoesNotRetypeEvenAcrossHolds() = runBlocking {
+        val phone=Replay(Store.JD,Store.TB,true).apply { echo=false }
+        val (r,h)=phone.harness("off",false)
+        h.confirm(r)
+        try { h.execute(); fail("missing echo") } catch (_:CompareHold) {}
+        assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE),phone.actions)
+        phone.text="X201"
+        h.execute()
+        assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+        assertEquals(1,phone.searchLaunches)
+    }
+
     @Test fun searchDismissesOneVerifiedAdAndNeverRepeatsOnResume() = runBlocking {
         for (stall in listOf(false,true)) {
             val phone=Replay(Store.TB,Store.JD).apply { scene="ad"; stuck=stall }
@@ -369,7 +444,7 @@ class CompareHarnessTest {
             val harness=CompareHarness(r,phone,{ name,payload -> phone.request(name,payload) },{},{})
             assertEquals("比价完成",harness.execute())
             assertEquals(listOf("selection","rank","panel"),phone.calls)
-            assertEquals(listOf(ReadAction.CART,ReadAction.TYPE,ReadAction.SUBMIT,
+            assertEquals(listOf(ReadAction.CART,ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT,
                 ReadAction.DETAIL,ReadAction.CART),phone.actions)
             assertTrue(r.result("成功",System.currentTimeMillis()).contains(target.title+" 2双 便宜40"))
         }

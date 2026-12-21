@@ -12,13 +12,15 @@ import org.junit.Test
 class CandidateVisitTest {
     private enum class Scene { LIST, MOVED, DETAIL, WRONG_SHEET, SHEET }
 
-    private class Phone(val site:Store, val cancelAfter:ReadAction):ComparePort {
+    private class Phone(val site:Store, val cancelAfter:ReadAction,
+                        val title:String="测试跑鞋 X201",val shop:String=""):ComparePort {
         val task=CompareRun(if (site==Store.JD) Store.TB else Store.JD,site,CompareClock { 0L },emptyList(),0,true)
         val actions=mutableListOf<ReadAction>()
         val events=mutableListOf<String>()
         var scene=Scene.LIST
         private var frame=0L
-        private val title="测试跑鞋 X201"
+        var visibleTitle=title
+        var visibleShop=shop
         init {
             task.clock.switch()
             task.step=CompareStep.NEXT
@@ -44,12 +46,14 @@ class CandidateVisitTest {
                     node("",20,320,900,480,true),
                     node(if (scene==Scene.LIST) title else "其他运动鞋 X503",60,400,520).put("parentRef","n1"),
                     node("￥599",120,570).put("parentRef","n1"),
+                    node(shop,140,660,450).put("parentRef","n1"),
                     node("",0,310,1000,1600).put("verticalScroll",true)
                         .put("scrollForward",true).put("scrollBackward",true))
-                Scene.DETAIL -> screen(site,++frame,node(title,60,300,520),
+                Scene.DETAIL -> screen(site,++frame,node(visibleTitle,60,300,520),node(visibleShop,50,520,420),
                     node("选规格",120,650,780,90,true),node("加入购物车",240,1750,340,80,true))
                 Scene.SHEET,Scene.WRONG_SHEET -> screen(site,++frame,
-                    node(if (scene==Scene.SHEET) title else "其他运动鞋 X503",60,300,520),
+                    node(if (scene==Scene.SHEET) visibleTitle else "其他运动鞋 X503",60,300,520),
+                    node(visibleShop,50,520,420),
                     node("尺码",50,790),node("43",100,870),node("加入购物车",240,1750,340,80,true))
             }
         }
@@ -63,7 +67,7 @@ class CandidateVisitTest {
             actions+=op
             accepted() // Android accepted the click, then the animation wait was cancelled.
             if (op==cancelAfter) throw CancellationException("interrupted after dispatch")
-            scene=Scene.DETAIL
+            scene=if (op==ReadAction.PANEL) Scene.SHEET else Scene.DETAIL
             return true
         }
 
@@ -82,6 +86,7 @@ class CandidateVisitTest {
             assertEquals(cancelAfter==ReadAction.PANEL,task.visit.panelSent)
             assertEquals(CompareStep.NEXT,task.step)
             task.pause="等待用户确认"
+            task.revision++
         }
 
         suspend fun resumeAndHold():CompareHold {
@@ -138,5 +143,54 @@ class CandidateVisitTest {
             assertEquals(expected.size,phone.events.count { it.startsWith("candidate_dispatch ") })
             assertFalse(phone.task.written)
         }
+    }
+
+    @Test fun resumeAfterDetailWithChangedCopyOpensOnlyTheUnsentPanel() = runBlocking {
+        for (site in Store.entries) {
+            val phone=Phone(site,ReadAction.DETAIL,"男子运动训练篮球鞋 IM4136-501 43","超级店运动官方旗舰店")
+            phone.interrupted()
+            phone.scene=Scene.DETAIL
+            phone.visibleTitle="篮球鞋新款 IM4136 501"
+            phone.visibleShop="运动官方旗舰店"
+            phone.nextStep()
+            assertEquals(CompareStep.PANEL,phone.task.step)
+            assertEquals(listOf(ReadAction.DETAIL,ReadAction.PANEL),phone.actions)
+            assertEquals(0,phone.task.visit.moves)
+            assertFalse(phone.task.written)
+            // A second pause, now while reading the sheet, must rebind too.
+            phone.task.revision++
+            phone.scene=Scene.WRONG_SHEET
+            try { phone.nextStep(); fail("wrong item reached panel read") }
+            catch (e:CompareHold) { assertEquals("candidate_unbound",e.observation) }
+        }
+    }
+
+    @Test fun sentPanelCannotBeReplayedEvenWithStrongEvidence() = runBlocking {
+        val phone=Phone(Store.JD,ReadAction.PANEL,"男子运动训练篮球鞋 IM4136-501 43","运动官方旗舰店")
+        phone.interrupted()
+        phone.scene=Scene.DETAIL
+        phone.visibleTitle="新款 IM4136-501"
+        repeat(6) { assertEquals("panel_sent",phone.resumeAndHold().observation) }
+        phone.scene=Scene.SHEET
+        phone.visibleTitle="运动训练篮球鞋 IM4136-501"
+        phone.visibleShop=""
+        phone.nextStep()
+        assertEquals(CompareStep.PANEL,phone.task.step)
+        assertEquals(listOf(ReadAction.DETAIL,ReadAction.PANEL),phone.actions)
+    }
+
+    @Test fun conflictingShopAmbiguousModelAndSimilarCodesNeverOpenAResumedPanel() = runBlocking {
+        val phone=Phone(Store.JD,ReadAction.DETAIL,"男子运动训练篮球鞋 IM4136-501 43","运动官方旗舰店")
+        phone.interrupted()
+        phone.scene=Scene.DETAIL
+        phone.visibleShop="另一家旗舰店"
+        assertEquals("candidate_unbound",phone.resumeAndHold().observation)
+        phone.visibleShop=phone.shop
+        for (label in listOf("IM4136","IM4136-5010","IM4136-100","IM4136-501 IM4136-100",
+            "IM4136-501 Pro","适用 IM4136-501 鞋带","男子运动训练篮球鞋")) {
+            phone.visibleTitle=label
+            assertEquals("candidate_unbound",phone.resumeAndHold().observation)
+        }
+        assertEquals(listOf(ReadAction.DETAIL),phone.actions)
     }
 }

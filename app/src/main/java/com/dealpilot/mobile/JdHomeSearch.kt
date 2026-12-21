@@ -12,6 +12,34 @@ internal object JdHomeSearch {
     private val separators=Regex("[,，\\s]")
     private fun compact(p:ComparePage,n:JSONObject)=p.label(n).replace(separators,"")
 
+    private data class Tab(val role:Int,val box:Box,val selected:Boolean)
+    private fun footer(p:ComparePage)=p.nodes.mapNotNull { node ->
+        val b=node.box()
+        if (b.top<=p.height*.78) return@mapNotNull null
+        val label=compact(p,node)
+        val role=tabs.indexOfFirst { it.matches(label) }
+        if (role<0) return@mapNotNull null
+        Tab(role,b,!label.contains("未选中") && (node.optBoolean("selected") || "已选中" in label))
+    }
+
+    // MainFrame hosts other tabs as well. Require an aligned, ordered navigation
+    // row and its selected Home control before discounting any feed text.
+    private fun selectedHome(p:ComparePage,row:List<Tab>):Boolean {
+        if (!p.jdMainFrame || p.suggestions || p.window<0) return false
+        val home=row.singleOrNull { it.role==0 } ?: return false
+        val cart=row.singleOrNull { it.role==1 } ?: return false
+        val mine=row.singleOrNull { it.role==2 } ?: return false
+        return home.selected && !cart.selected && !mine.selected &&
+            home.box.right<=p.width*.30 && home.box.right<=cart.box.left && cart.box.right<=mine.box.left &&
+            row.all { it.box.left>=0 && it.box.right<=p.width && it.box.bottom<=p.height &&
+                it.box.width>0 && it.box.height>0 && kotlin.math.abs(it.box.y-home.box.y)<=p.height*.015 }
+    }
+
+    /** A feed refresh can remove the product action that required this check
+     * in the first place. Do not downgrade to a weaker binding on the new tree. */
+    fun stillHome(old:ComparePage,fresh:ComparePage):Boolean =
+        old.identity==fresh.identity && (!selectedHome(old,footer(old)) || selectedHome(fresh,footer(fresh)))
+
     fun hasNavigation(p:ComparePage, words:List<Cell>):Boolean {
         val items=words.filter { it.y > p.height*.78 }.mapNotNull { word ->
             val label=word.label.replace(separators,"")
@@ -64,28 +92,12 @@ internal object JdHomeSearch {
         fun denied(reason:String):JSONObject? { reject?.invoke(reason); return null }
         if (p.isCartSurface() || CartSurface.hasHeading(p.state) || !usable(p) || GuidedSurface.isCart(p.state))
             return denied("surface")
-        val footer=p.nodes.filter { it.box().top>p.height*.78 }.mapNotNull { n ->
-            val label=compact(p,n)
-            val tab=tabs.firstOrNull { it.matches(label) } ?: return@mapNotNull null
-            tab to n.box().top
-        }
-        if (footer.distinctBy { it.first }.size<2) return denied("navigation")
-        val bottom=footer.minOf { it.second }
-        // JD's home feed can have a small add icon above the tabs. A purchase bar is a different page.
-        val lower=p.cells.filter { it.y>p.height*.65 &&
-            it.label in setOf("加入购物车","加购物车","选规格","立即购买","加入购物袋","马上购买") }
-        if (lower.any { c ->
-                // A small standalone feed action above the selected bottom tab is not
-                // a fixed purchase bar. Reject large, paired or tab-overlapping controls.
-                val feed=p.confirmedHome && c.label!="加入购物袋" && c.rect.bottom<=bottom &&
-                    c.rect.width in 1..(p.width*.35).toInt() &&
-                    c.rect.height<=p.height*.08 && lower.none { other ->
-                        other.label!=c.label && kotlin.math.abs(other.y-c.y)<p.height/40 }
-                !feed && when (c.label) {
-                    "加入购物车","加购物车","选规格" -> c.rect.bottom>bottom || c.rect.width>p.width*.18 || c.rect.height>p.height*.08
-                    else -> true
-                }
-            }) return denied("purchase_bar")
+        val row=footer(p)
+        if (row.distinctBy { it.role }.size<2) return denied("navigation")
+        if (row.any { it.role!=0 && it.selected } || p.nodes.any { n ->
+                n.box().top>p.height*.78 && compact(p,n).let { tabs.first().matches(it) && "未选中" in it }
+            }) return denied("other_tab")
+        val selected=selectedHome(p,row)
         val candidates=linkedSetOf<JSONObject>()
         fun add(n:JSONObject) {
             val b=n.box()
@@ -103,7 +115,7 @@ internal object JdHomeSearch {
             if (parent!=null && p.label(parent) in bars && parent.box().contains(n.box()) &&
                 label.isBlank() && !parent.optBoolean("clickable")) add(n)
             // In some feeds the text is attached to the child, not the clickable bar.
-            if (label!="搜索" && !(p.confirmedHome &&
+            if (label!="搜索" && !((selected || p.confirmedHome) &&
                     (label in bars || label.endsWith("搜索栏") && !n.optBoolean("clickable")))) continue
             var child=n
             for (depth in 1..5) {
@@ -116,8 +128,48 @@ internal object JdHomeSearch {
         // Collapse the two nested clickable wrappers of the same JD search bar.
         if (candidates.isEmpty()) return denied("no_bar")
         if (candidates.map { it.box() }.distinct().size!=1) return denied("multiple_bars")
-        return candidates.singleOrNull { root -> candidates.all { it===root || descendant(p,it,root) } }
-            ?: denied("ambiguous_wrapper")
+        val entry=candidates.singleOrNull { root -> candidates.all { it===root || descendant(p,it,root) } }
+            ?: return denied("ambiguous_wrapper")
+        if (purchaseBar(p,row.minOf { it.box.top },selected)) return denied("purchase_bar")
+        return entry
+    }
+
+    private val purchaseLabels=setOf("加入购物车","加购物车","选规格","立即购买","加入购物袋","马上购买")
+    private fun purchaseBar(p:ComparePage,bottom:Int,selected:Boolean):Boolean {
+        val actions=p.cells.filter { it.y>p.height*.65 && it.label in purchaseLabels }
+        if (actions.isEmpty()) return false
+        val header=p.cells.filter { it.y<p.height*.28 }.map { it.label }
+        if ("商品" in header && ("详情" in header || "评价" in header)) return true
+        // A fixed bar may sit directly above the tabs. Two different actions at
+        // the same height need evidence of separate scrolling cards, even on Home.
+        return actions.any { action ->
+            val b=action.rect
+            if (b.bottom>bottom || b.height !in 1..(p.height*.08).toInt() ||
+                b.width<=0 || b.left<0 || b.right>p.width) return@any true
+            val peers=actions.filter { it.label!=action.label && kotlin.math.abs(it.y-action.y)<p.height/40 }
+            when {
+                selected && (peers.isNotEmpty() || action.label=="加入购物袋" ||
+                    action.y>p.height*.85 && b.width>p.width*.35) ->
+                    peers.any { (it.x<p.width/2)==(action.x<p.width/2) } || !inFeedCard(p,action,bottom)
+                selected -> b.width>p.width*.50
+                p.confirmedHome && peers.isEmpty() && action.label!="加入购物袋" -> b.width>p.width*.35
+                else -> action.label !in setOf("加入购物车","加购物车","选规格") || b.width>p.width*.18
+            }
+        }
+    }
+
+    private fun inFeedCard(p:ComparePage,action:Cell,bottom:Int):Boolean {
+        var node=p.node(action.ref) ?: return false
+        var card=false
+        repeat(12) {
+            node=p.node(node.optString("parentRef")) ?: return false
+            val b=node.box()
+            if (!b.contains(action.rect)) return false
+            if (node.optBoolean("verticalScroll")) return card
+            if (b.bottom<=bottom && b.width<=p.width*.50 && b.height>=p.height*.10 &&
+                (b.right<=p.width*.50 || b.left>=p.width*.50)) card=true
+        }
+        return false
     }
 
     private fun descendant(p:ComparePage, node:JSONObject, ancestor:JSONObject):Boolean {

@@ -21,6 +21,17 @@ internal class SourceProduct private constructor(
 
 /** Persists across user pauses. A dispatched tap is never an instruction to tap again. */
 internal class CandidateVisit {
+    // Use the same monotonic clock as AccessibilityEvent.eventTime. Arm the
+    // transition only after Android has actually accepted a candidate tap.
+    var uptime:(()->Long)?=null
+    private class Landing(val site:Store, val op:ReadAction, val start:Long, var window:Int) {
+        var destination=false
+        var last=start
+        var left=3
+    }
+    private var landing:Landing?=null
+    var sentRevision=-1
+        private set
     var detailSent=false
         private set
     var panelSent=false
@@ -28,23 +39,79 @@ internal class CandidateVisit {
     var blocked=false
         private set
     var moves=0
-    fun block() { blocked=true }
+    fun block() {
+        cancelLanding()
+        blocked=true
+    }
     fun reset() {
+        cancelLanding()
+        sentRevision=-1
         detailSent=false
         panelSent=false
         blocked=false
         moves=0
     }
-    fun accepted(op:ReadAction) {
+    fun accepted(op:ReadAction,site:Store?=null,window:Int=-1,revision:Int=-1) {
         when(op) {
             ReadAction.DETAIL -> detailSent=true
             ReadAction.PANEL -> panelSent=true
             else -> error("Not a candidate visit")
         }
+        sentRevision=revision
+        landing=if (site!=null && window>=0 && !blocked)
+            uptime?.invoke()?.let { Landing(site,op,it,window) } else null
+    }
+    fun cancelLanding() { landing=null }
+
+    // A new window ID alone is no evidence that a product was opened.
+    fun destination(site:Store?,window:Int,name:String?,eventAt:Long) {
+        val t=landing ?: return
+        if (eventAt<t.start) return
+        val activity=name?.substringAfterLast('.')
+        val matches=when (t.op) {
+            ReadAction.DETAIL -> when (t.site) {
+                Store.JD -> activity=="ProductDetailActivity"
+                Store.TB,Store.TM -> activity=="DetailActivity" || activity=="DetailCoreActivity"
+            }
+            ReadAction.PANEL -> activity=="SkuActivity" || activity=="SkuDialog"
+            else -> false
+        }
+        if (site!=t.site || window<0 || eventAt-t.start>900 || t.destination && window!=t.window ||
+            !matches && (window!=t.window || activity?.endsWith("Activity")==true)) {
+            cancelLanding()
+        } else if (matches) {
+            t.window=window
+            t.destination=true
+            t.last=maxOf(t.last,eventAt)
+        }
+    }
+
+    fun passive(site:Store,window:Int,eventAt:Long,now:Long):Boolean {
+        val t=landing ?: return false
+        if (site!=t.site || window!=t.window || eventAt !in t.last..now || now-t.start !in 0L..900L) {
+            cancelLanding()
+            return false
+        }
+        t.last=eventAt
+        if (--t.left==0) cancelLanding()
+        return true
     }
     fun guard() {
         if (blocked) throw CompareHold("已停止打开此候选，请核对平台提示后跳过或结束任务","visit_blocked")
     }
+}
+
+/** Called only for TYPE_VIEW_SCROLLED. Clicks, text edits and user takeover
+ * still use the normal pause path, which cancels this transition. */
+internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy:Int,eventAt:Long,now:Long,
+                                               stop:ComparePlatformStop?):Boolean {
+    if (step!=CompareStep.NEXT || candidate==null || current!=target || site!=target ||
+        stop!=null || visit.blocked || interrupted || pause.isNotEmpty() || visit.sentRevision!=revision ||
+        dx!=0 || dy!=0) {
+        visit.cancelLanding()
+        return false
+    }
+    return visit.passive(target,window,eventAt,now)
 }
 
 /** The run mutex serializes owners. The platform is derived from the current
@@ -55,6 +122,11 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         if (run.current!=site || run.pause.isNotBlank() || run.interrupted)
             throw CompareHold("比价已暂停或操作平台已改变")
         if (run.candidate!=null) run.visit.guard()
+    }
+    override suspend fun launchSearchHome(store:Store) {
+        requireSite(store)
+        check(store==run.target && run.step==CompareStep.OPEN)
+        port.launchSearchHome(store)
     }
     override suspend fun launch(store:Store) {
         requireSite(store)
@@ -70,6 +142,11 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             error("Candidate taps require a receipt")
         return port.act(site,old,op,n,q)
     }
+    override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
+        requireSite(site)
+        check(site==run.target && run.step==CompareStep.SEARCH)
+        return port.openSearch(site,page,entry,q,accepted)
+    }
     override suspend fun dispatchVisit(site:Store,old:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
         requireSite(site)
         val v=run.visit
@@ -80,7 +157,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
                 else -> true
             }) throw CompareHold("候选已打开或不再有效，请核对当前页面","visit_sent")
         return port.dispatchVisit(site,old,op,node) {
-            v.accepted(op)
+            v.accepted(op,site,old.window,run.revision)
             accepted()
         }
     }

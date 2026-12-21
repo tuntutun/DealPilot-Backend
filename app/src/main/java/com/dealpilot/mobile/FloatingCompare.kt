@@ -143,6 +143,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (r.pause.isNotEmpty()) return
         if (site==r.current) r.changes.signal()
         if (state) {
+            r.visit.destination(site,e.windowId,e.className?.toString(),e.eventTime)
             if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
                 r.searchState.jdReturn.destination(e.windowId)
             if (site != r.current && !(r.step == CompareStep.OPEN && site == r.source) &&
@@ -151,7 +152,19 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         if (e.eventType !in setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
-        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.replay!=null && r.current==Store.JD &&
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==r.current &&
+            r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
+            r.searchState.arrival.deferScroll(e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis())) {
+            trace(r,"search launch_scroll recheck window="+e.windowId)
+            return
+        }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            r.passiveCandidateRefresh(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
+                SystemClock.uptimeMillis(),phone.compareSafety.current(r))) {
+            trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy=0")
+            return
+        }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==Store.JD &&
             (r.searchState.refreshDuringEntry(r.step,site,r.source,e.scrollDeltaY) && e.scrollDeltaX==0 ||
                 passiveSearchRefresh(r.step,site,e.scrollDeltaX,e.scrollDeltaY)) &&
             (site==r.current || phone.compareStore()==r.current)) {
@@ -159,7 +172,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.changes.signal()
             return
         }
-        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.replay!=null && r.current==Store.JD &&
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==Store.JD &&
             r.searchState.jdReturn.deferScroll(site,r.step,e.windowId,e.scrollDeltaX,e.scrollDeltaY,
                 e.eventTime,SystemClock.uptimeMillis())) {
             trace(r,"jd_return recheck window="+e.windowId+" dy="+e.scrollDeltaY)
@@ -211,6 +224,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
         job?.cancel()
         job = null
         expected = null
+        active?.visit?.cancelLanding()
+        active?.searchState?.arrival?.cancel()
         active?.searchState?.jdReturn?.cancel()
         active?.searchState?.assist?.cancel()
         hidden = false
@@ -533,6 +548,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
 
     private fun drive(r: CompareRun, control: String? = null) {
+        r.visit.uptime=SystemClock::uptimeMillis
         val owner = ++generation
         liveness.tick(SystemClock.uptimeMillis())
         if (control!=null) trace(r,"drive control=$control")
@@ -545,9 +561,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         val ui = CompareTools(phone,::guard,{ on ->
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
-        },{ expected = it },{ site ->
+        },{
+            expected = it
+            if (r.step==CompareStep.OPEN && r.searchState.requireHome && it.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+                r.searchState.arrival.begin(SystemClock.uptimeMillis())
+        },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=r.replay!=null,cartFlow=r.cartRead,query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
+        },{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
                 if (message.isNotEmpty()) r.event("waiting",message)

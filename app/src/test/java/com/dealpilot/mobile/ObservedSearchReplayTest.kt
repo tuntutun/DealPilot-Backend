@@ -33,6 +33,13 @@ class ObservedSearchReplayTest {
         var firstFrames: List<ComparePage> = emptyList()
         var inspections = 0
         var feedAction=false
+        var interruptEntry=false
+        override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
+            val sent=act(site,page,SEARCH,entry,q)
+            if (sent) accepted()
+            if (interruptEntry) throw CompareHold("interrupted")
+            return sent
+        }
         val frames get()=sample
         var backs = 0
         var afterReturn = 0
@@ -154,27 +161,45 @@ class ObservedSearchReplayTest {
         override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget) = error("cart")
     }
 
-    @Test fun mainConflictRebindsOnANewFrameWithoutReturningOrClickingTheFeed() = runBlocking {
+    @Test fun mainConflictBindsWithoutScreenshotsOrClickingTheFeed() = runBlocking {
         val phone=Phone(HOME_CARDS)
         phone.feedAction=true
         val original=phone.page(Store.JD)
-        assertTrue(original.detail)
-        assertNull(original.find(SEARCH))
+        assertFalse(original.detail)
+        assertNotNull(original.find(SEARCH))
+        phone.progress.requireHome=true
         phone.search()
-        assertEquals(1,phone.inspections)
+        assertEquals(0,phone.inspections)
         assertEquals(0,phone.backs)
         assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
         assertTrue(phone.frames<12)
     }
 
+    @Test fun acceptedEntrySurvivesPauseBeforeAndroidCallback() = runBlocking {
+        val phone=Phone(HOME_CARDS)
+        phone.progress.requireHome=true
+        phone.interruptEntry=true
+        try { phone.search();fail("missing interruption") }
+        catch (e:CompareHold) { assertEquals("interrupted",e.hint) }
+        assertFalse(phone.progress.requireHome)
+        assertTrue(phone.progress.entrySent)
+        phone.screen=HOME_CARDS
+        try { phone.search();fail("repeated entry") }
+        catch (e:CompareHold) { assertEquals("search_entry_sent",e.observation) }
+        phone.screen=IDLE
+        phone.search()
+        assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+    }
+
     @Test fun aConfirmedMainWithNoSearchControlStopsWithout22IdenticalFrames() = runBlocking {
         val phone=Phone(HOME_CARDS)
+        phone.progress.requireHome=true
         phone.firstFrames=List(22) {
             val p=screen(Store.JD,it.toLong(),node("首页",20,1820,175,100,true).put("selected",true),
                 node("购物车",600,1820),node("我的",810,1820),node("加入购物车",810,1530,110,90,true))
             ComparePage(p.state,p.frame,true)
         }
-        try { phone.search(); fail("blind click") } catch (_:CompareHold) {}
+        try { phone.search(); fail("blind click") } catch (e:CompareHold) { assertTrue(e.hint.contains("全站搜索框")) }
         assertEquals(1,phone.inspections)
         assertTrue(phone.actions.isEmpty())
         assertEquals(0,phone.backs)
