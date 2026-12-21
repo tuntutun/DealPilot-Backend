@@ -41,6 +41,8 @@ internal interface ComparePort : ReplayPort {
         throw CompareHold("请回到京东首页后继续")
     }
     suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject? = old.find(op), q: String = ""): Boolean
+    suspend fun dispatchVisit(site:Store, old:ComparePage, op:ReadAction, node:JSONObject, accepted:()->Unit):Boolean =
+        act(site,old,op,node).also { if (it) accepted() }
     suspend fun product(site: Store, p: ComparePage): ProductRead
     suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate>
     suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation
@@ -251,7 +253,14 @@ internal class CompareTools(
         }
     }
 
-    private suspend fun dispatch(site: Store, old: ComparePage, op: ReadAction, n: JSONObject, q: String): Boolean {
+    override suspend fun dispatchVisit(site:Store,old:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
+        require(op==ReadAction.DETAIL || op==ReadAction.PANEL)
+        if (old.pkg!=site.pkg) return false
+        return visible(site,old) { dispatch(site,old,op,node,"",accepted) }
+    }
+
+    private suspend fun dispatch(site: Store, old: ComparePage, op: ReadAction, n: JSONObject, q: String,
+                                 accepted:()->Unit={}): Boolean {
         hide(true)
         var motion:CompareScroll?=null
         val success = try {
@@ -352,7 +361,8 @@ internal class CompareTools(
             expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
                 old.window,scroll=motion))
             val dispatched=view.performAction(action,args)
-            if (!dispatched) motion?.failedDispatch()
+            // Commit before the animation wait. Cancellation cannot undo a dispatched tap.
+            if (dispatched) accepted() else motion?.failedDispatch()
             trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched")
             dispatched
         } finally { hide(false) }

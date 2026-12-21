@@ -328,14 +328,14 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     }
 
     private fun LinearLayout.progress(title: String, actions: Map<String,String>, stage: Int, refresh: ()->Unit) {
-        val paused="resume" in actions || "assist" in actions
+        val paused="confirm" in actions || "resume" in actions || "assist" in actions
         val lines=title.lines()
         put(label(lines.first(),15f,if(paused) warn else white,true),gap=2)
         for (msg in lines.drop(1).filter { it.isNotBlank() }) {
             put(label(msg,12.5f,if ("已核 ¥" in msg) mint else dim),gap=5)
         }
         steps(stage,12)
-        val primary=listOf("assist","resume","pause").firstOrNull { it in actions }
+        val primary=listOf("confirm","assist","resume","pause").firstOrNull { it in actions }
         val extras=actions.filterKeys { it!=primary && it!="stop" }
         put(line().apply {
             if (primary!=null) {
@@ -391,7 +391,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         val map=actions.toMap()
         val ball=title.isEmpty() && actions.isEmpty()
         val compact=actions.singleOrNull()?.first=="expand"
-        val progress=!ball && !compact && "stop" in map && ("pause" in map || "resume" in map || "assist" in map)
+        val progress=!ball && !compact && "stop" in map && ("confirm" in map || "pause" in map || "resume" in map || "assist" in map)
         val setup="begin" in map && map.keys.containsAll(listOf("off","same","near"))
         val result="adjust" in map && "read" !in map
         val kind=when { ball -> "orb"; compact -> "compact"; else -> "panel" }
@@ -418,6 +418,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 compact -> title.lineSequence().first()+"  ›"
                 setup -> "标品比价"
                 result -> "比价结果"
+                "confirm" in map -> "比价 · 待确认"
                 progress -> if ("resume" in map || "assist" in map) "比价 · 已暂停" else "DealPilot · 比价中"
                 "assist" in map -> "比价 · 已暂停"
                 "reviewed" in map -> "购物车待核对"

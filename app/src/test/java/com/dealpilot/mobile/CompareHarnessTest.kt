@@ -8,6 +8,42 @@ import org.junit.Test
 
 /** Replay native trees, including a re-ordered list. No merchant, model or actual cart is contacted. */
 class CompareHarnessTest {
+    private suspend fun CompareHarness.confirm(run:CompareRun) {
+        try { execute(); fail("confirmation required") }
+        catch (e:CompareHold) {
+            assertEquals("confirm_source",e.observation)
+            for (value in listOf("运动鞋","黑色","42","2双","X201")) assertTrue(e.hint.contains(value))
+        }
+        assertEquals(CompareStep.CONFIRM_SOURCE,run.step)
+        assertFalse(run.clock.onTarget)
+        assertTrue(run.confirmSource())
+        assertFalse(run.confirmSource())
+    }
+
+    @Test fun onlyOneExplicitConfirmationStartsSearchEvenIfTargetCartIsUnreadable() = runBlocking {
+        for ((source,target) in listOf(Store.JD to Store.TB,Store.TB to Store.JD)) {
+            val phone=Replay(source,target,true).apply { incomplete=true }
+            val (run,harness)=phone.harness(add="off",check=false)
+            assertFalse(run.confirmSource())
+            repeat(2) {
+                try { harness.execute(); fail("automatic continuation") }
+                catch (e:CompareHold) { assertEquals("confirm_source",e.observation) }
+                assertEquals(listOf("selection"),phone.calls)
+                assertEquals(listOf(source),phone.opened)
+                assertEquals("sourceCart",phone.scene)
+                assertTrue(phone.actions.isEmpty())
+            }
+            run.interrupted=true
+            assertFalse(run.confirmSource())
+            run.interrupted=false
+            harness.confirm(run)
+            assertEquals("没有找到可核对的商品",harness.execute())
+            assertEquals(listOf(ReadAction.TYPE,ReadAction.SUBMIT),phone.actions)
+            assertEquals("X201",phone.text)
+            assertTrue(phone.permissions.isEmpty())
+        }
+    }
+
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var standard = false
@@ -267,7 +303,8 @@ class CompareHarnessTest {
 
     @Test fun threeUnstableCapturesRetryWithoutTypingSubmittingOrRankingAgain() = runBlocking {
         val phone=Replay(Store.TB,Store.JD).apply { unstableFrames=3 }
-        val (_,harness)=phone.harness(add="off",check=false)
+        val (run,harness)=phone.harness(add="off",check=false)
+        harness.confirm(run)
         try { harness.execute(); fail("missing manual handoff") }
         catch (hold:CompareHold) { assertTrue(hold.hint,hold.hint.contains("手动加购")) }
         assertEquals(1,phone.actions.count { it==ReadAction.TYPE })
@@ -317,6 +354,7 @@ class CompareHarnessTest {
         val (r,harness)=phone.harness("near",true)
         try { harness.execute(); fail("miss") } catch(e:CompareHold) { assertFalse(e.restart) }
         assertEquals(CompareStep.CART_SOURCE_TOTAL,r.step)
+        harness.confirm(r)
         try { harness.execute(); fail("unknown") } catch(e:CompareHold) { assertTrue(e.hint.contains("型号未确认")) }
         assertEquals(listOf("selection","selection","rank","panel"),phone.calls)
         assertEquals(1,phone.supplemented)
@@ -380,6 +418,7 @@ class CompareHarnessTest {
         for ((source,target) in listOf(Store.TB to Store.JD, Store.JD to Store.TB, Store.TM to Store.JD)) {
             val phone=Replay(source,target)
             val (run,harness)=phone.harness()
+            harness.confirm(run)
             assertEquals("两边购物车已核对",harness.execute())
             assertEquals(listOf("selection","rank","panel","preadd","cart_match"),phone.calls)
             assertEquals(listOf(source,target),phone.opened)
@@ -394,7 +433,8 @@ class CompareHarnessTest {
     @Test fun existingCartSkipsWritesAndUnknownInventoryWillNotAdd() = runBlocking {
         for (existing in listOf(true,false)) {
             val phone=Replay(Store.JD,Store.TB).apply { present=existing; marked=existing; incomplete=!existing }
-            val (_,harness)=phone.harness()
+            val (run,harness)=phone.harness()
+            harness.confirm(run)
             if (existing) {
                 harness.execute()
                 assertEquals(listOf("selection","rank","panel","cart_match"),phone.calls)
@@ -410,6 +450,7 @@ class CompareHarnessTest {
     @Test fun pauseAfterDispatchReconcilesWithoutASecondAdd() = runBlocking {
         val phone=Replay(Store.JD,Store.TB).apply { loseReply=true }
         val (run,harness)=phone.harness()
+        harness.confirm(run)
         try { harness.execute();fail("lost receipt") } catch (e:CompareHold) { assertEquals("lost",e.hint) }
         assertFalse(run.canSkip)
         assertEquals(CompareStep.RECONCILE,run.step)
@@ -423,6 +464,7 @@ class CompareHarnessTest {
         for ((scope,check) in listOf("off" to true,"same" to true,"near" to false,"near" to true)) {
             val phone=Replay(Store.TB,Store.JD).apply { near=true }
             val (run,harness)=phone.harness(scope,check)
+            harness.confirm(run)
             try { harness.execute();assertTrue(scope=="near" && check) } catch (_:CompareHold) {
                 assertTrue(scope!="near" || !check)
             }

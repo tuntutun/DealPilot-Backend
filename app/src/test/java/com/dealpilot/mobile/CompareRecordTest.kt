@@ -71,6 +71,59 @@ class CompareRecordTest {
         assertNull(restoreComparison(row,JSONObject().put("task",""),CompareClock { 0 }))
     }
 
+    private fun remote(checkpoint:JSONObject) = JSONObject().put("task",id).put("source","tb")
+        .put("target","jd").put("checkpoint",checkpoint)
+
+    @Test fun aDispatchedOrBlockedCandidateCannotBeReplayedAfterRestart() {
+        for (action in listOf(ReadAction.DETAIL,ReadAction.PANEL,null)) {
+            val r=run()
+            r.step=CompareStep.NEXT
+            r.candidate=JSONObject().put("id",6)
+            assertFalse(r.dispatchedVisitPending())
+            if (action==null) r.visit.block() else r.visit.accepted(action)
+            if (action==ReadAction.PANEL) r.step=CompareStep.PANEL
+            val saved=r.record("running")
+            val status=remote(r.checkpoint())
+            for (restored in listOf(
+                restoreComparison(saved,null,CompareClock { 0 })!!,
+                restoreComparison(null,status,CompareClock { 0 })!!
+            )) {
+                assertTrue(restored.interrupted && restored.visit.blocked)
+                assertTrue(restored.dispatchedVisitPending())
+                assertNull(restored.candidate)
+                assertTrue(restored.pause.contains("结束"))
+                val again=restoreComparison(restored.record("interrupted"),null,CompareClock { 0 })!!
+                assertTrue(again.dispatchedVisitPending())
+            }
+            assertFalse(r.record("stopped").getBoolean("visitPending"))
+            r.skip("已跳过")
+            assertFalse(r.dispatchedVisitPending())
+            val afterSkip=restoreComparison(r.record("running"),status,CompareClock { 0 })!!
+            assertFalse(afterSkip.dispatchedVisitPending())
+        }
+    }
+
+    @Test fun preferLatestExplicitVisitReceiptAndNeverOverrideCartVerification() {
+        val r=run()
+        r.step=CompareStep.NEXT
+        r.candidate=JSONObject().put("id",6)
+        val before=r.record("running")
+        r.visit.accepted(ReadAction.DETAIL)
+        val status=remote(r.checkpoint())
+        assertTrue(restoreComparison(before,status,CompareClock { 0 })!!.dispatchedVisitPending())
+        val saved=r.record("paused")
+        val oldServer=remote(JSONObject().put("seq",99).put("candidate",6).put("step","NEXT"))
+        assertTrue(restoreComparison(saved,oldServer,CompareClock { 0 })!!.dispatchedVisitPending())
+        assertFalse(restoreComparison(null,oldServer,CompareClock { 0 })!!.dispatchedVisitPending())
+        val written=restoreComparison(saved,status.put("written",true),CompareClock { 0 })!!
+        assertTrue(written.written && written.pause.contains("购物车"))
+        assertFalse(written.dispatchedVisitPending())
+        assertFalse(written.visit.blocked)
+        r.step=CompareStep.INVENTORY
+        assertFalse(r.dispatchedVisitPending())
+        assertFalse(restoreComparison(saved,remote(r.checkpoint()),CompareClock { 0 })!!.dispatchedVisitPending())
+    }
+
     @Test fun onlyFreshMatchingVerifiedTotalsCanShowSavings() {
         val r=run()
         r.selection=selection()

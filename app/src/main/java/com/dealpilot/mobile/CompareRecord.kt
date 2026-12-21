@@ -7,7 +7,7 @@ internal val comparisonId = Regex("[0-9a-f]{32}")
 internal fun storeOf(code:String) = Store.entries.firstOrNull { it.code == code }
 internal val CompareStep.stage: Int get() = when (this) {
     CompareStep.START, CompareStep.READ, CompareStep.SOURCE_CART, CompareStep.CART_SOURCE,
-    CompareStep.CART_SOURCE_TOTAL -> 0
+    CompareStep.CART_SOURCE_TOTAL, CompareStep.CONFIRM_SOURCE -> 0
     CompareStep.OPEN, CompareStep.SEARCH, CompareStep.COLLECT, CompareStep.RANK -> 1
     CompareStep.NEXT, CompareStep.PANEL -> 2
     CompareStep.INVENTORY, CompareStep.RESTORE, CompareStep.RECONCILE -> 3
@@ -56,10 +56,18 @@ internal fun CompareRun.event(kind:String, title:String, note:String="", at:Long
         .put("title",title.take(160)).put("note",note.take(240)))
 }
 
+// The candidate list and its page identity do not survive a cold restart.
+// Persist only whether reopening it could repeat a dispatch. A live run can
+// still inspect the existing landing, or clear the visit by skipping it.
+internal fun CompareRun.dispatchedVisitPending():Boolean =
+    !written && (visit.blocked || ((step==CompareStep.NEXT || step==CompareStep.PANEL) &&
+        (visit.detailSent || visit.panelSent) && panel==null && replay?.plan==null))
+
 internal fun CompareRun.checkpoint(): JSONObject {
     val item=selection ?: resumeSelection
     val payload=JSONObject().put("step",step.name).put("seq",++seq)
         .put("reason",pause.ifBlank { status }.take(180)).put("candidate",candidate?.optInt("id") ?: 0)
+        .put("visitPending",dispatchedVisitPending())
     if (item!=null) {
         for (key in listOf("name","item","specs","qty","unit","shop")) payload.put(key,item.opt(key))
     }
@@ -79,6 +87,7 @@ internal fun CompareRun.record(state:String, reason:String="", now:Long=System.c
         .put("source",source.code).put("target",target.code).put("cartMode",cartMode)
         .put("revision",revision).put("instance",instance).put("seq",seq).put("archived",false)
         .put("written",written).put("status",state).put("step",step.stage).put("phase",step.name)
+        .put("visitPending",state in listOf("running","paused","interrupted") && dispatchedVisitPending())
         .put("progress",status).put("reason",reason).put("name",item?.optString("name").orEmpty())
         .put("item",item?.optString("item").orEmpty()).put("rowStamp",rowStamp).put("specs",item?.optJSONArray("specs") ?: JSONArray())
         .put("qty",item?.optInt("qty") ?: 0).put("unit",item?.optString("unit").orEmpty().ifBlank { "件" })
@@ -183,8 +192,17 @@ internal fun restoreComparison(local:JSONObject?, remote:JSONObject?, clock:Comp
     run.step=CompareStep.entries.firstOrNull { it.name==(saved?.optString("phase") ?: checkpoint.optString("step")) }
         ?: if (cart) CompareStep.CART_SOURCE else CompareStep.READ
     run.written=saved?.optBoolean("written")==true || remote?.optBoolean("written")==true
-    run.pause=if (run.written) "上次可能已操作购物车，请先到"+dst.title+"核对后结束，不会重试"
-        else "上次比价中断，继续会回"+src.title+"重新核对，自动加购和勾选均已关闭"
+    // Local dispatch/skip receipts are saved between heartbeats, so local
+    // wins ties. Older servers do not carry this flag at all.
+    val visitState=if (checkpoint.has("visitPending") &&
+        (saved==null || !saved.has("visitPending") || checkpoint.optLong("seq")>saved.optLong("seq")))
+        checkpoint else saved
+    if (!run.written && visitState?.optBoolean("visitPending")==true) run.visit.block()
+    run.pause=when {
+        run.written -> "上次可能已操作购物车，请先到"+dst.title+"核对后结束，不会重试"
+        run.dispatchedVisitPending() -> "上次打开候选后中断，不能重复点击，请结束本次比价"
+        else -> "上次比价中断，继续会回"+src.title+"重新核对，自动加购和勾选均已关闭"
+    }
     run.status=saved?.optString("progress") ?: checkpoint.optString("reason")
     run.previousId=saved?.optString("previousId").orEmpty()
     saved?.optJSONArray("events")?.objects()?.takeLast(80)?.forEach { run.events.addLast(it) }
