@@ -279,6 +279,23 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.control('target', 3)['ok'])
         self.assertEqual(155000, self.status()['sideMs'])
 
+    def test_confirm_source_before_search_in_both_directions(self):
+        for i, (origin, destination) in enumerate([('jd', 'tb'), ('tb', 'jd')]):
+            self.token['task'] = '%032x' % (i+10)
+            self.assertTrue(self.admit(source=origin, target=destination)['ok'])
+            row, selection = self.source()
+            source = self.vision('selection', 0, row, selection)['result']
+            self.assertIn('京东' if origin == 'jd' else '淘宝', self.ark.answer.call_args.args[0]['instructions'])
+            self.assertTrue(self.control('pause', 1)['ok'])
+            self.assertFalse(self.control('target', 2)['ok'])
+            self.assertTrue(self.control('resume', 2)['ok'])
+            quote = dict(step='OPEN', seq=1, firstCents=5000, firstAt=1)
+            self.assertTrue(self.control('target', 3, checkpoint=quote)['ok'])
+            self.assertEqual('rank', self.session.phase)
+            self.assertFalse(self.vision('cart_match', 3, dict(row, source=source), {})['ok'])
+            self.assertIsNone(self.session.plan)
+            self.assertTrue(self.control('stop', 4)['ok'])
+
     def mapped_plan(self, verdict='equal'):
         self.assertTrue(self.admit()['ok'])
         source = self.vision('selection', 0, *self.source())['result']

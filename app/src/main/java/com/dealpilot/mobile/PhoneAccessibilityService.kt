@@ -51,6 +51,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     internal var comparison: FloatingCompare? = null
     private var compareFrame = 0L
     private val jdWindows = JdMainWindow()
+    internal val compareSafety = ComparePlatformSafety()
     internal fun compareReady() = screenReady() && instance === this
     internal fun compareStore(): Store? {
         if (!compareReady()) return null
@@ -78,6 +79,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun compareSnapshot(site: Store, root: AccessibilityNodeInfo, list: List<Node>): ComparePage {
+        compareSafety.check(site)
         val state=snapshot(shops,root,list)
         CompareForeground.snapshot(site,root.windowId,state)
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
@@ -88,6 +90,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private fun compareTree(site: Store, cartRead:CartTreeRead?=null): Pair<AccessibilityNodeInfo,List<Node>> {
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
+        compareSafety.check(site)
         if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
         val windows=windows
         val root=applicationRoot(windows) ?: CompareForeground.switching()
@@ -112,6 +115,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     /** Re-query at dispatch. Never let masked pixels make an unsafe tap permissible. */
     internal fun compareMask(site: Store, window: Int): CompareMask {
+        compareSafety.check(site)
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
         val stack=windows
         val app=applicationRoot(stack)
@@ -456,6 +460,9 @@ class PhoneAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) scrollProbe.record(event)
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            compareSafety.changed(event.packageName?.toString(),event.className?.toString())?.let {
+                comparison?.platformStop(it,event.windowId)
+            }
             jdWindows.changed(event.packageName?.toString(),event.windowId,event.className?.toString())
             cartWindow.changed(event.packageName?.toString().orEmpty(), event.windowId, event.className?.toString().orEmpty())
         }

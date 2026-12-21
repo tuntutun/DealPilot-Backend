@@ -23,6 +23,8 @@ def safe_checkpoint(data):
     if not isinstance(data, dict):
         raise ValueError('checkpoint')
     result = {}
+    if type(data.get('visitPending')) is bool:
+        result['visitPending'] = data['visitPending']
     for name in ('seq', 'firstCents', 'firstAt', 'secondCents', 'secondAt', 'qty', 'candidate'):
         value = data.get(name)
         if type(value) is int and 0 <= value < 2**63:

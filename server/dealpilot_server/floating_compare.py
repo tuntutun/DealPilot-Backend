@@ -55,6 +55,20 @@ def denied(reason):
     return {'ok': False, 'error': reason, 'protocol': 2}
 
 
+def platform_instruction(stage, site):
+    """Select the role on the server from the admitted stores, never from page text."""
+    platform = {
+        'jd': '京东。区分商品行件数与结算栏件数，排除直播间、视频入口和店铺活动。',
+        'tb': '淘宝。区分店铺勾选和商品行勾选，核实颜色分类、尺码和行内件数。',
+        'tm': '天猫。区分店铺和商品行，核实已选规格与实际件数。',
+    }[site]
+    if stage == 'selection':
+        return ' 本轮负责提取原商品，来源为' + platform + '没有选中证据时不得补猜型号或规格。'
+    if stage == 'rank':
+        return ' 本轮负责筛选目标平台的普通商品，平台为' + platform + '明确的非商品入口标为 skip。'
+    return ' 本轮负责核对目标平台的复现证据，平台为' + platform + '以已选标志和实际规格为准，不能用相似标题代替规格证据。'
+
+
 class CompareSession:
     def __init__(self, ark, directory, clock=time.monotonic, wall=time.time):
         self.ark, self.directory = ark, Path(directory)
@@ -482,10 +496,13 @@ class CompareSession:
             if not isinstance(req['crops'], list) or len(req['crops']) != count:
                 return denied('images')
             mapped = bool(self.instance and self.replay)
+            site = self.origin if stage == 'selection' else self.destination
             key = self.pending = uuid.uuid4().hex
         try:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
             prompt, schema = model_contract(stage, mapped)
+            if mapped:
+                prompt += platform_instruction(stage, site)
             if has_detail:
                 prompt = detail_title_prompt(stage, prompt)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:

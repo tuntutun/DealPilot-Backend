@@ -86,12 +86,15 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     // Search-result cards must be independently actionable containers, never a price or + button.
     fun listings(): List<Listing> {
         if (cart || detail || !globalSearch || suggestions || !resultsHeader) return emptyList()
+        val site=Store.entries.firstOrNull { it.pkg==pkg } ?: return emptyList()
         return nodes.mapNotNull { n ->
             val r = n.box()
             if (!clickable(n) || r.top < height*.095 || r.height !in height/10..height*59/100 ||
                 r.width < width*.34 || n.optString("className").endsWith("Button") ||
                 unsafe.containsMatchIn(label(n)) || n.optBoolean("scrollable")) return@mapNotNull null
-            val words = nodes.filter { descendant(it,n) && r.contains(it.box()) }.map(::label).filter { it.isNotBlank() }
+            val parts = nodes.filter { descendant(it,n) && r.contains(it.box()) }
+            if (parts.any { PlatformCandidates.media(site,it,label(it)) }) return@mapNotNull null
+            val words = parts.map(::label).filter { it.isNotBlank() }
             if (words.none { Regex("[¥￥]\\s*\\d|\\d+(?:\\.\\d+)?元").containsMatchIn(it) }) return@mapNotNull null
             val shop = words.firstOrNull { shopName.matches(it) && safeText(it) }.orEmpty().removePrefix("逛过的店")
             val title = words.map { word ->
