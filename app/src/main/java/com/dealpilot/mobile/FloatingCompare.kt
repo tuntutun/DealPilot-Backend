@@ -753,7 +753,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             window.hide()
             try {
                 delay(250)
-                val id=withTimeout(18_000) {
+                val id=withTimeout(CompareProbe.timeout(service)) {
                     CompareProbe.run(phone,site) {
                         if (!allowed() || active!=null || !CompareProbe.enabled(service)) throw CompareHold("已停止对比")
                     }

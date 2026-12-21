@@ -52,6 +52,12 @@ class CompareHarnessTest {
         val actions = mutableListOf<ReadAction>()
         val calls = mutableListOf<String>()
         var text = ""
+        val entryReads=mutableListOf<Store>()
+        override suspend fun cartEntry(site:Store):ComparePage {
+            entryReads+=site
+            return page(site)
+        }
+
         override fun page(store: Store): ComparePage {
             frame++
             return when (scene) {
@@ -335,6 +341,7 @@ class CompareHarnessTest {
             val harness=CompareHarness(r,phone,{ n,p -> phone.request(n,p) },{},{})
             assertEquals("两边购物车已核对",harness.execute())
             assertEquals(listOf(source,target),phone.opened)
+            assertEquals(listOf(source,target),phone.entryReads)
             assertEquals(listOf("selection","cart_match"),phone.calls)
             assertTrue(phone.actions.isEmpty())
             assertTrue(r.result("完成",System.currentTimeMillis()).contains(target.title+" 2双 便宜40"))

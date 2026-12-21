@@ -31,6 +31,7 @@ internal data class ExpectedEvent(val site: Store, val type: Int, val until: Lon
 
 internal interface ComparePort : ReplayPort {
     fun page(store: Store): ComparePage
+    suspend fun cartEntry(site:Store):ComparePage=page(site)
     suspend fun next(store: Store): ComparePage = page(store)
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
@@ -140,6 +141,16 @@ internal class CompareTools(
         throw CompareHold("页面加载较慢，请稍后继续")
     }
     override fun page(store: Store) = live(store).page
+
+    private suspend fun cartObservation(site:Store,phase:String):ComparePage {
+        check()
+        val p=service.observeCompare(site,phase,trace)
+        check()
+        validate(site,p)
+        return p
+    }
+    override suspend fun cartEntry(site:Store) =
+        if (site==Store.JD) cartObservation(site,"entry") else page(site)
     override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage {
         val start=SystemClock.elapsedRealtime()
         repeat(14) {
@@ -377,13 +388,13 @@ internal class CompareTools(
         hide(true)
         val shot=try {
             delay(150)
-            service.compareImage(store,p.window,check,trace,p,buffers=buffers)
+            service.compareImage(store,p.window,check,trace,p,buffers=buffers,cartRead=cartRead)
         } finally { hide(false) }
         val bitmap=shot.bitmap
         val mask=shot.mask
         try {
             if (cartRead) trace("cart_capture frame=${p.frame} window=${p.window} masks=${mask.layers.size}")
-            val before=service.observeCompare(store)
+            val before=service.observeCompare(store,if (cartRead) "before_ocr" else null,trace)
             check()
             validate(store,before)
             verify(before)
@@ -411,7 +422,7 @@ internal class CompareTools(
                 process(bitmap,lines,mask)
             }
             trace("capture frame=${p.frame} masks=${mask.layers.size} ocr=$ocr ms="+(SystemClock.elapsedRealtime()-start))
-            val latest=service.observeCompare(store)
+            val latest=service.observeCompare(store,if (cartRead) "after_ocr" else null,trace)
             check()
             validate(store,latest)
             verify(latest)
@@ -622,9 +633,7 @@ internal class CompareTools(
             info={ it.second.info },trace=trace) { confirm ->
             if (!confirm) previous=null
             val (p,frame)=waitForCart("row","请回到"+site.title+"原购物车，露出已勾选商品") {
-                val current=service.observeCompare(site)
-                check()
-                validate(site,current)
+                val current=cartObservation(site,"row")
                 if (!current.isCartSurface() || current.sheet && saved!=null) return@waitForCart null
                 current to row(site,current,confirm,afterReturn=saved!=null)
             }
@@ -669,7 +678,7 @@ internal class CompareTools(
             hide(true)
             try {
                 delay(120)
-                val latest=live(site).page
+                val latest=if (site==Store.JD) cartObservation(site,"rebind") else live(site).page
                 service.compareTarget(site,screen.window,box,label)
                 val region=latest.nodes.filter { (if (title) it.box().contains(Box(box.x,box.y,box.x+1,box.y+1))
                     else it.box().contains(box)) && it.optBoolean("clickable") }
@@ -694,9 +703,7 @@ internal class CompareTools(
         var misses=0
         var last:ComparePage?=null
         return try { waitForCart(if (detail) "detail" else "sheet","还没看到"+site.title+label+"，页面稳定后点继续") {
-            val p=service.observeCompare(site)
-            check()
-            validate(site,p)
+            val p=cartObservation(site,if (detail) "detail" else "sheet")
             last=p
             if (detail && (p.cart || p.headedCart || p.resultsHeader)) {
                 prior=null
@@ -743,7 +750,9 @@ internal class CompareTools(
 
     override suspend fun leaveVisit(site:Store,read:CartVisitRead,sent:()->Unit) {
         beforeInteraction()
-        val p=waitForCart("before_back","正在等待原窗口稳定，请稍后继续") { page(site) }
+        val p=waitForCart("before_back","正在等待原窗口稳定，请稍后继续") {
+            if (site==Store.JD) cartObservation(site,"before_back") else page(site)
+        }
         if (p.identity!=read.page.identity || p.selected!=read.page.selected || p.qty!=read.page.qty ||
             p.nodes.isEmpty() || p.sheet!=read.page.sheet || p.isCartSurface()!=read.page.isCartSurface() ||
             p.detail!=read.page.detail || p.state.optBoolean("screenReady").not())
