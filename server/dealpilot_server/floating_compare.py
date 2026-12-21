@@ -522,10 +522,12 @@ class CompareSession:
                         return denied('stale')
                     self.count += 1
                     self._save()
+                provider_start = time.monotonic()
                 response = self.ark.answer(dict(task_id='compare-' + req['task'], request_id=key,
                     role='compare_' + stage, input=data, instructions=prompt, schema=schema,
                     images=paths, direct_image_result=True, request_budget_ms=min(24000, remaining),
                     max_output_tokens=2500 if stage == 'rank' else 1800 if mapped else 850))
+                provider_ms = round((time.monotonic() - provider_start) * 1000)
                 with self.lock:
                     self._expire(self.clock())
                     if self.pending != key or self.clock() >= min(self.deadline, self.side_end):
@@ -542,7 +544,7 @@ class CompareSession:
                         issue = {'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
                                  'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
-                    receipt = dict(self._receipt(), requestId=key)
+                    receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
                         if (self.observing and stage == 'selection' and self.retry_row is None
                                 and self.count < 11 and self.side_end - self.clock() > 2):

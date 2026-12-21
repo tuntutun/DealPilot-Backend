@@ -3,7 +3,8 @@ package com.dealpilot.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class CompareHold(val hint: String, val observation: String = "", val restart: Boolean = false) : Exception(hint)
+internal class CompareHold(val hint: String, val observation: String = "", val restart: Boolean = false,
+                           val missingRow:MissingRow?=null) : Exception(hint)
 internal class CompareExit(val hint: String) : Exception(hint)
 internal class CompareNext(val hint: String) : Exception(hint)
 
@@ -16,7 +17,8 @@ internal data class Listing(val shop: String, val title: String, val node: JSONO
     val key = shop.keyText() + "|" + title.keyText()
 }
 
-internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFrame:Boolean=false) {
+internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFrame:Boolean=false,
+                           val confirmedHome:Boolean=false) {
     val width = state.getInt("width")
     val height = state.getInt("height")
     val window = state.getInt("windowId")

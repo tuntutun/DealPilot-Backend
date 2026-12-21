@@ -12,21 +12,36 @@ internal data class SkuRow(
     fun stable(b: SkuRow) = sameProduct(b) && abs(arrow.x-b.arrow.x)<=3 && abs(arrow.y-b.arrow.y)<=3
 }
 
+/** Only consecutive misses with the same visible evidence may shorten a read.
+ * This never substitutes an old row for a fresh confirmation or quote. */
+internal data class MissingRow(val window:Int,val mask:CompareMask,val evidence:List<Cell>)
+
 /** A failed read breaks the pair. Never bridge a changed row or accept a partial total. */
 internal suspend fun <T> observeCartRows(site: Store, saved: SkuRow? = null, quote: Boolean = false,
                                           info: (T)->SkuRow, trace: (String)->Unit,
                                           read: suspend (confirm: Boolean)->T): T {
     var prior: SkuRow?=null
     var last: CompareHold?=null
+    var missed:MissingRow?=null
+    var identical=0
     repeat(6) { i ->
         val frame=try { read(prior!=null) } catch (e: CompareHold) {
             if (e.observation.isEmpty() || e.restart || e.observation.startsWith("cart_timeout_") ||
                 e.observation.startsWith("ocr_")) throw e
             trace("cart ${site.code} sample=${i+1} ${e.observation}")
+            val key=e.missingRow
+            identical=if (key!=null && missed==key && last?.observation==e.observation) identical+1 else 1
+            missed=key
+            if (!quote && key!=null && identical>=3) {
+                trace("cart repeat_miss count=$identical")
+                throw e
+            }
             prior=null
             last=e
             return@repeat
         }
+        missed=null
+        identical=0
         val row=info(frame)
         if (saved!=null && !saved.sameProduct(row))
             throw CompareHold("勾选商品、规格或件数已变化，请重新核对","row_changed",restart=true)

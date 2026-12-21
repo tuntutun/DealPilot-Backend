@@ -47,22 +47,45 @@ internal object JdHomeSearch {
         return home.takeIf { tabs.drop(1).all { pattern -> adjacent.any(pattern::matches) } }
     }
 
-    fun entry(p:ComparePage):JSONObject? {
+    /** A MAIN classification alone cannot authorize a tap. Recheck all live evidence
+     * on each frame and again on the bound tree. Only the selected Home tab qualifies. */
+    fun afterMain(p:ComparePage, window:Int):ComparePage {
+        if (p.window!=window || !p.jdMainFrame || !JdSearchLanding.canInspect(p) ||
+            !hasNavigation(p,p.cells) || p.nodes.none { n ->
+                val text=compact(p,n)
+                n.box().top>p.height*.78 && n.box().right<=p.width*.30 &&
+                    tabs.first().matches(text) && !text.contains("未选中") &&
+                    (n.optBoolean("selected") || text.contains("已选中"))
+            }) return p
+        return ComparePage(p.state,p.frame,true,confirmedHome=true)
+    }
+
+    fun entry(p:ComparePage, reject:((String)->Unit)?=null):JSONObject? {
+        fun denied(reason:String):JSONObject? { reject?.invoke(reason); return null }
         if (p.isCartSurface() || CartSurface.hasHeading(p.state) || !usable(p) || GuidedSurface.isCart(p.state))
-            return null
+            return denied("surface")
         val footer=p.nodes.filter { it.box().top>p.height*.78 }.mapNotNull { n ->
             val label=compact(p,n)
             val tab=tabs.firstOrNull { it.matches(label) } ?: return@mapNotNull null
             tab to n.box().top
         }
-        if (footer.distinctBy { it.first }.size<2) return null
+        if (footer.distinctBy { it.first }.size<2) return denied("navigation")
         val bottom=footer.minOf { it.second }
         // JD's home feed can have a small add icon above the tabs. A purchase bar is a different page.
-        if (p.cells.any { c -> c.y>p.height*.65 && when (c.label) {
-                "加入购物车","加购物车","选规格" -> c.rect.bottom>bottom || c.rect.width>p.width*.18 || c.rect.height>p.height*.08
-                "立即购买","加入购物袋","马上购买" -> true
-                else -> false
-            } }) return null
+        val lower=p.cells.filter { it.y>p.height*.65 &&
+            it.label in setOf("加入购物车","加购物车","选规格","立即购买","加入购物袋","马上购买") }
+        if (lower.any { c ->
+                // A small standalone feed action above the selected bottom tab is not
+                // a fixed purchase bar. Reject large, paired or tab-overlapping controls.
+                val feed=p.confirmedHome && c.label!="加入购物袋" && c.rect.bottom<=bottom &&
+                    c.rect.width in 1..(p.width*.35).toInt() &&
+                    c.rect.height<=p.height*.08 && lower.none { other ->
+                        other.label!=c.label && kotlin.math.abs(other.y-c.y)<p.height/40 }
+                !feed && when (c.label) {
+                    "加入购物车","加购物车","选规格" -> c.rect.bottom>bottom || c.rect.width>p.width*.18 || c.rect.height>p.height*.08
+                    else -> true
+                }
+            }) return denied("purchase_bar")
         val candidates=linkedSetOf<JSONObject>()
         fun add(n:JSONObject) {
             val b=n.box()
@@ -79,7 +102,9 @@ internal object JdHomeSearch {
             val parent=p.node(n.optString("parentRef"))
             if (parent!=null && p.label(parent) in bars && parent.box().contains(n.box()) &&
                 label.isBlank() && !parent.optBoolean("clickable")) add(n)
-            if (label!="搜索") continue
+            // In some feeds the text is attached to the child, not the clickable bar.
+            if (label!="搜索" && !(p.confirmedHome &&
+                    (label in bars || label.endsWith("搜索栏") && !n.optBoolean("clickable")))) continue
             var child=n
             for (depth in 1..5) {
                 val owner=p.node(child.optString("parentRef")) ?: break
@@ -89,8 +114,10 @@ internal object JdHomeSearch {
             }
         }
         // Collapse the two nested clickable wrappers of the same JD search bar.
-        if (candidates.map { it.box() }.distinct().size!=1) return null
+        if (candidates.isEmpty()) return denied("no_bar")
+        if (candidates.map { it.box() }.distinct().size!=1) return denied("multiple_bars")
         return candidates.singleOrNull { root -> candidates.all { it===root || descendant(p,it,root) } }
+            ?: denied("ambiguous_wrapper")
     }
 
     private fun descendant(p:ComparePage, node:JSONObject, ancestor:JSONObject):Boolean {

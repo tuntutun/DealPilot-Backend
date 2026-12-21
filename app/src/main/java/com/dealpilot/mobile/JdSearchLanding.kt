@@ -118,3 +118,35 @@ internal class JdSearchReturn {
         return false
     }
 }
+
+/** Only armed by the explicit "open global search" hold. A click is provisional:
+ * a fresh, empty JD search editor in a different window must follow before acting. */
+internal class JdSearchAssist {
+    private var requested:Int?=null
+    private var origin:Int?=null
+    private var clicked=false
+    val awaiting get() = origin!=null
+
+    fun request(window:Int) { requested=window }
+    fun resume() { origin=requested; requested=null; clicked=false }
+    fun cancel() { origin=null }
+    fun deferClick(site:Store?, step:CompareStep, window:Int):Boolean {
+        if (site!=Store.JD || step!=CompareStep.SEARCH || window!=origin || clicked) return false
+        clicked=true
+        return true
+    }
+    fun ready(p:ComparePage):Boolean {
+        if (!awaiting || p.pkg!=Store.JD.pkg || p.isCartSurface() || p.sheet || p.resultsHeader ||
+            !p.globalSearch || p.protected || p.blocked || ComparePopup.modal(p) ||
+            p.state.optBoolean("truncated") || !p.state.optBoolean("screenReady") ||
+            p.state.optBoolean("protectedShop")) throw CompareHold("请确认京东全站搜索页面后继续")
+        if (p.window==origin && p.searchField==null && p.jdMainFrame) return false
+        val field=p.searchField ?: return false
+        if (p.window==origin || p.detail || !field.optBoolean("enabled") ||
+            !field.optBoolean("focused") || !p.suggestions && p.find(ReadAction.SUBMIT)==null ||
+            !field.optBoolean("hintShown") && field.optString("value").isNotBlank())
+            throw CompareHold("请打开空白的京东全站搜索框后继续")
+        cancel()
+        return true
+    }
+}

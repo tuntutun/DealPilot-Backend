@@ -32,6 +32,8 @@ class ObservedSearchReplayTest {
         var waitForResults = 2
         var firstFrames: List<ComparePage> = emptyList()
         var inspections = 0
+        var feedAction=false
+        val frames get()=sample
         var backs = 0
         var afterReturn = 0
         override suspend fun inspectJdLanding(p:ComparePage):JdLanding {
@@ -63,6 +65,11 @@ class ObservedSearchReplayTest {
                 val caption=state.getJSONArray("targets").objects().single { it.optString("ref")=="n11" }
                 caption.put("text",caption.getString("text").replace(QUERY,query))
             }
+            if (feedAction && screen==HOME_CARDS) {
+                val item=state.getJSONArray("targets").objects().single { it.optString("ref")=="n83" }
+                item.put("text","立即购买")
+                return ComparePage(state,++frame,true)
+            }
             return ComparePage(state, ++frame)
         }
 
@@ -85,7 +92,8 @@ class ObservedSearchReplayTest {
 
         override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String): Boolean {
             assertSame(old.find(op), n)
-            val live = page(site)
+            val tree=page(site)
+            val live=if (old.confirmedHome) JdHomeSearch.afterMain(tree,old.window) else tree
             val bound = requireNotNull(live.rebind(old, requireNotNull(n), op, q)) { "$screen cannot bind $op" }
             val hit = requireNotNull(live.actionHit(op, bound))
             assertEquals(op == SEARCH || op == SUBMIT && !bound.optBoolean("clickable"), hit.gesture)
@@ -144,6 +152,35 @@ class ObservedSearchReplayTest {
         override suspend fun product(site: Store, p: ComparePage) = error("product")
         override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>) = error("cards")
         override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget) = error("cart")
+    }
+
+    @Test fun mainConflictRebindsOnANewFrameWithoutReturningOrClickingTheFeed() = runBlocking {
+        val phone=Phone(HOME_CARDS)
+        phone.feedAction=true
+        val original=phone.page(Store.JD)
+        assertTrue(original.detail)
+        assertNull(original.find(SEARCH))
+        phone.search()
+        assertEquals(1,phone.inspections)
+        assertEquals(0,phone.backs)
+        assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+        assertTrue(phone.frames<12)
+    }
+
+    @Test fun aConfirmedMainWithNoSearchControlStopsWithout22IdenticalFrames() = runBlocking {
+        val phone=Phone(HOME_CARDS)
+        phone.firstFrames=List(22) {
+            val p=screen(Store.JD,it.toLong(),node("首页",20,1820,175,100,true).put("selected",true),
+                node("购物车",600,1820),node("我的",810,1820),node("加入购物车",810,1530,110,90,true))
+            ComparePage(p.state,p.frame,true)
+        }
+        try { phone.search(); fail("blind click") } catch (_:CompareHold) {}
+        assertEquals(1,phone.inspections)
+        assertTrue(phone.actions.isEmpty())
+        assertEquals(0,phone.backs)
+        assertEquals(5,phone.frames)
+        phone.progress.assist.resume()
+        assertTrue(phone.progress.assist.awaiting)
     }
 
     @Test fun restoredMainWithASingleFeedButtonDoesNotBackOut() = runBlocking {

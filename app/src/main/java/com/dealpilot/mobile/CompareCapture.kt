@@ -113,3 +113,21 @@ internal suspend fun <T> chooseCompareShot(mode:ShotMode, api:Int, trace:(String
         read(ShotMode.DISPLAY)
     }
 }
+
+/** Per comparison drive, one incompatible pane, no image or text. Never remember
+ * permissions, secure windows, copy errors, or transient service failures. */
+internal class WindowBufferPolicy {
+    private data class Pane(val site:Store,val id:Int,val bounds:Box,val display:Box)
+    private var incompatible:Pane?=null
+
+    val hasMismatch get()=incompatible!=null
+    fun mode(site:Store, id:Int, bounds:Box, display:Box):ShotMode {
+        if (Pane(site,id,bounds,display)==incompatible) return ShotMode.DISPLAY
+        incompatible=null
+        return ShotMode.AUTO
+    }
+    fun observed(site:Store,id:Int,bounds:Box,display:Box,width:Int,height:Int) {
+        incompatible=if (windowPlacement(display,bounds,width,height)==null)
+            Pane(site,id,bounds,display) else null
+    }
+}
