@@ -180,12 +180,28 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
 
     private fun parent(n: JSONObject) = byId[n.optString("parentRef")]
     private fun homeLabel(n: JSONObject): String {
+        // Taobao can use a completely blank home search wrapper. Its live
+        // resource id and bounds remain part of the before/after binding.
+        if (label(n).isBlank() && n.box().width>=width*.55 && n.box().bottom<=height*.28 &&
+            searchBarId.matches(n.optString("resourceId").substringAfterLast('/')) &&
+            nodes.none { it!==n && descendant(it,n) && (it.optBoolean("clickable") ||
+                it.optBoolean("editable") || localSearch.containsMatchIn(label(it)) || unsafe.containsMatchIn(label(it))) })
+            return "搜索栏"
         val holder = parent(n)
         if (label(n).isBlank() && holder != null && !holder.optBoolean("clickable") &&
             holder.box().contains(n.box()) && n.box().width > width*.55 && label(holder) == "搜索栏" &&
             nodes.count { parent(it) === holder && clickable(it) && it.box().width > width*.55 } == 1)
             return label(holder)
         return label(n)
+    }
+    private fun homeTab():JSONObject? {
+        if (!SearchEntryGuard.hasNavigation(state) || sheet || protected || blocked || resultsHeader ||
+            state.optBoolean("truncated") || ComparePopup.modal(this) || GuidedSurface.offerSurface(state)) return null
+        return nodes.singleOrNull { n ->
+            val b=n.box()
+            clickable(n) && !n.optBoolean("selected") && b.top>height*.78 && b.right<=width*.31 &&
+                b.height<=height*.12 && label(n).replace(Regex("[,， ]"),"") in setOf("首页","首页未选中")
+        }
     }
     private fun entryState(n: JSONObject): JSONObject {
         if (homeLabel(n)==label(n)) return state
@@ -211,10 +227,15 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         ReadAction.SUBMIT -> if (pkg==Store.JD.pkg) SearchInputGuard.submitTarget(state)
             else nodes.singleOrNull { n -> globalSearch && searchField!=null && clickable(n) &&
                 !unsafe.containsMatchIn(label(n)) && n.box().bottom<height*.28 && SearchInputGuard.compareSubmit(n,nodes) }
-        ReadAction.HOME -> if (pkg==Store.JD.pkg) JdHomeSearch.homeTab(this) else nodes.singleOrNull {
-            clickable(it) && label(it) in setOf("首页","首页未选中","首页 未选中") && it.box().top>height*.76
-        }
-        ReadAction.SEARCH -> if (pkg==Store.JD.pkg) JdHomeSearch.entry(this) else nodes.filter { n ->
+        ReadAction.HOME -> if (pkg==Store.JD.pkg) JdHomeSearch.homeTab(this) else homeTab()
+        ReadAction.SEARCH -> if (pkg==Store.JD.pkg) JdHomeSearch.entry(this)
+        else if (isCartSurface() || detail || resultsHeader || sheet || blocked || protected ||
+            state.optBoolean("truncated") || !SearchEntryGuard.hasNavigation(state) ||
+            ComparePopup.modal(this) || GuidedSurface.offerSurface(state) || nodes.any { n ->
+                n.box().top>height*.78 && (label(n).startsWith("首页") && label(n).contains("未选中") ||
+                    n.optBoolean("selected") && label(n).startsWith("我的"))
+            }) null
+        else nodes.filter { n ->
             globalSearch && clickable(n) && !unsafe.containsMatchIn(label(n)) && n.box().top<height*.25 &&
                 homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝")
         }.let { found -> found.singleOrNull { n ->
@@ -238,6 +259,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         if (protected || blocked || identity != old.identity || !state.optBoolean("screenReady") ||
             old.node(n.optString("ref")) !== n || !globalSearch && op in searchOps) return null
         if (op==ReadAction.SEARCH && pkg==Store.JD.pkg) {
+            if (!JdHomeSearch.stillHome(old,this)) return null
             val bound=find(op) ?: return null
             return bound.takeIf { BoundButton.same(n,bound) && old.jdEntryPoint(n)!=null && jdEntryPoint(bound)!=null }
         }
@@ -263,7 +285,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 val submit = op == ReadAction.SUBMIT
                 val field = searchField ?: return null
                 val intent = if (submit) "SUBMIT_SEARCH" else "TYPE_SEARCH"
-                (op == ReadAction.FOCUS || field.optBoolean("focused") || submit) &&
+                (op != ReadAction.IME || field.optBoolean("focused")) &&
                     old.globalSearch && !old.detail && !old.cart && !detail && !headedCart &&
                     old.find(op) === n && find(op) === live &&
                     (!(submit || op==ReadAction.IME) || field.optString("value")==query &&
@@ -284,6 +306,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         private val heading = Regex("""(?:颜色分类|颜色|机身颜色|外观|尺码|鞋码|尺寸|规格分类|套餐类型|套餐|选择规格|商品规格|机身内存|版本|版本选择|款式|容量|型号|内存容量|存储容量|存储版本|包装)(?:[（(]\d+[)）])?""")
         internal val localSearch = Regex("店内|搜本店|搜店铺|外卖搜索|秒送搜索|小时达搜索|附近门店搜索|搜索本店|店铺内搜索")
         private val quantity = Regex("(?:购买)?数量[:：]?([1-9][0-9]{0,2})(?:件|双|个)?")
+        private val searchBarId=Regex("(?:(?:tb|tmall|home|header)_)*search(?:_?(?:box|bar|view|layout|container|entry))+",RegexOption.IGNORE_CASE)
         private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME)
         fun safeText(s: String) = s.isNotBlank() && s.length <= 120 && !personal.containsMatchIn(s) &&
             !gate.containsMatchIn(s) && !unsafe.containsMatchIn(s) && !limits.containsMatchIn(s)

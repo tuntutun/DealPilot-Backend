@@ -23,6 +23,11 @@ internal class ObservationPulse(private val wait:suspend (Long)->Unit = { delay(
 
 /** Survives a pause. A dispatched search is never repeated on resume. */
 internal class SearchProgress {
+    // New searches must actually reach a global home entry. A resumed editor
+    // or result from the previous app session cannot satisfy a new request.
+    var requireHome=false
+    var entrySent=false
+    val arrival=SearchHomeArrival()
     var types=0
     var submitted=false
     var readBack=false
@@ -64,15 +69,18 @@ internal class ObservedSearch(
     suspend fun execute(q: String) {
         val started=System.nanoTime()
         val entryAttempt=EntryAttempt()
+        val resumeAfterTap=state.entrySent
         val homeAttempt=EntryAttempt()
         var backed=site==Store.JD && state.jdReturn.attempted
         var inspected=false
         var mainWindow:Int?=null
+        var manualEntry=false
         var repeated=0
         var lastBlock:String?=null
         var assistedFrames=0
         var focused=false
-        var typedAt=-10
+        var unsentTypes=0
+        var immediate=true
         var submittedHere=false
         var popupWait=0
         var matches=0
@@ -81,13 +89,18 @@ internal class ObservedSearch(
         val manual="搜索词已填好，请点键盘上的搜索，看到结果后点继续"
         val results="请在${site.title}打开“$q”的搜索结果后点继续"
         for (i in 1..22) {
-            val observed=ui.next(site)
+            val observed=ui.searchFrame(site,immediate)
+            immediate=false
+            state.arrival.observe(observed)
+            if (observed.pkg!=site.pkg || observed.protected || observed.blocked)
+                throw CompareHold("请先核对"+site.title+"的页面或验证提示")
             if (state.assist.awaiting) {
                 // During a manual hand-off no navigation, dismissal or typing may race a click.
                 if (!state.assist.ready(observed)) {
                     if (++assistedFrames>=5) throw CompareHold("请打开京东首页的全站搜索框后点继续")
                     continue
                 }
+                state.requireHome=false
                 log("search assisted window="+observed.window)
             }
             val p=mainWindow?.let { JdHomeSearch.afterMain(observed,it) } ?: observed
@@ -121,6 +134,10 @@ internal class ObservedSearch(
                 continue
             }
             if (!p.globalSearch) throw CompareHold("请打开${site.title}首页的全站搜索框")
+            if (state.requireHome && (field!=null || list || p.resultsHeader || p.sheet)) {
+                if (i>=3) throw CompareHold("请回到"+site.title+"首页后继续，保留当前页面内容","home_not_reached")
+                continue
+            }
             if (list) {
                 val match=p.resultQueryMatches(q)
                 if (match==true || match==null && submittedHere) return
@@ -130,6 +147,10 @@ internal class ObservedSearch(
             if (state.submitted) continue
             if (field==null) {
                 if (state.readBack || state.types>0 || p.resultsHeader || p.sheet) continue
+                if (resumeAfterTap) {
+                    if (i>=4) throw CompareHold("搜索入口已点击，请核对全站搜索框后继续","search_entry_sent")
+                    continue
+                }
                 var reason="unconfirmed"
                 val entry=if (site==Store.JD) JdHomeSearch.entry(p) { reason=it }?.takeIf {
                     (p.jdEntryPoint(it)!=null).also { safe -> if (!safe) reason="no_safe_point" }
@@ -141,7 +162,10 @@ internal class ObservedSearch(
                     lastBlock=key
                     if (repeated==1) log("jd_entry blocked=$reason window=${p.window} recovery=${p.confirmedHome}")
                     if (repeated >= (if (mainWindow==p.window) 3 else 6)) {
-                        if (mainWindow==p.window) state.assist.request(p.window)
+                        if (mainWindow==p.window) {
+                            state.assist.request(p.window)
+                            manualEntry=true
+                        }
                         break
                     }
                 } else {
@@ -151,12 +175,21 @@ internal class ObservedSearch(
                 if (entry!=null && !p.cart && !p.detail) {
                     if (entryAttempt.allow(p,entry,i)) {
                         status(if (entryAttempt.attempts==1) "正在打开${site.title}搜索框" else "搜索框没打开，正在重新定位")
-                        entryAttempt.dispatched(site,ui.act(site,p,ReadAction.SEARCH,entry,q))
+                        val sent=ui.openSearch(site,p,entry,q) {
+                            // Commit before Android returns the gesture callback.
+                            state.entrySent=true
+                            state.requireHome=false
+                            log("home_search dispatched window="+p.window)
+                        }
+                        entryAttempt.dispatched(site,sent)
+                        immediate=sent
                     }
                 } else if (entryAttempt.attempts==0 && home!=null && !backed && !p.jdSearchHome) {
                     if (homeAttempt.allow(p,home,i)) {
                         status("正在回到${site.title}首页搜索")
-                        homeAttempt.dispatched(site,ui.act(site,p,ReadAction.HOME,home,q))
+                        val sent=ui.act(site,p,ReadAction.HOME,home,q)
+                        homeAttempt.dispatched(site,sent)
+                        immediate=sent
                     }
                 } else if (!backed && entryAttempt.attempts==0 &&
                     (homeAttempt.attempts==0 || site==Store.JD && p.jdMainFrame && JdHomeSearch.hasNavigation(p,p.cells)) &&
@@ -177,7 +210,10 @@ internal class ObservedSearch(
                                 backed=true
                             }
                         }
-                    } else if (p.detail) {
+                    } else if (p.detail && !p.isCartSurface() && !p.sheet &&
+                        !SearchEntryGuard.hasNavigation(p.state) && p.cells.any {
+                            it.y>p.height*.85 && it.label in setOf("加入购物车","立即购买")
+                        } && p.cells.any { it.y<p.height*.28 && it.label in setOf("商品","详情") }) {
                         ui.back(site)
                         backed=true
                     }
@@ -188,18 +224,32 @@ internal class ObservedSearch(
             if (!ready) {
                 matches=0
                 if (state.readBack) throw CompareHold(results)
-                if (i-typedAt<5) continue
+                // A sent write can have a delayed echo. Only an explicitly unsent
+                // write may be rebound on a new frame, including after a pause.
+                if (state.types>0) continue
                 val hint=field.optBoolean("hintShown") || value.startsWith("搜索京东商品") ||
                     value in setOf("搜索","搜索宝贝","搜索商品")
                 if (value.isNotBlank() && !hint) throw CompareHold("搜索框里有其他内容，请清空后点继续")
-                if (!field.optBoolean("focused")) {
-                    if (!focused) focused=ui.act(site,p,ReadAction.FOCUS,field,q)
-                } else if (state.types<2) {
-                    if (state.types==0) status("正在填写${site.title}搜索词")
+                if (!field.optBoolean("focused") && unsentTypes>0) {
+                    if (!focused) {
+                        focused=ui.act(site,p,ReadAction.FOCUS,field,q)
+                        immediate=focused
+                    }
+                } else {
+                    if (unsentTypes==0) status("正在填写${site.title}搜索词")
                     state.types++
-                    typedAt=i
-                    ui.act(site,p,ReadAction.TYPE,field,q)
-                } else break
+                    // Like guided chat, try SET_TEXT directly on a bound editor.
+                    // Leave the receipt set on cancellation. Rebind failures return
+                    // false before dispatch and can be observed again immediately.
+                    val sent=try { ui.act(site,p,ReadAction.TYPE,field,q) }
+                    catch (hold:CompareHold) { state.types--; throw hold }
+                    if (!sent) {
+                        state.types--
+                        if (++unsentTypes>=2) throw CompareHold("输入框仍在变化，请确认搜索页后继续","search_field_changed")
+                        log("search reobserve op=TYPE sent=false")
+                    }
+                    immediate=true
+                }
                 continue
             }
             if (!state.readBack) status("已确认搜索词，正在提交${site.title}搜索")
@@ -221,13 +271,16 @@ internal class ObservedSearch(
             }
             if (sent) {
                 submittedHere=true
+                immediate=true
                 status("已提交，正在等${site.title}搜索结果")
             } else state.submitted=false
         }
         throw CompareHold(when {
             state.submitted -> "已提交搜索，请等结果出现后点继续"
             state.readBack -> manual
-            state.types>0 -> results
+            state.types>0 -> "输入已发出，尚未读到完整搜索词，请核对后继续"
+            manualEntry -> "请打开京东首页的全站搜索框后点继续"
+            state.requireHome && entryAttempt.attempts==0 -> "请回到"+site.title+"首页后继续"
             entryAttempt.attempts>0 -> "没能打开${site.title}搜索框，请点开首页搜索栏后继续"
             homeAttempt.attempts>0 -> "还没找到全站搜索栏，请回到${site.title}首页后继续"
             else -> "请打开${site.title}首页的全站搜索框后点继续"

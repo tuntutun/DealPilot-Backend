@@ -12,9 +12,16 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     protected abstract fun canInspectDetail(p:ComparePage):Boolean
 
     suspend fun start() {
-        status("正在打开"+target.title)
-        ui.launch(target)
-        run.step=if (run.cartMode && run.replay==null) CompareStep.CART_TARGET else CompareStep.SEARCH
+        if (run.cartMode && run.replay==null) {
+            status("正在打开"+target.title+"购物车")
+            ui.launch(target)
+            run.step=CompareStep.CART_TARGET
+            return
+        }
+        status("正在打开"+target.title+"首页")
+        run.searchState.requireHome=true
+        ui.launchSearchHome(target)
+        run.step=CompareStep.SEARCH
     }
 
     suspend fun executeStep():String? {
@@ -57,8 +64,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             CompareStep.SEARCH -> {
                 val q = product.evidence().getString("query")
                 status("${target.title}全站搜索“$q”")
-                if (run.replay!=null) ObservedSearch(target,ui,run.searchState,status,log).execute(q)
-                else search(q)
+                ObservedSearch(target,ui,run.searchState,status,log).execute(q)
                 run.step = CompareStep.COLLECT
             }
             CompareStep.COLLECT -> {
@@ -129,48 +135,6 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
 
     private fun current() = run.cards.values.elementAt(run.candidate!!.getInt("id")-1)
 
-    private suspend fun search(query: String) {
-        var p = ui.page(target)
-        if (p.listings().isNotEmpty() && p.searchField?.optString("value") == query) return
-        for (i in 0..4) {
-            if (p.searchField != null && p.globalSearch) break
-            if (ui.act(target,p,ReadAction.SEARCH,q=query)) {
-                p = ui.waitPage(target) { it.searchField != null && it.globalSearch }
-                break
-            }
-            if (!ui.act(target,p,ReadAction.HOME)) {
-                if (!p.cart && !p.detail && p.listings().isEmpty()) throw CompareHold("请打开"+target.title+"首页的全站搜索框")
-                ui.back(target)
-            }
-            p = ui.page(target)
-        }
-        for (i in 1..2) {
-            val field = p.searchField ?: throw CompareHold("请点开全站搜索框")
-            if (!field.optBoolean("focused")) {
-                ui.act(target,p,ReadAction.FOCUS,q=query)
-                p = ui.page(target)
-            }
-            if (p.searchField?.optString("value")==query || ui.act(target,p,ReadAction.TYPE,q=query)) {
-                p = ui.page(target)
-                if (p.searchField?.optString("value")!=query) {
-                    delay(350)
-                    p=ui.page(target)
-                }
-                if (p.searchField?.optString("value") == query &&
-                    ui.act(target,p,ReadAction.SUBMIT,q=query)) {
-                    ui.waitPage(target) { !it.suggestions && (it.listings().isNotEmpty() ||
-                        it.cells.any { n -> n.label.contains("没有找到相关") || n.label.contains("无搜索结果") }) }
-                    return
-                }
-            }
-            log("search attempt=$i focused="+p.searchField?.optBoolean("focused")+" readBack="+
-                (p.searchField?.optString("value")==query)+" submit="+(p.find(ReadAction.SUBMIT)!=null))
-            delay(420)
-            p = ui.page(target)
-        }
-        throw CompareHold("请在${target.title}全站搜索框输入“$query”，点继续")
-    }
-
     private suspend fun collect() {
         val query=product.evidence().getString("query")
         for (i in 0..6) {
@@ -205,7 +169,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         val id=requireNotNull(run.candidate).getInt("id")
         val tag="id=$id rank="+(run.index+1)
         visit.guard()
-        if (!visit.detailSent) {
+        val resuming=visit.detailSent
+        val detail=if (!resuming) {
             var page=ui.page(target)
             // Only leave a confirmed product when advancing to another candidate.
             // Never back out of an unexpected landing to replay a sent click.
@@ -233,23 +198,29 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 if (!ui.act(target,page,ReadAction.BACKWARD)) throw CompareNext("原商品卡片已变化")
                 page=ui.next(target)
             }
-            val detail=ui.waitPage(target,::canInspectDetail)
-            visit.guard()
-            log("candidate_landing $tag kind="+if (detail.sheet) "panel" else "product")
-            val button=detail.find(ReadAction.PANEL)
-            if (!detail.sheet && button!=null) {
-                if (!ui.dispatchVisit(target,detail,ReadAction.PANEL,button) {
-                    log("candidate_dispatch $tag op=panel count=1")
-                }) throw CompareHold("未能打开规格，请核对商品后手动展开")
-                ui.waitPage(target) { it.sheet && canInspectDetail(it) }
-            }
+            ui.waitPage(target,::canInspectDetail)
         } else {
-            // Lost animation/landing callback. Only read the user's current page.
+            // Never re-enter the results loop after a dispatched detail tap.
             val p=ui.page(target)
-            val sameTitle=p.cells.any { it.text.keyText().contains(wanted.title.keyText()) }
-            log("candidate_resume $tag readOnly=true matched="+sameTitle)
-            if (!canInspectDetail(p) || !sameTitle || (run.replay!=null || visit.panelSent) && !p.sheet)
-                throw CompareHold("已点过该商品，不会重复点击。请核对当前商品并展开规格，或跳过")
+            val matched=canInspectDetail(p) && CandidateBinding.matches(wanted,p)
+            log("candidate_resume $tag matched=$matched sheet="+p.sheet+" panelSent="+visit.panelSent)
+            if (!matched) throw CompareHold("无法确认是刚才的商品，请回到该商品详情，或跳过","candidate_unbound")
+            if (visit.panelSent && !p.sheet)
+                throw CompareHold("已点过规格，请手动展开当前商品规格，或跳过","panel_sent")
+            p
+        }
+        visit.cancelLanding()
+        visit.guard()
+        log("candidate_landing $tag kind="+if (detail.sheet) "panel" else "product")
+        val button=detail.find(ReadAction.PANEL)
+        if (!detail.sheet && button!=null && !visit.panelSent) {
+            if (!ui.dispatchVisit(target,detail,ReadAction.PANEL,button) {
+                log("candidate_dispatch $tag op=panel count=1")
+            }) throw CompareHold("未能打开规格，请核对商品后手动展开")
+            ui.waitPage(target) { it.sheet && canInspectDetail(it) }
+            visit.cancelLanding()
+        } else if (resuming && !detail.sheet && run.replay!=null) {
+            throw CompareHold("请手动展开当前商品规格，或跳过","panel_missing")
         }
         visit.guard()
     }
@@ -258,12 +229,14 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         val p = ui.page(target)
         if (!canInspectDetail(p)) throw CompareHold("请回到候选商品详情再继续")
         if (run.replay!=null && !p.sheet) throw CompareHold("请在目标商品点开已选规格后继续")
+        val listing = current().listing
+        if (run.visit.detailSent && run.visit.sentRevision!=run.revision && !CandidateBinding.matches(listing,p))
+            throw CompareHold("无法确认是刚才的商品，请核对规格页，或跳过","candidate_unbound")
         val picture = ui.product(target,p)
         val options = p.options()
         val controls = JSONArray(options.mapIndexed { i,n ->
             JSONObject().put("id",i+1).put("label",p.label(n)).put("selected",n.optBoolean("selected"))
         })
-        val listing = current().listing
         val context = JSONObject().put("source",product.evidence()).put("candidate",run.candidate)
             .put("title",listing.title).put("shop",listing.shop).put("visible",JSONArray(picture.words))
             .put("controls",controls)

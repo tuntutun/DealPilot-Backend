@@ -15,19 +15,19 @@ internal object SearchEntryGuard {
             n.optBoolean("clickable"),n.optBoolean("editable"),n.optBoolean("enabled"),
             r?.optInt("left"),r?.optInt("top"),r?.optInt("right"),r?.optInt("bottom"))
     }
-    private fun home(s: JSONObject): Boolean {
+    fun hasNavigation(s: JSONObject): Boolean {
         val h=s.optInt("height"); val rows=nodes(s)
         if (rows.any { n -> (n.optJSONObject("bounds")?.optInt("top") ?: h) < h*.28 &&
                 (n.optBoolean("editable") || Regex("店内|搜本店|外卖搜索|秒送搜索|小时达搜索|附近门店搜索").containsMatchIn(label(n))) }) return false
         val footer=rows.filter { (it.optJSONObject("bounds")?.optInt("top") ?: 0) > h*.78 }.map(::label)
         return listOf(Regex("首页(?:首页)?(?:已选中|未选中|按钮)*"),Regex("购物车(?:\\d+\\+?)?(?:已选中|未选中|按钮)*"),
-            Regex("我的(?:淘宝|京东)?(?:已选中|未选中|按钮)*")).count { p -> footer.any(p::matches) } >= 2
+            Regex("我的(?:淘宝|天猫|京东)?(?:已选中|未选中|按钮)*")).count { p -> footer.any(p::matches) } >= 2
     }
     fun stable(before: JSONObject, after: JSONObject, target: JSONObject?): Boolean {
         target ?: return false
         if (listOf("packageName","windowId","width","height").any { before.opt(it) != after.opt(it) } ||
             before.optString("packageName") !in setOf("com.jingdong.app.mall","com.taobao.taobao","com.tmall.wireless") ||
-            !home(before) || !home(after)) return false
+            !hasNavigation(before) || !hasNavigation(after)) return false
         val r=target.optJSONObject("bounds") ?: return false
         val w=after.optInt("width"); val h=after.optInt("height")
         if (!target.optBoolean("clickable") || target.optBoolean("editable") || !target.optBoolean("enabled") ||

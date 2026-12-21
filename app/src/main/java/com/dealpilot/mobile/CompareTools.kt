@@ -1,8 +1,6 @@
 package com.dealpilot.mobile
 
-import android.content.Intent
 import android.graphics.Bitmap
-import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,14 +31,18 @@ internal interface ComparePort : ReplayPort {
     fun page(store: Store): ComparePage
     suspend fun cartEntry(site:Store):ComparePage=page(site)
     suspend fun next(store: Store): ComparePage = page(store)
+    suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage = next(store)
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
+    suspend fun launchSearchHome(store: Store) = launch(store)
     suspend fun back(site: Store)
     suspend fun inspectJdLanding(p:ComparePage):JdLanding = JdLanding.UNKNOWN
     suspend fun leaveJdDetail(old:ComparePage, returning:JdSearchReturn) {
         throw CompareHold("请回到京东首页后继续")
     }
     suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject? = old.find(op), q: String = ""): Boolean
+    suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean =
+        act(site,page,ReadAction.SEARCH,entry,q).also { if (it) accepted() }
     suspend fun dispatchVisit(site:Store, old:ComparePage, op:ReadAction, node:JSONObject, accepted:()->Unit):Boolean =
         act(site,old,op,node).also { if (it) accepted() }
     suspend fun product(site: Store, p: ComparePage): ProductRead
@@ -121,9 +123,11 @@ internal class CompareTools(
         if (p.blocked) { block(store); throw CompareExit(store.title+"今天限制访问，已停止") }
         if (p.protected) throw CompareHold("请在"+store.title+"完成登录或验证")
     }
-    override suspend fun next(store: Store): ComparePage {
+    override suspend fun next(store: Store) = searchFrame(store,false)
+
+    override suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage {
         repeat(3) { attempt ->
-            changes.awaitChange()
+            if (!immediate || attempt>0) changes.awaitChange()
             check()
             val start=SystemClock.elapsedRealtime()
             try {
@@ -133,7 +137,7 @@ internal class CompareTools(
                 return p
             } catch (e: CompareHold) {
                 if (attempt==2 || !(e.observation=="tree_timeout" ||
-                        observedSearch && store==Store.JD && e.observation=="window_switch")) throw e
+                        observedSearch && e.observation=="window_switch")) throw e
                 trace("${e.observation} attempt=${attempt+1}")
             } finally {
                 val ms=SystemClock.elapsedRealtime()-start
@@ -171,16 +175,20 @@ internal class CompareTools(
         throw CompareHold("请打开"+store.title+"的对应页面再继续")
     }
 
-    override suspend fun launch(store: Store) {
+    override suspend fun launch(store: Store) = launch(store,searchHome=false)
+    override suspend fun launchSearchHome(store: Store) = launch(store,searchHome=true)
+
+    private suspend fun launch(store: Store, searchHome:Boolean) {
         beforeInteraction()
-        if (withContext(Dispatchers.IO) { service.compareStore() } == store) return
+        if (!ShopLaunch.needsLaunch(searchHome) { withContext(Dispatchers.IO) { service.compareStore() } == store }) return
         check()
+        if (searchHome) service.compareSafety.check(store)
         val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
         expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
-        trace("open_"+store.code)
+        trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
         val start=SystemClock.elapsedRealtime()
-        runCatching { service.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching { service.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
             .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
         trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-start))
         // Wait for the package first. Do not walk the whole tree while the app is starting.
@@ -239,11 +247,18 @@ internal class CompareTools(
         delay(530)
     }
 
-    override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String): Boolean {
+    override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit) =
+        actBound(site,page,ReadAction.SEARCH,entry,q,accepted)
+
+    override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String) =
+        actBound(site,old,op,n,q) {}
+
+    private suspend fun actBound(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String,
+                                 accepted:()->Unit):Boolean {
         n ?: return false
         if (old.pkg != site.pkg) return false
         return try {
-            visible(site,old) { dispatch(site,old,op,n,q) }
+            visible(site,old) { dispatch(site,old,op,n,q,accepted) }
         } catch (hold:CompareHold) {
             // compareMask/rebind reported a switch before any action was sent.
             if (!observedSearch || hold.observation!="window_switch" ||
@@ -327,6 +342,7 @@ internal class CompareTools(
                 check()
                 service.compareTarget(site,old.window,area,field)
                 val sent=service.tapSearchPoint(area,check) {
+                    accepted()
                     expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
                         target,window=old.window,tap=area))
                 }
@@ -340,7 +356,7 @@ internal class CompareTools(
                         view.text?.toString()!=q || view.actionList.none { it.id==enter }) return false
                     enter
                 }
-                ReadAction.TYPE -> AccessibilityNodeInfo.ACTION_SET_TEXT
+                ReadAction.TYPE -> null // Shared editor dispatch below.
                 ReadAction.FOCUS -> AccessibilityNodeInfo.ACTION_FOCUS
                 ReadAction.FORWARD -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                 ReadAction.BACKWARD -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -352,15 +368,14 @@ internal class CompareTools(
                 else -> AccessibilityEvent.TYPE_VIEW_CLICKED
             }
             check()
-            val args = if (op == ReadAction.TYPE) Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,q)
-            } else null
+            if (op==ReadAction.TYPE && (!view.isEditable || !view.isShowingHintText &&
+                    view.text?.isNotBlank()==true && view.text?.toString()!=fresh.optString("value"))) return false
             service.compareTarget(site,old.window,area,field)
             if (event==AccessibilityEvent.TYPE_VIEW_SCROLLED)
                 motion=CompareScroll(SystemClock.uptimeMillis(),op==ReadAction.FORWARD)
             expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
                 old.window,scroll=motion))
-            val dispatched=view.performAction(action,args)
+            val dispatched=if (action==null) view.setEditorText(q) else view.performAction(action)
             // Commit before the animation wait. Cancellation cannot undo a dispatched tap.
             if (dispatched) accepted() else motion?.failedDispatch()
             trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched")
@@ -380,7 +395,7 @@ internal class CompareTools(
                 delay(minOf(60L,left))
                 check()
             }
-        } else if (!observedSearch || op !in setOf(ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME,ReadAction.SEARCH))
+        } else if (!observedSearch || op !in setOf(ReadAction.HOME,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME,ReadAction.SEARCH))
             delay(if (op==ReadAction.FOCUS || op==ReadAction.TYPE) 360 else 620)
         return success
     }
