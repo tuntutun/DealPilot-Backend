@@ -44,7 +44,7 @@ internal interface ComparePort : ReplayPort {
     suspend fun product(site: Store, p: ComparePage): ProductRead
     suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate>
     suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation
-    suspend fun cartEvidence(site: Store, progress: (String)->Unit): CartEvidence =
+    suspend fun cartEvidence(site: Store, progress: (String)->Unit, entry:ComparePage?=null): CartEvidence =
         error("Cart evidence unavailable")
     fun pendingCartRead(site:Store):Boolean=false
     suspend fun supplementTitle(site:Store, evidence:CartEvidence, progress:(String)->Unit):CartEvidence =
@@ -150,7 +150,7 @@ internal class CompareTools(
         return p
     }
     override suspend fun cartEntry(site:Store) =
-        if (site==Store.JD) cartObservation(site,"entry") else page(site)
+        cartObservation(site,"entry")
     override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage {
         val start=SystemClock.elapsedRealtime()
         repeat(14) {
@@ -375,15 +375,16 @@ internal class CompareTools(
         return success
     }
 
-    private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, cartRead:Boolean=false,
+    private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
                                     cards:List<Listing>?=null, process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
+        val cartRead=frames!=null
         fun verify(now:ComparePage) {
             if (cards!=null) {
                 if (!p.sameResults(now,cards,query()))
                     throw CompareHold("搜索结果正在变化，请稍后继续","result_moving")
             } else if (p.identity!=now.identity || p.selected!=now.selected || p.qty!=now.qty ||
                 p.sheet!=now.sheet || p.isCartSurface()!=now.isCartSurface())
-                throw CompareHold("画面或所选商品变了，请确认后继续",if (cartRead) "frame_changed" else "")
+                throw CompareHold("画面或所选商品变了，请确认后继续")
         }
         hide(true)
         val shot=try {
@@ -394,10 +395,18 @@ internal class CompareTools(
         val mask=shot.mask
         try {
             if (cartRead) trace("cart_capture frame=${p.frame} window=${p.window} masks=${mask.layers.size}")
-            val before=service.observeCompare(store,if (cartRead) "before_ocr" else null,trace)
-            check()
-            validate(store,before)
-            verify(before)
+            // An uninterrupted cart sample already starts with a validated tree.
+            // compareImage checks foreground, window and cover before and after
+            // capture. Keep OCR local until the independent trailing tree passes.
+            if (frames==null) {
+                val before=service.observeCompare(store)
+                check()
+                validate(store,before)
+                verify(before)
+            } else {
+                check()
+                validate(store,p)
+            }
             if (bitmap.width!=p.width || bitmap.height!=p.height) CompareForeground.switching()
             val start=SystemClock.elapsedRealtime()
             val result=withContext(Dispatchers.Default) {
@@ -425,7 +434,7 @@ internal class CompareTools(
             val latest=service.observeCompare(store,if (cartRead) "after_ocr" else null,trace)
             check()
             validate(store,latest)
-            verify(latest)
+            if (frames!=null) frames.complete(p,latest) else verify(latest)
             result
         } finally { bitmap.recycle() }
     }
@@ -459,10 +468,10 @@ internal class CompareTools(
         }
     }
 
-    private suspend fun slice(site: Store, p: ComparePage): CartSlice {
+    private suspend fun slice(site: Store, p: ComparePage, frames:CartReadSequence?=null): CartSlice {
         if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate") || p.sheet)
             throw CompareHold("请回到"+site.title+"购物车")
-        return capture(site,p,true) { image,lines,mask ->
+        return capture(site,p,true,frames) { image,lines,mask ->
             val native=mask.visible(p.cells)
             if (CartSku.panel(lines+native,p.width,p.height)!=null) throw CompareHold("请先收起规格面板")
             mask.selectedRow(p.cells+lines,p.width,p.height)
@@ -484,12 +493,13 @@ internal class CompareTools(
     override suspend fun inventory(site: Store, target: CartTarget): Inventory {
         val scan=CartScan(target)
         for (i in 0..11) {
-            val p=page(site)
-            val snapshot=slice(site,p)
+            val frames=CartReadSequence(site)
+            val p=cartObservation(site,"inventory")
+            val snapshot=slice(site,p,frames)
             val result=scan.accept(snapshot)
             if (result!=null) {
-                val next=page(site)
-                if (next.identity!=p.identity || snapshot!=slice(site,next))
+                val next=frames.take() ?: cartObservation(site,"inventory")
+                if (next.identity!=p.identity || snapshot!=slice(site,next,frames))
                     throw CompareHold("购物车正在变化，请等加载完成后继续")
                 trace("inventory rows="+snapshot.rows.size+" selected="+result.selected+" absent="+result.absent)
                 return result
@@ -577,10 +587,11 @@ internal class CompareTools(
         } finally { part.recycle() }
     }
 
-    private suspend fun row(site: Store, p: ComparePage, photo: Boolean, quote: Boolean=false, afterReturn:Boolean=false): RowFrame {
+    private suspend fun row(site: Store, p: ComparePage, photo: Boolean, frames:CartReadSequence,
+                            quote: Boolean=false, afterReturn:Boolean=false): RowFrame {
         if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate"))
             throw CompareHold("请打开"+site.title+"购物车，单独勾选要比的商品")
-        return capture(site,p,true,cartRead=true) { image, lines, mask ->
+        return capture(site,p,true,frames) { image, lines, mask ->
             val native=mask.visible(p.cells)
             if (CartSku.panel(lines+native,p.width,p.height)!=null)
                 throw CompareHold("请先收起规格面板，露出已勾选的商品",if (afterReturn) "sheet_loading" else "")
@@ -593,14 +604,15 @@ internal class CompareTools(
             }
             val item=try { find(cells) } catch (missing: CompareHold) {
                 mask.missing(missing,p.cells+lines,p.width,p.height)
-                val extras=mask.visible(localQty(image,p,cells))
+                if (!missing.observation.startsWith("row_missing ")) throw missing
+                val extras=mask.visible(checkedQuantityCells(image,p,cells,bridge::imageText))
                 try {
                     if (extras.isEmpty()) throw missing
                     find(cells+extras)
                 } catch (failed:CompareHold) {
                     if (quote || afterReturn || failed.restart || !failed.observation.startsWith("row_missing ")) throw failed
                     throw CompareHold(failed.hint,failed.observation,
-                        missingRow=MissingRow(p.window,mask,cells+extras))
+                        missingRow=MissingRow.from(p,mask,cells+extras))
                 }
             }
             mask.row(item,p.width,p.height)
@@ -617,15 +629,16 @@ internal class CompareTools(
     }
 
     override fun pendingCartRead(site:Store)=cartFlow.pending(site)
-    override suspend fun cartEvidence(site:Store,progress:(String)->Unit):CartEvidence =
-        cartFlow.read(this,site,progress)
+    override suspend fun cartEvidence(site:Store,progress:(String)->Unit,entry:ComparePage?):CartEvidence =
+        cartFlow.read(this,site,progress,entry=entry)
     override suspend fun supplementTitle(site:Store,evidence:CartEvidence,progress:(String)->Unit):CartEvidence =
         cartFlow.read(this,site,progress,evidence)
 
     private suspend fun <T:Any> waitForCart(phase:String,hint:String,read:suspend ()->T?) =
         awaitCartRead(phase,SystemClock::elapsedRealtime,trace,{ changes.awaitChange(); check() },hint=hint,sample=read)
 
-    override suspend fun stableRow(site:Store,saved:SkuRow?):CartFrame {
+    override suspend fun stableRow(site:Store,saved:SkuRow?,entry:ComparePage?):CartFrame {
+        val frames=CartReadSequence(site,entry)
         var previous:Pair<ComparePage,RowFrame>?=null
         var prior:SkuRow?=null
         var mismatch=false
@@ -633,9 +646,9 @@ internal class CompareTools(
             info={ it.second.info },trace=trace) { confirm ->
             if (!confirm) previous=null
             val (p,frame)=waitForCart("row","请回到"+site.title+"原购物车，露出已勾选商品") {
-                val current=cartObservation(site,"row")
+                val current=frames.take() ?: cartObservation(site,"row")
                 if (!current.isCartSurface() || current.sheet && saved!=null) return@waitForCart null
-                current to row(site,current,confirm,afterReturn=saved!=null)
+                current to row(site,current,confirm,frames,afterReturn=saved!=null)
             }
             if (saved!=null && !saved.sameProduct(frame.info)) {
                 val item=frame.info
@@ -669,7 +682,7 @@ internal class CompareTools(
         var first=true
         visible(site,screen) {
             if (!first) {
-                val now=row(site,next(site),false).info
+                val now=row(site,cartObservation(site,"recheck"),false,CartReadSequence(site)).info
                 if (!item.stable(now) || title && item.titleBox!=now.titleBox)
                     throw CompareHold("商品行位置变了，请重新核对","row_changed",true)
             }
@@ -678,7 +691,7 @@ internal class CompareTools(
             hide(true)
             try {
                 delay(120)
-                val latest=if (site==Store.JD) cartObservation(site,"rebind") else live(site).page
+                val latest=cartObservation(site,"rebind")
                 service.compareTarget(site,screen.window,box,label)
                 val region=latest.nodes.filter { (if (title) it.box().contains(Box(box.x,box.y,box.x+1,box.y+1))
                     else it.box().contains(box)) && it.optBoolean("clickable") }
@@ -702,14 +715,15 @@ internal class CompareTools(
         var prior:List<Any>?=null
         var misses=0
         var last:ComparePage?=null
+        val frames=CartReadSequence(site)
         return try { waitForCart(if (detail) "detail" else "sheet","还没看到"+site.title+label+"，页面稳定后点继续") {
-            val p=cartObservation(site,if (detail) "detail" else "sheet")
+            val p=frames.take() ?: cartObservation(site,if (detail) "detail" else "sheet")
             last=p
             if (detail && (p.cart || p.headedCart || p.resultsHeader)) {
                 prior=null
                 return@waitForCart null
             }
-            val read=capture(site,p,true,cartRead=true) { image,lines,mask ->
+            val read=capture(site,p,true,frames) { image,lines,mask ->
                 val words=mask.visible(p.cells)+lines
                 if (detail) {
                     if (!CartTitle.productPage(p,words)) return@capture null
@@ -751,7 +765,7 @@ internal class CompareTools(
     override suspend fun leaveVisit(site:Store,read:CartVisitRead,sent:()->Unit) {
         beforeInteraction()
         val p=waitForCart("before_back","正在等待原窗口稳定，请稍后继续") {
-            if (site==Store.JD) cartObservation(site,"before_back") else page(site)
+            cartObservation(site,"before_back")
         }
         if (p.identity!=read.page.identity || p.selected!=read.page.selected || p.qty!=read.page.qty ||
             p.nodes.isEmpty() || p.sheet!=read.page.sheet || p.isCartSurface()!=read.page.isCartSurface() ||
@@ -766,9 +780,13 @@ internal class CompareTools(
     }
 
     override suspend fun cartTotal(site: Store, row: SkuRow): Long? {
+        val frames=CartReadSequence(site)
         return try {
             observeCartRows<SkuRow>(site,row,quote=true,info={ it },trace=trace) {
-                row(site,next(site),false,quote=true).info
+                changes.awaitChange()
+                check()
+                val current=frames.take() ?: cartObservation(site,"total")
+                row(site,current,false,frames,quote=true).info
             }.total
         } catch (e: CompareHold) {
             if (e.observation!="unstable_total") throw e

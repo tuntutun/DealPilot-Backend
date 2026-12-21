@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
-                            retry_after, safe_checkpoint, write_record)
+                            safe_checkpoint, write_record)
 
 
 # Keep the title supplement to product text. Do not forward UI controls, account
@@ -96,9 +96,7 @@ class CompareSession:
         self.interrupted = True
         self.paused = now - (elapsed - lost + item['idle'])
         self.deadline = self.paused + item['remaining'] - lost
-        self.side_end = self.paused + item['side'] - lost
         self.on_target = item['onTarget']
-        self.source_left, self.target_left = item['sourceLeft'], item['targetLeft']
 
     def _save(self, *, start=None, stop=None):
         if not (start or stop or self.instance):
@@ -110,8 +108,9 @@ class CompareSession:
             active = dict(task=self.task, instance=self.instance, source=self.origin,
                           target=self.destination, mode=self.mode, observing=self.observing,
                           revision=self.revision, calls=self.count, checkpoint=self.checkpoint,
-                          remaining=self.deadline-end, side=self.side_end-end, idle=now-end,
-                          onTarget=self.on_target, sourceLeft=self.source_left, targetLeft=self.target_left,
+                          # Keep the protocol-2 fields readable by an older worker on rollback.
+                          remaining=self.deadline-end, side=self.deadline-end, idle=now-end,
+                          onTarget=self.on_target, sourceLeft=self.deadline-end, targetLeft=self.deadline-end,
                           paused=self.paused is not None, savedAt=wall,
                           lease=max(0, self.lease_end-now), issued=sorted(self.issued),
                           retired=sorted(self.retired))
@@ -161,10 +160,9 @@ class CompareSession:
                             revision=self.revision, calls=self.count, step=self.checkpoint.get('step', ''),
                             checkpoint=self.checkpoint, sameInstance=self.instance == instance,
                             remainingMs=max(0, int(1000*(self.deadline-end))),
-                            sideMs=max(0, int(1000*(self.side_end-end))),
+                            sideMs=max(0, int(1000*(self.deadline-end))),
                             leaseMs=max(0, int(1000*(self.lease_end-now))) if self.paused is None else 0,
-                            canRecover=bool(self.instance and self.paused is not None and self.side_end > end and
-                                            self.source_left > 0 and self.target_left > 0 and
+                            canRecover=bool(self.instance and self.paused is not None and self.deadline > end and
                                             not (written or busy) and self.count < 11))
         return response
 
@@ -201,13 +199,10 @@ class CompareSession:
         if previous.get('pending') and (mode != 'cartReplay' or req.get('reviewed') != previous['pending']):
             return dict(self._status(), ok=False, error='pending',
                         operation=previous['pending'], target=previous['target'])
-        now = self.wall()
+        # Retain accepted IDs for replay protection, including across worker restarts.
         events = self.ledger.data['starts']
         if any(key == req['task'] for key, _ in events):
             return denied('stale')
-        wait = retry_after(events, now)
-        if wait:
-            return dict(denied('limit'), retryAfterMs=wait)
         if previous.get('pending'):
             self._record(dict(previous, pending='', outcome='reviewed'))
         self.instance, self.origin, self.destination, self.mode = instance, origin, other, mode
@@ -228,8 +223,7 @@ class CompareSession:
         self.issued = set()
         self.source_selection = None
         self.deadline = self.clock() + 180
-        self.on_target, self.source_left, self.target_left = False, 45, 135
-        self.side_end = self.clock() + self.source_left
+        self.on_target = False
         self.candidates = set()
         self._update(req)
         self._save(start=self.task)
@@ -256,7 +250,7 @@ class CompareSession:
         # No UI selector, coordinate or price is ever accepted from the model.
         op, key = req.get('kind'), req.get('operation', '')
         if (not self.replay or self.paused is not None or self.pending or self.revision != req['revision']
-                or now >= self.side_end or op not in ('add', 'check') or not re.fullmatch('[0-9a-f]{32}', key)
+                or now >= self.deadline or op not in ('add', 'check') or not re.fullmatch('[0-9a-f]{32}', key)
                 or not self.plan or req.get('target') != self.destination or req.get('candidate') != self.chosen
                 or req.get('qty') != self.source_selection['qty']):
             return denied('scope')
@@ -299,12 +293,7 @@ class CompareSession:
         # Explicit cold resume. Reacquire original evidence. Neither prior approval
         # nor recovery parameters can authorize a cart mutation.
         self.deadline += now - self.paused
-        if self.on_target:
-            self.target_left = self.side_end - self.paused
-        else:
-            self.source_left = self.side_end - self.paused
         self.on_target = False
-        self.side_end = min(self.deadline, now + self.source_left)
         self.paused = self.retry_row = self.source_selection = None
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
@@ -356,15 +345,12 @@ class CompareSession:
         self.revision = req['revision']
         if self.paused is not None:
             self.deadline += now - self.paused
-            self.side_end += now - self.paused
             self.paused = None
         if cmd == 'pause':
             self.paused = now
         elif cmd == 'target':
             self.phase = 'cart_match' if self.cart_mode and not self.replay else 'rank'
             self.on_target = True
-            self.source_left = max(0, self.side_end-now)
-            self.side_end = min(self.deadline, now + self.target_left)
             if self.instance and self.replay:
                 # No verified source price means reference-only, even if a
                 # previous heartbeat or a recovered checkpoint had a price.
@@ -376,7 +362,6 @@ class CompareSession:
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
-            self.side_end = min(self.deadline, self.side_end, now + 45)
         self._update(req)
         if self.instance:
             self.lease_end = now + LEASE_SECONDS if self.paused is None else 0
@@ -437,7 +422,7 @@ class CompareSession:
                 return self._control(req, now)
             if self.paused is not None or req['revision'] != self.revision or self.pending:
                 return denied('stale')
-            if self.count >= 11 or now >= min(self.deadline, self.side_end):
+            if self.count >= 11 or now >= self.deadline:
                 return denied('budget')
             stage, data = req['stage'], req['context']
             extra = self.replay and self.phase == 'panel' and self.plan and stage in ('preadd', 'cart_match')
@@ -517,7 +502,7 @@ class CompareSession:
                     paths.append(str(path))
                 with self.lock:
                     self._expire(self.clock())
-                    remaining = int((min(self.deadline, self.side_end) - self.clock()) * 1000)
+                    remaining = int((self.deadline - self.clock()) * 1000)
                     if self.pending != key or remaining < 500:
                         return denied('stale')
                     self.count += 1
@@ -530,7 +515,7 @@ class CompareSession:
                 provider_ms = round((time.monotonic() - provider_start) * 1000)
                 with self.lock:
                     self._expire(self.clock())
-                    if self.pending != key or self.clock() >= min(self.deadline, self.side_end):
+                    if self.pending != key or self.clock() >= self.deadline:
                         return denied('stale')
                     result, issue = None, 'provider'
                     try:
@@ -547,7 +532,7 @@ class CompareSession:
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
                         if (self.observing and stage == 'selection' and self.retry_row is None
-                                and self.count < 11 and self.side_end - self.clock() > 2):
+                                and self.count < 11 and self.deadline - self.clock() > 2):
                             self.retry_row = anchor
                             return dict(receipt, retrySelection=True, issue=issue)
                         return dict(receipt, ok=False, error='model', issue=issue)

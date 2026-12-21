@@ -164,7 +164,9 @@ class CompareHarnessTest {
             }
             return true
         }
-        override suspend fun cartEvidence(site: Store,progress: (String)->Unit):CartEvidence {
+        override suspend fun cartEvidence(site: Store,progress: (String)->Unit,entry:ComparePage?):CartEvidence {
+            assertEquals(site.pkg,requireNotNull(entry).pkg)
+            assertTrue(entry.isCartSurface())
             assertEquals(if (site==orig)"sourceCart" else "targetCart",scene)
             opened+=site
             val sku=if (site==orig)"黑色 42" else "曜石黑 EU42"

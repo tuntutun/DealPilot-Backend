@@ -75,20 +75,20 @@ class CompareRulesTest {
     @Test fun deadlineDoesNotResetForCandidateChangesOrPause() {
         var t=0L
         val clock=CompareClock { t }
-        t=44999
-        assertEquals(1L,clock.remaining)
+        t=49999
+        assertEquals(130001L,clock.remaining)
         clock.switch()
-        t=45000
+        t=50000
         clock.switch()
-        assertEquals(134999L,clock.remaining)
+        assertEquals(130000L,clock.remaining)
         clock.pause()
         t+=299999
         assertFalse(clock.expiredPause())
-        assertEquals(134999L,clock.remaining)
+        assertEquals(130000L,clock.remaining)
         t++
         assertTrue(clock.expiredPause())
         clock.resume()
-        t+=134999
+        t+=130000
         assertEquals(0L,clock.remaining)
     }
     @Test fun onlyExplicitConflictingSizesBlockAModelDecision() {

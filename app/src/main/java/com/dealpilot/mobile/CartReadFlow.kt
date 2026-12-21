@@ -10,7 +10,7 @@ internal data class OptionsRead(val selected:List<String>, val visible:List<Stri
 internal data class CartVisitRead(val page:ComparePage, val title:TitleRead?=null, val options:OptionsRead?=null)
 
 internal interface CartReadPort {
-    suspend fun stableRow(site:Store, saved:SkuRow?):CartFrame
+    suspend fun stableRow(site:Store, saved:SkuRow?, entry:ComparePage?=null):CartFrame
     suspend fun openCartVisit(site:Store, frame:CartFrame, kind:CartVisit, sent:()->Unit)
     suspend fun observeVisit(site:Store, kind:CartVisit, row:SkuRow):CartVisitRead
     suspend fun leaveVisit(site:Store, read:CartVisitRead, sent:()->Unit)
@@ -34,11 +34,12 @@ internal class CartReadFlow {
         return page.cells.any { CartSku.checkoutCount(it,page.width,page.height)!=null }
     }
 
-    suspend fun read(ui:CartReadPort, site:Store, progress:(String)->Unit, supplement:CartEvidence?=null):CartEvidence {
+    suspend fun read(ui:CartReadPort, site:Store, progress:(String)->Unit, supplement:CartEvidence?=null,
+                     entry:ComparePage?=null):CartEvidence {
         val pending=visit
         if (pending!=null && pending.site!=site) throw CompareHold("请回到刚才的购物车")
         progress(if (pending==null) "正在确认"+site.title+"勾选的商品和件数" else "继续核对"+site.title+"刚才的商品")
-        var frame=pending?.frame ?: ui.stableRow(site,supplement?.row)
+        var frame=pending?.frame ?: ui.stableRow(site,supplement?.row,entry)
         var title=pending?.title
         suspend fun open(kind:CartVisit) {
             if (visit!=null) return
