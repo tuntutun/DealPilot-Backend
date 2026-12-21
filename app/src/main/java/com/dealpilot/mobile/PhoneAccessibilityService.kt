@@ -60,8 +60,14 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     // Read-only observations traverse the remote node tree off the overlay thread.
     // Mutable snapshot state and action verification stay on the service thread.
-    internal suspend fun observeCompare(site: Store): ComparePage {
-        val (root,list)=withContext(Dispatchers.IO) { compareTree(site) }
+    internal suspend fun observeCompare(site: Store, cartPhase:String?=null,
+                                         trace:(String)->Unit={}): ComparePage {
+        val read=if (site==Store.JD && cartPhase!=null) CartTreeRead(cartPhase,android.os.Build.VERSION.SDK_INT) else null
+        val (root,list)=try {
+            withContext(Dispatchers.IO) { compareTree(site,read) }
+        } finally {
+            if (read!=null) trace(read.summary())
+        }
         return compareSnapshot(site,root,list)
     }
 
@@ -80,7 +86,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         return ComparePage(state,++compareFrame,jdWindows.matches(site,root.windowId))
     }
 
-    private fun compareTree(site: Store): Pair<AccessibilityNodeInfo,List<Node>> {
+    private fun compareTree(site: Store, cartRead:CartTreeRead?=null): Pair<AccessibilityNodeInfo,List<Node>> {
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
         if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
         val windows=windows
@@ -92,7 +98,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             CompareForeground.otherApp(site,w.root?.packageName?.toString())
         if (!root.refresh()) CompareForeground.switching()
         CompareForeground.verify(site,app.id,root.windowId,root.packageName?.toString())
-        val list = nodes(root, deadline=android.os.SystemClock.elapsedRealtime()+2400)
+        val list = nodes(root, deadline=android.os.SystemClock.elapsedRealtime()+CartTreeRead.STANDARD_MS, cartRead=cartRead)
         if (list.any { it.live.isPassword }) throw CompareHold("请先完成登录或验证")
         for (n in list) if (n.live.isEditable) {
             n.json.put("hintShown",n.live.isShowingHintText)
@@ -175,7 +181,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             val check=CartSpecArrow.find(prior.width,prior.height,test,image::getPixel) ?: return false
             if (check!=arrow) return false
         } finally { image.recycle() }
-        val last=comparePage(site).page
+        val last=if (site==Store.JD) observeCompare(site,"spec_check") else comparePage(site).page
+        guard()
         if (!allowed(last) || current.selected!=last.selected || current.qty!=last.qty) return false
         compareTarget(site,last.window,arrow,"灰色规格箭头")
         return dispatchCompareMark(arrow,guard,onDispatch)
@@ -199,7 +206,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
         } finally { shot.bitmap.recycle() } ?: return false
         guard()
-        val last=comparePage(site).page
+        val last=if (site==Store.JD) observeCompare(site,"title_check") else comparePage(site).page
+        guard()
         val bound=CartTitleGuard.target(site,current,last,row,fresh) ?: return false
         if (!bound.contains(Box(title.x,title.y,title.x+1,title.y+1)) || compareCovered(last.state,title)) return false
         val mask=compareMask(site,last.window)
@@ -281,7 +289,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit,
                                       trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) },
                                       page: ComparePage?=null, mode:ShotMode=ShotMode.AUTO,
-                                      marker:CompareProbe.Marker?=null, buffers:WindowBufferPolicy?=null): CompareShot =
+                                      marker:CompareProbe.Marker?=null, buffers:WindowBufferPolicy?=null,
+                                      cartRead:Boolean=false): CompareShot =
         captureWithRetry(trace) { attempt ->
             val requested=when {
                 page==null -> ShotMode.DISPLAY
@@ -295,7 +304,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (wait>0) delay(wait)
                 guard()
                 if (attempt>1 || chosen==ShotMode.DISPLAY && page!=null && android.os.Build.VERSION.SDK_INT>=34) {
-                    val fresh=observeCompare(site)
+                    val fresh=observeCompare(site,if (cartRead) "shot_retry" else null,trace)
                     guard()
                     if (fresh.blocked) throw CompareExit(site.title+"今天限制访问，已停止")
                     if (fresh.protected) throw CompareHold("请先完成登录或验证")
@@ -546,13 +555,16 @@ class PhoneAccessibilityService : AccessibilityService() {
     private var lastGuidedReadonly = false
     private val readonlyOfferSession = ReadonlyOfferSession()
     private val maxNodes = 600
-    private fun nodes(root: AccessibilityNodeInfo?, diagnostics: JSONObject? = null, deadline: Long? = null): List<Node> {
-        fun checkBudget() {
-            if (deadline!=null && android.os.SystemClock.elapsedRealtime()>=deadline)
-                throw CompareHold("页面加载较慢，请等加载好后继续","tree_timeout")
-        }
+    private fun nodes(root: AccessibilityNodeInfo?, diagnostics: JSONObject? = null, deadline: Long? = null,
+                      cartRead:CartTreeRead?=null): List<Node> {
         if (root == null) return emptyList()
         val result = mutableListOf<Node>()
+        val startedAt=android.os.SystemClock.elapsedRealtime()
+        fun checkBudget() {
+            if (cartRead!=null) cartRead.check(android.os.SystemClock.elapsedRealtime()-startedAt,result.size)
+            else if (deadline!=null && android.os.SystemClock.elapsedRealtime()>=deadline)
+                throw CompareHold("页面加载较慢，请等加载好后继续","tree_timeout")
+        }
         var visited = 0
         var maxDepthSeen = 0
         var nodeLimitHit = false
@@ -599,8 +611,10 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             NodeChildTraversal.forEach(node.childCount, { checkBudget(); result.size >= maxNodes },
                 { if (diagnostics != null) nodeLimitHit = true }) { index ->
-                val started = if (diagnostics != null) android.os.SystemClock.elapsedRealtime() else 0L
-                val child = node.getChild(index)
+                val started = if (diagnostics != null || cartRead!=null) android.os.SystemClock.elapsedRealtime() else 0L
+                val child=if (android.os.Build.VERSION.SDK_INT>=33 && cartRead!=null)
+                    node.getChild(index,cartRead.prefetch) else node.getChild(index)
+                cartRead?.child(android.os.SystemClock.elapsedRealtime()-started,child==null)
                 if (diagnostics != null) {
                     val elapsed = android.os.SystemClock.elapsedRealtime() - started
                     childReads++
@@ -612,6 +626,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
         }
         visit(root, 0, null)
+        if (cartRead!=null) checkBudget()
         diagnostics?.put("visited_nodes", visited)?.put("emitted_nodes", result.size)
             ?.put("max_depth_seen", maxDepthSeen)
             ?.put("node_limit", maxNodes)?.put("depth_limit", 40)

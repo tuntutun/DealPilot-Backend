@@ -80,6 +80,10 @@ internal class CartReadFlow {
     }
 }
 
+internal suspend fun ComparePort.readCartEntry(site:Store, log:(String)->Unit):ComparePage =
+    awaitCartRead("entry", { System.nanoTime()/1_000_000 },log,{ kotlinx.coroutines.delay(120) },
+        hint="请等"+site.title+"购物车打开后继续") { cartEntry(site) }
+
 /** A navigation can change window ID, invalidate the root or briefly expose the old cart.
  * Retry reads only. The caller never wraps tap/back, access checks or model requests here. */
 internal suspend fun <T:Any> awaitCartRead(
@@ -88,21 +92,30 @@ internal suspend fun <T:Any> awaitCartRead(
 ):T {
     val start=now()
     var attempts=0
+    var treeFailure:CompareHold?=null
     while (attempts<18 && (attempts==0 || now()-start<timeout)) {
-        if (attempts>0) pause()
+        if (attempts>0) {
+            pause()
+            if (now()-start>=timeout) break
+        }
         attempts++
+        treeFailure=null
         val value=try { sample() } catch (e:CompareHold) {
             if (e.restart || e.observation !in transientCartRead) throw e
             trace("cart_wait phase=$phase attempt=$attempts issue="+e.observation)
+            if (e.observation=="tree_timeout") treeFailure=e
             null
         }
         if (value!=null) {
             trace("cart_ready phase=$phase attempts=$attempts ms="+(now()-start))
             return value
         }
+        // A full retry cannot fit in a short remainder. Report a native read
+        // timeout separately from a missing product row or an unopened cart.
+        if (treeFailure!=null && timeout-(now()-start)<CartTreeRead.STANDARD_MS) break
     }
     trace("cart_timeout phase=$phase attempts=$attempts ms="+(now()-start))
-    throw CompareHold(hint,"cart_timeout_$phase")
+    throw CompareHold(treeFailure?.hint ?: hint,"cart_timeout_$phase")
 }
 
 internal val transientCartRead=setOf("window_switch","tree_timeout","window_moving","frame_changed","sheet_loading")

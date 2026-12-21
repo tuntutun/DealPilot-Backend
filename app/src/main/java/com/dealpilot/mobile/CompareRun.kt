@@ -345,8 +345,7 @@ internal class CompareHarness(private val run: CompareRun,private val ui: Compar
     private suspend fun cartSelection(site: Store): CartEvidence {
         if (ui.pendingCartRead(site)) return ui.cartEvidence(site,status)
         fun inCart(p: ComparePage) = p.isCartSurface()
-        var page=awaitCartRead("entry", { System.nanoTime()/1_000_000 },log,{ delay(120) },
-            hint="请等"+site.title+"购物车打开后继续") { ui.page(site) }
+        var page=ui.readCartEntry(site,log)
         if (!inCart(page)) {
             status("正在打开"+site.title+"购物车")
             if (page.sheet) throw CompareHold("请先收起规格面板，再打开"+site.title+"购物车")

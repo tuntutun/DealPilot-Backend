@@ -22,6 +22,10 @@ internal object CompareProbe {
     fun enabled(context:Context) = BuildConfig.DEBUG && android.os.Build.VERSION.SDK_INT>=34 &&
         System.currentTimeMillis()-File(context.cacheDir,"compare-probe").lastModified() in 0L..600_000L
 
+    // The cart probe can involve seven independent native reads plus two OCR passes.
+    fun timeout(context:Context):Long =
+        if (File(context.cacheDir,"compare-probe").readText().trim()=="cart") 40_000L else 18_000L
+
     private data class Sample(val lines:Set<String>,val elapsed:Long,val engine:String,
                               val panel:Boolean,val inCover:Int,val anchors:Int,val matches:Int,
                               val landing:JdLanding?)
@@ -53,7 +57,9 @@ internal object CompareProbe {
     suspend fun run(phone:PhoneAccessibilityService, site:Store, check:()->Unit):String {
         check()
         if (!enabled(phone)) throw CompareHold("请重新打开对比工具")
-        if (File(phone.cacheDir,"compare-probe").readText().trim()!="marker") return pair(phone,site,check,null)
+        val mode=File(phone.cacheDir,"compare-probe").readText().trim()
+        if (mode=="cart") return cart(phone,site,check)
+        if (mode!="marker") return pair(phone,site,check,null)
         val p=phone.observeCompare(site)
         check()
         if (p.protected || p.blocked) throw CompareHold("请回到购物页面")
@@ -73,6 +79,35 @@ internal object CompareProbe {
             delay(200)
             return pair(phone,site,check,Marker(v))
         } finally { wm.removeViewImmediate(v) }
+    }
+
+    /** Run the production read through both row observations, stopping before any
+     * navigation. No cart image, OCR text, title, quantity or price goes in this log. */
+    private suspend fun cart(phone:PhoneAccessibilityService,site:Store,check:()->Unit):String {
+        if (site!=Store.JD) throw CompareHold("请先打开京东购物车")
+        val id=UUID.randomUUID().toString().replace("-","")
+        val file=File(phone.filesDir,"compare-probes/$id.log")
+        file.parentFile?.mkdirs()
+        fun log(message:String) { file.appendText(System.currentTimeMillis().toString()+" "+message+"\n") }
+        val allowed=setOf("cart_tree","cart_wait","cart_timeout","cart_ready","shot","ocr","capture","cart_capture")
+        val trace:(String)->Unit={ line -> if (line.substringBefore(' ') in allowed) log(line) }
+        val ui=CompareTools(phone,check,{}, { error("read only") }, {},trace)
+        log("start task=$id site=jd version="+BuildConfig.VERSION_NAME+" mode=cart")
+        try {
+            val entry=ui.readCartEntry(site,trace)
+            if (!entry.isCartSurface() || entry.sheet) throw CompareHold("请先打开京东购物车","not_cart")
+            log("cart_entry window="+entry.window)
+            val frame=ui.stableRow(site,null)
+            check()
+            if (frame.page.identity!=entry.identity || !frame.row.stable(frame.prior))
+                throw CompareHold("购物车页面发生变化","row_changed")
+            log("complete cart=true stable=true")
+            return id.take(10)
+        } catch (e:Exception) {
+            val code=(e as? CompareHold)?.observation?.substringBefore(' ').orEmpty()
+            log("aborted reason="+e.javaClass.simpleName+" code="+code)
+            throw e
+        } finally { log("end") }
     }
 
     private suspend fun pair(phone:PhoneAccessibilityService,site:Store,check:()->Unit,marker:Marker?):String {
