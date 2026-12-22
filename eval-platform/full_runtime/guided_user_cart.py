@@ -357,6 +357,35 @@ def read(runtime, task_id, guide, frame, current, model=True):
     return facts
 
 
+def footer_price_selection(rows, words, facts):
+    """Bind the one ticked row by price: the footer says "结算(1)" and one row shows that total.
+
+    Colour-free evidence beside the checkbox pixels. It may settle an unproved
+    tick (state None) or corroborate a proved one; it never overrides a pixel
+    "unticked" and is skipped when prices repeat or more than one row is ticked.
+    Taobao rows often show the pre-discount price, so no match is not evidence.
+    """
+    from guided_offer_regions import local_records
+    total, count = facts.get('cart_total_minor'), facts.get('selected_count')
+    if type(total) is not int or count != 1:
+        rows[:] = [r for r in rows if r.get('selected') is not None]
+        return
+    def prices(row):
+        found = set()
+        for record in local_records(row.get('row_bounds') or [0, 0, 0, 0], words):
+            for value in re.findall(r'[¥￥]\s*([0-9]+\.[0-9]{2})', record['text']):
+                found.add(int(round(float(value) * 100)))
+        return found
+    matching = [row for row in rows if total in prices(row)]
+    if len(matching) == 1:
+        row = matching[0]
+        if row.get('selected') is None:
+            row.update(selected=True, selection_basis='footer_total_match')
+        elif row.get('selected') is True:
+            row['selection_basis'] = 'checkbox_and_footer_total'
+    rows[:] = [r for r in rows if r.get('selected') is not None]
+
+
 def _model_rows(runtime, task_id, platform, frame, words, facts, rows, current):
     """One strict image read of the cart rows; the footer total only from its own evidence."""
     try:
@@ -380,7 +409,9 @@ def _model_rows(runtime, task_id, platform, frame, words, facts, rows, current):
         if not model.get('visible_items') and model.get('product_title'):
             model['visible_items'] = [model.copy()]
         if not rows:
-            rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop, partial_details=True)
+            rows = visible_image_rows(model, words, frame, runtime.text_reader.read_crop, partial_details=True,
+                                      allow_unknown=True)
+            footer_price_selection(rows, words, facts)
         selected=[row for row in rows if row.get('selected') is True]
         # A pixel candidate must not silently replace the model's independently
         # read selected item. Keep the separately verified basket amount, but
@@ -426,7 +457,8 @@ def _complete(facts, rows, words, frame, unchanged, previous, user_handoff, fing
     if len(items) == 1 and count == 1:
         facts.update({key: items[0].get(key) for key in ('title','spec','quantity','shop')})
     # Threshold reductions are recorded beside the footer total, never subtracted from it.
-    facts['threshold_promotions'] = promotions.read(frame, words, frame['observation_id'],facts.get('footer_ocr_records',[]))
+    found = promotions.read(frame, words, frame['observation_id'],facts.get('footer_ocr_records',[]))
+    facts['threshold_promotions'] = promotions.attribute(found, [item.get('row_bounds') for item in items])
 
 
 def read_items_later(runtime, task_id, platform, frame, facts, current):

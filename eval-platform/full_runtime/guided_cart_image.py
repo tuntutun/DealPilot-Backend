@@ -9,8 +9,17 @@ from guided_offer_regions import local_records, valid_records, fragment_matches
 from guided_offer_surface import inside
 
 
+def _selected_fill(red, green, blue):
+    """A vivid checkbox fill of any hue: Taobao orange, JD red (255,16,36 in the 0.6.0 run).
+
+    The shape, not the brand colour, decides: a solid saturated disc in the
+    checkbox column with a white tick is checked; a grey ring is unchecked.
+    """
+    return max(red,green,blue)>=180 and max(red,green,blue)-min(red,green,blue)>=120
+
+
 def checkbox_state(frame, bounds):
-    """Recognize only a small ring or filled orange checkbox in the row gutter."""
+    """Recognize only a small grey ring or a solid vivid (any hue) checkbox in the row gutter."""
     from PIL import Image
     if not isinstance(bounds, list) or len(bounds) != 4 or not all(type(v) is int for v in bounds):
         return None
@@ -22,7 +31,7 @@ def checkbox_state(frame, bounds):
     with Image.open(frame['screenshot_path']) as im:
         im=im.convert('RGB').crop(bounds).resize((32,32))
         pixels=list(im.getdata())
-        orange=sum(red>180 and 30<green<190 and blue<130 and red>green*1.2 for red,green,blue in pixels)
+        orange=sum(_selected_fill(red,green,blue) for red,green,blue in pixels)
         if orange > 32*32*.3:
             return True
         center=[im.getpixel((x,y)) for x in range(11,21) for y in range(11,21)]
@@ -149,7 +158,7 @@ def _gutter_boxes(path, modified, size, width, height):
         for y in range(im.height):
             for x in range(im.width):
                 r,g,b=pixels[x,y]
-                if r>180 and 30<g<190 and b<130 and r>g*1.2:
+                if _selected_fill(r,g,b):
                     kinds[(x,y)]='fill'
                 elif max(r,g,b)-min(r,g,b)<25 and 70<(r+g+b)/3<230:
                     kinds[(x,y)]='ring'
@@ -274,7 +283,7 @@ def _stepper_quantities(records, frame, rect):
     return found
 
 
-def visible_partial_row(model, words, frame, read_crop=None):
+def visible_partial_row(model, words, frame, read_crop=None, allow_unknown=False):
     """Keep independently proved visible fields without granting selection rights.
 
     A bad colour OCR must not discard a proved title and checkbox. Missing
@@ -284,7 +293,18 @@ def visible_partial_row(model, words, frame, read_crop=None):
     candidate,reason=_geometry(model,words,frame,title,True,False,partial_details=True)
     if reason:return None
     rect=candidate['row_bounds'];local=local_records(rect,words);w,h=frame['width'],frame['height']
-    anchors=[r for r in local if r['bounds'][0]>=w*.2 and pages.cart_name_matches(title,r['text'])]
+    anchors=sorted([r for r in local if r['bounds'][0]>=w*.2 and pages.cart_name_matches(title,r['text'])],
+                   key=lambda r:r['bounds'][1])
+    # A model title can span the title line and the SKU line below it (JD
+    # 0.6.0: "小佩…MAX2 锂电款" + "【可沸水清洁】无线饮水..."). Only different
+    # lines stacked directly under each other, left-aligned, are one heading;
+    # a repeated title line is still ambiguous.
+    keys=[re.sub(r'[\W_]+','',a['text']) for a in anchors]
+    if len(anchors)>1 and not any(x in y for i,x in enumerate(keys) for j,y in enumerate(keys) if i!=j) \
+            and all(b['bounds'][1]-a['bounds'][3]<=(a['bounds'][3]-a['bounds'][1])*1.6
+                              and abs(b['bounds'][0]-a['bounds'][0])<=w*.05
+                              for a,b in zip(anchors,anchors[1:])):
+        anchors=anchors[:1]
     if len(anchors)!=1:return None
     # A model rectangle can straddle the preceding item's controls and this
     # item's title. Re-anchor the read-only window to the observed title before
@@ -293,7 +313,12 @@ def visible_partial_row(model, words, frame, read_crop=None):
     rect=[rect[0],max(rect[1],heading[1]-line//2),rect[2],min(rect[3],heading[3]+int(h*.18))]
     local=local_records(rect,words)
     box=_checkbox(frame,rect);selected=checkbox_state(frame,box) if box else None
-    if selected is None or (box[1]+box[3])/2<heading[1]-line*.5:return None
+    if box and (box[1]+box[3])/2<heading[1]-line*.5:return None
+    if selected is None:
+        # The tick state is unproved; a caller may still bind it from the
+        # footer total (see guided_user_cart.footer_price_selection).
+        if not allow_unknown:return None
+        box=None
     configs=[str(v['value']) for v in model.get('configuration',[]) if v.get('value')]
     spec='、'.join(configs) if configs and all(_configuration_matches(v,local,title) for v in configs) else None
     qty=model.get('quantity');found=_stepper_quantities(local,frame,rect);crop_used=False

@@ -127,3 +127,35 @@ def test_bad_screenshot_reported(setup):
     assert any(e.get('file') == 'screen-a.png' for e in s['errors'])
     done = db.case(db.one("SELECT * FROM cases WHERE task_id='T-DONE'"))
     assert [e['stage'] for e in done['evidence']] == ['checkout']
+
+
+def test_offer_reader_screens_come_from_the_task_context(tmp_path):
+    """0.6.0+: a scan read by one offer_reader call saves no per-screen page_info input."""
+    t = task('T-BATCH', 'COMPLETED')
+    t['context']['guided_readings'] = {
+        'source': {'offers': {'section': 'offers', 'ref': 'o1'}, 'offers:2': {'section': 'offers', 'ref': 'o2'},
+                   'detail': {'section': 'detail', 'ref': 'd1'}, 'cart': {'section': 'cart', 'ref': 'c1'},
+                   'offers:gone': {'section': 'offers', 'ref': 'missing'}, 'offers:bad': {'section': 'offers', 'ref': '../x'}},
+        'target': {'offers': {'ref': 'o3'}}}
+    reader_input = json.dumps({'subtask': 'READ_OFFER_SCREENS', 'platform': 'JD', 'frames': [{'frame': 'F1', 'lines': []}]})
+    files = {'T-BATCH': {**{f'screen-{r}.png': png('red') for r in ('o1', 'o2', 'o3', 'd1', 'c1')},
+                         'input-r9.json': reader_input.encode(), 'input-r2.json': page_info('CART_FACTS', 'c1')}}
+    devices = tmp_path / 'devices'
+    make_device(devices, 'phone-a', [t], files)
+    out = tmp_path / 'out'
+    assert phone_sync.export(devices, None, out, now=NOW)['exported'] == 1
+    meta = json.loads((out / 'phone-a' / 'T-BATCH' / 'phone_case.json').read_text())
+    got = {e['file']: (e['stage'], e['subtask']) for e in meta['evidence']}
+    assert got == {'screen-o1.png': ('offer', 'READ_OFFER_SCREENS'), 'screen-o2.png': ('offer', 'READ_OFFER_SCREENS'),
+                   'screen-o3.png': ('offer', 'READ_OFFER_SCREENS'), 'screen-c1.png': ('checkout', 'CART_FACTS')}
+    assert meta['format'] == phone_sync.FORMAT == 2
+
+
+def test_format_change_reexports_unchanged_tasks(setup):
+    devices, out = setup
+    phone_sync.export(devices, None, out, now=NOW)
+    path = out / 'phone-a' / 'T-DONE' / 'phone_case.json'
+    meta = json.loads(path.read_text()); meta['format'] = 1
+    path.write_text(json.dumps(meta))
+    assert phone_sync.export(devices, None, out, now=NOW)['exported'] == 1
+    assert json.loads(path.read_text())['format'] == phone_sync.FORMAT
