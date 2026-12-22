@@ -10,7 +10,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal data class CompareLive(val page: ComparePage, val views: Map<String, AccessibilityNodeInfo>)
-internal data class ProductRead(val crop: ByteArray, val words: List<String>)
+internal data class ProductRead(val crop: ByteArray, val words: List<String>,
+                                val localEvidence:List<Cell> = emptyList())
 internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val sheetPhoto: ByteArray,
                                 val selected: List<String>, val visible: List<String>,
                                 val titles: List<String> = emptyList(), val detailPhoto: ByteArray? = null,
@@ -30,6 +31,7 @@ internal data class ExpectedEvent(val site: Store, val type: Int, val until: Lon
 internal interface ComparePort : ReplayPort {
     fun page(store: Store): ComparePage
     suspend fun cartEntry(site:Store):ComparePage=page(site)
+    suspend fun cartSheetVisible(site:Store,page:ComparePage):Boolean=false
     suspend fun next(store: Store): ComparePage = page(store)
     suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage = next(store)
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
@@ -46,6 +48,7 @@ internal interface ComparePort : ReplayPort {
     suspend fun dispatchVisit(site:Store, old:ComparePage, op:ReadAction, node:JSONObject, accepted:()->Unit):Boolean =
         act(site,old,op,node).also { if (it) accepted() }
     suspend fun product(site: Store, p: ComparePage): ProductRead
+    suspend fun recoveryProduct(site:Store,p:ComparePage):ProductRead = product(site,p)
     suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate>
     suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation
     suspend fun cartEvidence(site: Store, progress: (String)->Unit, entry:ComparePage?=null): CartEvidence =
@@ -155,6 +158,11 @@ internal class CompareTools(
         validate(site,p)
         return p
     }
+    override suspend fun cartSheetVisible(site:Store,page:ComparePage):Boolean =
+        capture(site,page,true,CartReadSequence(site)) { _,lines,mask ->
+            CartSku.panel(mask.visible(page.cells)+lines,page.width,page.height)!=null
+        }
+
     override suspend fun cartEntry(site:Store) =
         cartObservation(site,"entry")
     override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage {
@@ -191,17 +199,12 @@ internal class CompareTools(
         runCatching { service.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
             .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
         trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-start))
-        // Wait for the package first. Do not walk the whole tree while the app is starting.
-        repeat(22) {
-            changes.awaitChange()
-            check()
-            if (withContext(Dispatchers.IO) { service.compareStore() } == store) {
-                check()
-                trace("foreground "+store.code+" ms="+(SystemClock.elapsedRealtime()-start))
-                return
-            }
+        val probe=LaunchForeground(SystemClock::elapsedRealtime)
+        val ready=probe.await(changes,check) {
+            withContext(Dispatchers.IO) { service.launchForeground(store,probe) }
         }
-        throw CompareHold("请打开"+store.title+"后继续")
+        trace("foreground "+store.code+" ms="+(SystemClock.elapsedRealtime()-start)+" ready=$ready "+probe.summary())
+        if (!ready) throw CompareHold("请打开"+store.title+"后继续")
     }
 
     override suspend fun inspectJdLanding(p:ComparePage):JdLanding {
@@ -444,7 +447,7 @@ internal class CompareTools(
                         if (!cartRead) throw e
                         throw CompareHold("截图已取得，暂时无法识别文字","ocr_error")
                     }
-                    trace("ocr frame="+p.frame+" method="+shot.mode+" lines="+text.length()+
+                    trace("ocr frame="+p.frame+" method="+shot.mode+" engine="+bridge.lastOcrEngine+" lines="+text.length()+
                         " ms="+(SystemClock.elapsedRealtime()-start))
                     mask.visible(CompareImages.ocr(text))
                 } else emptyList()
@@ -464,23 +467,31 @@ internal class CompareTools(
         } finally { bitmap.recycle() }
     }
 
-    override suspend fun product(site: Store, p: ComparePage): ProductRead {
+    override suspend fun product(site:Store,p:ComparePage) = readProduct(site,p,false)
+    override suspend fun recoveryProduct(site:Store,p:ComparePage) = readProduct(site,p,true)
+
+    private suspend fun readProduct(site:Store,p:ComparePage,recovery:Boolean):ProductRead {
         if (!p.detail || p.cart || p.headedCart) throw CompareHold("请先打开商品详情或规格面板")
-        return capture(site,p,p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12) { picture, lines, mask ->
+        return capture(site,p,recovery || p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12) { picture, lines, mask ->
             val all = mask.visible(p.cells) + lines
             val box = CompareImages.productBox(p, all)
             mask.readRegion(box,if (p.sheet) "规格面板" else "商品主图",p.cells,all,p.sheet)
             p.cells.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
                 .forEach { mask.requireVisible(it.rect,"已选规格") }
-            val stop = all.filter { it.y > p.height*.18 && Regex("为你推荐|猜你喜欢|看了又看").containsMatchIn(it.text) }
-                .minOfOrNull { it.rect.top } ?: p.height
+            val stop=CandidateBinding.productEnd(all,p.height)
             val facts = all.filter { it.y < stop && it.y > p.height*.04 && ComparePage.safeText(it.text) &&
                 (it.rect.overlaps(box) || it.selected || it.checked == true || ComparePage.shopName.matches(it.label) ||
                     it.label.startsWith("已选") || it.label.startsWith("数量") ||
                     !p.sheet && it.text.length in 8..80 && it.y < minOf(box.bottom + p.height*.23,p.height*.72)) }
                 .map { it.text }.distinct().take(32)
-            if (facts.isEmpty() && p.selected.isEmpty()) throw CompareHold("请回到商品主图或展开已选规格")
-            ProductRead(CompareImages.crop(picture,box,all),facts)
+            if (!recovery && facts.isEmpty() && p.selected.isEmpty()) throw CompareHold("请回到商品主图或展开已选规格")
+            // Keep coordinates locally. A recommendation below the title is never identity proof.
+            val evidence=if (!recovery) emptyList() else lines.filter {
+                it.y<stop && it.y>p.height*.04 && ComparePage.safeText(it.text) &&
+                    (it.rect.overlaps(box) || ComparePage.shopName.matches(it.label) ||
+                        it.text.length in 5..120 && it.y < minOf(box.bottom+p.height*.23,p.height*.72))
+            }
+            ProductRead(CompareImages.crop(picture,box,all),facts,evidence)
         }
     }
 

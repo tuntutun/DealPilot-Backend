@@ -56,6 +56,55 @@ class CompareWindowReadTest {
         assertNull(windowPlacement(display,Box(-1,0,1279,2772),1280,2772))
     }
 
+    @Test fun cartWindowUsesPixelEvidenceForPaddingAndKeepsTouchGuards() {
+        // Synthetic alpha only. The two device logs supply dimensions and overlay bounds.
+        val tile=Box(104,104,1384,2876)
+        val sheetPixels=tile.copy(top=1160)
+        fun resolve(sheet:Box, stray:Pair<Int,Int>?=null) =
+            cartWindowCrop(Store.TB,display,display,1488,2980) { area ->
+                val pixels=IntArray(area.width*area.height)
+                if (area.overlaps(sheet)) {
+                    val from=maxOf(area.left,sheet.left)-area.left
+                    val to=minOf(area.right,sheet.right)-area.left
+                    for (y in maxOf(area.top,sheet.top) until minOf(area.bottom,sheet.bottom)) {
+                        val offset=(y-area.top)*area.width
+                        pixels.fill(-1,offset+from,offset+to)
+                    }
+                }
+                if (stray!=null && stray.first in area.left until area.right && stray.second in area.top until area.bottom)
+                    pixels[(stray.second-area.top)*area.width+stray.first-area.left]=0x01000000
+                pixels
+            }
+        val crop=requireNotNull(resolve(sheetPixels))
+        assertEquals(tile,crop)
+        assertEquals(display,windowPlacement(display,display,crop.width,crop.height))
+        val buffers=WindowBufferPolicy()
+        buffers.observed(Store.TB,3911,display,display,crop.width,crop.height)
+        assertEquals(ShotMode.AUTO,buffers.mode(Store.TB,3911,display,display))
+        for (area in listOf(Box(0,2221,157,2378),Box(1123,1957,1280,2114))) {
+            val physical=CompareMask(display,listOf(left.copy(box=area)))
+            assertFalse(physical.forWindowRead().covers(area))
+            assertThrows(CompareObstruction::class.java) { physical.requireVisible(area,"点击位置") }
+        }
+        for (stray in listOf(103 to 1500,1384 to 1722,701 to 103,828 to 2876))
+            assertNull(resolve(sheetPixels,stray))
+        for (wrong in listOf(Box(0,0,1488,2980),sheetPixels.copy(left=105),sheetPixels.copy(right=1383),
+            sheetPixels.copy(bottom=2875),sheetPixels.copy(top=2850),Box(0,0,0,0)))
+            assertNull(resolve(wrong))
+    }
+
+    @Test fun cartPaddingIsNotGuessedForOtherGeometryOrPlatforms() {
+        fun reject(site:Store,w:Int,h:Int,pane:Box=display) {
+            assertNull(cartWindowCrop(site,display,pane,w,h) { error("unexpected pixel read") })
+        }
+        reject(Store.JD,1488,2980)
+        reject(Store.TB,1488,2980,display.copy(top=120))
+        reject(Store.TB,1280,2772)
+        reject(Store.TB,1487,2979)
+        reject(Store.TB,1488,2982)
+        reject(Store.TB,2560,4052)
+    }
+
     @Test fun windowEvidenceIsSeparateFromPhysicalTouch() {
         val keyboard=CompareLayer(32,2,CoverSource.KEYBOARD,Box(0,2080,1280,2772))
         val app=CompareLayer(2964,1,CoverSource.OTHER,Box(0,152,1279,438))

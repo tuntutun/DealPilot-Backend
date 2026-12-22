@@ -10,8 +10,11 @@ internal object CandidateBinding {
     private val suffix=Regex("""(?<![a-z0-9])([a-z]{1,8}\d{4})\s+(\d{3})(?![a-z0-9])""")
     private val edition=Regex("""(?<![a-z0-9])(?:pro|max|ultra|mini|lite|plus)(?![a-z0-9])""")
     private val accessory=Regex("适用|兼容|替换|配件|保护套|手机壳|贴膜|钢化膜|鞋带|鞋垫")
-    private val shopBadge=Regex("""^(?:超级店|本周上新|逛过的店|店铺粉丝[\d.]+万?)""")
-    private val recommendations=setOf("猜你喜欢","看了又看","为你推荐","商品推荐")
+    private val shopBadge=Regex("""^(?:超级店|本周上新|逛过的店|\d{1,2}年老店|店铺粉丝\d+(?:\.\d+)?[千万]?)""")
+    private val recommendations=Regex("猜你喜欢|看了又看|为你推荐|商品推荐|相似商品|商品评价|图文详情")
+    fun productEnd(cells:List<Cell>,height:Int)=cells.asSequence()
+        .filter { recommendations.containsMatchIn(it.label) && (it.y>height*.18 || it.label !in setOf("商品评价","图文详情")) }
+        .minOfOrNull { it.rect.top } ?: height
 
     private fun normalize(s:String)=suffix.replace(Normalizer.normalize(s,Normalizer.Form.NFKC).lowercase()) {
         it.groupValues[1]+"-"+it.groupValues[2]
@@ -20,36 +23,58 @@ internal object CandidateBinding {
         it.first() in 'a'..'z' && it.count(Char::isDigit)>=3
     }.toSet()
 
-    fun matches(wanted:Listing,p:ComparePage):Boolean {
+    // Only normalize listing decorations for read-only comparisons. Payment and
+    // cart operations must still prove the merchant from the actual live store.
+    fun shopKey(raw:String):String {
+        val label=GuidedSurface.navigationLabel(raw)
+        val name=label.replaceFirst(shopBadge,"").trim()
+        return (if (ComparePage.shopName.matches(name)) name else label).storeKey()
+    }
+
+    enum class Evidence(val hint:String) {
+        MATCH(""), PAGE("当前页面无法核对"), SHOP("店铺不一致"), MODEL("商品型号不一致"),
+        VARIANT("版本或商品类型不一致"), MISSING("缺少可核对的商品名称或型号"), AMBIGUOUS("候选含多个型号")
+    }
+
+    // Do not allow a title from the previous frame to prove a replacement
+    // product in the same Activity. This is local and only used on recovery.
+    fun anchors(p:ComparePage)=p.cells.filter {
+        it.y<p.height*.90 && it.label.length in 4..160 && it.label.none { c -> c=='¥' || c=='￥' }
+    }.map { it.label to it.rect }.toSet()
+
+    fun inspect(wanted:Listing,p:ComparePage,ocr:List<Cell> = emptyList()):Evidence {
         if (!p.detail || p.isCartSurface() || p.blocked || p.protected || p.resultsHeader ||
             !p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") ||
-            !p.sheet && ComparePopup.modal(p)) return false
-        val end=p.cells.filter { it.label in recommendations }.minOfOrNull { it.y } ?: p.height
-        val words=p.cells.filter { it.y<end && it.y<p.height*.90 && it.label.length in 1..160 }
-            .map { it.label }
-        val shops=words.filter { ComparePage.shopName.matches(it) }.map { it.storeKey() }.distinct()
-        val shop=wanted.shop.replaceFirst(shopBadge,"").storeKey()
+            !p.sheet && ComparePopup.modal(p)) return Evidence.PAGE
+        val cells=p.cells+ocr
+        val end=productEnd(cells,p.height)
+        val words=cells.filter { it.y<end && it.y<p.height*.90 && it.label.length in 1..160 }
+            .map { it.label }.distinct()
+        val shops=words.filter { ComparePage.shopName.matches(it) }.map(::shopKey).distinct()
+        val shop=shopKey(wanted.shop)
         val sameShop=shop.isNotBlank() && shops.singleOrNull()==shop
-        if (shops.size>1 || shops.isNotEmpty() && shop.isNotBlank() && !sameShop) return false
-
+        if (shops.size>1 || shops.isNotEmpty() && shop.isNotBlank() && !sameShop) return Evidence.SHOP
         val title=normalize(wanted.title)
         val codes=models(title)
-        if (title.keyText().length<5 || codes.size>1) return false
+        if (codes.size>1) return Evidence.AMBIGUOUS
+        if (title.keyText().length<5) return Evidence.MISSING
         val lines=words.filterNot { ComparePage.shopName.matches(it) }.map(::normalize)
-        // A conflicting suffix, a longer code or a recommended alternative
-        // cannot establish continuity even if one text contains the title.
-        if (codes.isNotEmpty() && lines.flatMap(::models).toSet()!=codes) return false
-        return lines.any { line ->
-            if (edition.findAll(title).map { it.value }.toSet()!=edition.findAll(line).map { it.value }.toSet() ||
-                accessory.containsMatchIn(line)!=accessory.containsMatchIn(title)) return@any false
-            if (line.keyText()==title.keyText() && (p.sheet || sameShop)) return@any true
-            val code=codes.singleOrNull() ?: return@any false
-            if (code !in models(line)) return@any false
-            // Several sellers can offer an identical model. With the store
-            // obscured, also require a distinctive part of the product name.
+        val seen=lines.flatMap(::models).toSet()
+        if (codes.isNotEmpty() && seen.any { it !in codes }) return Evidence.MODEL
+        val code=codes.singleOrNull()
+        val variants=edition.findAll(title).map { it.value }.toSet()
+        var match=false
+        for (line in lines) {
+            val exact=line.keyText()==title.keyText()
+            if (!exact && (code==null || code !in models(line))) continue
+            if (variants!=edition.findAll(line).map { it.value }.toSet() ||
+                accessory.containsMatchIn(line)!=accessory.containsMatchIn(title)) return Evidence.VARIANT
+            if (exact && (p.sheet || sameShop)) match=true
+            if (code==null || code !in models(line)) continue
             val name=title.replace(code,"").keyText()
             val text=line.replace(code,"").keyText()
-            sameShop || code.length>=6 && name.windowed(5).any { text.contains(it) }
+            if (sameShop || code.length>=6 && name.windowed(5).any { text.contains(it) }) match=true
         }
+        return if (match && (codes.isEmpty() || seen==codes)) Evidence.MATCH else Evidence.MISSING
     }
 }

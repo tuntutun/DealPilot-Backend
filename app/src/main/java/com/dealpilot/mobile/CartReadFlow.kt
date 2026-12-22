@@ -85,6 +85,26 @@ internal suspend fun ComparePort.readCartEntry(site:Store, log:(String)->Unit):C
     awaitCartRead("entry", { System.nanoTime()/1_000_000 },log,{ kotlinx.coroutines.delay(120) },
         hint="请等"+site.title+"购物车打开后继续") { cartEntry(site) }
 
+/** During cart recovery a WebView sheet can expose just a few anonymous
+ * nodes. Inspect once locally instead of waiting for a non-existent cart tab.
+ * Pixels here may explain a blocked entry, never authorize a tap or prove a cart. */
+internal suspend fun ComparePort.checkSparseEntry(site:Store,first:ComparePage,log:(String)->Unit):ComparePage {
+    fun sparse(p:ComparePage)=p.pkg==site.pkg && p.nodes.size<=4 && p.state.optBoolean("screenReady") &&
+        !p.state.optBoolean("truncated") && !p.isCartSurface() && !p.sheet && !p.detail &&
+        !p.protected && !p.blocked && !p.resultsHeader && p.find(ReadAction.CART)==null
+    if (site==Store.JD || !sparse(first)) return first
+    val start=System.nanoTime()
+    val second=next(site)
+    if (first.identity!=second.identity || !sparse(second)) return second
+    val sheet=cartSheetVisible(site,second)
+    val fresh=next(site)
+    log("cart_entry sparse nodes=${second.nodes.size} sheet=$sheet window=${second.window} "+
+        "ms="+(System.nanoTime()-start)/1_000_000)
+    if (fresh.identity!=second.identity || !sparse(fresh)) return fresh
+    if (sheet) throw CompareHold("请先收起${site.title}规格面板，露出原购物车后继续","cart_sheet_visible")
+    return fresh
+}
+
 /** A navigation can change window ID, invalidate the root or briefly expose the old cart.
  * Retry reads only. The caller never wraps tap/back, access checks or model requests here. */
 internal suspend fun <T:Any> awaitCartRead(

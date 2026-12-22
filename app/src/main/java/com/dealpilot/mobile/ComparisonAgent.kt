@@ -43,16 +43,20 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
     protected suspend fun cartEntry(site:Store, first:ComparePage?=null):ComparePage {
         fun inCart(p: ComparePage) = p.isCartSurface()
         var page=first ?: ui.readCartEntry(site,log)
+        if (!inCart(page) && run.reselected && site==source)
+            page=ui.checkSparseEntry(site,page,log)
         if (!inCart(page)) {
             status("正在打开"+site.title+"购物车")
             if (page.sheet) throw CompareHold("请先收起规格面板，再打开"+site.title+"购物车")
             if (page.find(ReadAction.CART)==null) {
-                page=try { ui.waitPage(site) { inCart(it) || it.find(ReadAction.CART)!=null } }
+                log("cart_entry waiting nodes=${page.nodes.size} window=${page.window}")
+                page=try { ui.waitPage(site) { inCart(it) || it.sheet || it.find(ReadAction.CART)!=null } }
                 catch (e: CompareHold) {
                     if (!e.hint.contains("对应页面")) throw e
                     throw CompareHold("请打开"+site.title+"购物车，只勾选要核对的商品")
                 }
             }
+            if (page.sheet) throw CompareHold("请先收起规格面板，再打开"+site.title+"购物车")
             if (!inCart(page)) {
                 if (!ui.act(site,page,ReadAction.CART))
                     throw CompareHold("请打开"+site.title+"购物车，露出已勾选的商品")

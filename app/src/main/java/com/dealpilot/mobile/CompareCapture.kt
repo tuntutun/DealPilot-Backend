@@ -88,6 +88,29 @@ internal enum class ShotMode { AUTO, WINDOW, DISPLAY }
 internal fun windowPlacement(display:Box, pane:Box, w:Int, h:Int):Box? =
     pane.takeIf { w>0 && h>0 && display.contains(it) && it.width==w && it.height==h }
 
+/** Some full-screen cart dialogs use a surface larger than their window. Equal
+ * excess alone proves nothing. Require an entirely transparent outer frame and
+ * a sheet meeting both side edges and the bottom at exactly the proposed inset.
+ * The sheet may leave the top of the window transparent. No stretching. */
+internal fun cartWindowCrop(site:Store, display:Box, pane:Box, w:Int, h:Int,
+                            pixels:(Box)->IntArray):Box? {
+    val extra=w-pane.width
+    if (site!=Store.TB || pane!=display || pane.left!=0 || pane.top!=0 ||
+        extra!=h-pane.height || extra%2!=0 || extra !in 2..minOf(384,pane.width/4,pane.height/4)) return null
+    val pad=extra/2
+    val crop=Box(pad,pad,w-pad,h-pad)
+    fun clear(area:Box)=pixels(area).all { it ushr 24 == 0 }
+    if (!clear(Box(0,0,w,pad)) || !clear(Box(0,crop.bottom,w,h)) ||
+        !clear(Box(0,pad,pad,crop.bottom)) || !clear(Box(crop.right,pad,w,crop.bottom))) return null
+    val left=pixels(Box(pad,pad,pad+1,crop.bottom))
+    val right=pixels(Box(crop.right-1,pad,crop.right,crop.bottom))
+    val bottom=pixels(Box(pad,crop.bottom-1,crop.right,crop.bottom))
+    // Reject empty, translated or partially animated sheets and isolated specks.
+    if (bottom.count { it ushr 24 == 255 } < pane.width/2 ||
+        left.indices.count { left[it] ushr 24 == 255 && right[it] ushr 24 == 255 } < pane.height/4) return null
+    return crop
+}
+
 /** A window capture excludes independent system surfaces. Keep the IME, other
  * application windows and unidentified overlays out of the readable area. The
  * physical mask is always queried separately before a touch. */

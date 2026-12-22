@@ -21,6 +21,21 @@ class CandidateVisitTest {
         private var frame=0L
         var visibleTitle=title
         var visibleShop=shop
+        var ocrTitle=""
+        var reads=0
+        var onCapture:()->Unit={}
+        var onFresh:()->Unit={}
+        override suspend fun next(store:Store):ComparePage {
+            onFresh()
+            return page(store)
+        }
+        override suspend fun recoveryProduct(site:Store,p:ComparePage):ProductRead {
+            reads++
+            onCapture()
+            val cells=if (ocrTitle.isEmpty()) emptyList() else listOf(Cell(ocrTitle,Box(20,350,850,420)))
+            return ProductRead(byteArrayOf(42),listOf(ocrTitle),cells)
+        }
+        override fun encode(bytes:ByteArray)="photo"
         init {
             task.clock.switch()
             task.step=CompareStep.NEXT
@@ -89,6 +104,18 @@ class CandidateVisitTest {
             task.revision++
         }
 
+        suspend fun expectPending(reason:String="待核") {
+            try { nextStep(); fail("unverified item advanced") }
+            catch (end:CompareExit) {
+                assertTrue(end.hint,end.hint.contains(reason))
+                assertTrue(end.hint.contains("待核"))
+                assertFalse(task.written)
+                assertNull(task.replay!!.plan)
+                assertEquals(0,task.visit.moves)
+                assertEquals(0,task.index)
+            }
+        }
+
         suspend fun resumeAndHold():CompareHold {
             try { nextStep(); error("unexpectedly advanced") }
             catch (e:CompareHold) {
@@ -133,7 +160,7 @@ class CandidateVisitTest {
             phone.interrupted()
             for (scene in listOf(Scene.LIST,Scene.MOVED,Scene.DETAIL,Scene.WRONG_SHEET)) {
                 phone.scene=scene
-                phone.resumeAndHold()
+                if (scene==Scene.LIST || scene==Scene.MOVED) phone.resumeAndHold() else phone.expectPending()
             }
             phone.scene=Scene.SHEET
             phone.nextStep()
@@ -160,8 +187,8 @@ class CandidateVisitTest {
             // A second pause, now while reading the sheet, must rebind too.
             phone.task.revision++
             phone.scene=Scene.WRONG_SHEET
-            try { phone.nextStep(); fail("wrong item reached panel read") }
-            catch (e:CompareHold) { assertEquals("candidate_unbound",e.observation) }
+            phone.expectPending("型号不一致")
+            assertEquals(0,phone.reads)
         }
     }
 
@@ -170,7 +197,8 @@ class CandidateVisitTest {
         phone.interrupted()
         phone.scene=Scene.DETAIL
         phone.visibleTitle="新款 IM4136-501"
-        repeat(6) { assertEquals("panel_sent",phone.resumeAndHold().observation) }
+        phone.expectPending("规格入口已点过")
+        assertEquals(0,phone.reads)
         phone.scene=Scene.SHEET
         phone.visibleTitle="运动训练篮球鞋 IM4136-501"
         phone.visibleShop=""
@@ -184,13 +212,105 @@ class CandidateVisitTest {
         phone.interrupted()
         phone.scene=Scene.DETAIL
         phone.visibleShop="另一家旗舰店"
-        assertEquals("candidate_unbound",phone.resumeAndHold().observation)
+        phone.expectPending("店铺不一致")
+        assertEquals(0,phone.reads)
         phone.visibleShop=phone.shop
         for (label in listOf("IM4136","IM4136-5010","IM4136-100","IM4136-501 IM4136-100",
             "IM4136-501 Pro","适用 IM4136-501 鞋带","男子运动训练篮球鞋")) {
             phone.visibleTitle=label
-            assertEquals("candidate_unbound",phone.resumeAndHold().observation)
+            phone.expectPending()
         }
         assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+    }
+
+    @Test fun missingTitleGetsOneVisualReadAndATerminalReasonWithoutAnotherClick()=runBlocking {
+        for (site in Store.entries) {
+            val phone=Phone(site,ReadAction.DETAIL)
+            phone.interrupted()
+            phone.scene=Scene.SHEET
+            phone.visibleTitle="尺码"
+            phone.expectPending("缺少可核对")
+            assertEquals(1,phone.reads)
+            assertEquals(3,phone.events.count { it.startsWith("candidate_resume ") })
+            assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+        }
+    }
+
+    @Test fun settledTitleOrVisualTitleCanRebindButSwitchedWindowCannot()=runBlocking {
+        for (site in Store.entries) for (scenario in listOf("settled","ocr","changed","replaced")) {
+            val phone=Phone(site,ReadAction.DETAIL,"男子篮球训练跑鞋 IM4136-405 43","6年老店运动专营店")
+            phone.interrupted()
+            phone.scene=Scene.SHEET
+            phone.visibleTitle="尺码"
+            phone.visibleShop="运动专营店"
+            phone.ocrTitle="男子篮球训练跑鞋 IM4136 405"
+            var frames=0
+            if (scenario=="settled") phone.onFresh={ if (++frames==2) phone.visibleTitle=phone.ocrTitle }
+            if (scenario=="changed" || scenario=="replaced") {
+                phone.onCapture={
+                    if (scenario=="changed") phone.scene=Scene.LIST else phone.visibleTitle="另一双无型号鞋子"
+                }
+                assertEquals("candidate_window_changed",phone.resumeAndHold().observation)
+            } else {
+                phone.nextStep()
+                assertEquals(CompareStep.PANEL,phone.task.step)
+            }
+            assertEquals(if (scenario=="settled") 0 else 1,phone.reads)
+            assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+        }
+    }
+
+    @Test fun recommendationAndReviewTextCannotIdentifyAnUnknownProduct() {
+        val phone=Phone(Store.JD,ReadAction.DETAIL)
+        phone.scene=Scene.SHEET
+        phone.visibleTitle="尺码"
+        val p=phone.page(Store.JD)
+        for (label in listOf("相似商品 4 件","图文详情","精选商品推荐","商品评价(121)","为你推荐更多")) {
+            val lines=listOf(Cell(label,Box(30,400,300,450)),Cell(phone.title,Box(30,470,580,520)))
+            assertEquals(CandidateBinding.Evidence.MISSING,CandidateBinding.inspect(
+                phone.task.cards.values.elementAt(6).listing,p,lines))
+        }
+    }
+
+    @Test fun visualProofFailureEndsOnlyForInsufficientEvidence()=runBlocking {
+        for (issue in listOf("product_region","jd_verification","window_switch")) {
+            val phone=Phone(Store.JD,ReadAction.DETAIL)
+            phone.interrupted()
+            phone.scene=Scene.SHEET
+            phone.visibleTitle="尺码"
+            phone.onCapture={ throw CompareHold("模拟中断",issue) }
+            if (issue=="product_region") phone.expectPending("规格区域")
+            else assertEquals(issue,phone.resumeAndHold().observation)
+            assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+            assertEquals(1,phone.reads)
+        }
+    }
+
+    @Test fun recoveredSheetReusesVerifiedImageForExactlyOnePanelRequest()=runBlocking {
+        val phone=Phone(Store.JD,ReadAction.DETAIL,"男子篮球训练跑鞋 IM4136-405 43","6年老店运动专营店")
+        phone.interrupted()
+        phone.scene=Scene.SHEET
+        phone.task.pause=""
+        phone.visibleTitle="尺码"
+        phone.visibleShop="运动专营店"
+        phone.ocrTitle="男子篮球训练跑鞋 IM4136 405"
+        var calls=0
+        val agent=JdReproductionAgent(ComparisonSession(phone.task,phone,{ method,req ->
+            assertEquals("compare_vision",method)
+            assertEquals("panel",req.getString("stage"))
+            assertEquals("photo",req.getJSONArray("crops").getString(1))
+            assertTrue(req.getJSONObject("context").getJSONArray("visible").toString().contains("IM4136"))
+            calls++
+            JSONObject().put("calls",3).put("result",JSONObject().put("match","same")
+                .put("item","IM4136-405").put("shop","运动专营店").put("specs",JSONArray(listOf("43")))
+                .put("needsEvidence",true).put("optionIds",JSONArray()))
+        },{},{}))
+        assertNull(agent.executeStep())
+        assertNull(agent.executeStep())
+        assertEquals(CompareStep.INVENTORY,phone.task.step)
+        assertEquals(1,calls)
+        assertEquals(1,phone.reads)
+        assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+        assertFalse(phone.task.written)
     }
 }
