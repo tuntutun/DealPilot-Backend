@@ -13,6 +13,7 @@ from PIL import Image
 
 from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
                             safe_checkpoint, write_record)
+from .compare_runs import CompareRuns
 
 
 # Keep the title supplement to product text. Do not forward UI controls, account
@@ -86,6 +87,7 @@ class CompareSession:
         self.interrupted = False
         self.checkpoint = {}
         self.ledger = ComparisonLedger(self.directory)
+        self.runs = CompareRuns(self.directory, wall)
         if self.ledger.data['current']:
             self._restore(self.ledger.data['current'])
             self._save()
@@ -189,6 +191,7 @@ class CompareSession:
             if self.source_selection:
                 data.update(selection_summary(self.source_selection))
             self.checkpoint = data
+            self.runs.checkpoint(self.task, data)
 
     def _admit(self, req):
         origin, other = req.get('source'), req.get('target')
@@ -239,6 +242,8 @@ class CompareSession:
         self.deadline = self.clock() + 180
         self.on_target = False
         self.candidates = set()
+        self.runs.start(self.task, mode=mode, source=origin, target=other, add=self.add, check=self.check,
+                        observing=self.observing, instance=instance)
         self._update(req)
         self._save(start=self.task)
         return self._receipt()
@@ -248,6 +253,7 @@ class CompareSession:
 
     def _end(self, stop=None):
         self.ark.cancel('compare-' + self.task)
+        self.runs.end(self.task, (stop or {}).get('state', 'ended'), self.count)
         self.task = self.pending = self.paused = self.source_selection = None
         self._save(stop=stop)
         self.instance, self.checkpoint = '', {}
@@ -276,6 +282,7 @@ class CompareSession:
                 return denied('stale')
             history[key] = dict(request=self._receipt_key(req), calls=self.count)
             self._record(dict(log, pending='', outcome=req['outcome'], receipts=history))
+            self.runs.operation(self.task, dict(operation=key, kind=op, outcome=req['outcome']))
         else:
             if self.observing and (not self.source_selection['modelKnown'] or self.plan.get('needsEvidence')):
                 return denied('scope')
@@ -291,6 +298,8 @@ class CompareSession:
                 return denied('scope')
             self._record(dict(task=self.task, operation=key, kind=op, candidate=self.chosen, target=self.destination,
                               qty=req['qty'], pending=key, outcome='pending', receipts=history))
+            self.runs.operation(self.task, dict(operation=key, kind=op, candidate=self.chosen,
+                                                target=self.destination, qty=req['qty'], outcome='pending'))
             self.issued.add(op)
             self.audit = None
             self._save()
@@ -506,12 +515,13 @@ class CompareSession:
             if has_detail:
                 prompt = detail_title_prompt(stage, prompt)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
-                paths = []
+                paths, crops = [], []
                 for i, raw in enumerate(req['crops']):
                     if not isinstance(raw, str) or not 1 <= len(raw) <= 1600000:
                         return denied('images')
                     path = Path(folder) / ('%d.jpg' % i)
-                    path.write_bytes(base64.b64decode(raw, validate=True))
+                    crops.append(base64.b64decode(raw, validate=True))
+                    path.write_bytes(crops[-1])
                     with Image.open(path, formats=('JPEG',)) as image:
                         if image.width * image.height > 1600000:
                             return denied('images')
@@ -523,6 +533,7 @@ class CompareSession:
                     if self.pending != key or remaining < 500:
                         return denied('stale')
                     self.count += 1
+                    number = self.count
                     self._save()
                 provider_start = time.monotonic()
                 response = self.ark.answer(dict(task_id='compare-' + req['task'], request_id=key,
@@ -530,9 +541,14 @@ class CompareSession:
                     images=paths, direct_image_result=True, request_budget_ms=min(24000, remaining),
                     max_output_tokens=2500 if stage == 'rank' else 1800 if mapped else 850))
                 provider_ms = round((time.monotonic() - provider_start) * 1000)
+                record = dict(stage=stage, mapped=mapped, site=site, request_id=key, data=data,
+                              instructions=prompt, schema=schema, crops=crops, response=response,
+                              provider_ms=provider_ms)
                 with self.lock:
+                    task = self.task
                     self._expire(self.clock())
                     if self.pending != key or self.clock() >= self.deadline:
+                        self.runs.call(task, number, result=None, issue='stale', **record)
                         return denied('stale')
                     result, issue = None, 'provider'
                     try:
@@ -546,6 +562,7 @@ class CompareSession:
                         issue = {'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
                                  'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
+                    self.runs.call(self.task, number, result=result, issue=None if result is not None else issue, **record)
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
                         if (self.observing and stage == 'selection' and self.retry_row is None

@@ -65,7 +65,8 @@ def setup(tmp_path, monkeypatch):
 def test_export_layout(setup):
     devices, out = setup
     s = phone_sync.export(devices, None, out, now=NOW)
-    assert s == {'exported': 3, 'unchanged': 0, 'running': 1, 'duplicate': 0, 'errors': []}
+    assert s == {'exported': 3, 'unchanged': 0, 'running': 1, 'duplicate': 0, 'errors': [],
+                 'compare': {'exported': 0, 'unchanged': 0, 'running': 0, 'errors': []}}
     d = out / 'phone-a' / 'T-DONE'
     meta = json.loads((d / 'phone_case.json').read_text())
     assert [(e['file'], e['stage']) for e in meta['evidence']] == [('screen-a.png', 'offer'), ('screen-b.png', 'checkout')]

@@ -13,9 +13,15 @@ old on-phone history uploaded to <history>/<label>/tasks. Each finished task bec
 Only screenshots referenced by a page reading request with an offer or cart/checkout
 subtask are kept; search and browsing screenshots are left out, as in the platform's own
 archive rules. A task is re-exported when its revision or status changes.
+
+Floating cart comparisons are not tasks: the DP server records each one under
+<devices>/<device>/mobile-data/compare-runs/<task>/ (run.json, call-NN.json and the
+product crops sent to the model). Finished or abandoned runs are copied to
+<out>/../compare/<device>/<task>/ with a compare_run.json summary; compare_replay.py
+checks them against the current Algorithm contract.
 """
 from __future__ import annotations
-import argparse, json, os, pwd, shutil, sqlite3, sys, tempfile
+import argparse, json, os, pwd, re, shutil, sqlite3, sys, tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -194,6 +200,72 @@ def export_task(source: str, tasks_dir: Path, tid: str, data: dict, status: str,
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+COMPARE_FORMAT = 1
+COMPARE_FILE = re.compile(r'run\.json|call-[0-9]{2}\.json|call-[0-9]{2}-[0-9]\.jpg')
+
+
+def export_compare_run(source: str, folder: Path, run: dict, out: Path) -> bool:
+    """Copy one floating-comparison run recorded by the DP server (compare-runs)."""
+    tid = folder.name
+    dest = out / source / tid
+    marker = {'format': COMPARE_FORMAT, 'updated_at': run.get('updated_at'), 'ended_at': run.get('ended_at')}
+    try:
+        old = json.loads((dest / 'compare_run.json').read_text(encoding='utf-8'))
+        if {k: old.get(k) for k in marker} == marker:
+            return False
+    except (OSError, ValueError):
+        pass
+    (out / source).mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix='.tmp-' + tid[:8] + '-', dir=out / source))
+    try:
+        names = sorted(p.name for p in folder.iterdir() if p.is_file() and COMPARE_FILE.fullmatch(p.name))
+        for name in names:
+            shutil.copyfile(folder / name, tmp / name)
+        meta = {'source': source, 'task_id': tid, **marker, 'mode': run.get('mode'), 'stores': [run.get('source'), run.get('target')],
+                'calls': len(run.get('calls') or []), 'end': run.get('end'), 'files': names}
+        (tmp / 'compare_run.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
+        if dest.exists():
+            old_dir = dest.with_name('.old-' + tid)
+            shutil.rmtree(old_dir, ignore_errors=True)
+            dest.rename(old_dir)
+            tmp.rename(dest)
+            shutil.rmtree(old_dir, ignore_errors=True)
+        else:
+            tmp.rename(dest)
+        return True
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def export_compare_runs(devices: Path | None, out: Path, now: datetime) -> dict:
+    """Finished (or abandoned) floating comparisons of every device, for offline regression."""
+    summary = {'exported': 0, 'unchanged': 0, 'running': 0, 'errors': []}
+    if not devices or not devices.is_dir():
+        return summary
+    for device in sorted(devices.iterdir()):
+        root = device / 'mobile-data' / 'compare-runs'
+        if not root.is_dir():
+            continue
+        for folder in sorted(root.iterdir()):
+            try:
+                run = json.loads((folder / 'run.json').read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if not re.fullmatch('[0-9a-f]{32}', folder.name) or not isinstance(run, dict) or run.get('task') != folder.name:
+                continue
+            if not run.get('ended_at'):
+                updated = parse_time(run.get('updated_at'))
+                if updated is None or now - updated < STALE_AFTER:
+                    summary['running'] += 1
+                    continue
+            try:
+                summary['exported' if export_compare_run(device.name, folder, run, out) else 'unchanged'] += 1
+            except OSError as e:
+                summary['errors'].append(f'{device.name}/{folder.name}: {e}')
+    return summary
+
+
 def chown_tree(path: Path, owner: str):
     u = pwd.getpwnam(owner)
     for root, dirs, files in os.walk(path):
@@ -225,8 +297,12 @@ def export(devices: Path | None, history: Path | None, out: Path, owner: str | N
                 summary['exported' if export_task(source, tasks_dir, tid, data, status, out) else 'unchanged'] += 1
             except OSError as e:
                 summary['errors'].append(f'{source}/{tid}: {e}')
+    compare = out.parent / 'compare'
+    summary['compare'] = export_compare_runs(devices, compare, now)
     if owner:
         chown_tree(out, owner)
+        if compare.is_dir():
+            chown_tree(compare, owner)
     return summary
 
 
