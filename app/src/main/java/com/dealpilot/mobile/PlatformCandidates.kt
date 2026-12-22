@@ -35,15 +35,30 @@ internal object PlatformCandidates {
     private val variant=Regex("""(?<![a-z0-9])(?:pro|max|plus|ultra|lite|mini)(?![a-z0-9])""")
     private val dimension=Regex("""(?:EU|鞋码|尺码|欧码)?[2-5]\d(?:\.5)?码|EU[2-5]\d(?:\.5)?|(?:\d{1,2}(?:GB|G)?\+)?(?:64|128|256|512|1024|2048)(?:GB|G)""",RegexOption.IGNORE_CASE)
 
+    private val shoeSize=Regex("""(?:eu|鞋码|尺码|欧码)?([2-5]\d(?:\.5)?)码?""")
+    private val measuredSize=Regex(
+        """(?<![a-z0-9.])(?:(?:eu|鞋码|尺码|欧码)\s*)?([2-5]\d(?:\.5)?)码?\s*[（(]\s*(\d{3})\s*(?:mm|毫米)\s*[)）]""")
+    private const val COLORS="[红橙黄绿青蓝紫黑白灰粉棕金银褐]"
+    private val color=Regex("${COLORS}+色?")
+
     private fun corroborates(title:String,code:String,selected:List<String>):Boolean {
-        val rest=title.lowercase().replace(code," ").keyText()
+        val raw=title.lowercase().replace(code," ")
+        // Preserve the boundary in "43 (275mm)" before keyText joins the
+        // numbers. Never infer a shoe size from the length or the model code.
+        val measured=measuredSize.findAll(raw).map { it.groupValues.drop(1) }.distinct().toList()
+        if (measured.size>1) return false
+        val rest=raw.keyText()
         if (dimension.findAll(title).any { CompareResult.conflicts(selected,listOf(it.value)) }) return false
         return selected.all { spec ->
             val label=spec.keyText()
             val text=label.replace(code,"")
+            val size=shoeSize.matchEntire(text)
             // A number in the model itself must not count as a shoe size.
             when {
                 text.isEmpty() -> label==code
+                size!=null && measured.isNotEmpty() -> size.groupValues[1]==measured.single().first()
+                // A longer colour combination is not evidence for a shorter one.
+                color.matches(text) -> Regex("(?<!$COLORS)$text(?!$COLORS)").containsMatchIn(rest)
                 text.first().isDigit() || text.last().isDigit() ->
                     Regex("(?<![0-9.])"+Regex.escape(text)+"(?![0-9.])").containsMatchIn(rest)
                 else -> rest.contains(text)

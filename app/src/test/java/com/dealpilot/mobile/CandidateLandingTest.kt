@@ -32,6 +32,77 @@ class CandidateLandingTest {
         assertFalse(r.scroll(3768))
     }
 
+    private fun confirmed(site:Store=Store.JD,op:ReadAction=ReadAction.DETAIL):CompareRun {
+        val activity=when {
+            op==ReadAction.PANEL -> "SkuDialog"
+            site==Store.JD -> "ProductDetailActivity"
+            site==Store.TB -> "DetailActivity"
+            else -> "DetailCoreActivity"
+        }
+        return landing(site,op).also { it.visit.destination(site,1,activity,1320) }
+    }
+
+    @Test fun twoRefreshesAt664And970msMayFinishOnlyTheSamePendingPageRead() {
+        for (site in Store.entries) for (op in listOf(ReadAction.DETAIL,ReadAction.PANEL)) {
+            val r=confirmed(site,op)
+            assertTrue(r.scroll(1,at=1664))
+            assertTrue(r.scroll(1,at=1970))
+            r.visit.verifyLanding(screen(site,2,node("尺码",50,790),node("加入购物车",240,1750,340)))
+            r.visit.cancelLanding()
+            assertFalse(r.scroll(1,at=1971))
+        }
+    }
+
+    @Test fun tailRequiresAnEarlierRefreshInTheConfirmedWindowAndNeverRenews() {
+        val origin=landing()
+        assertTrue(origin.scroll(at=1664))
+        assertFalse(origin.scroll(at=1970))
+        val before=landing()
+        assertTrue(before.scroll(at=1573))
+        before.visit.destination(Store.JD,1,"ProductDetailActivity",1640)
+        assertFalse(before.scroll(1,at=1970))
+        assertFalse(confirmed().scroll(1,at=1970))
+        val r=confirmed()
+        assertTrue(r.scroll(1,at=1664))
+        assertTrue(r.scroll(1,at=1970))
+        r.visit.destination(Store.JD,1,"ProductDetailActivity",1990)
+        assertFalse(r.scroll(1,at=2315))
+    }
+
+    @Test fun tailRejectsConflictingOrDisorderedActivityChangesAndRealMovement() {
+        for (site in Store.entries) {
+            fun follows(change:CompareRun.()->Unit) {
+                val r=confirmed(site)
+                assertTrue(r.scroll(1,at=1664))
+                r.change()
+                assertFalse(r.scroll(1,at=1970))
+            }
+            follows { visit.destination(site,1,"VideoLiveRoomActivity",1800) }
+            follows { visit.destination(site,1,"JDRiskHandleActivity",1800) }
+            follows { visit.destination(site,-1,null,1800) }
+            follows { visit.destination(site,1,if (site==Store.JD) "ProductDetailActivity" else "DetailActivity",1550) }
+            follows { assertFalse(scroll(1,at=1600)) }
+            follows { assertFalse(scroll(1,dx=1,at=1920)) }
+            follows { assertFalse(scroll(1,dy=-1,at=1930)) }
+            follows { pause="手动接管" }
+            follows { revision++ }
+        }
+    }
+
+    @Test fun aDifferentWindowCannotUseTheDeferredReadEvenAfterTheThirdRefresh() {
+        for (changed in listOf(false,true)) {
+            val r=confirmed()
+            for (t in listOf(1664L,1970L,2100L)) assertTrue(r.scroll(1,at=t))
+            if (changed) r.visit.destination(Store.JD,2,"ProductDetailActivity",2110)
+            val state=screen(Store.JD,2,node("加入购物车",240,1750,340)).state
+            if (!changed) state.put("windowId",2)
+            try {
+                r.visit.verifyLanding(ComparePage(state,2))
+                fail("accepted a different product window")
+            } catch (e:CompareHold) { assertEquals("candidate_window_changed",e.observation) }
+        }
+    }
+
     @Test fun unrelatedWindowsAndDisorderedOrLateEventsAreNeverDeferred() {
         for (name in listOf(null,"MainFrameActivity","VideoLiveRoomActivity","JDRiskHandleActivity","PopupWindow")) {
             val r=landing()

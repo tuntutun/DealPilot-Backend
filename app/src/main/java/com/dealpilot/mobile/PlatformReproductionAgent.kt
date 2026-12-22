@@ -87,7 +87,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                         }.awaitAll()
                     }
                 }
-                log("rank packMs="+(System.nanoTime()-packing)/1_000_000+" cards="+cards.size)
+                log("rank packMs="+(System.nanoTime()-packing)/1_000_000+" cards="+cards.size+" pairs="+pairs.size)
                 run.order = model("rank",JSONObject().put("source",product.evidence()).put("cards",input),
                     listOf(product.reference)+pairs).getJSONArray("items").objects()
                 run.order.forEachIndexed { index, row ->
@@ -136,7 +136,9 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     private fun current() = run.cards.values.elementAt(run.candidate!!.getInt("id")-1)
 
     private suspend fun collect() {
-        val query=product.evidence().getString("query")
+        val started=System.nanoTime()
+        val selection=product.evidence()
+        val query=selection.getString("query")
         for (i in 0..6) {
             val (p,cards)=observeResults(log) { attempt ->
                 val page=if (i==0 && attempt==1) ui.page(target) else ui.next(target)
@@ -151,18 +153,84 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     .take(8-run.cards.size)
                 page to if (batch.isEmpty()) emptyList() else ui.cards(target,page,batch)
             }
-            if (cards.isEmpty()) break
             cards.forEach {
                 run.cards[it.listing.key] = it
                 log(PlatformCandidates.collected(target,run.cards.size,i+1,it.listing))
             }
-            if (PlatformCandidates.enough(target,product.evidence(),run.cards.values.map { it.listing })) {
-                log("collect stop=strong_card count="+run.cards.size)
-                break
+            // Keep the complete observed batch for ranking. A strong card only
+            // ends pagination, it never changes the model's choice or permits a tap.
+            val reason=when {
+                cards.isEmpty() -> "no_new_cards"
+                PlatformCandidates.enough(target,selection,cards.map { it.listing }) -> "strong_card"
+                i==6 || run.cards.size>=8 -> "limit"
+                p.scrollNode(true)==null -> "end"
+                !ui.act(target,p,ReadAction.FORWARD) -> "scroll_rejected"
+                else -> continue
             }
-            if (i==6 || run.cards.size >= 8 || p.scrollNode(true) == null || !ui.act(target,p,ReadAction.FORWARD)) break
+            log("collect stop=$reason count="+run.cards.size+" screens="+(i+1)+" ms="+(System.nanoTime()-started)/1_000_000)
+            break
         }
     }
+
+    // Never persist pixels or carry this observation through a pause. The same
+    // agent consumes it immediately in PANEL, before the model request.
+    private data class Bound(val page:ComparePage,val photo:ProductRead?=null)
+    private var resumedSheet:Bound?=null
+
+    private fun pending(reason:String):Nothing {
+        log("candidate_pending id="+run.candidate?.optInt("id")+" reason="+reason)
+        run.secondNote=reason
+        throw CompareExit("${target.title}候选待核，$reason")
+    }
+
+    private suspend fun readCandidate(page:ComparePage,recovering:Boolean,forceOcr:Boolean=false):ProductRead =
+        try {
+            if (forceOcr) ui.recoveryProduct(target,page) else ui.product(target,page)
+        } catch (e:CompareHold) {
+            if (!recovering || e.observation!="product_region") throw e
+            pending("未识别到商品或规格区域")
+        }
+
+    private suspend fun recoverCandidate(wanted:Listing):Bound {
+        val started=System.nanoTime()
+        val id=run.candidate!!.getInt("id")
+        fun assess(p:ComparePage,stage:String,lines:List<Cell> = emptyList()):CandidateBinding.Evidence {
+            run.visit.guard()
+            val result=if (canInspectDetail(p)) CandidateBinding.inspect(wanted,p,lines)
+                else CandidateBinding.Evidence.PAGE
+            log("candidate_resume id=$id stage=$stage reason=$result window=${p.window} sheet=${p.sheet} "+
+                "panelSent=${run.visit.panelSent} ms="+(System.nanoTime()-started)/1_000_000)
+            return result
+        }
+        fun changed():Nothing = throw CompareHold("商品页面已切换，请回到刚才的详情或跳过","candidate_window_changed")
+        val first=ui.next(target)
+        when (val result=assess(first,"tree")) {
+            CandidateBinding.Evidence.MATCH -> return Bound(first)
+            CandidateBinding.Evidence.PAGE, CandidateBinding.Evidence.MISSING -> Unit
+            else -> pending(result.hint)
+        }
+        // One settling read. A switched app/window or conflicting identity must
+        // never be overridden by the screenshot or the ranking model.
+        val page=ui.next(target)
+        if (page.identity!=first.identity) changed()
+        when (val result=assess(page,"settled")) {
+            CandidateBinding.Evidence.MATCH -> return Bound(page)
+            CandidateBinding.Evidence.PAGE -> changed()
+            CandidateBinding.Evidence.MISSING -> Unit
+            else -> pending(result.hint)
+        }
+        val photo=readCandidate(page,recovering=true,forceOcr=true)
+        val fresh=ui.next(target)
+        if (!sameEvidence(page,fresh) || CandidateBinding.anchors(page)!=CandidateBinding.anchors(fresh)) changed()
+        val verdict=assess(fresh,"visual",photo.localEvidence)
+        if (verdict!=CandidateBinding.Evidence.MATCH) pending(verdict.hint)
+        return Bound(fresh,photo)
+    }
+
+    private fun sameEvidence(before:ComparePage,after:ComparePage)=
+        canInspectDetail(after) && before.identity==after.identity && before.sheet==after.sheet &&
+            before.selected==after.selected && before.qty==after.qty &&
+            before.options().map(before::label)==after.options().map(after::label)
 
     private suspend fun openCandidate(wanted:Listing) {
         val visit=run.visit
@@ -200,14 +268,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             }
             ui.waitPage(target,::canInspectDetail)
         } else {
-            // Never re-enter the results loop after a dispatched detail tap.
-            val p=ui.page(target)
-            val matched=canInspectDetail(p) && CandidateBinding.matches(wanted,p)
-            log("candidate_resume $tag matched=$matched sheet="+p.sheet+" panelSent="+visit.panelSent)
-            if (!matched) throw CompareHold("无法确认是刚才的商品，请回到该商品详情，或跳过","candidate_unbound")
-            if (visit.panelSent && !p.sheet)
-                throw CompareHold("已点过规格，请手动展开当前商品规格，或跳过","panel_sent")
-            p
+            val bound=recoverCandidate(wanted)
+            if (visit.panelSent && !bound.page.sheet)
+                pending("规格入口已点过，未看到规格面板")
+            if (bound.page.sheet) resumedSheet=bound
+            bound.page
         }
         visit.cancelLanding()
         visit.guard()
@@ -220,19 +285,20 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             ui.waitPage(target) { it.sheet && canInspectDetail(it) }
             visit.cancelLanding()
         } else if (resuming && !detail.sheet && run.replay!=null) {
-            throw CompareHold("请手动展开当前商品规格，或跳过","panel_missing")
+            pending("未找到安全的规格入口")
         }
         visit.guard()
     }
 
     private suspend fun panel() {
-        val p = ui.page(target)
+        val listing=current().listing
+        val resumed=run.visit.detailSent && run.visit.sentRevision!=run.revision
+        val bound=if (resumed) resumedSheet ?: recoverCandidate(listing) else Bound(ui.page(target))
+        resumedSheet=null
+        val p=bound.page
         if (!canInspectDetail(p)) throw CompareHold("请回到候选商品详情再继续")
-        if (run.replay!=null && !p.sheet) throw CompareHold("请在目标商品点开已选规格后继续")
-        val listing = current().listing
-        if (run.visit.detailSent && run.visit.sentRevision!=run.revision && !CandidateBinding.matches(listing,p))
-            throw CompareHold("无法确认是刚才的商品，请核对规格页，或跳过","candidate_unbound")
-        val picture = ui.product(target,p)
+        if (run.replay!=null && !p.sheet) pending("未看到目标商品规格")
+        val picture=bound.photo ?: readCandidate(p,resumed)
         val options = p.options()
         val controls = JSONArray(options.mapIndexed { i,n ->
             JSONObject().put("id",i+1).put("label",p.label(n)).put("selected",n.optBoolean("selected"))
@@ -245,10 +311,18 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         if (item.getString("match") == "skip") throw CompareNext(item.getString("reason"))
         if (CompareResult.conflicts(run.selection!!.specs(),item.specs())) throw CompareNext("没有原选尺码")
         if (listing.shop.isNotBlank() && item.getString("shop").isNotBlank() &&
-            listing.shop.storeKey() != item.getString("shop").storeKey()) throw CompareNext("详情店铺已变")
+            CandidateBinding.shopKey(listing.shop) != CandidateBinding.shopKey(item.getString("shop"))) throw CompareNext("详情店铺已变")
         val refreshed = ui.page(target)
-        if (refreshed.identity != p.identity || refreshed.selected != p.selected || !refreshed.detail ||
-            refreshed.cart || refreshed.headedCart) throw CompareNext("商品详情已更新")
+        if (!sameEvidence(p,refreshed)) throw CompareHold("商品详情已更新，请核对页面后继续","candidate_window_changed")
+        if (resumed) {
+            if (picture.localEvidence.isNotEmpty() && CandidateBinding.anchors(p)!=CandidateBinding.anchors(refreshed))
+                pending("核对期间商品信息发生变化")
+            val result=CandidateBinding.inspect(listing,refreshed,picture.localEvidence)
+            if (result!=CandidateBinding.Evidence.MATCH) {
+                log("candidate_resume stage=after_panel reason=$result")
+                pending(result.hint)
+            }
+        }
         val ids = item.getJSONArray("optionIds")
         val labels = (0 until ids.length()).map { p.label(options[ids.getInt(it)-1]) }
         val replay=run.replay

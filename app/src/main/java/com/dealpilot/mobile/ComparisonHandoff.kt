@@ -28,6 +28,13 @@ internal class CandidateVisit {
         var destination=false
         var last=start
         var left=3
+        var stale=false
+        // One short tail, anchored at the first zero delta in the confirmed
+        // destination. Neither repeated activity signals nor later scrolls renew it.
+        var refreshAt:Long?=null
+        var deferred=false
+        fun initial(at:Long)=at-start in 0L..900L
+        fun allows(at:Long)=initial(at) || refreshAt?.let { at-it in 0L..650L }==true
     }
     private var landing:Landing?=null
     var sentRevision=-1
@@ -76,25 +83,38 @@ internal class CandidateVisit {
             ReadAction.PANEL -> activity=="SkuActivity" || activity=="SkuDialog"
             else -> false
         }
-        if (site!=t.site || window<0 || eventAt-t.start>900 || t.destination && window!=t.window ||
-            !matches && (window!=t.window || activity?.endsWith("Activity")==true)) {
-            cancelLanding()
+        if (t.stale || site!=t.site || window<0 || eventAt<t.last ||
+            !t.destination && !t.initial(eventAt) || t.destination && window!=t.window ||
+            !matches && (window!=t.window || activity?.endsWith("Activity")==true ||
+                activity?.endsWith("Dialog")==true || activity=="PopupWindow")) {
+            t.stale=true
         } else if (matches) {
             t.window=window
             t.destination=true
-            t.last=maxOf(t.last,eventAt)
+            t.last=eventAt
         }
     }
 
     fun passive(site:Store,window:Int,eventAt:Long,now:Long):Boolean {
         val t=landing ?: return false
-        if (site!=t.site || window!=t.window || eventAt !in t.last..now || now-t.start !in 0L..900L) {
+        if (t.stale || t.left==0 || site!=t.site || window!=t.window ||
+            eventAt !in t.last..now || !t.allows(now)) {
             cancelLanding()
             return false
         }
+        if (t.destination && t.refreshAt==null) t.refreshAt=eventAt
+        if (!t.initial(now)) t.deferred=true
         t.last=eventAt
-        if (--t.left==0) cancelLanding()
+        t.left--
         return true
+    }
+
+    // A late refresh only permits the pending page read to finish. Its window
+    // must still be the one validated by the platform's detail/sheet predicate.
+    fun verifyLanding(page:ComparePage) {
+        val t=landing ?: return
+        if (t.deferred && (t.stale || page.window!=t.window || page.pkg!=t.site.pkg))
+            throw CompareHold("商品窗口已变化，请核对当前页面后继续","candidate_window_changed")
     }
     fun guard() {
         if (blocked) throw CompareHold("已停止打开此候选，请核对平台提示后跳过或结束任务","visit_blocked")
@@ -131,6 +151,14 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
     override suspend fun launch(store:Store) {
         requireSite(store)
         port.launch(store)
+    }
+    override suspend fun waitPage(store:Store,ready:(ComparePage)->Boolean):ComparePage {
+        val page=port.waitPage(store,ready)
+        if (run.step==CompareStep.NEXT) {
+            requireSite(store)
+            run.visit.verifyLanding(page)
+        }
+        return page
     }
     override suspend fun back(site:Store) {
         requireSite(site)

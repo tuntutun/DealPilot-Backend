@@ -59,6 +59,25 @@ class PhoneAccessibilityService : AccessibilityService() {
         return Store.entries.firstOrNull { it.pkg == pkg }
     }
 
+    // Launch polling only. Observe the current owner without fetching its feed.
+    // The normal page and action paths still rebind and validate the full tree.
+    internal fun launchForeground(site:Store, probe:LaunchForeground):Boolean {
+        fun current():AccessibilityWindowInfo? {
+            if (!compareReady()) return null
+            val stack=windows
+            val selected=ForegroundWindowPolicy.select(stack.map {
+                ObservedWindow(it.id,it.type==AccessibilityWindowInfo.TYPE_APPLICATION,it.isFocused,it.isActive,it.layer)
+            }) ?: return null
+            return stack.singleOrNull { it.id==selected }?.takeIf {
+                it.displayId==Display.DEFAULT_DISPLAY && (it.isFocused || it.isActive)
+            }
+        }
+        return probe.sample(site,::current,{ it.id }) { app ->
+            val root=if (android.os.Build.VERSION.SDK_INT>=33) app.getRoot(0) else app.root
+            root?.let { it.windowId to it.packageName?.toString() }
+        }
+    }
+
     // Read-only observations traverse the remote node tree off the overlay thread.
     // Mutable snapshot state and action verification stay on the service thread.
     internal suspend fun observeCompare(site: Store, cartPhase:String?=null,
@@ -347,6 +366,13 @@ class PhoneAccessibilityService : AccessibilityService() {
                     val mask=if (byWindow) {
                         requireNotNull(page)
                         val display=Box(0,0,page.width,page.height)
+                        if (cartRead && image.width>physical.pane.width) {
+                            val rawWidth=image.width
+                            val started=android.os.SystemClock.elapsedRealtime()
+                            image=CompareImages.trimCartWindow(image,site,physical.pane,display)
+                            trace("shot cart_padding="+(rawWidth-image.width)/2+" ms="+
+                                (android.os.SystemClock.elapsedRealtime()-started))
+                        }
                         buffers?.observed(site,window,physical.pane,display,image.width,image.height)
                         image=CompareImages.placeWindow(image,physical.pane,display)
                         physical.forWindowRead()

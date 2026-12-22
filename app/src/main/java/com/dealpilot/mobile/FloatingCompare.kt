@@ -526,6 +526,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
         r.revision++
         r.replay?.proof = null
         r.clock.pause()
+        // The heartbeat was cancelled by invalidate(). A ticker can run before
+        // drive() joins the pause RPC. Do not charge paused time to its lease.
+        lastContact=0
         r.pause = note
         trace(r,if (r.step==CompareStep.CONFIRM_SOURCE) "await_source_confirmation" else "pause "+note)
         r.event("pause",note)
@@ -803,7 +806,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             fresh.pause=""
             fresh.clock.resume()
             fresh.step=if (fresh.cartMode) CompareStep.CART_SOURCE else CompareStep.READ
-            if (fresh.cartMode) fresh.replay=CartReplay("off",false,journal)
+            if (fresh.cartMode) {
+                fresh.reselected=true
+                fresh.replay=CartReplay("off",false,journal)
+            }
             fresh.event("resume","回到原平台重新核对，自动加购和勾选均已关闭")
             fresh.status="正在核对原选择"
             active=fresh
