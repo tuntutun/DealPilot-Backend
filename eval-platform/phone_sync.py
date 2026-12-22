@@ -19,7 +19,7 @@ import argparse, json, os, pwd, shutil, sqlite3, sys, tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-FORMAT = 1
+FORMAT = 2  # 2: offer screens read by one offer_reader call are exported too
 TERMINAL = {'COMPLETED', 'ERROR', 'FAILED', 'CANCELLED'}
 STALE_AFTER = timedelta(hours=24)  # an unfinished task untouched this long is treated as abandoned
 
@@ -81,11 +81,18 @@ def finished(data: dict, now: datetime) -> str | None:
     return None
 
 
-def collect(folder: Path):
+def collect(folder: Path, context: dict | None = None):
     """Evidence (screen ref -> stage/subtask/request) and conclusion request ids in a task folder."""
     evidence, pairs = {}, []
     if not folder.is_dir():
         return [], []
+
+    def screen(ref) -> str | None:
+        ref = str(ref)
+        if '/' in ref or '..' in ref or not (folder / f'screen-{ref}.png').is_file():
+            return None
+        return ref
+
     for p in sorted(folder.glob('input-*.json'), key=lambda x: (x.stat().st_mtime, x.name)):
         rid = p.stem[len('input-'):]
         try:
@@ -102,12 +109,23 @@ def collect(folder: Path):
         if not stage:
             continue
         for ref in inp.get('input_refs') or []:
-            ref = str(ref)
-            if '/' in ref or '..' in ref or not (folder / f'screen-{ref}.png').is_file():
+            ref = screen(ref)
+            if not ref:
                 continue
             prev = evidence.get(ref)
             if prev is None or (prev['stage'] == 'offer' and stage == 'checkout'):
                 evidence[ref] = {'file': f'screen-{ref}.png', 'stage': stage, 'subtask': inp.get('subtask'), 'request_id': rid}
+    # Since 0.6.0 (#100) a finished offer scan is read by one text-only offer_reader call.
+    # Its saved input names frames F1..Fn, not screens, and no per-screen page_info request
+    # is written. The task context still binds every saved offer screen to its reading.
+    for readings in ((context or {}).get('guided_readings') or {}).values():
+        for key, reading in (readings.items() if isinstance(readings, dict) else ()):
+            if not isinstance(reading, dict) or (reading.get('section') or str(key).split(':', 1)[0]) != 'offers':
+                continue
+            ref = screen(reading.get('ref') or '')
+            if ref and ref not in evidence:
+                evidence[ref] = {'file': f'screen-{ref}.png', 'stage': 'offer', 'subtask': 'READ_OFFER_SCREENS',
+                                 'request_id': None}
     order = {f'screen-{r}.png': (folder / f'screen-{r}.png').stat().st_mtime for r in evidence}
     return sorted(evidence.values(), key=lambda e: (order[e['file']], e['file'])), pairs
 
@@ -116,7 +134,8 @@ def export_task(source: str, tasks_dir: Path, tid: str, data: dict, status: str,
     if not tid.replace('-', '').isalnum():
         return False
     dest = out / source / tid
-    marker = {'revision': data.get('revision'), 'updated_at': data.get('updated_at'), 'status': status}
+    # The format is part of the marker so that a format change re-exports earlier tasks.
+    marker = {'format': FORMAT, 'revision': data.get('revision'), 'updated_at': data.get('updated_at'), 'status': status}
     try:
         old = json.loads((dest / 'phone_case.json').read_text(encoding='utf-8'))
         if {k: old.get(k) for k in marker} == marker:
@@ -124,7 +143,7 @@ def export_task(source: str, tasks_dir: Path, tid: str, data: dict, status: str,
     except (OSError, ValueError):
         pass
     folder = tasks_dir / 'tasks' / tid
-    evidence, pairs = collect(folder)
+    evidence, pairs = collect(folder, data.get('context') if isinstance(data.get('context'), dict) else None)
     (out / source).mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='.tmp-' + tid[:8] + '-', dir=out / source))
     try:
@@ -138,7 +157,7 @@ def export_task(source: str, tasks_dir: Path, tid: str, data: dict, status: str,
         task = dict(data)
         task['phone_sync'] = {'source': source, 'status': status, 'exported_at': datetime.now(timezone.utc).isoformat()}
         (tmp / 'task.json').write_text(json.dumps(task, ensure_ascii=False, indent=1), encoding='utf-8')
-        meta = {'format': FORMAT, 'source': source, 'task_id': tid, **marker, 'created_at': data.get('created_at'),
+        meta = {'source': source, 'task_id': tid, **marker, 'created_at': data.get('created_at'),
                 'evidence': evidence, 'conclusion_requests': pairs}
         (tmp / 'phone_case.json').write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding='utf-8')
         if dest.exists():

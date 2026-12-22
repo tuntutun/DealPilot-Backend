@@ -153,3 +153,25 @@ def read(frame, records, ref, verification_records=None):
             'discount_summary': summary[:4],
             # Conflicting footer figures are kept as rows but not reduced to one number.
             'discount_total_minor': next(iter(amounts)) if len(amounts) == 1 and all(type(s['amount_minor']) is int for s in summary) else None}
+
+
+def attribute(found, boxes):
+    """Keep only 满减 lines that belong to the selected rows or the checkout footer.
+
+    0.6.0 (JD, 2026-12-11): the unticked 小米手环 row's "可享满500减50" was
+    reported as the ticked 小佩 item's offer. A list line counts only when it
+    lies inside a selected row's saved bounds; with no row bounds yet (rows are
+    read in the background) it is withheld rather than guessed.
+    """
+    found = dict(found or {})
+    rows = [b for b in boxes or [] if isinstance(b, (list, tuple)) and len(b) == 4]
+    kept, withheld = [], []
+    for row in found.get('promotions', []):
+        box = row.get('evidence_bounds') or []
+        middle = (box[1] + box[3]) / 2 if len(box) == 4 else None
+        inside = middle is not None and any(top - 4 <= middle <= bottom + 4 for _, top, _, bottom in rows)
+        (kept if row.get('region') == 'footer' or inside else withheld).append(row)
+    found['promotions'] = kept
+    if withheld:
+        found['unattributed_promotions'] = withheld[:12]
+    return found

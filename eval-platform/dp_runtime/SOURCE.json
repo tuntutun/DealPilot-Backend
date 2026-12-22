@@ -1,11 +1,15 @@
 {
-  "backend_commit": "a6a617a3d2e90ce6e706f6d35e2b9ab9337cd1b4",
-  "app_version": "0.5.109-offer-expand",
+  "backend_commit": "bf2a72d76c2e0eb8f17c5546758fe59344dd067c",
+  "app_version": "0.6.19-server",
+  "adaptations": [
+    "relative imports",
+    "extract EngineError and validate_shape without AgentEngine runtime"
+  ],
   "files": {
     "output.py": {
       "source": "app/src/main/python/offer_interpretation.py",
-      "source_sha256": "73ccc709d8b0f683b95b37f93e3e4ee100d9989173265b11dbb57df3a55fa847",
-      "sha256": "99afa43e2c9548138be5b4ea29069e131b0645dae50355d1f01850c09b248b88"
+      "source_sha256": "3753f00b60aa8e4edc3d6c7e03cd4522130ea04a286b82e581615ac09f156ab4",
+      "sha256": "bea9bf975e660e3031e499a707a384aeb16aedb553542f7fe6fd4474f4a35ebc"
     },
     "rules.py": {
       "source": "app/src/main/python/offer_rule_retrieval.py",
@@ -17,9 +21,5 @@
       "source_sha256": "fe1c95e10053560bde1fdce7885313dcc3b1e6020098f79fc605cac2d8accc71",
       "sha256": "c3f90ffdcbbddb2cecb209aba77a50625ca47b1e20cdf86352c2dc3ed232382e"
     }
-  },
-  "adaptations": [
-    "relative imports",
-    "extract EngineError and validate_shape without AgentEngine runtime"
-  ]
+  }
 }

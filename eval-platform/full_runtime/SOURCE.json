@@ -1,7 +1,8 @@
 {
-  "backend_commit": "a6a617a3d2e90ce6e706f6d35e2b9ab9337cd1b4",
-  "app_version": "0.5.109-offer-expand",
-  "algorithm_commit": "ca2893332fff06751ffa3f7eb73eb8f4528f3d16",
+  "backend_commit": "bf2a72d76c2e0eb8f17c5546758fe59344dd067c",
+  "app_version": "0.6.19-server",
+  "algorithm_commit": "87415baad692de07f5408c27ceb94f83f0bbcfef",
+  "scope": "saved screenshot replay; no phone navigation; no native accessibility; no Android ML Kit fallback",
   "files": {
     "guided_offer_regions.py": {
       "source": "app/src/main/python/guided_offer_regions.py",
@@ -17,7 +18,7 @@
     },
     "guided_cart_promotions.py": {
       "source": "app/src/main/python/guided_cart_promotions.py",
-      "sha256": "f73275c2ec8b8a7d7eb9867c2a6feef1b1b3f24f174a4029201646770eab2e74"
+      "sha256": "405d4d8efc3cb13ef9876565b6981eff42fab70011e17e776affc2bc038701f8"
     },
     "guided_offer_rules.py": {
       "source": "app/src/main/python/guided_offer_rules.py",
@@ -25,11 +26,11 @@
     },
     "guided_pages.py": {
       "source": "app/src/main/python/guided_pages.py",
-      "sha256": "8b9c2d419f6d2e7eaabd69254d1b6f51a6640c09537f8fc4a5f7ddbdc741d076"
+      "sha256": "3a7ae1320798aae8f3a5b7da1da1d324b03561cbac07a695a075b0cd6e17755e"
     },
     "guided_user_cart.py": {
       "source": "app/src/main/python/guided_user_cart.py",
-      "sha256": "fce9b81bfacce5732cd8b1f24ffebf1d0635dcf3cdbc43d119131c583a9a2cf0"
+      "sha256": "76457bd731084845fe6f1572a9d1760578c3826e753ac658649a5f2480f43ffb"
     },
     "guided_footer_decimal.py": {
       "source": "app/src/main/python/guided_footer_decimal.py",
@@ -37,15 +38,15 @@
     },
     "guided_cart_isolation.py": {
       "source": "app/src/main/python/guided_cart_isolation.py",
-      "sha256": "eb3d821cc2ed90dbc65ad1fbc3c534bc332a5379644fd0dc665eab5b8a0bf8a8"
+      "sha256": "0ef5954bd9d8af027a0e35580e9d63bceaa4541c60c555d01c159926fdd5e960"
     },
     "guided_cart_image.py": {
       "source": "app/src/main/python/guided_cart_image.py",
-      "sha256": "7c0e492ff90b962b82230ab817bfc2e8d92b907652d98db9c038ccf9a1f5c5c7"
+      "sha256": "248e0b8bf67eb2f913f2ecc47b199913dbc5c30a6e2746d29d7e854fba0add00"
     },
     "guided_offer_surface.py": {
       "source": "app/src/main/python/guided_offer_surface.py",
-      "sha256": "b55fb9f14a71f606e470963d5724062b2cf2756d44f6e455e2f1061cecafa562"
+      "sha256": "1b283452f544d8d32507c7f51baebbc49c7c66af8f31c869c9ba9e2a17e278e5"
     },
     "guided_cart_footer.py": {
       "source": "app/src/main/python/guided_cart_footer.py",
@@ -94,6 +95,11 @@
     "selected_cart_policy.json": {
       "source": "app/src/main/python/selected_cart_policy.json",
       "sha256": "f658ee3aa8a6a9125b9885fc1a2413026004d57ce14cdb7b1e7bc0a0465d946d"
+    },
+    "offer_summary.py": {
+      "source": "app/src/main/python/guided_readings.py:offer_summary",
+      "adaptation": "extract unchanged function with required imports",
+      "sha256": "f85f85c317bc713c39374f5f884793a258de31a26c815671365bcf9f53fc798f"
     },
     "dealpilot_algorithm/cart_selection.py": {
       "source": "dealpilot_algorithm/cart_selection.py",
@@ -207,11 +213,9 @@
       "source": "dealpilot_algorithm/prompts/product_extractor.txt",
       "sha256": "525494b94f9c03f172a3180218ec49a6264aef1680c3b300ba7311792cc572bb"
     },
-    "offer_summary.py": {
-      "source": "app/src/main/python/guided_readings.py:offer_summary",
-      "sha256": "f85f85c317bc713c39374f5f884793a258de31a26c815671365bcf9f53fc798f",
-      "adaptation": "extract unchanged function with required imports"
+    "dealpilot_algorithm/floating_compare.py": {
+      "source": "dealpilot_algorithm/floating_compare.py",
+      "sha256": "becf7c6e7dfb10ccd14e5de58393c5dadd62ff372757830af741f4d2e13a80dd"
     }
-  },
-  "scope": "saved screenshot replay; no phone navigation; no native accessibility; no Android ML Kit fallback"
+  }
 }
