@@ -1,5 +1,5 @@
 {
-  "backend_commit": "bf2a72d76c2e0eb8f17c5546758fe59344dd067c",
+  "backend_commit": "5cb41016a5a34a0336845f0c398070790645bc8a",
   "app_version": "0.6.19-server",
   "algorithm_commit": "87415baad692de07f5408c27ceb94f83f0bbcfef",
   "scope": "saved screenshot replay; no phone navigation; no native accessibility; no Android ML Kit fallback",
@@ -23,6 +23,10 @@
     "guided_offer_rules.py": {
       "source": "app/src/main/python/guided_offer_rules.py",
       "sha256": "44ae05d2aca5f2a6cbaaa5fd631afd01f15df50fb3cd1c0f8d9f9dd2bcd8383a"
+    },
+    "offer_batch.py": {
+      "source": "app/src/main/python/offer_batch.py",
+      "sha256": "38a8bcf5a76790fe2901d143715f20185c1b62e2c0ff49e75a182480b4c8e8a3"
     },
     "guided_pages.py": {
       "source": "app/src/main/python/guided_pages.py",

@@ -45,6 +45,15 @@ def _request(task: dict) -> str:
     return '\n'.join(p for p in parts if p)
 
 
+def phone_viewer(value) -> dict | None:
+    """Keep only the exported viewer binding: a flag and a short name."""
+    if not isinstance(value, dict):
+        return None
+    name = value.get('name')
+    found = {'surface': value.get('surface') is True, 'name': name[:80] if isinstance(name, str) and name.strip() else None}
+    return found if found['surface'] or found['name'] else None
+
+
 def _evidence(folder: Path, meta: dict, date: str) -> tuple[list, list]:
     items, errors = [], []
     for i, e in enumerate(meta.get('evidence') or [], 1):
@@ -62,7 +71,8 @@ def _evidence(folder: Path, meta: dict, date: str) -> tuple[list, list]:
         items.append({'id': f"PHONE-{str(meta['task_id'])[:8]}-{i:03d}", 'path': str(path.relative_to(db.ARCHIVE)),
                       'sha256': db.sha(data), 'mime': mime, 'original_name': name, 'stage': e['stage'], 'included': True,
                       'source_id': meta.get('source', 'phone'), 'date': date, 'date_basis': 'task_created' if date != 'unknown' else 'unknown',
-                      'imported_at': db.now(), 'text': e.get('subtask') or ''})
+                      'imported_at': db.now(), 'text': e.get('subtask') or '',
+                      **({'viewer': phone_viewer(e['viewer'])} if phone_viewer(e.get('viewer')) else {})})
     return items, errors
 
 

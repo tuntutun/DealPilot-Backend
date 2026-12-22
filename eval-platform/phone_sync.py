@@ -19,7 +19,9 @@ import argparse, json, os, pwd, shutil, sqlite3, sys, tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-FORMAT = 2  # 2: offer screens read by one offer_reader call are exported too
+# 2: offer screens read by one offer_reader call are exported too
+# 3: offer screens carry the viewer DP bound them to (no observed offer rows)
+FORMAT = 3
 TERMINAL = {'COMPLETED', 'ERROR', 'FAILED', 'CANCELLED'}
 STALE_AFTER = timedelta(hours=24)  # an unfinished task untouched this long is treated as abandoned
 
@@ -81,6 +83,15 @@ def finished(data: dict, now: datetime) -> str | None:
     return None
 
 
+def viewer(native) -> dict | None:
+    """The offer viewer DP's accessibility layer bound a screen to, without its observed rows."""
+    if not isinstance(native, dict):
+        return None
+    name = native.get('viewer_name')
+    found = {'surface': bool(native.get('surface')), 'name': name[:80] if isinstance(name, str) and name.strip() else None}
+    return found if found['surface'] or found['name'] else None
+
+
 def collect(folder: Path, context: dict | None = None):
     """Evidence (screen ref -> stage/subtask/request) and conclusion request ids in a task folder."""
     evidence, pairs = {}, []
@@ -118,14 +129,23 @@ def collect(folder: Path, context: dict | None = None):
     # Since 0.6.0 (#100) a finished offer scan is read by one text-only offer_reader call.
     # Its saved input names frames F1..Fn, not screens, and no per-screen page_info request
     # is written. The task context still binds every saved offer screen to its reading.
+    viewers = {}
     for readings in ((context or {}).get('guided_readings') or {}).values():
         for key, reading in (readings.items() if isinstance(readings, dict) else ()):
             if not isinstance(reading, dict) or (reading.get('section') or str(key).split(':', 1)[0]) != 'offers':
                 continue
             ref = screen(reading.get('ref') or '')
-            if ref and ref not in evidence:
+            if not ref:
+                continue
+            viewers[ref] = viewer(reading.get('native'))
+            if ref not in evidence:
                 evidence[ref] = {'file': f'screen-{ref}.png', 'stage': 'offer', 'subtask': 'READ_OFFER_SCREENS',
                                  'request_id': None}
+    # A replay reads offers from OCR text only, as DP does; whether DP had bound the
+    # screen to an offer viewer is a page fact it cannot recover from the picture.
+    for ref, item in evidence.items():
+        if item['stage'] == 'offer' and viewers.get(ref):
+            item['viewer'] = viewers[ref]
     order = {f'screen-{r}.png': (folder / f'screen-{r}.png').stat().st_mtime for r in evidence}
     return sorted(evidence.values(), key=lambda e: (order[e['file']], e['file'])), pairs
 

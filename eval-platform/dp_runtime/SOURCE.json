@@ -1,5 +1,5 @@
 {
-  "backend_commit": "bf2a72d76c2e0eb8f17c5546758fe59344dd067c",
+  "backend_commit": "5cb41016a5a34a0336845f0c398070790645bc8a",
   "app_version": "0.6.19-server",
   "adaptations": [
     "relative imports",

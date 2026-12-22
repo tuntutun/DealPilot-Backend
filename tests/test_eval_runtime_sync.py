@@ -1,4 +1,5 @@
 """The evaluation platform must replay the same DP code that the app runs."""
+import ast
 import importlib.util
 from pathlib import Path
 import unittest
@@ -25,6 +26,16 @@ class EvalRuntimeSyncTest(unittest.TestCase):
                          'class A(Exception):\n    pass\n\ndef b():\n    return 1\n')
         with self.assertRaises(sync.SyncError):
             sync.top_level(source, ['missing'], 'x.py')
+
+    def test_offer_reader_replay_uses_the_server_role_suffix(self):
+        # eval-platform cannot import the server; its offer_reader messages repeat
+        # the suffix that server/dealpilot_server/ark.py adds to structured calls.
+        tree = ast.parse((ROOT / 'eval-platform' / 'full_pipeline.py').read_text(encoding='utf-8'))
+        suffix = next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                      and any(getattr(target, 'id', None) == 'ROLE_SUFFIX' for target in node.targets))
+        ark = ast.parse((ROOT / 'server' / 'dealpilot_server' / 'ark.py').read_text(encoding='utf-8'))
+        constants = {node.value for node in ast.walk(ark) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+        self.assertIn(suffix, constants)
 
 
 if __name__ == '__main__':

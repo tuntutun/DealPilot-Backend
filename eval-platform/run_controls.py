@@ -106,13 +106,12 @@ def plan(snap,mode,p,judge_schema):
    if mode=='full':
     import full_pipeline
     m=snap['version']['model'];source=s['full_source'];output_limit=options(m).get('max_tokens',4096)
-    for e in source['evidence']:
-     request=full_pipeline.reading_request(source,e,[]);schema=full_pipeline.roles.schema_for('page_info',request['subtask'])
-     # Unknown OCR text and possible repair payload are bounded conservatively
-     # for preview. Each real request is independently admitted before sending.
-     for _ in range(2 if e['stage']=='offer' else 1):
-      b=bound(m,full_pipeline.messages(request,e),schema,prices[m['id']],131072+output_limit*16)
-      items.append({'sample_id':s['id'],'stage':'doubao_read',**b})
+    # One offer_reader call over all offer screens and one read per cart image.
+    # Unknown OCR text is bounded conservatively for preview; each real request
+    # is independently admitted before sending.
+    for msg,schema in full_pipeline.planned_reads(source):
+     b=bound(m,msg,schema,prices[m['id']],131072+output_limit*16)
+     items.append({'sample_id':s['id'],'stage':'doubao_read',**b})
     upstream_extra=len(source['evidence'])*(131072+output_limit*16)
    if mode in ('prompt','full'):
     v=snap['version'];m=v['model'];b=bound(m,[{'role':'system','content':v['prompt']},{'role':'user','content':db.dumps(s['known_input'])}],output.SCHEMA,prices[m['id']],upstream_extra)
