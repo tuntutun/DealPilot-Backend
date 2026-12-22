@@ -41,6 +41,7 @@ MainActivity WebView ── HTTPS (cookie) ─────▶ workbench, proxied
 | `/etc/dealpilot/ark.key` | Ark key (`serverctl set-ark-key`) |
 | `/etc/dealpilot/devices.json` | device token hashes |
 | `/var/lib/dealpilot/devices/<name>/mobile-data` | each phone's tasks, screenshots, experience library |
+| `/var/lib/dealpilot/devices/<name>/mobile-data/compare-runs/<task>` | one floating cart comparison: `run.json` (stores, checkpoint, cart operations, end) and, per model call, `call-NN.json` (input, instructions, schema, raw output, accepted result or reason) with the product crops sent (`call-NN-K.jpg`); never full screens; the last 40 runs per phone are kept |
 | `/var/log/dealpilot/model.jsonl` | one line per model call: device, role, status, ms, tokens (no content) |
 | `/var/log/dealpilot/gateway.jsonl` | worker starts/exits and app calls |
 | `/var/log/dealpilot/bridge.jsonl` | one line per phone round trip: method, queue/phone/total ms, upload bytes, capture `stages_ms` |
