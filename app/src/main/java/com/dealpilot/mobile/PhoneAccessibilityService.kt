@@ -120,7 +120,13 @@ class PhoneAccessibilityService : AccessibilityService() {
             CompareForeground.otherApp(site,w.root?.packageName?.toString())
         if (!root.refresh()) CompareForeground.switching()
         CompareForeground.verify(site,app.id,root.windowId,root.packageName?.toString())
-        val list = nodes(root, deadline=android.os.SystemClock.elapsedRealtime()+CartTreeRead.STANDARD_MS, cartRead=cartRead)
+        val list=try {
+            nodes(root,deadline=android.os.SystemClock.elapsedRealtime()+CartTreeRead.STANDARD_MS,cartRead=cartRead)
+        } catch (e:CompareHold) {
+            // A timed-out traversal never supplies nodes or action authority.
+            if (site!=Store.JD || cartRead!=null || e.observation!="tree_timeout") throw e
+            throw CompareHold(e.hint,e.observation,observedWindow=app.id)
+        }
         if (list.any { it.live.isPassword }) throw CompareHold("请先完成登录或验证")
         for (n in list) if (n.live.isEditable) {
             n.json.put("hintShown",n.live.isShowingHintText)
@@ -308,14 +314,37 @@ class PhoneAccessibilityService : AccessibilityService() {
         } }
     }
 
-    // Callers verifying a pending action purposely use the physical display.
+    // Only for a timed-out JD landing read. No partial tree, no display capture.
+    // Require the very same active main window before and after local OCR.
+    internal fun jdLandingDisplay(window:Int):Box {
+        compareSafety.check(Store.JD)
+        if (!compareReady() || !jdWindows.matches(Store.JD,window)) CompareForeground.switching()
+        val stack=windows
+        val active=stack.singleOrNull { it.id==window && it.displayId==Display.DEFAULT_DISPLAY &&
+            it.type==AccessibilityWindowInfo.TYPE_APPLICATION && (it.isFocused || it.isActive) }
+            ?: CompareForeground.switching()
+        if (stack.any { it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                it.type==AccessibilityWindowInfo.TYPE_APPLICATION && it.id!=window }) CompareForeground.switching()
+        val root=if (android.os.Build.VERSION.SDK_INT>=33) active.getRoot(0) else active.root
+        CompareForeground.verify(Store.JD,window,root?.windowId,root?.packageName?.toString())
+        if (root==null || root.isPassword || root.isEditable) CompareForeground.switching()
+        val metrics=android.util.DisplayMetrics()
+        (getSystemService(DISPLAY_SERVICE) as android.hardware.display.DisplayManager)
+            .getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
+        return Box(0,0,metrics.widthPixels,metrics.heightPixels)
+    }
+
     internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit,
                                       trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) },
                                       page: ComparePage?=null, mode:ShotMode=ShotMode.AUTO,
                                       marker:CompareProbe.Marker?=null, buffers:WindowBufferPolicy?=null,
-                                      cartRead:Boolean=false): CompareShot =
+                                      cartRead:Boolean=false, jdLanding:Box?=null): CompareShot =
         captureWithRetry(trace) { attempt ->
             val requested=when {
+                jdLanding!=null -> {
+                    require(site==Store.JD && mode==ShotMode.WINDOW && page==null && !cartRead)
+                    ShotMode.WINDOW
+                }
                 page==null -> ShotMode.DISPLAY
                 mode!=ShotMode.AUTO || buffers==null || !buffers.hasMismatch || android.os.Build.VERSION.SDK_INT<34 -> mode
                 else -> buffers.mode(site,window,compareMask(site,window).pane,Box(0,0,page.width,page.height))
@@ -326,7 +355,9 @@ class PhoneAccessibilityService : AccessibilityService() {
                 val wait=350-(android.os.SystemClock.elapsedRealtime()-lastScreenshotAt)
                 if (wait>0) delay(wait)
                 guard()
-                if (attempt>1 || chosen==ShotMode.DISPLAY && page!=null && android.os.Build.VERSION.SDK_INT>=34) {
+                if (jdLanding!=null) {
+                    if (jdLandingDisplay(window)!=jdLanding) CompareForeground.switching()
+                } else if (attempt>1 || chosen==ShotMode.DISPLAY && page!=null && android.os.Build.VERSION.SDK_INT>=34) {
                     val fresh=observeCompare(site,if (cartRead) "shot_retry" else null,trace)
                     guard()
                     if (fresh.blocked) throw CompareExit(site.title+"今天限制访问，已停止")
@@ -364,8 +395,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     physical.layers.filter { it.box.top>0 && it.box.bottom<physical.pane.bottom }
                         .take(4).forEach { trace("layer "+it.diagnostic()) }
                     val mask=if (byWindow) {
-                        requireNotNull(page)
-                        val display=Box(0,0,page.width,page.height)
+                        val display=jdLanding ?: requireNotNull(page).let { Box(0,0,it.width,it.height) }
                         if (cartRead && image.width>physical.pane.width) {
                             val rawWidth=image.width
                             val started=android.os.SystemClock.elapsedRealtime()

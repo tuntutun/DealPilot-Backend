@@ -6,6 +6,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -28,12 +30,17 @@ internal data class ExpectedEvent(val site: Store, val type: Int, val until: Lon
             (scroll==null || scroll.accept(eventAt,received,dx,dy))
 }
 
+internal data class JdSearchRead(val page:ComparePage,val main:Boolean,val visual:SearchVisual?=null,
+                                 val capturedAt:Long=0)
+
 internal interface ComparePort : ReplayPort {
     fun page(store: Store): ComparePage
     suspend fun cartEntry(site:Store):ComparePage=page(site)
     suspend fun cartSheetVisible(site:Store,page:ComparePage):Boolean=false
     suspend fun next(store: Store): ComparePage = page(store)
     suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage = next(store)
+    suspend fun jdLandingFrame(immediate:Boolean)=searchFrame(Store.JD,immediate)
+    suspend fun readJdSearch(page:ComparePage?,window:Int):JdSearchRead?=null
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
@@ -134,7 +141,10 @@ internal class CompareTools(
     }
     override suspend fun next(store: Store) = searchFrame(store,false)
 
-    override suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage {
+    override suspend fun searchFrame(store:Store, immediate:Boolean)=readFrame(store,immediate,false)
+    override suspend fun jdLandingFrame(immediate:Boolean)=readFrame(Store.JD,immediate,true)
+
+    private suspend fun readFrame(store:Store,immediate:Boolean,landing:Boolean):ComparePage {
         repeat(3) { attempt ->
             if (!immediate || attempt>0) changes.awaitChange()
             check()
@@ -145,6 +155,7 @@ internal class CompareTools(
                 validate(store,p)
                 return p
             } catch (e: CompareHold) {
+                if (landing && e.observation=="tree_timeout" && android.os.Build.VERSION.SDK_INT>=34) throw e
                 if (attempt==2 || !(e.observation=="tree_timeout" ||
                         observedSearch && e.observation=="window_switch")) throw e
                 trace("${e.observation} attempt=${attempt+1}")
@@ -232,6 +243,66 @@ internal class CompareTools(
         if (!ready) throw CompareHold("请打开"+store.title+"后继续")
     }
 
+    /** A failed tree provides a window ID only. OCR and a completely new tree
+     * must agree before any result can be used, even for a planning request. */
+    override suspend fun readJdSearch(page:ComparePage?,window:Int):JdSearchRead? {
+        if (android.os.Build.VERSION.SDK_INT<34 || window<0 ||
+            page!=null && (page.window!=window || !JdSearchEvidence.canRead(page))) return null
+        val site=Store.JD
+        val display=if (page==null) service.jdLandingDisplay(window) else null
+        return coverWait.read({ service.compareMask(site,window) }) {
+            beforeInteraction()
+            hide(true)
+            val shot=try {
+                delay(120)
+                val raw=service.compareImage(site,window,check,trace,page,mode=ShotMode.WINDOW,jdLanding=display)
+                try {
+                    raw.copy(mask=raw.mask.union(service.compareMask(site,window)))
+                } catch (e:Throwable) {
+                    raw.bitmap.recycle()
+                    throw e
+                }
+            } finally { hide(false) }
+            val taken=SystemClock.elapsedRealtime()
+            try {
+                val (fresh,lines)=coroutineScope {
+                    val words=async(Dispatchers.Default) {
+                        val text=bridge.imageText(shot.bitmap)
+                        trace("jd_ocr window=$window engine="+bridge.lastOcrEngine+" lines="+text.length()+
+                            " ms="+(SystemClock.elapsedRealtime()-taken))
+                        CompareImages.ocr(text)
+                    }
+                    service.observeCompare(site) to words.await()
+                }
+                check()
+                validate(site,fresh)
+                if (lines.any { ComparePage.limits.containsMatchIn(it.text) }) {
+                    block(site)
+                    throw CompareExit("平台今天限制访问，已停止")
+                }
+                if (lines.any { ComparePage.gate.containsMatchIn(it.text) }) throw CompareHold("请先完成登录或验证")
+                if (fresh.window!=window || fresh.width!=shot.bitmap.width || fresh.height!=shot.bitmap.height ||
+                    page!=null && fresh.identity!=page.identity ||
+                    display!=null && (!fresh.jdMainFrame || service.jdLandingDisplay(window)!=display))
+                    CompareForeground.switching()
+                // A late tree can disprove the home hypothesis. Never expose
+                // image data for a detail, payment screen or protected window.
+                if (!JdSearchEvidence.canRead(fresh)) return@read JdSearchRead(fresh,false)
+                val mask=shot.mask.union(service.compareMask(site,window))
+                val visible=mask.visible(lines)
+                val main=JdHomeSearch.hasNavigation(fresh,visible)
+                var rejected="none"
+                val binding=JdSearchEvidence.locate(fresh,visible,mask) { rejected=it }
+                    ?: SearchVision.locate(site,fresh,visible,mask,shot.bitmap::getPixel)
+                if (binding==null) trace("jd_window_unbound reason=$rejected window=$window")
+                val visual=binding?.let { SearchVisual(SearchVision.crop(shot.bitmap,it),it.canOpen,it) }
+                trace("jd_window_evidence window=$window nav=$main bound="+(visual?.canOpen==true)+
+                    " elapsedMs="+(SystemClock.elapsedRealtime()-taken))
+                JdSearchRead(fresh,main,visual,taken)
+            } finally { shot.bitmap.recycle() }
+        }
+    }
+
     override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual? {
         if (android.os.Build.VERSION.SDK_INT<34 || !SearchVision.available(site,p)) return null
         return capture(site,p,true,searchWindow=true) { bitmap,lines,mask ->
@@ -246,10 +317,16 @@ internal class CompareTools(
         // A fresh, independent window read is mandatory after model latency. The
         // gesture itself is outside all screenshot and obstruction retry loops.
         val started=SystemClock.elapsedRealtime()
-        val current=capture(site,p,true,searchWindow=true) { bitmap,lines,mask ->
-            SearchVision.locate(site,p,lines,mask,bitmap::getPixel)
+        val jd=if (bound.jd!=null) readJdSearch(p,p.window) ?: return false else null
+        val current=if (jd!=null) jd.visual?.claim() else
+            capture(site,p,true,searchWindow=true) { bitmap,lines,mask ->
+                SearchVision.locate(site,p,lines,mask,bitmap::getPixel)
+            }
+        if (!JdSearchEvidence.same(bound,current)) {
+            trace("visual_search blocked=changed")
+            return false
         }
-        if (bound!=current) return false
+        val verified=SystemClock.elapsedRealtime()
         beforeInteraction()
         hide(true)
         try {
@@ -260,7 +337,11 @@ internal class CompareTools(
             service.compareTarget(site,fresh.window,bound.region,"全站搜索栏")
             // A blocked accessibility read or a held overlay can outlive the
             // proof even when the surrounding nodes have not changed.
-            if (SystemClock.elapsedRealtime()-started>2500L) return false
+            val now=SystemClock.elapsedRealtime()
+            if (now-verified>2500L || now-(jd?.capturedAt ?: started)>(if (jd==null) 2500L else 4500L)) {
+                trace("visual_search blocked=expired")
+                return false
+            }
             return service.tapSearchPoint(bound.point,check) {
                 accepted()
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,

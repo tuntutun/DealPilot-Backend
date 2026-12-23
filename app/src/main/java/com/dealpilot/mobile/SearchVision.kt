@@ -13,6 +13,9 @@ import kotlin.math.min
  * The binding and tap point belong to the local executor. */
 internal class SearchVisual(val crop:ByteArray,val canOpen:Boolean,private val binding:VisualBinding?=null) {
     private var claimed=false
+    fun matchesJd(p:ComparePage):Boolean = !claimed && canOpen && binding?.jd!=null &&
+        JdSearchEvidence.matches(p,binding)
+
     fun claim():VisualBinding? {
         if (claimed || !canOpen || binding?.canOpen!=true) return null
         claimed=true
@@ -22,10 +25,11 @@ internal class SearchVisual(val crop:ByteArray,val canOpen:Boolean,private val b
 
 internal data class VisualBinding(
     val site:Store,val window:Int,val width:Int,val height:Int,val homeTab:Box,
-    val region:Box,val hint:Box,val label:String,val submit:Box?,val canOpen:Boolean
+    val region:Box,val hint:Box,val label:String,val submit:Box?,val canOpen:Boolean,
+    val jd:JdSearchAnchor?=null
 ) {
     // Never tap the right-hand search action. It submits a default suggestion.
-    val point get()=Box(hint.x,hint.y,hint.x+1,hint.y+1)
+    val point get()=jd?.point ?: Box(hint.x,hint.y,hint.x+1,hint.y+1)
 }
 
 /** A fallback for a home bar drawn without an accessibility search node.
@@ -51,7 +55,8 @@ internal object SearchVision {
     }
 
     fun matches(p:ComparePage,b:VisualBinding):Boolean =
-        p.window==b.window && p.width==b.width && p.height==b.height && available(b.site,p) &&
+        if (b.jd!=null) JdSearchEvidence.matches(p,b)
+        else p.window==b.window && p.width==b.width && p.height==b.height && available(b.site,p) &&
             homeTab(p)==b.homeTab && safeRow(p,b.region)
 
     /** Check for the long, plain field between placeholder and button. A lone

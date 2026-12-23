@@ -627,7 +627,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             guard()
             if (answer.has("calls")) r.calls = maxOf(r.calls,answer.getInt("calls"))
-            if (!answer.optBoolean("ok")) {
+            // A rejected platform plan may carry an authenticated, counted
+            // receipt. Let the planner re-observe once after the same checks as success.
+            val planError=if (planning) answer.platformIssue() else null
+            if (!answer.optBoolean("ok") && planError==null) {
                 if (answer.optString("error")=="pending" && answer.optString("operation").matches(Regex("[0-9a-f]{32}"))) {
                     val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target
                     journal.store(answer.getString("operation"),site,"unknown")
@@ -655,6 +658,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             if (answer.optInt("protocol")!=2 || answer.optString("task")!=r.id ||
                 answer.optInt("revision")!=r.revision) throw CompareExit("任务版本已变，已停止")
+            if (planError!=null) trace(r,"platform plan request="+answer.optString("requestId").take(40)+" error="+planError.name)
             lastContact=SystemClock.elapsedRealtime()
             r.clock.align(answer)
             if (transition) pulse(r)

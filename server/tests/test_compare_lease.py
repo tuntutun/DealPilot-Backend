@@ -250,6 +250,101 @@ class LeaseTest(unittest.TestCase):
             self.assertEqual(('model', 'plan'), (reply['error'], reply['issue']))
         self.assertEqual('budget', self.vision('platform', 1, home, output, 0)['error'])
 
+    def test_platform_rejected_first_tool_can_replan_once_with_new_observation(self):
+        home = self.platform_home()
+        invalid = self.vision('platform', 1, home, dict(assessment='SEARCH', plan=['TYPE']), 0)
+        self.assertEqual((False, 'model', 'plan', 'FIRST_UNAVAILABLE', 2, 1),
+                         tuple(invalid[k] for k in ('ok', 'error', 'issue', 'planError', 'calls', 'platformCalls')))
+        self.assertNotIn('plan', invalid)
+        self.assertNotIn('assessment', invalid)
+        refreshed = dict(home, tools=['INSPECT_SEARCH', 'WAIT', 'STOP'],
+                         facts=['JD_MAIN_OBSERVED', 'JD_SEARCH_UNCERTAIN'], planError=invalid['planError'])
+        valid = dict(assessment='REOBSERVE', plan=['INSPECT_SEARCH'])
+        for wrong in ('arbitrary text', 'DUPLICATE', None, {}):
+            self.assertFalse(self.vision('platform', 1, dict(refreshed, planError=wrong), valid, 0)['ok'])
+        self.assertEqual(2, self.ark.answer.call_count)
+        reply = self.vision('platform', 1, refreshed, valid, 0)
+        self.assertEqual((True, 3, 2, ['INSPECT_SEARCH']),
+                         (reply['ok'], reply['calls'], reply['platformCalls'], reply['plan']))
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual('FIRST_UNAVAILABLE', request['input']['planError'])
+        self.assertIn('INSPECT_SEARCH, WAIT, STOP', request['instructions'])
+        self.assertIn(compare_platform.CORRECTIONS[invalid['planError']], request['instructions'])
+        self.assertEqual([], request['images'])
+        self.assertEqual('stale', self.vision('platform', 1, refreshed, valid, 0)['error'])
+        self.assertEqual(3, self.ark.answer.call_count)
+        rejected, approved = [call.args[0] for call in self.ark.logger.call_args_list]
+        self.assertEqual((home['tools'], [], invalid['planError']),
+                         (rejected['offered'], rejected['selected'], rejected['reason']))
+        self.assertEqual((refreshed['tools'], valid['plan'], None),
+                         (approved['offered'], approved['selected'], approved['reason']))
+        self.assertNotIn(request['input']['query'], json.dumps([rejected, approved], ensure_ascii=False))
+
+    def test_platform_plan_errors_have_fixed_codes_and_never_echo_raw_output(self):
+        cases = [
+            ('FORMAT', 'SEARCH', 'TYPE'),
+            ('ASSESSMENT', 'free text', ['WAIT']),
+            ('LENGTH', 'SEARCH', []),
+            ('UNKNOWN_TOOL', 'SEARCH', ['ADD']),
+            ('DUPLICATE', 'SEARCH', ['TYPE', 'TYPE']),
+            ('STOP_MISMATCH', 'SEARCH', ['STOP']),
+            ('STOP_MISMATCH', 'STOP', ['WAIT']),
+            ('STOP_MISMATCH', 'STOP', ['WAIT', 'STOP']),
+            ('VISUAL_ORDER', 'SEARCH', ['WAIT', 'OPEN_VISUAL']),
+            ('TERMINAL_ORDER', 'SEARCH', ['INSPECT_SEARCH', 'TYPE']),
+            ('DOUBLE_OPEN', 'SEARCH', ['OPEN_SEARCH', 'OPEN_VISUAL']),
+            ('DOUBLE_SUBMIT', 'SEARCH', ['IME', 'SUBMIT']),
+        ]
+        for code, assessment, plan in cases:
+            self.assertEqual(code, compare_platform.plan_error(dict(assessment=assessment, plan=plan),
+                                                                compare_platform.TOOLS))
+        self.assertEqual(set(compare_platform.CORRECTIONS), {case[0] for case in cases} | {'FIRST_UNAVAILABLE'})
+        home = self.platform_home()
+        request = dict(self.token, revision=1, stage='platform', context=home, crops=[])
+        for i, content in enumerate(('private garbage', None, '{"plan":["private"],"plan":["WAIT"],"assessment":"SEARCH"}',
+                                     '{"plan":["private"],"assessment":"SEARCH"}'), 1):
+            self.ark.answer.return_value = dict(ok=True, content=content)
+            reply = self.session.call('compare_vision', request)
+            self.assertEqual((False, 'model', 'plan', i+1, i), (reply['ok'], reply['error'], reply['issue'],
+                                                                 reply['calls'], reply['platformCalls']))
+            self.assertEqual('FORMAT' if i<4 else 'UNKNOWN_TOOL', reply['planError'])
+            self.assertNotIn('private', json.dumps(reply))
+            self.assertNotIn('private', json.dumps(self.ark.logger.call_args.args[0]))
+        self.ark.answer.return_value = dict(ok=False, message='private provider failure')
+        failed = self.session.call('compare_vision', request)
+        self.assertEqual(('provider', 5, 6), (failed['issue'], failed['platformCalls'], failed['calls']))
+        self.assertNotIn('planError', failed)
+        self.assertEqual('budget', self.session.call('compare_vision', request)['error'])
+
+    def test_platform_correction_is_not_a_permission_and_expires_on_pause(self):
+        home = self.platform_home()
+        ctx = dict(home, surface='UNKNOWN', tools=['WAIT', 'STOP'], facts=['JD_MAIN_OBSERVED', 'JD_SEARCH_UNCERTAIN'])
+        unsafe = dict(assessment='SEARCH', plan=['OPEN_VISUAL'])
+        correct = dict(ctx, planError='FIRST_UNAVAILABLE')
+        self.assertFalse(self.vision('platform', 1, correct, unsafe, 0)['ok'])
+        self.assertEqual('FIRST_UNAVAILABLE', self.vision('platform', 1, ctx, unsafe, 0)['planError'])
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertTrue(self.control('resume', 3)['ok'])
+        self.assertEqual('stale', self.vision('platform', 3, correct, unsafe, 0)['error'])
+        self.assertEqual('FIRST_UNAVAILABLE', self.vision('platform', 3, ctx, unsafe, 0)['planError'])
+        repeated = self.vision('platform', 3, correct, unsafe, 0)
+        self.assertEqual(('FIRST_UNAVAILABLE', 3), (repeated['planError'], repeated['platformCalls']))
+        self.assertEqual('stale', self.vision('platform', 3, correct, unsafe, 0)['error'])
+        self.assertFalse(self.session.candidates)
+        self.assertEqual('rank', self.session.phase)
+        with self.assertRaises(ValueError):
+            compare_platform.observation('tb', 'q', ctx, 1, 2)
+
+    def test_platform_correction_cannot_overrun_overall_budget(self):
+        home = self.platform_home()
+        self.session.count = 10
+        invalid = self.vision('platform', 1, home, dict(assessment='SEARCH', plan=['TYPE']), 0)
+        self.assertEqual((11, 1), (invalid['calls'], invalid['platformCalls']))
+        corrected = dict(home, planError=invalid['planError'])
+        reply = self.vision('platform', 1, corrected, dict(assessment='SEARCH', plan=['OPEN_SEARCH']), 0)
+        self.assertEqual('budget', reply['error'])
+        self.assertEqual(2, self.ark.answer.call_count)
+
     def test_platform_plan_batches_obey_action_boundaries(self):
         for steps in ([], ['TYPE']*2, ['WAIT', 'OPEN_VISUAL'], ['OPEN_VISUAL', 'OPEN_SEARCH'],
                       ['STOP', 'WAIT'], ['TYPE', 'STOP'], ['STOP'], ['TYPE', 'SUBMIT', 'IME'], ['INSPECT_SEARCH', 'OPEN_SEARCH'],

@@ -202,10 +202,21 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             SearchBinding.node(p,op)!==node) return false
         return port.navigate(site,p,op,node,accepted)
     }
-    private fun requireVisualSearch(site:Store,p:ComparePage) {
+    override suspend fun jdLandingFrame(immediate:Boolean):ComparePage {
+        requireVisualSearch(Store.JD,null)
+        return port.jdLandingFrame(immediate)
+    }
+
+    override suspend fun readJdSearch(page:ComparePage?,window:Int):JdSearchRead? {
+        requireVisualSearch(Store.JD,page)
+        if (window<0 || page!=null && (window!=page.window || !JdSearchEvidence.canRead(page))) return null
+        return port.readJdSearch(page,window).also { requireVisualSearch(Store.JD,page) }
+    }
+
+    private fun requireVisualSearch(site:Store,p:ComparePage?) {
         requireSite(site)
         val s=run.searchState
-        if (!run.platformPlan || run.step!=CompareStep.SEARCH || site!=run.target || p.pkg!=site.pkg ||
+        if (!run.platformPlan || run.step!=CompareStep.SEARCH || site!=run.target || p!=null && p.pkg!=site.pkg ||
             !s.requireHome || s.entrySent || s.readBack || s.types>0 || s.submitted ||
             run.replay?.locked!=false || !run.replay?.pending.isNullOrEmpty() || run.written)
             throw CompareHold("搜索状态已变化，未使用截图定位","visual_stale")
