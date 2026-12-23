@@ -334,6 +334,19 @@ class PhoneAccessibilityService : AccessibilityService() {
         return Box(0,0,metrics.widthPixels,metrics.heightPixels)
     }
 
+    /** An unrelated scroll is only eligible while the same JD main window
+     * owns focus and the system shortcut is still a separate layer. */
+    internal fun jdOverlayMask(main:Int,layer:Int):CompareMask? = runCatching {
+        if (!jdWindows.matches(Store.JD,main)) return null
+        val stack=windows
+        val app=stack.singleOrNull { it.type==AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+        if (app.id!=main || !app.isFocused || app.displayId!=Display.DEFAULT_DISPLAY ||
+            stack.any { it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD } ||
+            stack.none { it.id==layer && it.type==AccessibilityWindowInfo.TYPE_SYSTEM &&
+                it.displayId==app.displayId && it.layer>app.layer && !it.isFocused }) return null
+        compareMask(Store.JD,main)
+    }.getOrNull()
+
     internal suspend fun compareImage(site: Store, window: Int, guard: () -> Unit,
                                       trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) },
                                       page: ComparePage?=null, mode:ShotMode=ShotMode.AUTO,
@@ -408,7 +421,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                         physical.forWindowRead()
                     } else physical
                     if (marker!=null) trace("marker method=$chosen present="+marker.present(image))
-                    CompareImages.isolate(image,mask).copy(mode=chosen)
+                    CompareImages.isolate(image,mask).copy(mode=chosen).also {
+                        if (byWindow && !cartRead && marker==null && jdWindows.matches(site,window))
+                            comparison?.jdSearchShot(window,physical)
+                    }
                 } catch (error:Throwable) {
                     image.recycle()
                     throw error

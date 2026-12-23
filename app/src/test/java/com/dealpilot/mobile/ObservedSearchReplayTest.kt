@@ -770,6 +770,40 @@ class ObservedSearchReplayTest {
         assertEquals(listOf(SEARCH, TYPE, SUBMIT), phone.actions)
     }
 
+    @Test fun entryCheckRequiresOneDispatchAndANewFocusedBlankEditor() = runBlocking {
+        for (scenario in listOf("ready","occupied","sameWindow","noFocus","noReceipt","cart","stalled")) {
+            val phone=Phone(HOME_CARDS)
+            val home=ComparePage(recordedSearchState(if (scenario=="cart") CART_PAGE else HOME_CARDS)
+                .put("windowId",11),1,true)
+            val editor=recordedSearchState(IDLE).put("windowId",if (scenario=="sameWindow") 11 else 12)
+            editor.getJSONArray("targets").objects().single { it.optBoolean("editable") }
+                .put("focused",scenario!="noFocus").put("value",if (scenario=="occupied") QUERY else "")
+            var opens=0
+            val ui=object:ComparePort by phone {
+                override suspend fun searchFrame(store:Store,immediate:Boolean)=
+                    if (opens==0 || scenario=="stalled") home else ComparePage(editor,2)
+                override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,
+                                                accepted:()->Unit):Boolean {
+                    assertEquals(Store.JD,site)
+                    assertSame(home.find(SEARCH),entry)
+                    assertEquals("",q)
+                    opens++
+                    if (scenario!="noReceipt") accepted()
+                    return true
+                }
+            }
+            val output=mutableListOf<String>()
+            var receipts=0
+            val ok=try { JdEntryProbe.run(ui,{ receipts++ },output::add); true }
+                catch (_:CompareHold) { false }
+            assertEquals("$scenario $output",scenario=="ready",ok)
+            assertEquals(if (scenario=="cart") 0 else 1,opens)
+            assertEquals(if (scenario=="noReceipt") 0 else opens,receipts)
+            assertTrue(phone.actions.isEmpty())
+            assertEquals(ok,output.any { it.startsWith("verified ") })
+        }
+    }
+
     @Test fun anotherTermAlreadyInTheEditorIsNeverOverwritten() = runBlocking {
         val phone = Phone(READY)
         try { phone.search(); fail("different query") } catch (_: CompareHold) {}

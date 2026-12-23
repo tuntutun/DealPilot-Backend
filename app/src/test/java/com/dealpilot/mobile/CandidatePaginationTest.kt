@@ -100,6 +100,62 @@ class CandidatePaginationTest {
     private fun CompareRun.collectPlan(vararg tools:String)=token().put("ok",true)
         .put("calls",calls+1).put("platformCalls",platformMemory.turns).put("assessment","COLLECT").put("plan",JSONArray(tools.toList()))
 
+    @Test fun e0ed172ca0TaobaoHandoffRebindsTheRefreshedJdFeedAndObservesSearchResults()=runBlocking {
+        val r=planned(Store.JD).apply {
+            platformPlan=true
+            step=CompareStep.OPEN
+            platformMemory.turns=5 // A verified local search must not need another model turn.
+        }
+        val query=r.selection!!.getString("query")
+        val results=Results(query)
+        val feed=JdFeedOverlapTest()
+        val actions=mutableListOf<ReadAction>()
+        val phone=object:ComparePort by results {
+            var frame=2L
+            override suspend fun launchSearchHome(store:Store) {
+                assertEquals(Store.TB,r.source)
+                assertEquals(Store.JD,store)
+            }
+            override suspend fun jdLandingFrame(immediate:Boolean)=feed.home(first=true)
+            override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
+                assertTrue(actions.isEmpty())
+                val fresh=feed.home()
+                val live=requireNotNull(fresh.rebind(page,entry,ReadAction.SEARCH,q))
+                val hit=requireNotNull(fresh.actionHit(ReadAction.SEARCH,live))
+                assertTrue(hit.gesture)
+                assertEquals(Box(867,365,868,366),hit.area)
+                actions+=ReadAction.SEARCH
+                accepted()
+                return true
+            }
+            override suspend fun searchFrame(store:Store,immediate:Boolean):ComparePage {
+                if (actions.last()==ReadAction.SUBMIT) return results.page(store)
+                val typed=actions.last()==ReadAction.TYPE
+                val state=recordedSearchState(if (typed) "jd-search-parent-20261208" else "jd-search-input-idle-091")
+                if (typed) state.getJSONArray("targets").objects().single { it.optBoolean("editable") }
+                    .put("text",query).put("value",query)
+                return ComparePage(state,++frame)
+            }
+            override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
+                assertEquals(query,q)
+                assertEquals(if (actions.size==1) ReadAction.TYPE else ReadAction.SUBMIT,op)
+                if (op==ReadAction.SUBMIT) assertTrue(r.searchState.readBack)
+                assertNotNull(searchFrame(site,true).rebind(old,requireNotNull(n),op,q))
+                actions+=op
+                return true
+            }
+        }
+        val agent=JdReproductionAgent(ComparisonSession(r,phone,{ _,_ -> error("unexpected model call") },{},{}))
+        agent.start()
+        assertNull(agent.executeStep())
+        assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),actions)
+        assertEquals(listOf("OPEN_SEARCH","TYPE","SUBMIT"),r.platformMemory.history().objects()
+            .filter { it.getString("outcome")=="VERIFIED" }.map { it.getString("tool") })
+        assertEquals(0,r.platformMemory.inspections)
+        assertEquals(CompareStep.RANK,r.step)
+        assertEquals(2,r.cards.size)
+    }
+
     @Test fun platformUsesReadFeedbackToChooseBetweenRankingAndPaging()=runBlocking {
         for (site in listOf(Store.JD,Store.TB)) for (moves in 0..2) {
             val r=submitted(site)

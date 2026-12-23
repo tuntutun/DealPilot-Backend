@@ -124,6 +124,15 @@ internal class FloatingCompare(private val service: MobileService, private val p
         return true
     }
 
+    private var jdOverlay:JdOverlayScroll?=null
+
+    fun jdSearchShot(window:Int,mask:CompareMask) {
+        val r=active ?: return
+        if (r.current==Store.JD && r.target==Store.JD && r.step==CompareStep.SEARCH && r.pause.isEmpty() &&
+            r.searchState.requireHome && !r.searchState.entrySent)
+            jdOverlay=JdOverlayScroll(window,mask,SystemClock.uptimeMillis())
+    }
+
     fun event(e: AccessibilityEvent) {
         val r = active
         if (r!=null && r.pause.isEmpty() && e.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED) r.changes.signal()
@@ -132,6 +141,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val site = Store.entries.firstOrNull { it.pkg == pkg }
         val state = e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         if (r == null) {
+            if (entryArmed && (state || e.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED ||
+                e.eventType==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+                e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && (e.scrollDeltaX!=0 || e.scrollDeltaY!=0)))
+                entryArmed=false
             if (state && (memorySite != site || e.windowId != memoryWindow)) {
                 memory = emptyList()
                 memoryQty = 0
@@ -143,6 +156,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (r.pause.isNotEmpty()) return
         if (site==r.current) r.changes.signal()
         if (state) {
+            jdOverlay=null
             if (r.searchState.arrival.taobao.pending) {
                 hold("页面已切换，请确认位置后继续")
                 return
@@ -156,6 +170,15 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         if (e.eventType !in setOf(AccessibilityEvent.TYPE_VIEW_CLICKED,AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==null && r.current==Store.JD &&
+            r.step==CompareStep.SEARCH && r.searchState.requireHome && !r.searchState.entrySent &&
+            e.action==0 && !window.touching() && jdOverlay?.matches(pkg,e.windowId,e.scrollDeltaX,e.scrollDeltaY,
+                e.eventTime,SystemClock.uptimeMillis()) { main -> phone.jdOverlayMask(main,e.windowId) }==true) {
+            jdOverlay=null
+            trace(r,"jd_system_scroll recheck layer="+e.windowId+" dy="+e.scrollDeltaY)
+            r.changes.signal()
+            return
+        }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==r.current &&
             r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
             r.searchState.arrival.deferScroll(e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis())) {
@@ -216,7 +239,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
             memory = emptyList()
             memoryQty = 0
         }
-        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
+        val system=pkg=="android" || pkg=="com.android.systemui"
+        trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} system=$system lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
         hold(if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)
             "页面发生滚动，请确认位置后继续" else "检测到手动操作，已暂停")
     }
@@ -232,12 +256,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
 
     private fun invalidate() {
         generation++
+        jdOverlay=null
         heartbeat?.cancel()
         heartbeat=null
         waiting=""
         job?.cancel()
         job = null
         expected = null
+        jdOverlay=null
         active?.visit?.cancelLanding()
         active?.searchState?.arrival?.cancel()
         active?.searchState?.jdReturn?.cancel()
@@ -329,6 +355,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
 
     private fun blocked(site: Store) = prefs.getString("blocked_"+site.code,"") == LocalDate.now().toString()
+    private fun blockToday(site:Store) {
+        prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
+    }
     private fun start(cart: Boolean) {
         if (active != null || !allowed()) return
         val site = phone.compareStore()
@@ -597,6 +626,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
 
     private fun drive(r: CompareRun, control: String? = null) {
+        jdOverlay=null
         r.visit.uptime=SystemClock::uptimeMillis
         val owner = ++generation
         liveness.tick(SystemClock.uptimeMillis())
@@ -617,9 +647,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 r.searchState.arrival.begin(now)
                 if (r.target==Store.TB && r.platformPlan) r.searchState.arrival.taobao.begin(now)
             }
-        },{ site ->
-            prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,homeRefresh=r.searchState.arrival.taobao,
+        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,homeRefresh=r.searchState.arrival.taobao,
             awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
@@ -889,6 +917,46 @@ internal class FloatingCompare(private val service: MobileService, private val p
     }
 
     private var probe:Job?=null
+    private var entryArmed=false
+    private fun entryIdle()=allowed() && active==null && !setup && !blocked(Store.JD) &&
+        prefs.getString("pending","").isNullOrEmpty() && job?.isActive!=true
+
+    private fun testJdEntry() {
+        if (probe?.isActive==true || !entryIdle() || phone.compareStore()!=Store.JD ||
+            refusePlatform(phone.compareSafety.current(Store.JD)) || !JdEntryProbe.consume(service)) return
+        val owner=generation
+        val id=java.util.UUID.randomUUID().toString().take(10)
+        fun log(line:String) { android.util.Log.i("DPJdEntry","$id $line") }
+        var dispatched=false
+        fun guard() {
+            if (!entryIdle() || owner!=generation || !dispatched && (!entryArmed || phone.compareStore()!=Store.JD))
+                throw CompareHold("已停止验证","interrupted")
+            phone.compareSafety.check(Store.JD)
+        }
+        probe=scope.launch {
+            hidden=true
+            entryArmed=true
+            window.hide()
+            log("begin version="+BuildConfig.VERSION_NAME)
+            try {
+                val ui=CompareTools(phone,::guard,{},{},::blockToday,::log,
+                    observedSearch=true,awaitRelease=window::awaitRelease)
+                withTimeout(10_000) {
+                    delay(250)
+                    JdEntryProbe.run(ui,{ dispatched=true; entryArmed=false },::log)
+                }
+            } catch (_:TimeoutCancellationException) { log("stop timeout") }
+            catch (e:CancellationException) { throw e }
+            catch (e:CompareHold) { log("stop hold="+e.observation) }
+            catch (e:Exception) { log("stop error="+e.javaClass.simpleName) }
+            finally {
+                entryArmed=false
+                hidden=false
+                render()
+            }
+        }
+    }
+
     private fun measureScreens() {
         if (!CompareProbe.enabled(service) || !allowed() || active!=null || probe?.isActive==true) return
         val site=phone.compareStore() ?: run { tip="请先打开购物页面"; return }
@@ -924,6 +992,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         when (command) {
             "menu","expand" -> { minimized = false; expanded = true; tip = "" }
             "fold" -> {
+                JdEntryProbe.consume(service)
                 minimized=true
                 expanded=false
                 setup=false
@@ -944,6 +1013,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             "begin" -> if (setup) start(true)
             "cancelSetup" -> { setup = false; tip = ""; repeatFrom=null; preferred=null; reviewed="" }
             "probe" -> measureScreens()
+            "jdEntryProbe" -> testJdEntry()
             "detail" -> start(false)
             "pause" -> hold("已暂停，你可以接手")
             "stop" -> finish("已结束",true)
@@ -1091,6 +1161,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val actions = mutableListOf<Pair<String,String>>()
         val pending = prefs.getString("pending","").orEmpty()
         val title = when {
+            r==null && JdEntryProbe.enabled(service) && entryIdle() && phone.compareStore()==Store.JD -> {
+                actions += "jdEntryProbe" to "仅点一次京东搜索框"
+                "验证京东首页入口。不会输入、提交搜索或操作购物车。"
+            }
             minimized -> ""
             r != null -> {
                 val stop=phone.compareSafety.current(r)
