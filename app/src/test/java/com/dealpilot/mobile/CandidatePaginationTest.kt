@@ -76,6 +76,76 @@ class CandidatePaginationTest {
         override suspend fun readCart(site:Store,p:ComparePage,target:CartTarget):Observation=error("unexpected cart")
     }
 
+    private fun planned(site:Store)=CompareRun(if (site==Store.JD) Store.TB else Store.JD,site,
+        CompareClock { 0L },emptyList(),0,true).also { r ->
+        r.toolPlan=true
+        r.clock.switch()
+        r.selection=source().put("modelKnown",false)
+        r.reference="original"
+        r.brief=SourceProduct.from(r)
+        r.step=CompareStep.COLLECT
+        r.replay=CartReplay("off",false,object:ReplayJournal {
+            override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
+            override fun clear(operation:String)=error("unexpected write")
+        })
+    }
+
+    @Test fun agentCanChooseAnEarlyCandidateOrOneMoreScreen()=runBlocking {
+        for (site in Store.entries) for (more in listOf(true,false)) {
+            val phone=Results()
+            val r=planned(site)
+            val counts=mutableListOf<Int>()
+            val session=ComparisonSession(r,phone,{ _,req ->
+                val cards=req.getJSONObject("context").getJSONArray("cards").objects()
+                counts+=cards.size
+                assertEquals(1,req.getInt("toolPlan"))
+                assertEquals(counts.size==1,req.getBoolean("allowRead"))
+                val response=JSONObject().put("calls",counts.size)
+                if (more && counts.size==1) response.put("nextAction","MORE")
+                else response.put("nextAction","INSPECT").put("result",JSONObject().put("items",
+                    JSONArray(cards.map { JSONObject().put("id",it.getInt("id")).put("match","near") })))
+            },{},{})
+            val agent=if (site==Store.JD) JdReproductionAgent(session) else TaobaoReproductionAgent(session)
+            agent.executeStep()
+            if (more) {
+                assertTrue(r.order.isEmpty())
+                assertEquals(CompareStep.RANK,r.step)
+                agent.executeStep()
+            }
+            assertEquals(CompareStep.NEXT,r.step)
+            assertEquals(if (more) listOf(4,6) else listOf(4),counts)
+            assertEquals(counts.last(),r.order.size)
+            assertEquals(List(counts.size) { ReadAction.FORWARD },phone.actions)
+        }
+    }
+
+    @Test fun staleOrUnboundDecisionCannotScrollOrClick()=runBlocking {
+        for (change in listOf("revision","wrong_action","page","locked")) {
+            val phone=Results()
+            val r=planned(Store.JD)
+            val agent=JdReproductionAgent(ComparisonSession(r,phone,{ _,_ ->
+                when(change) {
+                    "revision" -> r.revision++
+                    "page" -> phone.pageIndex++
+                    "locked" -> r.replay!!.locked=true
+                }
+                JSONObject().put("calls",1).put("nextAction",if (change=="wrong_action") "ADD" else "MORE")
+            },{},{}))
+            try { agent.executeStep(); fail(change) } catch (_:CompareHold) {}
+            assertTrue(r.order.isEmpty())
+            assertEquals(listOf(ReadAction.FORWARD),phone.actions)
+        }
+    }
+
+    @Test fun resumeAfterLaunchOnlyObserves()=runBlocking {
+        val r=planned(Store.JD)
+        r.step=CompareStep.OPEN
+        r.searchState.launchSent=true
+        JdReproductionAgent(ComparisonSession(r,Results(),{ _,_ -> error("request") },{},{})).start()
+        assertTrue(r.searchState.requireHome)
+        assertEquals(CompareStep.SEARCH,r.step)
+    }
+
     @Test fun screenTwoStopsBeforeExtraScrollAndRanksEveryCapturedCardOnce()=runBlocking {
         for (site in Store.entries) for (known in listOf(true,false)) {
             val phone=Results()

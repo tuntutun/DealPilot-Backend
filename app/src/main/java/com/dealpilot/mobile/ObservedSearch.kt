@@ -25,6 +25,7 @@ internal class ObservationPulse(private val wait:suspend (Long)->Unit = { delay(
 internal class SearchProgress {
     // New searches must actually reach a global home entry. A resumed editor
     // or result from the previous app session cannot satisfy a new request.
+    var launchSent=false
     var requireHome=false
     var entrySent=false
     val arrival=SearchHomeArrival()
