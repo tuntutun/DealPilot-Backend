@@ -45,7 +45,7 @@ class CompareHarnessTest {
         }
     }
 
-    @Test fun confirmedCartHandsOffToPlannerBeforeRankingInBothDirections() = runBlocking {
+    @Test fun confirmedCartUsesNativeWorkflowBeforeRankingInBothDirections() = runBlocking {
         for ((from,to) in listOf(Store.JD to Store.TB, Store.TB to Store.JD, Store.JD to Store.TM)) {
             val phone=Replay(from,to).apply { planner=true; present=true; marked=true }
             val (run,harness)=phone.harness("off",false)
@@ -55,9 +55,10 @@ class CompareHarnessTest {
             assertEquals(0,phone.searchLaunches)
             assertTrue(phone.actions.isEmpty())
             assertEquals("两边购物车已核对",harness.execute())
-            assertEquals(listOf("selection","platform","rank","panel","cart_match"),phone.calls)
+            assertEquals(listOf("selection","rank","panel","cart_match"),phone.calls)
             assertEquals(1,phone.searchLaunches)
-            assertEquals(1,run.platformMemory.turns)
+            assertEquals(0,run.platformMemory.turns)
+            assertTrue(run.searchState.launchSent)
             assertEquals("X201",phone.text)
             assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions.take(3))
             assertEquals(listOf(from,to),phone.opened)
@@ -66,16 +67,97 @@ class CompareHarnessTest {
         }
     }
 
+    // 517a744707. The first frames were from another tab. Android rejected
+    // OPEN_SEARCH before dispatch. A later scroll interrupted the last plan.
+    @Test fun taobaoResumesAfterWindowSwitchWithNoModelTurnsLeft()=runBlocking {
+        for (pause in listOf(false,true)) {
+            val phone=Replay(Store.JD,Store.TB).apply {
+                planner=true; marked=true; present=true
+                otherTabFrames=2
+                rejectEntry=true
+                pauseAfterRejection=pause
+            }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            if (pause) {
+                try { harness.execute(); fail("interruption before dispatch") }
+                catch (e:CompareHold) { assertEquals("scroll",e.observation) }
+                assertEquals(CompareStep.SEARCH,run.step)
+                assertTrue(phone.actions.isEmpty())
+                assertFalse(run.searchState.entrySent)
+                assertEquals(0,run.platformMemory.turns)
+                run.revision++
+                run.alignPlatformTurns(JSONObject().put("platformCalls",5))
+                repeat(5) { phone.calls+="platform" }
+                run.calls=phone.calls.size
+            }
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(if (pause) 5 else 0,run.platformMemory.turns)
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(1,phone.rejectedEntries)
+            assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions.take(3))
+            assertEquals(1,phone.actions.count { it==ReadAction.SEARCH })
+            assertEquals(listOf("rank","panel","cart_match"),phone.calls.takeLast(3))
+            assertEquals(0,phone.adds+phone.checks)
+        }
+    }
+
+    @Test fun exhaustedPlannerNeverTypesIntoRestoredEditorsOrRepeatsUnconfirmedActions()=runBlocking {
+        for (failure in listOf("editor","echo","submit","budget")) {
+            val phone=Replay(Store.JD,Store.TB).apply {
+                planner=true
+                if (failure=="editor") launchLanding="search"
+                if (failure=="echo") echo=false
+                if (failure=="submit") stuck=true
+            }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            run.alignPlatformTurns(JSONObject().put("platformCalls",5))
+            run.calls=if (failure=="budget") 11 else 6
+            try { harness.execute(); fail("must stop on "+failure) }
+            catch (e:CompareExit) { assertTrue(e.hint.contains("上限")) }
+            val expected=when (failure) {
+                "echo" -> listOf(ReadAction.SEARCH,ReadAction.TYPE)
+                "submit" -> listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT)
+                else -> emptyList()
+            }
+            assertEquals(failure,expected,phone.actions)
+            assertEquals(listOf("selection"),phone.calls)
+        }
+    }
+
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var searchLaunches=0
         var launchLanding="home"
+        var otherTabFrames=0
+        var rejectEntry=false
+        var rejectedEntries=0
+        var pauseAfterRejection=false
+        override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
+            if (rejectEntry) {
+                rejectEntry=false
+                rejectedEntries++
+                return false
+            }
+            return super<ComparePort>.openSearch(site,page,entry,q,accepted)
+        }
         var unsentTypes=0
         var echo=true
         var focused=true
         val observations=mutableListOf<Boolean>()
         override suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage {
             observations+=immediate
+            if (otherTabFrames>0) {
+                otherTabFrames--
+                return screen(store,++frame,node("首页",20,1820,150,100,true),
+                    node("购物车",570,1820,160,100,true),node("我的",800,1820,160,100,true).put("selected",true))
+                    .also { assertNotNull(it.find(ReadAction.HOME)) }
+            }
+            if (pauseAfterRejection && rejectedEntries>0) {
+                pauseAfterRejection=false
+                throw CompareHold("滚动","scroll")
+            }
             return page(store)
         }
         override suspend fun launchSearchHome(store:Store) {

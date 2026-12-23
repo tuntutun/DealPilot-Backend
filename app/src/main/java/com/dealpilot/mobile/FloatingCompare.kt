@@ -143,6 +143,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (r.pause.isNotEmpty()) return
         if (site==r.current) r.changes.signal()
         if (state) {
+            if (r.searchState.arrival.taobao.pending) {
+                hold("页面已切换，请确认位置后继续")
+                return
+            }
             r.visit.destination(site,e.windowId,e.className?.toString(),e.eventTime)
             if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
                 r.searchState.jdReturn.destination(e.windowId)
@@ -156,6 +160,16 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
             r.searchState.arrival.deferScroll(e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis())) {
             trace(r,"search launch_scroll recheck window="+e.windowId)
+            return
+        }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==Store.TB && r.current==site &&
+            r.target==site && r.platformPlan && r.step==CompareStep.SEARCH && r.searchState.launchSent &&
+            r.searchState.requireHome && !r.searchState.entrySent && !r.searchState.submitted && r.searchState.types==0 &&
+            (expected==null || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
+            phone.compareSafety.current(r)==null && r.searchState.arrival.taobao.defer(e.windowId,
+                e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis(),
+                input=e.action!=0 || e.fromIndex>0 || e.scrollY>0 || window.touching())) {
+            trace(r,"tb_home_scroll recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
@@ -598,11 +612,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
         },{
             expected = it
-            if (r.step==CompareStep.OPEN && r.searchState.requireHome && it.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
-                r.searchState.arrival.begin(SystemClock.uptimeMillis())
+            if (r.step==CompareStep.OPEN && r.searchState.requireHome && it.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                val now=SystemClock.uptimeMillis()
+                r.searchState.arrival.begin(now)
+                if (r.target==Store.TB && r.platformPlan) r.searchState.arrival.taobao.begin(now)
+            }
         },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,
+        },{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,homeRefresh=r.searchState.arrival.taobao,
             awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
@@ -959,6 +976,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 r.pause = ""
                 r.clock.resume()
                 if (r.step==CompareStep.SEARCH && r.current==Store.JD) r.searchState.assist.resume()
+                if (r.step==CompareStep.SEARCH && r.current==Store.TB && r.platformPlan && r.searchState.requireHome)
+                    r.searchState.arrival.taobao.begin(SystemClock.uptimeMillis())
                 trace(r,"resume step="+r.step)
                 r.event("resume","继续比价")
                 CompareHistory.save(service,r)

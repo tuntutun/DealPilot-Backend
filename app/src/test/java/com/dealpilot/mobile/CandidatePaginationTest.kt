@@ -115,23 +115,18 @@ class CandidatePaginationTest {
                         assertEquals("RESULTS",context.getString("surface"))
                         val tools=context.getJSONArray("tools")
                         val available=(0 until tools.length()).map { tools.getString(it) }
-                        if (stages.size==1) {
-                            assertTrue("READ_RESULTS" in available)
-                            assertFalse("SCROLL" in available)
-                            r.collectPlan("READ_RESULTS")
-                        } else {
-                            val feedback=context.getJSONArray("history").objects().last()
-                            assertEquals("READ_RESULTS",feedback.getString("tool"))
-                            assertEquals("NEW_CARDS",feedback.getString("outcome"))
-                            assertTrue("SCROLL" in available && "RANK" in available)
-                            when (moves) {
-                                0 -> r.collectPlan("RANK")
-                                1 -> r.collectPlan("SCROLL","READ_RESULTS","RANK")
-                                else -> {
-                                    // After the second scroll the local limit must force ranking.
-                                    assertTrue(stages.size<=3)
-                                    r.collectPlan("SCROLL","READ_RESULTS")
-                                }
+                        assertFalse("READ_RESULTS" in available)
+                        val feedback=context.getJSONArray("history").objects().last()
+                        assertEquals("READ_RESULTS",feedback.getString("tool"))
+                        assertEquals("NEW_CARDS",feedback.getString("outcome"))
+                        assertTrue("SCROLL" in available && "RANK" in available)
+                        when (moves) {
+                            0 -> r.collectPlan("RANK")
+                            1 -> r.collectPlan("SCROLL","READ_RESULTS","RANK")
+                            else -> {
+                                // After the second scroll the local limit must force ranking.
+                                assertTrue(stages.size<=2)
+                                r.collectPlan("SCROLL")
                             }
                         }
                     }
@@ -154,7 +149,7 @@ class CandidatePaginationTest {
             assertNull(agent.executeStep())
             assertEquals(CompareStep.NEXT,r.step)
             assertEquals(2*(moves+1),r.order.size)
-            assertEquals(List(if (moves==2) 3 else 2) { "platform" }+"rank",stages)
+            assertEquals(List(if (moves==2) 2 else 1) { "platform" }+"rank",stages)
         }
     }
 

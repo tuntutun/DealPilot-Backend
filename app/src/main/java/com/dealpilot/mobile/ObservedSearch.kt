@@ -1,18 +1,25 @@
 package com.dealpilot.mobile
 
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 /** Retain just a wake-up, never the event, input text, screenshot or node handles. */
 internal class ObservationPulse(private val wait:suspend (Long)->Unit = { delay(it) }) {
     private val changed = AtomicBoolean(false)
-    fun signal() { changed.set(true) }
+    private val sequence = AtomicLong()
+    val version get() = sequence.get()
+    fun signal() {
+        sequence.incrementAndGet()
+        changed.set(true)
+    }
+    suspend fun debounce() { wait(120) }
 
     // Only one consumer. No queue, receive loop or timeout job on the UI thread.
     // Keep the original 120 ms debounce and 380 ms maximum observation interval.
     suspend fun awaitChange() {
-        wait(120)
+        debounce()
         repeat(4) {
             if (changed.getAndSet(false)) return
             wait(65)

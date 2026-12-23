@@ -545,6 +545,49 @@ class ObservedSearchReplayTest {
         assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
     }
 
+    // c5e20abba9. The last reply contained OPEN_SEARCH alone. The editor
+    // arrived before the loop stopped. No sixth model request is permitted.
+    @Test fun fifthTurnOpeningJdCanCompleteWithoutAnotherPlanEvenAfterPause()=runBlocking {
+        for (pause in listOf(false,true)) {
+            val r=planned()
+            r.calls=7
+            r.platformMemory.turns=4
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            phone.interruptEntry=pause
+            val worker=agent(r,phone) { _,payload ->
+                assertEquals(5,r.platformMemory.turns)
+                assertEquals("HOME",payload.getJSONObject("context").getString("surface"))
+                "OPEN_SEARCH"
+            }
+            if (pause) {
+                try { worker.executeStep(); fail("pause after accepted tap") }
+                catch (e:CompareHold) { assertEquals("interrupted",e.hint) }
+                r.revision++
+                assertTrue(r.searchState.entrySent)
+            }
+            assertNull(worker.executeStep())
+            assertEquals(CompareStep.RANK,r.step)
+            assertEquals(8,r.calls)
+            assertEquals(5,r.platformMemory.turns)
+            assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+            assertTrue(r.searchState.readBack && r.searchState.submitted && r.cards.isNotEmpty())
+        }
+    }
+
+    @Test fun unboundJdScreenshotWaitsForNativeControlWithoutSpendingPlannerTurns()=runBlocking {
+        val r=planned()
+        r.searchState.launchSent=true
+        val phone=Phone(HOME_CARDS,progress=r.searchState)
+        val page=screen(Store.JD,1,node("推荐",30,240))
+        phone.firstFrames=listOf(page,page)
+        phone.probe={ _,_ -> JdSearchRead(page,false) }
+        agent(r,phone) { _,_ -> error("no plan needed") }.executeStep()
+        assertEquals(1,phone.observations)
+        assertEquals(0,r.platformMemory.turns)
+        assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+        assertEquals(CompareStep.RANK,r.step)
+    }
+
     @Test fun exhaustedPlanEndsInsteadOfOfferingAnotherResume()=runBlocking {
         val r=planned()
         val phone=Phone(HOME_CARDS,progress=r.searchState)

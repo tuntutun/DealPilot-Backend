@@ -81,8 +81,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     // Read-only observations traverse the remote node tree off the overlay thread.
     // Mutable snapshot state and action verification stay on the service thread.
     internal suspend fun observeCompare(site: Store, cartPhase:String?=null,
-                                         trace:(String)->Unit={}): ComparePage {
-        val read=if (cartPhase!=null) CartTreeRead(cartPhase,android.os.Build.VERSION.SDK_INT) else null
+                                         trace:(String)->Unit={}, superseded:(()->Boolean)?=null): ComparePage {
+        val read=if (cartPhase!=null) CartTreeRead(cartPhase,android.os.Build.VERSION.SDK_INT,superseded) else null
         val (root,list)=try {
             withContext(Dispatchers.IO) { compareTree(site,read) }
         } finally {

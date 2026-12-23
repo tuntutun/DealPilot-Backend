@@ -33,7 +33,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         }
         status("正在打开"+target.title+"首页")
         run.searchState.requireHome=true
-        if (!run.searchState.launchSent) ui.launchSearchHome(target)
+        if (!run.searchState.launchSent) {
+            ui.launchSearchHome(target)
+            // The phone also records this at dispatch, before waiting for foreground.
+            run.searchState.launchSent=true
+        }
         else log("launch already dispatched, observing foreground")
         run.step=CompareStep.SEARCH
     }

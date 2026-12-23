@@ -142,28 +142,29 @@ internal object JdHomeSearch {
      * purchase heuristic. This never returns an executable control. */
     data class FeedBar(val tabs:List<Box>,val selected:Box,val region:Box,val submit:Box,val gap:Pair<Int,Int>)
 
-    fun feedBar(p:ComparePage):FeedBar? {
-        if (!p.jdMainFrame || p.window<0) return null
-        val entry=resolve(p,true,null) ?: return null
+    fun feedBar(p:ComparePage,reject:(String)->Unit={}):FeedBar? {
+        fun denied(reason:String):FeedBar? { reject(reason); return null }
+        if (!p.jdMainFrame || p.window<0) return denied("main_window")
+        val entry=resolve(p,true,reject) ?: return null
         val bar=entry.box()
         val row=footer(p).sortedBy { it.role }
-        val home=row.singleOrNull { it.role==0 } ?: return null
+        val home=row.singleOrNull { it.role==0 } ?: return denied("home_tab")
         // Some JD versions mark only the header's Home tab as selected.
         val selected=if (home.selected) home.box else p.nodes.singleOrNull { n ->
             val text=compact(p,n)
             n.box().bottom<=bar.top && tabs.first().matches(text) && "未选中" !in text &&
                 (n.optBoolean("selected") || "已选中" in text)
-        }?.box() ?: return null
+        }?.box() ?: return denied("home_selection")
         if (!selectedHome(p,row.map { if (it.role==0) it.copy(selected=true) else it }) ||
             p.nodes.any { n -> n.box().top>p.height*.78 && n.box()!=home.box &&
                 kotlin.math.abs(n.box().y-home.box.y)<p.height*.015 &&
-                (n.optBoolean("selected") || "已选中" in compact(p,n)) }) return null
+                (n.optBoolean("selected") || "已选中" in compact(p,n)) }) return denied("tab_conflict")
         val submit=p.nodes.filter { n ->
             val b=n.box()
             b.left>p.width*.67 && bar.contains(b) && p.label(n)=="搜索" && descendant(p,n,entry)
         }
-        val button=submit.singleOrNull { n -> submit.all { it===n || descendant(p,it,n) } } ?: return null
-        val gap=nativeGap(p,entry) ?: return null
+        val button=submit.singleOrNull { n -> submit.all { it===n || descendant(p,it,n) } } ?: return denied("submit_control")
+        val gap=nativeGap(p,entry) ?: return denied("no_safe_gap")
         return FeedBar(row.map { it.box },selected,bar,button.box(),gap)
     }
 
