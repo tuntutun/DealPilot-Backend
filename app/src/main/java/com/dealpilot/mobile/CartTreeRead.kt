@@ -1,7 +1,6 @@
 package com.dealpilot.mobile
 
 import android.view.accessibility.AccessibilityNodeInfo
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
@@ -72,21 +71,22 @@ internal class CartReadSequence(private val site:Store, entry:ComparePage?=null,
 
     /** JD cart rows can take seconds to traverse. Start a fresh tree after the
      * screenshot, while the pixels are decoded. An early tree cannot close the
-     * sample. A signal during OCR invalidates the speculative walk at the next
+     * sample. A signal during traversal invalidates the speculative walk at the next
      * child boundary, then we fall back once to a normal post-OCR walk. */
     suspend fun <T> decodeRow(before:ComparePage, changes:ObservationPulse, decode:suspend ()->T,
                               observe:suspend ((()->Boolean)?)->ComparePage):T=coroutineScope {
         next=null
-        val finished=AtomicLong(-1L)
-        val result=async { decode().also { finished.set(changes.version) } }
+        val result=async { decode() }
         // Restoring our own overlay after the shot can emit WINDOWS_CHANGED.
         // Let those events settle during OCR, without consuming a wake-up.
         changes.debounce()
         val start=changes.version
         val candidate=if (result.isCompleted) null else try {
-            observe { !isActive || (finished.get().takeIf { it>=0 } ?: changes.version)!=start }
+            observe { !isActive || changes.version!=start }
         } catch (_:SupersededCartRead) { null }
-        val closing=candidate?.takeIf { finished.get()==start }
+        // A feed update after OCR but before the final child or the return to
+        // the service thread invalidates already visited nodes too.
+        val closing=candidate?.takeIf { result.isCompleted && changes.version==start }
         if (candidate!=null && closing==null) verify(before,candidate)
         val value=result.await()
         complete(before,closing ?: observe(null))

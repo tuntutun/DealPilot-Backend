@@ -69,6 +69,31 @@ class CartReadSequenceTest {
         }
     }
 
+    @Test fun updateAfterDecodeInvalidatesEvenTheLastChildBeforePublishing()=runBlocking {
+        for (lastCheck in listOf(true,false)) {
+            val pulse=ObservationPulse {}
+            val frames=CartReadSequence(Store.JD) { 0 }
+            var calls=0
+            var decoded=false
+            frames.decodeRow(sampleCart(Store.JD,35),pulse,{ decoded=true }) { stale ->
+                calls++
+                if (stale!=null) {
+                    yield()
+                    assertTrue(decoded)
+                    assertFalse(stale())
+                    pulse.signal()
+                    if (lastCheck) {
+                        CartTreeRead("row_overlap",36,stale).check(10,1)
+                        fail("accepted a late change")
+                    }
+                }
+                sampleCart(Store.JD,35L+calls)
+            }
+            assertEquals(2,calls)
+            assertEquals(37L,frames.take()?.frame)
+        }
+    }
+
     @Test fun restoringTheOverlayBeforeTreeReadPreservesTheWakeUpAndNeverAddsASecondWalk()=runBlocking {
         val frames=CartReadSequence(Store.JD) { 0 }
         val release=CompletableDeferred<Unit>()
