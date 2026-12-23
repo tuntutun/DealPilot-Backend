@@ -199,6 +199,76 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual('selection', self.vision('selection', 0, dict(detailTitles=['X201']), product, 1)['error'])
         self.assertFalse(self.ark.answer.called)
 
+    def test_navigation_replan_is_fenced_read_only_and_carries_no_cart_or_query(self):
+        reply = self.admit()
+        self.assertEqual((1, 1), (reply['navigationPlan'], reply['reviewPlan']))
+        source = self.vision('selection', 0, *self.source())['result']
+        home = dict(surface='home', binding='none', ocrSearch=False, homeSelected=True)
+        self.assertFalse(self.vision('navigation', 0, home, {}, 0)['ok'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        self.assertFalse(self.vision('navigation', 1, dict(home, title='sensitive'), {}, 0)['ok'])
+        self.assertFalse(self.vision('navigation', 1, home, {}, 1)['ok'])
+        again = self.vision('navigation', 1, home, dict(nextAction='OBSERVE_AGAIN'), 0)
+        self.assertEqual('OBSERVE_AGAIN', again['nextAction'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual([], request['images'])
+        self.assertNotIn('OPEN_SEARCH', request['schema']['properties']['nextAction']['enum'])
+        self.assertNotIn('source', request['input'])
+        home.update(binding='search_bar', ocrSearch=True)
+        action = self.vision('navigation', 1, home, dict(nextAction='OPEN_SEARCH'), 0)
+        self.assertEqual('OPEN_SEARCH', action['nextAction'])
+        self.assertEqual('OBSERVE_AGAIN', self.ark.answer.call_args.args[0]['input']['previousAction'])
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.session.candidates)
+        self.assertFalse(self.vision('navigation', 1, home, dict(nextAction='OPEN_SEARCH'), 0)['ok'])
+        self.assertEqual(source, self.session.source_selection)
+
+    def test_unbound_navigation_and_extra_fields_are_rejected(self):
+        self.admit()
+        self.vision('selection', 0, *self.source())
+        self.control('target', 1)
+        old = dict(surface='old_results', binding='back', ocrSearch=False, homeSelected=False)
+        result = self.vision('navigation', 1, old, dict(nextAction='RETURN', x=5), 0)
+        self.assertFalse(result['ok'])
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.vision('navigation', 1, old, dict(nextAction='RETURN'), 0)['ok'])
+
+    def test_independent_review_releases_lease_first_and_never_replays(self):
+        self.mapped_plan()
+        row, source = self.source()
+        row.update(source=source, rowSpec='曜石黑')
+        item = dict(item='X201', shop='商场', origin='selected', specs=['曜石黑'], qty=1, match='same',
+                    identity='same', equivalent=True, reason='勾选曜石黑', evidence='型号相同',
+                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='图示黑色')])
+        self.assertTrue(self.vision('cart_match', 1, row, item, 3)['ok'])
+        prices = dict(sourceCents=10000, targetCents=9900)
+        self.assertFalse(self.control('review', 1, **prices)['ok'])
+        reply = self.control('stop', 2, review=True)
+        self.assertTrue(reply['ok'])
+        self.assertEqual('idle', self.status()['state'])
+        self.assertFalse(self.control('review', 2, sourceCents=-1, targetCents=500)['ok'])
+        self.assertFalse(self.control('review', 3, **prices)['ok'])
+        pool = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(pool.shutdown)
+
+        def answer(_request):
+            # A separate worker thread can read the lease while the model is running.
+            self.assertEqual('idle', pool.submit(self.status).result(timeout=2)['state'])
+            return dict(ok=True, content=json.dumps(dict(verdict='SPEC')))
+
+        self.ark.answer.side_effect = answer
+        result = self.control('review', 2, **prices)
+        self.assertEqual('SPEC', result['verdict'])
+        self.assertEqual(6, result['calls'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual('compare_review', request['role'])
+        self.assertNotIn('match', request['input']['target'])
+        self.assertNotIn('reason', request['input']['source'])
+        self.assertFalse(request['images'])
+        self.assertFalse(self.control('review', 2, **prices)['ok'])
+        self.assertEqual(reply, self.control('stop', 2, review=True))
+        self.assertFalse(self.control('review', 2, **prices)['ok'])
+
     def test_target_cart_title_appends_a_fourth_crop_and_preserves_source(self):
         self.mapped_plan()
         row, source = self.source()

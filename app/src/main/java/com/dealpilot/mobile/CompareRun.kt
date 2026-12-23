@@ -52,6 +52,14 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         return true
     }
     var toolPlan=false
+    var navigationPlan=false
+    var reviewPlan=false
+    var secondOpinion:ReviewOpinion?=null
+    fun capabilities(reply:JSONObject) {
+        toolPlan=reply.optInt("toolPlan")==1 && replay!=null
+        navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
+        reviewPlan=toolPlan && reply.optInt("reviewPlan")==1
+    }
     val observations=mutableSetOf<Pair<String,Int>>()
     val searchState = SearchProgress()
     val cartRead = CartReadFlow()

@@ -5,6 +5,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LaunchForegroundTest {
+    @Test fun foregroundHandoffRequiresLiveTicketAndCancelsLateCallbacks()=runBlocking {
+        val slot=HandoffSlot<String>()
+        var previous=""
+        val owners=mutableListOf<String>()
+        try {
+            slot.present(40,{ previous=it },owners::add)
+            fail("missing focus timeout")
+        } catch (e:CompareHold) { assertEquals("handoff_timeout",e.observation) }
+        assertFalse(slot.visible(previous,"late"))
+        slot.present(500,{ ticket ->
+            assertFalse(slot.visible(previous,"stale"))
+            assertTrue(slot.visible(ticket,"focused"))
+            assertFalse(slot.visible(ticket,"duplicate"))
+        },owners::add)
+        assertEquals(listOf("focused"),owners)
+    }
+
+    @Test fun delayedHandoffNeverAcceptsAnOldForegroundSample()=runBlocking {
+        // Observed dispatch-to-next-event gaps. No actual device is driven.
+        for (gap in listOf(707L,2826L,12196L,334447L)) {
+            val clock=CompareLiveness()
+            clock.tick(0)
+            var time=0L
+            val probe=LaunchForeground { time }
+            var reads=0
+            try {
+                val matched=probe.await(ObservationPulse { },{ clock.check(time,time)?.let { throw it } }) {
+                    reads++
+                    val result=probe.sample(Store.JD,{ 1 },{ it }) { it to Store.JD.pkg }
+                    if (reads==1) time+=gap
+                    result
+                }
+                assertTrue(matched)
+                assertTrue(gap<14000)
+                assertEquals(2,reads)
+            } catch (e:CompareInterruption) {
+                assertEquals(334447L,gap)
+                assertEquals("main_delayed",e.causeCode)
+                assertEquals(1,reads)
+            }
+        }
+    }
+
     @Test fun onlyTheRequestedPackageInTheSameSelectedWindowCanFinishLaunch() {
         for (site in Store.entries) {
             fun observed(id:Int?, owner:String?, second:Int?):Boolean {

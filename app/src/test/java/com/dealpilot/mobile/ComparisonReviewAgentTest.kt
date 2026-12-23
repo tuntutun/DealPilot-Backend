@@ -34,6 +34,23 @@ class ComparisonReviewAgentTest {
         assertFalse(review.result(r,"核对完成",at).contains("便宜"))
     }
 
+    @Test fun secondOpinionCanOnlyDowngradeAndNeverCrossTasks() {
+        val r=sample()
+        fun reply(run:CompareRun,value:String)=run.token().put("calls",1).put("ok",true).put("verdict",value)
+        assertFalse(r.acceptReview(reply(sample(),"SPEC")))
+        assertFalse(r.acceptReview(reply(r,"SPEC").put("revision",1)))
+        assertFalse(r.acceptReview(reply(r,"BUY")))
+        assertTrue(r.exact(now))
+        assertTrue(r.acceptReview(reply(r,"SPEC")))
+        assertFalse(r.acceptReview(reply(r,"CONSISTENT")))
+        reject(r)
+        assertTrue(r.result("完成",now).contains("规格或包装"))
+        val mismatch=sample()
+        mismatch.panel!!.put("match","near")
+        assertTrue(mismatch.acceptReview(reply(mismatch,"CONSISTENT")))
+        reject(mismatch)
+    }
+
     @Test fun acceptsVerifiedAliasesInBothDirectionsWithoutChangingTheRun() {
         for ((a,b) in listOf(Store.TB to Store.JD, Store.JD to Store.TB, Store.TM to Store.JD)) {
             val r = sample(a,b)

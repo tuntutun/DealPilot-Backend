@@ -29,7 +29,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
                 if (permission!=null) start.put("observeCart",true).put("add",permission.add).put("check",permission.check)
                     .put("reviewed",permission.reviewed)
-                run.toolPlan=request("start_compare",start).optInt("toolPlan")==1 && permission!=null
+                run.capabilities(request("start_compare",start))
                 run.accepted = true
                 if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
                 run.step = if (run.cartMode) CompareStep.CART_SOURCE else CompareStep.READ

@@ -38,6 +38,8 @@ internal interface ComparePort : ReplayPort {
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
     suspend fun back(site: Store)
+    suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean=false
+    suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean=false
     suspend fun inspectJdLanding(p:ComparePage):JdLanding = JdLanding.UNKNOWN
     suspend fun leaveJdDetail(old:ComparePage, returning:JdSearchReturn) {
         throw CompareHold("请回到京东首页后继续")
@@ -201,19 +203,43 @@ internal class CompareTools(
         }
         val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
-        expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
-        trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
         val start=SystemClock.elapsedRealtime()
-        runCatching { service.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
-            .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
-        if (searchHome) launchSent()
-        trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-start))
+        fun dispatchFrom(owner:android.content.Context) {
+            check()
+            if (searchHome) service.compareSafety.check(store)
+            expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
+            trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
+            val sentAt=SystemClock.elapsedRealtime()
+            runCatching { owner.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
+                .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
+            if (searchHome) launchSent()
+            trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-sentAt))
+        }
+        if (searchHome && SearchHandoffActivity.needed(store,android.os.Build.MANUFACTURER)) {
+            trace("handoff activity requested")
+            SearchHandoffActivity.fromForeground(service) { owner ->
+                trace("handoff activity visible ms="+(SystemClock.elapsedRealtime()-start))
+                dispatchFrom(owner)
+            }
+        } else dispatchFrom(service)
         val probe=LaunchForeground(SystemClock::elapsedRealtime)
         val ready=probe.await(changes,check) {
             withContext(Dispatchers.IO) { service.launchForeground(store,probe) }
         }
         trace("foreground "+store.code+" ms="+(SystemClock.elapsedRealtime()-start)+" ready=$ready "+probe.summary())
         if (!ready) throw CompareHold("请打开"+store.title+"后继续")
+    }
+
+    override suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean {
+        if (p.pkg!=site.pkg || SearchBinding.bar(p)!==bar) return false
+        return capture(site,p,true) { _,lines,mask ->
+            !mask.covers(bar.box()) && SearchBinding.agrees(bar,lines)
+        }
+    }
+
+    override suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
+        if (p.pkg!=site.pkg || SearchBinding.node(p,op)!==node) return false
+        return visible(site,p) { dispatch(site,p,op,node,"",accepted) }
     }
 
     override suspend fun inspectJdLanding(p:ComparePage):JdLanding {
@@ -268,7 +294,7 @@ internal class CompareTools(
     private suspend fun actBound(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String,
                                  accepted:()->Unit):Boolean {
         n ?: return false
-        if (old.pkg != site.pkg) return false
+        if (old.pkg != site.pkg || op in setOf(ReadAction.RECOVER_SEARCH,ReadAction.RETURN_RESULTS)) return false
         return try {
             visible(site,old) { dispatch(site,old,op,n,q,accepted) }
         } catch (hold:CompareHold) {
@@ -301,7 +327,9 @@ internal class CompareTools(
                 }
                 CompareLive(verified,tree.views)
             } else tree
-            val fresh = current.page.rebind(old,n,op,q) ?: run {
+            val recovery=op==ReadAction.RECOVER_SEARCH || op==ReadAction.RETURN_RESULTS
+            val fresh = (if (recovery) SearchBinding.rebind(old,n,current.page,op)
+                else current.page.rebind(old,n,op,q)) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
                 return false
             }
@@ -327,6 +355,8 @@ internal class CompareTools(
                 ReadAction.TYPE,ReadAction.FOCUS,ReadAction.IME,ReadAction.SEARCH -> "搜索框"
                 ReadAction.SUBMIT -> "搜索按钮"
                 ReadAction.HOME -> "${site.title}首页按钮"
+                ReadAction.RECOVER_SEARCH -> "全站搜索框"
+                ReadAction.RETURN_RESULTS -> "搜索页返回按钮"
                 ReadAction.OPTION,ReadAction.PANEL -> "规格选项"
                 ReadAction.CART -> "购物车入口"
                 ReadAction.MORE,ReadAction.LESS -> "件数按钮"

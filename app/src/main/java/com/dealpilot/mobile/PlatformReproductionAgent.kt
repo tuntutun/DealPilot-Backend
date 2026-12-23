@@ -65,7 +65,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             CompareStep.SEARCH -> {
                 val q = product.evidence().getString("query")
                 status("${target.title}全站搜索“$q”")
-                ObservedSearch(target,ui,run.searchState,status,log).execute(q)
+                ObservedSearch(target,ui,run.searchState,status,log,SearchRecovery(session)).execute(q)
                 run.step = CompareStep.COLLECT
             }
             CompareStep.COLLECT -> {

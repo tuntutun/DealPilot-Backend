@@ -25,10 +25,20 @@ class ObservedSearchReplayTest {
         val stalled: Boolean = false,
         val labelOnly: Boolean = false,
         val query: String = QUERY,
-        val truncate: Boolean = false
+        val truncate: Boolean = false,
+        val progress:SearchProgress=SearchProgress()
     ) : ComparePort {
         val actions = mutableListOf<ReadAction>()
-        val progress = SearchProgress()
+        override suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject)=
+            SearchBinding.agrees(bar,listOf(Cell("搜索",Box(110,115,208,150))))
+        override suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
+            assertNotNull(SearchBinding.rebind(p,node,p,op))
+            actions+=op
+            firstFrames=emptyList()
+            screen=if (op==RECOVER_SEARCH) IDLE else HOME_CARDS
+            accepted()
+            return true
+        }
         var waitForResults = 2
         var firstFrames: List<ComparePage> = emptyList()
         var inspections = 0
@@ -159,6 +169,92 @@ class ObservedSearchReplayTest {
         override suspend fun product(site: Store, p: ComparePage) = error("product")
         override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>) = error("cards")
         override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget) = error("cart")
+    }
+
+    private fun recoveryHome(site:Store=Store.JD,vararg extra:JSONObject):ComparePage {
+        val raw=screen(site,1L,node("",40,100,890,100,true).put("resourceId","app:id/main_search_bar"),
+            node("首页",10,1820,180,100,true).put("selected",true),
+            node("购物车",590,1820),node("我的",806,1820),*extra)
+        return ComparePage(raw.state,1L,site==Store.JD)
+    }
+
+    private fun planned()=CompareRun(Store.TB,Store.JD,CompareClock { 0L },emptyList(),0,true).apply {
+        clock.switch()
+        selection=JSONObject().put("item","sample").put("specs",org.json.JSONArray().put("A"))
+            .put("query",QUERY).put("qty",1)
+        brief=SourceProduct.from(this)
+        replay=CartReplay("off",false,object:ReplayJournal {
+            override fun store(operation:String,site:Store,kind:String):Boolean=error("write")
+            override fun clear(operation:String)=error("write")
+        })
+        step=CompareStep.SEARCH
+        navigationPlan=true
+        searchState.requireHome=true
+    }
+
+    @Test fun navigationUsesOnlyLocalConfirmedBindingAndStopsOnStaleResponse()=runBlocking {
+        for (scenario in listOf("wait","open","stale","changed","stop","invalid")) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            phone.firstFrames=List(24) { recoveryHome() }
+            var calls=0
+            val session=ComparisonSession(r,phone,{ _,payload ->
+                calls++
+                assertEquals("navigation",payload.getString("stage"))
+                assertEquals(0,payload.getJSONArray("crops").length())
+                assertEquals("search_bar",payload.getJSONObject("context").getString("binding"))
+                assertFalse(payload.toString().contains(QUERY))
+                if (scenario=="stale") r.revision++
+                if (scenario=="changed") phone.firstFrames=List(22) { recoveryHome(Store.JD,node("登录验证码",10,700)) }
+                val decision=when {
+                    scenario=="wait" && calls==1 -> "OBSERVE_AGAIN"
+                    scenario=="stop" -> "STOP"
+                    scenario=="invalid" -> "ADD"
+                    else -> "OPEN_SEARCH"
+                }
+                JSONObject().put("calls",calls).put("nextAction",decision)
+            },{},{})
+            try {
+                ObservedSearch(Store.JD,session.ui,r.searchState,{},{},SearchRecovery(session)).execute(QUERY)
+                assertTrue(scenario in listOf("wait","open"))
+                assertEquals(listOf(RECOVER_SEARCH,TYPE,SUBMIT),phone.actions)
+            } catch (e:CompareHold) {
+                assertFalse("unexpected hold $scenario ${e.hint}",scenario in listOf("wait","open"))
+                assertTrue(phone.actions.isEmpty())
+            }
+            assertEquals(if (scenario=="wait") 2 else 1,calls)
+        }
+    }
+
+    @Test fun fallbackRejectsOverlaysAndCannotTurnUnrelatedControlsIntoSearch() {
+        for (site in Store.entries) {
+            val home=recoveryHome(site)
+            val bar=requireNotNull(SearchBinding.bar(home))
+            assertFalse(SearchBinding.agrees(bar,emptyList()))
+            assertFalse(SearchBinding.agrees(bar,listOf(Cell("搜本店",Box(110,116,208,150)))))
+            for (label in listOf("拍照","直播","加入购物车","安全验证","操作频繁","搜索")) {
+                assertNull(SearchBinding.bar(recoveryHome(site,node(label,120,110,110,60,true))))
+            }
+            assertNull(SearchBinding.bar(sampleCart(site,1)))
+        }
+    }
+
+    @Test fun staleResultsCanOnlyUseTheVerifiedBackControlOnce()=runBlocking {
+        val r=planned()
+        val phone=Phone(HOME_CARDS,progress=r.searchState)
+        val state=recordedSearchState(RESULTS)
+        val rows=state.getJSONArray("targets")
+        rows.objects().filter { it.optString("text")=="返回" }.forEach { it.put("clickable",false) }
+        rows.put(node("返回",8,100,75,56,true).put("ref","back"))
+        val old=ComparePage(state,1)
+        assertNotNull(SearchBinding.back(old))
+        phone.firstFrames=List(5) { old }
+        val session=ComparisonSession(r,phone,{ _,payload ->
+            assertEquals("old_results",payload.getJSONObject("context").getString("surface"))
+            JSONObject().put("calls",1).put("nextAction","RETURN")
+        },{},{})
+        ObservedSearch(Store.JD,session.ui,r.searchState,{},{},SearchRecovery(session)).execute(QUERY)
+        assertEquals(listOf(RETURN_RESULTS,SEARCH,TYPE,SUBMIT),phone.actions)
     }
 
     @Test fun mainConflictBindsWithoutScreenshotsOrClickingTheFeed() = runBlocking {

@@ -2,6 +2,31 @@ package com.dealpilot.mobile
 
 import org.json.JSONObject
 
+/** Only fixed findings can reach the result. A second opinion cannot grant a match. */
+internal enum class ReviewOpinion(val note:String) {
+    CONSISTENT("独立复核未发现额外差异"),
+    IDENTITY("独立复核提示款号可能不同，请核对商品"),
+    SPEC("独立复核提示规格或包装可能不同"),
+    QUANTITY("独立复核提示件数或单位可能不同"),
+    INSUFFICIENT("独立复核未能确认同款，请核对规格")
+}
+
+internal fun CompareRun.reviewRequest(stopped:Boolean):JSONObject? {
+    if (!reviewPlan || stopped || interrupted || replay==null || !replay?.pending.isNullOrEmpty() ||
+        first==null || second==null || panel?.optString("origin")!="selected" ||
+        selection==null || calls>=11 || secondOpinion!=null) return null
+    return token().put("action","review").put("sourceCents",first!!.cents).put("targetCents",second!!.cents)
+}
+
+internal fun CompareRun.acceptReview(reply:JSONObject):Boolean {
+    if (secondOpinion!=null || !reply.optBoolean("ok") || reply.optInt("protocol")!=2 ||
+        reply.optString("task")!=id || reply.optInt("revision",-1)!=revision ||
+        reply.optInt("calls")!=calls+1 || calls>=11) return false
+    secondOpinion=ReviewOpinion.entries.singleOrNull { it.name==reply.optString("verdict") } ?: return false
+    calls++
+    return true
+}
+
 /** Read-only final review. The only price inputs are confirmed cart quotes.
  * No phone actions, screenshots, network calls or model work belong here. */
 internal object ComparisonReviewAgent {
@@ -58,7 +83,8 @@ internal object ComparisonReviewAgent {
             a.target.qty != b.target.qty || a.target.qty != source.optInt("qty") ||
             (run.cartMode || target.has("qty")) && b.target.qty != target.optInt("qty") ||
             CompareResult.conflicts(a.target.specs,b.target.specs)) return Verdict.DIFFERENT
-        if (!mapped(a.target,b.target,target)) return Verdict.UNCONFIRMED
+        if (!mapped(a.target,b.target,target) ||
+            run.secondOpinion?.let { it!=ReviewOpinion.CONSISTENT }==true) return Verdict.UNCONFIRMED
         return Verdict.EXACT
     }
 
@@ -89,7 +115,7 @@ internal object ComparisonReviewAgent {
         listOf(end,itemText,summary(run,verdict),
             CompareResult.line(source,first?.takeIf { it.cents > 0 },firstNote,now),
             CompareResult.line(target,second?.takeIf { it.cents > 0 },secondNote,now),
-            chosen,reason,lastSkip,if (left > 0) "已看 $count 件，剩余 $left 件未查" else "",
+            chosen,reason,secondOpinion?.note.orEmpty(),lastSkip,if (left > 0) "已看 $count 件，剩余 $left 件未查" else "",
             "$effect · 模型 $calls 次","任务 "+id.take(10)).filter(String::isNotBlank).joinToString("\n")
     }
 }
