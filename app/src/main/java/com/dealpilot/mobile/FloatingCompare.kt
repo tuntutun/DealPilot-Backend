@@ -615,8 +615,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             val transition=fn=="compare_control" && data.optString("action") in setOf("skip","target")
             if (transition) heartbeat?.cancel()
             val navigating=fn=="compare_vision" && data.optString("stage")=="navigation"
+            val planning=fn=="compare_vision" && data.optString("stage")=="platform"
             val timeout = minOf(r.clock.remaining,when {
                 navigating -> 7000L
+                planning -> 8000L
                 fn=="compare_vision" -> 29000L
                 else -> 9000L
             })
@@ -635,6 +637,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     interrupt(r,if (answer.optString("error")=="busy") rejectionMessage(answer) else "上次连接已断开，核对原选择后继续")
                     throw CancellationException()
                 }
+                if (planning && answer.optString("error")=="model")
+                    throw CompareHold("没能确认搜索下一步，请核对当前页面后继续","plan_unavailable")
                 if (navigating && answer.optString("error")=="model")
                     throw CompareHold("没能确认全站搜索入口，请核对首页后继续","navigation_unavailable")
                 throw CompareExit(when(answer.optString("error")) {
@@ -671,6 +675,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     if (control=="recover") payload.put("add","off").put("check",false)
                     val reply=request("compare_control",payload)
                     if (control=="recover") r.capabilities(reply)
+                    if (control=="resume") r.alignPlatformTurns(reply)
                     if (control=="reselect") r.observations.clear()
                     if (control !in setOf("skip","target")) pulse(r)
                 }

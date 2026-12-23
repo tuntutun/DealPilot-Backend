@@ -29,13 +29,14 @@ class CandidatePaginationTest {
     }
 
     // Four synthetic result screens. Only card 4 on screen 2 has the exact variant.
-    private class Results:ComparePort {
+    private class Results(private val echo:String?=null):ComparePort {
         val actions=mutableListOf<ReadAction>()
         var pageIndex=0
         private var frame=0L
         override fun page(store:Store):ComparePage {
             val rows=mutableListOf(node("综合",32,182),node("",0,310,1000,1600)
                 .put("verticalScroll",true).put("scrollForward",true).put("scrollBackward",true))
+            if (echo!=null) rows+=node("搜索栏内容 $echo",110,62,720)
             repeat(2) { i ->
                 val id=pageIndex*2+i+1
                 val code=if (id==4) "AB123-405" else "AB123-50$id"
@@ -88,6 +89,103 @@ class CandidatePaginationTest {
             override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
             override fun clear(operation:String)=error("unexpected write")
         })
+    }
+
+    private fun submitted(site:Store)=planned(site).apply {
+        platformPlan=true
+        step=CompareStep.SEARCH
+        searchState.apply { entrySent=true; types=1; readBack=true; submitted=true }
+    }
+
+    private fun CompareRun.collectPlan(vararg tools:String)=token().put("ok",true)
+        .put("calls",calls+1).put("platformCalls",platformMemory.turns).put("assessment","COLLECT").put("plan",JSONArray(tools.toList()))
+
+    @Test fun platformUsesReadFeedbackToChooseBetweenRankingAndPaging()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) for (moves in 0..2) {
+            val r=submitted(site)
+            val phone=Results(r.selection!!.getString("query"))
+            val stages=mutableListOf<String>()
+            val session=ComparisonSession(r,phone,{ fn,req ->
+                assertEquals("compare_vision",fn)
+                val stage=req.getString("stage")
+                stages+=stage
+                val context=req.getJSONObject("context")
+                when (stage) {
+                    "platform" -> {
+                        assertEquals("RESULTS",context.getString("surface"))
+                        val tools=context.getJSONArray("tools")
+                        val available=(0 until tools.length()).map { tools.getString(it) }
+                        if (stages.size==1) {
+                            assertTrue("READ_RESULTS" in available)
+                            assertFalse("SCROLL" in available)
+                            r.collectPlan("READ_RESULTS")
+                        } else {
+                            val feedback=context.getJSONArray("history").objects().last()
+                            assertEquals("READ_RESULTS",feedback.getString("tool"))
+                            assertEquals("NEW_CARDS",feedback.getString("outcome"))
+                            assertTrue("SCROLL" in available && "RANK" in available)
+                            when (moves) {
+                                0 -> r.collectPlan("RANK")
+                                1 -> r.collectPlan("SCROLL","READ_RESULTS","RANK")
+                                else -> {
+                                    // After the second scroll the local limit must force ranking.
+                                    assertTrue(stages.size<=3)
+                                    r.collectPlan("SCROLL","READ_RESULTS")
+                                }
+                            }
+                        }
+                    }
+                    "rank" -> {
+                        assertFalse(req.getBoolean("allowRead"))
+                        val rows=context.getJSONArray("cards").objects()
+                        assertEquals((1..2*(moves+1)).toList(),rows.map { it.getInt("id") })
+                        val items=rows.map { JSONObject().put("id",it.getInt("id")).put("match","near") }
+                        r.token().put("ok",true).put("calls",r.calls+1).put("nextAction","INSPECT")
+                            .put("result",JSONObject().put("items",JSONArray(items)))
+                    }
+                    else -> error("unexpected stage $stage")
+                }
+            },{},{})
+            val agent=if (site==Store.JD) JdReproductionAgent(session) else TaobaoReproductionAgent(session)
+            assertNull(agent.executeStep())
+            assertEquals(CompareStep.RANK,r.step)
+            assertTrue(r.order.isEmpty())
+            assertEquals(List(moves) { ReadAction.FORWARD },phone.actions)
+            assertNull(agent.executeStep())
+            assertEquals(CompareStep.NEXT,r.step)
+            assertEquals(2*(moves+1),r.order.size)
+            assertEquals(List(if (moves==2) 3 else 2) { "platform" }+"rank",stages)
+        }
+    }
+
+    @Test fun platformRefusesAChangedBatchEvenWithTheSameResultCaption()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) {
+            val r=submitted(site)
+            val phone=Results(r.selection!!.getString("query"))
+            val session=ComparisonSession(r,phone,{ _,req ->
+                assertEquals("platform",req.getString("stage"))
+                if (r.cards.isEmpty()) r.collectPlan("READ_RESULTS") else {
+                    phone.pageIndex++ // The list moved during the model request.
+                    r.collectPlan("SCROLL","READ_RESULTS")
+                }
+            },{},{})
+            try { PlatformLoop(session).execute(); fail("unbound scroll") }
+            catch (hold:CompareHold) { assertEquals("result_changed",hold.observation) }
+            assertEquals(2,r.cards.size)
+            assertTrue(phone.actions.isEmpty())
+        }
+    }
+
+    @Test fun resumedPlatformRequiresTheConfirmedQueryBeforeCollection()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) for (echo in listOf(null,"other")) {
+            val r=submitted(site)
+            r.step=CompareStep.COLLECT
+            val phone=Results(echo)
+            val session=ComparisonSession(r,phone,{ _,_ -> error("unbound results reached model") },{},{})
+            try { PlatformLoop(session).execute(); fail("unbound result") }
+            catch (hold:CompareHold) { assertEquals("query_unbound",hold.observation) }
+            assertTrue(r.cards.isEmpty() && phone.actions.isEmpty())
+        }
     }
 
     @Test fun agentCanChooseAnEarlyCandidateOrOneMoreScreen()=runBlocking {

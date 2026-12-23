@@ -2,6 +2,7 @@ package com.dealpilot.mobile
 
 import com.dealpilot.mobile.ReadAction.*
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -37,6 +38,24 @@ class ObservedSearchReplayTest {
             firstFrames=emptyList()
             screen=if (op==RECOVER_SEARCH) IDLE else HOME_CARDS
             accepted()
+            return true
+        }
+        var visualTaps=0
+        var declineType=false
+        var declineHome=false
+        var visionReady=true
+        override fun encode(bytes:ByteArray)="masked_header"
+        override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual {
+            assertTrue(SearchVision.available(site,p))
+            return SearchVisual(byteArrayOf(1),visionReady)
+        }
+        override suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean {
+            assertTrue(visual.canOpen)
+            assertTrue(SearchVision.available(site,p))
+            visualTaps++
+            accepted()
+            firstFrames=emptyList()
+            screen=IDLE
             return true
         }
         var waitForResults = 2
@@ -108,6 +127,8 @@ class ObservedSearchReplayTest {
         }
 
         override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String): Boolean {
+            if (op==HOME && declineHome) { declineHome=false; return false }
+            if (op==TYPE && declineType) { declineType=false; return false }
             assertSame(old.find(op), n)
             val tree=page(site)
             val live=if (old.confirmedHome) JdHomeSearch.afterMain(tree,old.window) else tree
@@ -167,7 +188,10 @@ class ObservedSearchReplayTest {
         override suspend fun back(site: Store) = error("back")
         override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean) = error("waitPage")
         override suspend fun product(site: Store, p: ComparePage) = error("product")
-        override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>) = error("cards")
+        override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>):List<Candidate> {
+            check(progress.submitted && p.resultQueryMatches(query)==true)
+            return cards.map { Candidate(it,byteArrayOf(1)) }
+        }
         override suspend fun readCart(site: Store, p: ComparePage, target: CartTarget) = error("cart")
     }
 
@@ -255,6 +279,197 @@ class ObservedSearchReplayTest {
         },{},{})
         ObservedSearch(Store.JD,session.ui,r.searchState,{},{},SearchRecovery(session)).execute(QUERY)
         assertEquals(listOf(RETURN_RESULTS,SEARCH,TYPE,SUBMIT),phone.actions)
+    }
+
+    private fun agent(r:CompareRun,phone:Phone,plan:(Int,JSONObject)->String):JdReproductionAgent {
+        r.capabilities(JSONObject().put("toolPlan",1).put("platformPlan",1).put("platformCalls",r.platformMemory.turns))
+        return JdReproductionAgent(ComparisonSession(r,phone,{ fn,payload ->
+            assertEquals("compare_vision",fn)
+            assertEquals("platform",payload.getString("stage"))
+            val reply=r.token().put("calls",r.calls+1).put("ok",true).put("assessment","SEARCH")
+                .put("platformCalls",r.platformMemory.turns)
+            val actions=plan(r.calls,payload)
+            if (actions=="STOP") reply.put("assessment","STOP")
+            reply.put("plan",JSONArray(actions.split(" ")))
+        },{},{}))
+    }
+
+    @Test fun plannerRunsOneBatchOnRecordedJdAndReplansOnlyWhenNecessary()=runBlocking {
+        for (rejected in listOf(true,false)) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            phone.declineType=rejected
+            agent(r,phone) { turn,payload ->
+                assertFalse(payload.toString().contains(QUERY))
+                val context=payload.getJSONObject("context")
+                assertEquals(0,payload.getJSONArray("crops").length())
+                if (turn==0) {
+                    assertEquals("HOME",context.getString("surface"))
+                    "OPEN_SEARCH TYPE SUBMIT READ_RESULTS RANK"
+                } else {
+                    assertTrue(rejected)
+                    assertEquals("EDITOR",context.getString("surface"))
+                    val history=context.getJSONArray("history").objects()
+                    assertEquals("TYPE",history.last().getString("tool"))
+                    assertEquals("REJECTED",history.last().getString("outcome"))
+                    assertFalse(phone.actions.contains(SUBMIT))
+                    "TYPE SUBMIT READ_RESULTS RANK"
+                }
+            }.executeStep()
+            assertEquals(CompareStep.RANK,r.step)
+            assertTrue(r.cards.isNotEmpty())
+            assertEquals(if (rejected) 2 else 1,r.calls)
+            assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+        }
+    }
+
+    @Test fun plannerCanRequestVisionThenOpenANodeLessBarButNotAnUncertainOne()=runBlocking {
+        for (positive in listOf(true,false)) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            phone.visionReady=positive
+            phone.firstFrames=List(12) {
+                val home=screen(Store.JD,1L,node("首页",10,1820,180,100,true).put("selected",true),
+                    node("购物车",590,1820),node("我的",806,1820))
+                ComparePage(home.state,it.toLong(),true)
+            }
+            val agent=agent(r,phone) { turn,payload ->
+                val ctx=payload.getJSONObject("context")
+                val available=ctx.getJSONArray("tools").toString()
+                if (turn==0) {
+                    assertFalse(available.contains("OPEN_SEARCH"))
+                    assertTrue(available.contains("INSPECT_SEARCH"))
+                    "INSPECT_SEARCH"
+                } else {
+                    assertEquals(1,turn)
+                    assertEquals("masked_header",payload.getJSONArray("crops").getString(0))
+                    assertEquals(positive,available.contains("OPEN_VISUAL"))
+                    "OPEN_VISUAL TYPE SUBMIT READ_RESULTS RANK"
+                }
+            }
+            try { agent.executeStep(); assertTrue(positive) }
+            catch (e:CompareHold) { assertFalse(positive); assertEquals("invalid_plan",e.observation) }
+            assertEquals(if (positive) 1 else 0,phone.visualTaps)
+            assertEquals(if (positive) listOf(TYPE,SUBMIT) else emptyList(),phone.actions)
+        }
+    }
+
+    @Test fun echoMismatchDiscardsSubmitAndReturnsFailureEvidence()=runBlocking {
+        val r=planned()
+        val phone=Phone(HOME_CARDS,truncate=true,progress=r.searchState)
+        val agent=agent(r,phone) { turn,payload ->
+            if (turn==0) "OPEN_SEARCH TYPE SUBMIT READ_RESULTS"
+            else {
+                val context=payload.getJSONObject("context")
+                val tools=context.getJSONArray("tools").toString()
+                assertFalse(tools.contains("SUBMIT"))
+                assertFalse(tools.contains("TYPE"))
+                assertTrue(context.getJSONArray("history").toString().contains("MISMATCH"))
+                "STOP"
+            }
+        }
+        try { agent.executeStep(); fail("truncated query") }
+        catch (e:CompareHold) { assertEquals("plan_stop",e.observation) }
+        assertEquals(listOf(SEARCH,TYPE),phone.actions)
+        assertEquals(2,r.calls)
+    }
+
+    @Test fun pauseDropsPlanAndAcceptedEntryIsNeverSentAgain()=runBlocking {
+        val r=planned()
+        val phone=Phone(HOME_CARDS,progress=r.searchState)
+        phone.interruptEntry=true
+        try { agent(r,phone) { _,_ -> "OPEN_SEARCH TYPE SUBMIT" }.executeStep(); fail("pause") }
+        catch (e:CompareHold) { assertEquals("interrupted",e.hint) }
+        r.revision++
+        phone.screen=HOME_CARDS
+        try {
+            agent(r,phone) { _,payload ->
+                assertFalse(payload.getJSONObject("context").getJSONArray("tools").toString().contains("OPEN_SEARCH"))
+                "OPEN_SEARCH"
+            }.executeStep()
+            fail("repeated entry")
+        } catch (e:CompareHold) { assertEquals("invalid_plan",e.observation) }
+        assertEquals(listOf(SEARCH),phone.actions)
+    }
+
+    @Test fun plannerRebindsRejectedHomeButNeverResendsAnAcceptedTap()=runBlocking {
+        for (refused in listOf(true,false)) {
+            val r=planned()
+            val phone=Phone(CART_PAGE,ignored=if (refused) null else HOME,progress=r.searchState)
+            phone.declineHome=refused
+            val agent=agent(r,phone) { turn,payload ->
+                val ctx=payload.getJSONObject("context")
+                val offered=ctx.getJSONArray("tools").toString()
+                if (turn>0) {
+                    val last=ctx.getJSONArray("history").objects().last()
+                    assertEquals(if (refused) "REJECTED" else "TIMEOUT",last.getString("outcome"))
+                    assertEquals(refused,offered.contains("HOME"))
+                }
+                if (turn==0 || refused) "HOME OPEN_SEARCH TYPE SUBMIT READ_RESULTS" else "STOP"
+            }
+            try { agent.executeStep(); assertTrue(refused) }
+            catch (e:CompareHold) { assertFalse(refused); assertEquals("plan_stop",e.observation) }
+            assertEquals(if (refused) listOf(HOME,SEARCH,TYPE,SUBMIT) else listOf(HOME),phone.actions)
+        }
+    }
+
+    @Test fun resumingOnJdHomeDoesNotRequireUserToOpenTheEditor()=runBlocking {
+        val r=planned()
+        val phone=Phone(HOME_CARDS,progress=r.searchState)
+        try { agent(r,phone) { _,_ -> "STOP" }.executeStep(); fail("expected stop") }
+        catch (e:CompareHold) { assertEquals("plan_stop",e.observation) }
+        r.revision++
+        r.searchState.assist.resume()
+        agent(r,phone) { _,_ -> "OPEN_SEARCH TYPE SUBMIT READ_RESULTS" }.executeStep()
+        assertFalse(r.searchState.assist.awaiting)
+        assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+    }
+
+    @Test fun exhaustedPlanEndsInsteadOfOfferingAnotherResume()=runBlocking {
+        val r=planned()
+        val phone=Phone(HOME_CARDS,progress=r.searchState)
+        try { agent(r,phone) { _,_ -> "WAIT" }.executeStep(); fail("expected terminal limit") }
+        catch (e:CompareExit) { assertTrue(e.hint.contains("上限")) }
+        assertEquals(5,r.platformMemory.turns)
+        assertTrue(phone.actions.isEmpty())
+    }
+
+    @Test fun interruptedPlanningResumesFromAdmittedCallsOnly()=runBlocking {
+        for (consumed in 0..1) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            try {
+                agent(r,phone) { _,_ -> throw CompareHold("interrupted") }.executeStep()
+                fail("no receipt")
+            } catch (e:CompareHold) { assertEquals("interrupted",e.hint) }
+            assertTrue(phone.actions.isEmpty())
+            r.revision++
+            r.calls=consumed
+            r.alignPlatformTurns(JSONObject().put("platformCalls",consumed))
+            agent(r,phone) { _,_ -> "OPEN_SEARCH TYPE SUBMIT READ_RESULTS RANK" }.executeStep()
+            assertEquals(1+consumed,r.platformMemory.turns)
+            assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+        }
+    }
+
+    @Test fun plannerNeverExecutesStaleOrMalformedInstructions()=runBlocking {
+        for (mode in listOf("revision","locked","window","unknown","repeat","unexpected","trailingStop")) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            val agent=agent(r,phone) { turn,_ ->
+                if (turn>0) "STOP" else when (mode) {
+                    "revision" -> { r.revision++; "OPEN_SEARCH" }
+                    "locked" -> { r.replay!!.locked=true; "OPEN_SEARCH" }
+                    "window" -> { phone.screen=CART_PAGE; "OPEN_SEARCH" }
+                    "trailingStop" -> "OPEN_SEARCH STOP"
+                    "unknown" -> "OPEN_SEARCH ADD"
+                    "repeat" -> "OPEN_SEARCH OPEN_SEARCH"
+                    else -> "SUBMIT"
+                }
+            }
+            try { agent.executeStep(); fail(mode) } catch (_:CompareHold) {}
+            assertTrue(mode,phone.actions.isEmpty())
+        }
     }
 
     @Test fun mainConflictBindsWithoutScreenshotsOrClickingTheFeed() = runBlocking {

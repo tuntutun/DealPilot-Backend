@@ -4,6 +4,19 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A batch only enters the task after the complete, guarded read succeeded. */
+internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int):List<Candidate> {
+    val batch=page.listings().filter { it.key !in run.cards && it.node.box().bottom<=page.height*.96 }
+        .take(8-run.cards.size)
+    if (batch.isEmpty()) return emptyList()
+    val cards=ui.cards(run.target,page,batch)
+    cards.forEach {
+        run.cards[it.listing.key]=it
+        log(PlatformCandidates.collected(run.target,run.cards.size,screen,it.listing))
+    }
+    return cards
+}
+
 /** Parameterize only the platform-specific decisions. Both agents use the
  * same cart evidence rules, write receipts and verification boundary. */
 internal sealed class PlatformReproductionAgent(session:ComparisonSession):ComparisonAgent(session) {
@@ -28,6 +41,13 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     suspend fun executeStep():String? {
         check(run.clock.onTarget && product.task==run.id && product.site==source)
         try {
+            if (run.platformPlan && run.step in setOf(CompareStep.SEARCH,CompareStep.COLLECT)) {
+                val loop=PlatformLoop(session)
+                loop.execute()
+                if (run.cards.isEmpty()) return "没有找到可核对的商品"
+                run.step=CompareStep.RANK
+                return null
+            }
             when (run.step) {
             CompareStep.CART_TARGET -> {
                 val evidence = cartSelection(target)
@@ -157,13 +177,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 val listings=page.listings()
                 if (!empty && listings.isEmpty())
                     throw CompareHold("搜索结果还没稳定，请查看列表后继续","result_moving")
-                val batch=listings.filter { it.key !in run.cards && it.node.box().bottom <= page.height*.96 }
-                    .take(8-run.cards.size)
-                page to if (batch.isEmpty()) emptyList() else ui.cards(target,page,batch)
-            }
-            cards.forEach {
-                run.cards[it.listing.key] = it
-                log(PlatformCandidates.collected(target,run.cards.size,i+1,it.listing))
+                page to session.readBatch(page,i+1)
             }
             // Keep the complete observed batch for ranking. A strong card only
             // ends pagination, it never changes the model's choice or permits a tap.

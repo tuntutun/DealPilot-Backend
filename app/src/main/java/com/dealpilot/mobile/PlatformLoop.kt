@@ -1,0 +1,466 @@
+package com.dealpilot.mobile
+
+import com.dealpilot.mobile.PlatformTool.*
+import org.json.JSONObject
+
+/** A single invocation owns the live observations. Pausing discards the whole
+ * remaining plan, including any image, binding and unverified result page. */
+internal class PlatformLoop(private val session:ComparisonSession) {
+    private val run=session.run
+    private val ui=session.ui
+    private val target=run.target
+    private val source=requireNotNull(run.brief)
+    private val selection=source.evidence()
+    private val query=selection.getString("query")
+    private val revision=run.revision
+    private val state=run.searchState
+    private val memory=run.platformMemory
+    private val planner=PlatformPlanner(session)
+    private var submittedHere=false
+    private var inspectedHome:Int?=null
+    private var inspected:ComparePage?=null
+    private var visual:SearchVisual?=null
+    private var confirmedBar:JSONObject?=null
+    private var batch:Pair<ComparePage,List<Listing>>?=null
+    private var finished=false
+
+    private fun guard() {
+        if (run.revision!=revision || run.step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT) ||
+            run.brief!==source || source.task!=run.id || source.site!=run.source || run.current!=target ||
+            run.interrupted || run.pause.isNotEmpty() || !run.platformPlan || run.replay?.locked!=false ||
+            !run.replay?.pending.isNullOrEmpty() || run.written || run.candidate!=null || run.order.isNotEmpty())
+            throw CompareHold("任务已变化，原搜索计划已取消","plan_stale")
+    }
+
+    private fun record(tool:PlatformTool,outcome:ToolOutcome) {
+        memory.remember(tool,outcome)
+        session.log("platform tool=$tool outcome=$outcome")
+    }
+
+    private suspend fun observe(immediate:Boolean):ComparePage {
+        repeat(5) { i ->
+            guard()
+            val p=ui.searchFrame(target,immediate && i==0)
+            guard()
+            if (p.pkg!=target.pkg || p.window<0 || !p.state.optBoolean("screenReady") ||
+                p.state.optBoolean("protectedShop") || p.blocked || p.protected)
+                throw CompareHold("请先核对"+target.title+"的页面或验证提示","plan_protected")
+            state.arrival.observe(p)
+            if (state.assist.awaiting) {
+                // Resume may be on the same homepage or in a manually opened editor.
+                // Never require a manual tap when we can observe the home again.
+                if (state.requireHome && !state.entrySent && p.searchField==null &&
+                    (lookup(p)!=null || SearchBinding.home(p))) state.assist.cancel()
+                else {
+                    if (!state.assist.ready(p)) return@repeat
+                    state.requireHome=false
+                }
+            }
+            val fresh=inspectedHome?.let { JdHomeSearch.afterMain(p,it) } ?: p
+            if (state.jdReturn.pending && !state.jdReturn.observe(fresh)) return@repeat
+            return fresh
+        }
+        throw CompareHold("未确认搜索页面，请核对后继续","search_unstable")
+    }
+
+    private fun lookup(p:ComparePage):JSONObject? {
+        val entry=p.find(ReadAction.SEARCH) ?: return null
+        if (target==Store.JD && p.jdEntryPoint(entry)==null) return null
+        return entry
+    }
+
+    private fun recovered(p:ComparePage):JSONObject? {
+        val n=confirmedBar ?: return null
+        return SearchBinding.rebind(inspected ?: return null,n,p,ReadAction.RECOVER_SEARCH)
+    }
+
+    private fun detail(p:ComparePage)=if (target==Store.JD) JdSearchLanding.detailBar(p)!=null
+        else p.detail && !p.isCartSurface() && !p.sheet && !SearchEntryGuard.hasNavigation(p.state) &&
+            p.cells.any { it.y>p.height*.85 && it.label in setOf("加入购物车","立即购买") } &&
+            p.cells.any { it.y<p.height*.28 && it.label in setOf("商品","详情") }
+
+    /** Expose only tools with locally proved preconditions. The goal and
+     * receipts come from the confirmed task, never from page instructions. */
+    private fun describe(p:ComparePage):PlatformObservation {
+        val o=PlatformObservation(p)
+        o.add(WAIT)
+        o.add(STOP)
+        if (state.requireHome) o.facts.add("NEED_HOME")
+        if (state.entrySent) o.facts.add("SEARCH_SENT")
+        if (state.types>0) o.facts.add("INPUT_SENT")
+        if (state.submitted) o.facts.add("SUBMITTED")
+        if (ComparePopup.modal(p)) {
+            o.surface="POPUP"
+            if (state.adAttempted || state.types>0 || state.readBack || state.submitted ||
+                p.find(ReadAction.DISMISS_AD)==null) throw CompareHold("请处理当前弹窗后继续搜索")
+            o.add(DISMISS_AD,"AD_CLOSE")
+            return o
+        }
+        if (!p.globalSearch || p.sheet) throw CompareHold("请回到全站搜索页面后继续","not_global_search")
+        if (state.requireHome) {
+            if (state.entrySent || state.types>0 || state.submitted) throw CompareHold("请核对搜索进度")
+            val home=p.find(ReadAction.HOME)
+            val native=lookup(p)
+            when {
+                p.resultsHeader -> {
+                    o.surface="OLD_RESULTS"
+                    if (!memory.backSent && SearchBinding.back(p)!=null) o.add(RETURN,"BACK")
+                }
+                p.searchField!=null -> Unit // never overwrite a restored editor
+                !p.isCartSurface() && !p.detail && (native!=null || SearchBinding.home(p)) -> {
+                    o.surface="HOME"
+                    o.facts.add("NAVIGATION")
+                    if (SearchBinding.home(p) || target==Store.JD && JdHomeSearch.selectedMain(p))
+                        o.facts.add("HOME_SELECTED")
+                    if (native!=null || recovered(p)!=null) o.add(OPEN_SEARCH,"ENTRY")
+                    if (native==null && inspected==null && memory.inspections<2) o.add(INSPECT_SEARCH)
+                    val shot=visual
+                    if (shot!=null && inspected?.identity==p.identity && native==null) {
+                        o.facts.add("VISUAL")
+                        if (shot.canOpen) o.add(OPEN_VISUAL,"VISUAL_BOUND") else o.facts.add("VISUAL_UNCERTAIN")
+                    }
+                }
+                home!=null && !memory.homeSent -> {
+                    o.surface="OTHER_TAB"
+                    o.add(HOME,"NAVIGATION")
+                }
+                !memory.backSent && detail(p) -> {
+                    o.surface="DETAIL"
+                    o.add(LEAVE_DETAIL,"DETAIL_BAR")
+                }
+                target==Store.JD && p.jdMainFrame && JdSearchLanding.canInspect(p) &&
+                    JdHomeSearch.hasNavigation(p,p.cells) && inspected==null && memory.inspections<2 -> {
+                    o.facts.add("NAVIGATION")
+                    o.add(INSPECT_SEARCH)
+                }
+            }
+            return o
+        }
+        val empty=p.cells.any { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") }
+        val cards=p.listings()
+        if (!p.suggestions && (empty || cards.isNotEmpty())) {
+            o.surface="RESULTS"
+            val match=p.resultQueryMatches(query)
+            if (!state.submitted || match==false || match==null && !submittedHere)
+                throw CompareHold("未确认本次搜索结果，未继续操作","query_unbound")
+            if (match==true) o.facts.add("QUERY_MATCH")
+            if (empty) o.facts.add("EMPTY_RESULTS") else o.facts.add("RESULT_CARDS")
+            if (batch==null || memory.awaitingBatch) o.add(READ_RESULTS)
+            else {
+                if (run.cards.isNotEmpty()) o.add(RANK)
+                o.facts.add(when(run.cards.size) { in 1..3 -> "ONE_TO_THREE"; 8 -> "EIGHT"; else -> "FOUR_TO_SEVEN" })
+                if (memory.scrolls<2 && !memory.blockedScroll && p.scrollNode(true)!=null &&
+                    run.cards.size<8) o.add(SCROLL,"SCROLLABLE")
+            }
+            return o
+        }
+        val field=p.searchField
+        if (field!=null && !p.isCartSurface() && !p.detail && !p.resultsHeader && !state.submitted) {
+            o.surface="EDITOR"
+            o.facts.add("FIELD")
+            if (p.suggestions) o.facts.add("SUGGESTIONS")
+            if (field.optBoolean("focused")) o.facts.add("FOCUSED")
+            val value=field.optString("value")
+            val hint=field.optBoolean("hintShown")
+            if (value==query && !hint && state.types>0) {
+                state.readBack=true
+                o.facts.add("ECHO_MATCH")
+                if (p.find(ReadAction.SUBMIT)!=null) o.add(SUBMIT,"SUBMIT_BUTTON")
+                if (p.find(ReadAction.IME)!=null) o.add(IME,"IME")
+            } else if (state.types==0 && !state.readBack) {
+                if (!hint && value.isNotBlank() && !value.startsWith("搜索京东商品") &&
+                    value !in setOf("搜索","搜索宝贝","搜索商品"))
+                    throw CompareHold("搜索框里有其他内容，请核对后继续","editor_occupied")
+                o.add(TYPE,"EMPTY")
+                if (!field.optBoolean("focused") && !memory.focused) o.add(FOCUS)
+            }
+        }
+        return o
+    }
+
+    private fun stop(p:ComparePage,why:String):Nothing {
+        if (planner.exhausted) throw CompareExit("本轮搜索已达识别上限，已停止，请重新比价")
+        if (target==Store.JD && state.requireHome && !state.entrySent && JdSearchLanding.canInspect(p))
+            state.assist.request(p.window)
+        throw CompareHold(when {
+            state.submitted -> "已提交搜索，请确认本次结果后继续"
+            state.types>0 -> "输入已发出，请核对搜索词后继续"
+            state.entrySent -> "搜索入口已点击，请核对全站搜索框后继续"
+            else -> "请核对"+target.title+"首页的全站搜索入口后继续"
+        },why)
+    }
+
+    private fun accepted(p:ComparePage) {
+        state.entrySent=true
+        state.requireHome=false
+        session.log("home_search dispatched window="+p.window)
+    }
+
+    private suspend fun inspect(p:ComparePage) {
+        memory.inspections++
+        inspected=p
+        val bar=SearchBinding.bar(p)
+        if (bar!=null && ui.searchEvidence(target,p,bar)) confirmedBar=bar
+        else if (SearchBinding.home(p)) visual=ui.inspectSearch(target,p)
+        else if (target==Store.JD && ui.inspectJdLanding(p)==JdLanding.MAIN) inspectedHome=p.window
+        guard()
+        record(INSPECT_SEARCH,when {
+            confirmedBar!=null || visual?.canOpen==true -> ToolOutcome.VISUAL_BOUND
+            visual!=null -> ToolOutcome.VISUAL_UNCERTAIN
+            inspectedHome!=null -> ToolOutcome.READ
+            else -> ToolOutcome.UNAVAILABLE
+        })
+    }
+
+    private suspend fun dispatch(tool:PlatformTool,p:ComparePage):Boolean {
+        guard()
+        return when(tool) {
+            OPEN_SEARCH -> {
+                session.status("正在打开"+target.title+"搜索框")
+                val entry=lookup(p)
+                if (entry!=null) ui.openSearch(target,p,entry,query) { accepted(p) }
+                else {
+                    val n=recovered(p) ?: return false
+                    state.recoveryDone=true
+                    ui.navigate(target,p,ReadAction.RECOVER_SEARCH,n) { accepted(p) }
+                }
+            }
+            OPEN_VISUAL -> ui.openVisual(target,p,visual ?: return false) { accepted(p) }
+            HOME -> {
+                memory.homeSent=true
+                ui.act(target,p,ReadAction.HOME,q=query)
+            }
+            RETURN -> {
+                memory.backSent=true
+                state.recoveryDone=true
+                ui.navigate(target,p,ReadAction.RETURN_RESULTS,SearchBinding.back(p) ?: return false) {}
+            }
+            LEAVE_DETAIL -> {
+                if (target==Store.JD) {
+                    if (ui.inspectJdLanding(p)!=JdLanding.PRODUCT) return false
+                    memory.backSent=true
+                    ui.leaveJdDetail(p,state.jdReturn)
+                } else {
+                    val fresh=ui.next(target)
+                    if (fresh.identity!=p.identity || !detail(fresh) || ComparePopup.modal(fresh)) return false
+                    memory.backSent=true
+                    ui.back(target)
+                }
+                true
+            }
+            DISMISS_AD -> {
+                state.adAttempted=true
+                ui.act(target,p,ReadAction.DISMISS_AD)
+            }
+            FOCUS -> {
+                memory.focused=true
+                ui.act(target,p,ReadAction.FOCUS,q=query)
+            }
+            TYPE -> {
+                session.status("正在填写"+target.title+"搜索词")
+                state.types++ // cancellation after dispatch must never enable another write
+                val sent=try { ui.act(target,p,ReadAction.TYPE,q=query) }
+                    catch (e:CompareHold) { state.types--; throw e }
+                if (!sent) state.types--
+                sent
+            }
+            SUBMIT,IME -> {
+                session.status("已确认搜索词，正在提交")
+                state.submitted=true
+                val sent=try { ui.act(target,p,if (tool==SUBMIT) ReadAction.SUBMIT else ReadAction.IME,q=query) }
+                    catch (e:CompareHold) { state.submitted=false; throw e }
+                if (!sent) state.submitted=false else submittedHere=true
+                sent
+            }
+            SCROLL -> {
+                val (before,items)=batch ?: return false
+                if (!before.sameResults(p,items,query)) throw CompareHold("搜索列表已变化，未滑动","result_changed")
+                memory.scrolls++
+                memory.awaitingBatch=true
+                val sent=ui.act(target,p,ReadAction.FORWARD,q=query)
+                if (!sent) { memory.blockedScroll=true; memory.awaitingBatch=false }
+                sent
+            }
+            else -> error("not a dispatch tool")
+        }
+    }
+
+    private suspend fun readResults(p:ComparePage) {
+        run.step=CompareStep.COLLECT
+        session.status("正在看"+target.title+"的搜索结果")
+        val (page,cards)=observeResults(session.log) { attempt ->
+            val current=if (attempt==1) p else observe(false)
+            if (READ_RESULTS !in describe(current).tools || current.identity!=p.identity)
+                throw CompareHold("本次搜索列表已变化","result_changed")
+            current to session.readBatch(current,memory.screens+1)
+        }
+        guard()
+        memory.screens++
+        memory.awaitingBatch=false
+        val rows=cards.map { it.listing }
+        batch=page to rows
+        val strong=PlatformCandidates.enough(target,selection,rows)
+        val outcome=when {
+            cards.isEmpty() -> if (run.cards.isEmpty()) ToolOutcome.EMPTY else ToolOutcome.NO_PROGRESS
+            strong -> ToolOutcome.STRONG_CARD
+            else -> ToolOutcome.NEW_CARDS
+        }
+        record(READ_RESULTS,outcome)
+        // Never wait for another plan when the only useful next step is ranking.
+        finished=strong || cards.isEmpty() || run.cards.size>=8 || memory.scrolls>=2 ||
+            page.scrollNode(true)==null || planner.exhausted || run.calls>=7
+    }
+
+    private fun expected(tool:PlatformTool,p:ComparePage):Boolean=when(tool) {
+        OPEN_SEARCH,OPEN_VISUAL -> p.searchField!=null && !p.isCartSurface() && !p.resultsHeader
+        HOME,RETURN,LEAVE_DETAIL -> lookup(p)!=null || SearchBinding.home(p)
+        FOCUS -> p.searchField?.optBoolean("focused")==true
+        TYPE -> p.searchField?.let { !it.optBoolean("hintShown") && it.optString("value")==query }==true
+        SUBMIT,IME -> !p.suggestions && (p.listings().isNotEmpty() ||
+            p.cells.any { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") })
+        SCROLL -> p.listings().any { it.key !in run.cards && it.node.box().bottom<=p.height*.96 }
+        DISMISS_AD -> !ComparePopup.modal(p)
+        else -> false
+    }
+
+    private suspend fun feedback(tool:PlatformTool):Pair<ComparePage,Boolean> {
+        // Wait for evidence rather than asking the model about animation frames.
+        val samples=if (tool in setOf(SUBMIT,IME)) 8 else 5
+        repeat(samples) { i ->
+            val page=observe(i==0 && tool!=SCROLL)
+            if (expected(tool,page)) {
+                record(tool,ToolOutcome.VERIFIED)
+                return page to true
+            }
+            if (ComparePopup.modal(page) && tool!=DISMISS_AD || i==samples-1) {
+                record(tool,if (tool==TYPE && page.searchField!=null) ToolOutcome.MISMATCH else ToolOutcome.TIMEOUT)
+                return page to false
+            }
+        }
+        error("unreachable")
+    }
+
+    private fun sameBinding(tool:PlatformTool,before:ComparePage,after:ComparePage):Boolean {
+        if (before.identity!=after.identity) return false
+        val op=when(tool) {
+            HOME -> ReadAction.HOME
+            DISMISS_AD -> ReadAction.DISMISS_AD
+            RETURN -> ReadAction.RETURN_RESULTS
+            FOCUS -> ReadAction.FOCUS
+            TYPE -> ReadAction.TYPE
+            SUBMIT -> ReadAction.SUBMIT
+            IME -> ReadAction.IME
+            OPEN_SEARCH -> if (lookup(before)!=null) ReadAction.SEARCH else ReadAction.RECOVER_SEARCH
+            LEAVE_DETAIL -> return if (target==Store.JD) JdSearchLanding.stillDetail(before,after)
+                else detail(before) && detail(after) && before.selected==after.selected
+            else -> return true
+        }
+        if (op==ReadAction.RECOVER_SEARCH || op==ReadAction.RETURN_RESULTS) {
+            val n=SearchBinding.node(before,op) ?: return false
+            return SearchBinding.rebind(before,n,after,op)!=null
+        }
+        val old=before.find(op) ?: return false
+        val fresh=after.find(op) ?: return false
+        return BoundButton.same(old,fresh) && (op!=ReadAction.SEARCH || target!=Store.JD ||
+            JdHomeSearch.stillHome(before,after))
+    }
+
+    suspend fun execute() {
+        guard()
+        session.status(target.title+"全站搜索“$query”")
+        var page=observe(true)
+        val plan=ArrayDeque<PlatformTool>()
+        var settle=0
+        while (!finished) {
+            guard()
+            var observation=describe(page)
+            if (plan.isEmpty()) {
+                if (observation.tools.size==2 && settle++<2) {
+                    page=observe(false)
+                    continue
+                }
+                settle=0
+                if (planner.exhausted) {
+                    if (RANK in observation.tools) return
+                    stop(page,"plan_limit")
+                }
+                val shot=visual?.takeIf { "VISUAL" in observation.facts }
+                plan.addAll(planner.plan(observation,shot))
+                guard()
+                if (plan.first()==STOP) stop(page,"plan_stop")
+                // Rebind the first action after a model call too. A stale
+                // observation never authorizes a tap in another window.
+                if (plan.first()!=WAIT) {
+                    val previous=page
+                    page=observe(true)
+                    observation=describe(page)
+                    if (!sameBinding(plan.first(),previous,page)) {
+                        record(plan.first(),ToolOutcome.CHANGED)
+                        plan.clear()
+                        discardInspection()
+                        continue
+                    }
+                }
+            }
+            val tool=plan.removeFirst()
+            if (tool==STOP) stop(page,"plan_stop")
+            if (tool !in observation.tools) {
+                record(tool,ToolOutcome.UNAVAILABLE)
+                plan.clear()
+                continue
+            }
+            when (tool) {
+                WAIT -> {
+                    page=observe(false)
+                    val next=describe(page)
+                    record(tool,if (next.surface==observation.surface && next.facts==observation.facts)
+                        ToolOutcome.UNCHANGED else ToolOutcome.CHANGED)
+                }
+                INSPECT_SEARCH -> {
+                    inspect(page)
+                    val previous=page
+                    page=observe(true)
+                    if (page.identity!=previous.identity) discardInspection()
+                }
+                READ_RESULTS -> {
+                    readResults(page)
+                    if (!finished) page=observe(true)
+                }
+                RANK -> {
+                    record(tool,ToolOutcome.VERIFIED)
+                    return
+                }
+                else -> {
+                    val sent=dispatch(tool,page)
+                    discardInspection()
+                    if (!sent) {
+                        // Only a proven rejection reopens a control. Cancellation or
+                        // missing postconditions after dispatch must never do so.
+                        when (tool) {
+                            HOME -> memory.homeSent=false
+                            FOCUS -> memory.focused=false
+                            RETURN,LEAVE_DETAIL -> memory.backSent=false
+                            DISMISS_AD -> state.adAttempted=false
+                            else -> Unit
+                        }
+                        record(tool,ToolOutcome.REJECTED)
+                        plan.clear()
+                        page=observe(false)
+                        continue
+                    }
+                    record(tool,ToolOutcome.SENT)
+                    val (latest,verified)=feedback(tool)
+                    page=latest
+                    if (!verified) plan.clear()
+                }
+            }
+        }
+    }
+
+    private fun discardInspection() {
+        visual=null
+        inspected=null
+        confirmedBar=null
+        inspectedHome=null
+    }
+}
