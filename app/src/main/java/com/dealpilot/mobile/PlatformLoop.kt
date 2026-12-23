@@ -37,10 +37,65 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         session.log("platform tool=$tool outcome=$outcome")
     }
 
+    private val canReadLanding get()=target==Store.JD && run.step==CompareStep.SEARCH &&
+        state.requireHome && !state.entrySent && state.types==0 && !state.submitted &&
+        !state.jdReturn.pending && inspected==null && memory.inspections<2
+
+    private suspend fun jdEvidence(page:ComparePage?,window:Int,reason:String):ComparePage? {
+        guard()
+        if (!canReadLanding) return null
+        memory.inspections++
+        session.log("jd_probe reason=$reason window=$window attempt="+memory.inspections)
+        val read=ui.readJdSearch(page,window)
+        guard()
+        if (read==null) {
+            inspected=page
+            record(INSPECT_SEARCH,ToolOutcome.UNAVAILABLE)
+            return null
+        }
+        val fresh=read.page
+        if (fresh.window!=window || fresh.pkg!=target.pkg || fresh.protected || fresh.blocked ||
+            !fresh.state.optBoolean("screenReady") || fresh.state.optBoolean("protectedShop") ||
+            page!=null && page.identity!=fresh.identity)
+            throw CompareHold("京东页面已变化，已丢弃本次截图","navigation_changed")
+        if (JdSearchEvidence.canRead(fresh)) {
+            inspected=fresh
+            if (read.main) inspectedHome=window
+            visual=read.visual
+        }
+        record(INSPECT_SEARCH,when {
+            visual?.canOpen==true -> ToolOutcome.VISUAL_BOUND
+            visual!=null -> ToolOutcome.VISUAL_UNCERTAIN
+            inspectedHome!=null -> ToolOutcome.READ
+            else -> ToolOutcome.UNAVAILABLE
+        })
+        return fresh
+    }
+
+    private suspend fun landingFrame(immediate:Boolean):ComparePage {
+        if (!canReadLanding) return ui.searchFrame(target,immediate)
+        return try { ui.jdLandingFrame(immediate) } catch (e:CompareHold) {
+            if (e.observation!="tree_timeout" || e.observedWindow==null) throw e
+            session.log("tree_timeout attempt=1 window="+e.observedWindow)
+            val preview=try {
+                jdEvidence(null,e.observedWindow,"tree_timeout")
+            } catch (failure:CompareHold) {
+                // If the main-activity marker isn't available yet, a normal
+                // complete read can still recover. Never reuse the partial tree.
+                if (failure.observation!="window_switch") throw failure
+                session.log("jd_probe unavailable=window_switch")
+                null
+            }
+            preview ?: ui.searchFrame(target,false).also {
+                if (it.window!=e.observedWindow) CompareForeground.switching()
+            }
+        }
+    }
+
     private suspend fun observe(immediate:Boolean):ComparePage {
         repeat(5) { i ->
             guard()
-            val p=ui.searchFrame(target,immediate && i==0)
+            val p=landingFrame(immediate && i==0)
             guard()
             if (p.pkg!=target.pkg || p.window<0 || !p.state.optBoolean("screenReady") ||
                 p.state.optBoolean("protectedShop") || p.blocked || p.protected)
@@ -50,7 +105,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 // Resume may be on the same homepage or in a manually opened editor.
                 // Never require a manual tap when we can observe the home again.
                 if (state.requireHome && !state.entrySent && p.searchField==null &&
-                    (lookup(p)!=null || SearchBinding.home(p))) state.assist.cancel()
+                    (lookup(p)!=null || SearchBinding.home(p) || JdSearchEvidence.canRead(p))) state.assist.cancel()
                 else {
                     if (!state.assist.ready(p)) return@repeat
                     state.requireHome=false
@@ -101,21 +156,27 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             if (state.entrySent || state.types>0 || state.submitted) throw CompareHold("请核对搜索进度")
             val home=p.find(ReadAction.HOME)
             val native=lookup(p)
+            val inspectedHere=inspected?.identity==p.identity
+            val jdBound=inspectedHere && target==Store.JD && visual?.matchesJd(p)==true
+            if (target==Store.JD && inspectedHere) {
+                if (inspectedHome==p.window) o.facts.add("JD_MAIN_OBSERVED")
+                if (native==null && !jdBound && visual?.canOpen!=true) o.facts.add("JD_SEARCH_UNCERTAIN")
+            }
             when {
                 p.resultsHeader -> {
                     o.surface="OLD_RESULTS"
                     if (!memory.backSent && SearchBinding.back(p)!=null) o.add(RETURN,"BACK")
                 }
                 p.searchField!=null -> Unit // never overwrite a restored editor
-                !p.isCartSurface() && !p.detail && (native!=null || SearchBinding.home(p)) -> {
+                !p.isCartSurface() && (jdBound || !p.detail && (native!=null || SearchBinding.home(p))) -> {
                     o.surface="HOME"
                     o.facts.add("NAVIGATION")
-                    if (SearchBinding.home(p) || target==Store.JD && JdHomeSearch.selectedMain(p))
+                    if (jdBound || SearchBinding.home(p) || target==Store.JD && JdHomeSearch.selectedMain(p))
                         o.facts.add("HOME_SELECTED")
                     if (native!=null || recovered(p)!=null) o.add(OPEN_SEARCH,"ENTRY")
                     if (native==null && inspected==null && memory.inspections<2) o.add(INSPECT_SEARCH)
                     val shot=visual
-                    if (shot!=null && inspected?.identity==p.identity && native==null) {
+                    if (shot!=null && inspectedHere && native==null && (jdBound || SearchBinding.home(p))) {
                         o.facts.add("VISUAL")
                         if (shot.canOpen) o.add(OPEN_VISUAL,"VISUAL_BOUND") else o.facts.add("VISUAL_UNCERTAIN")
                     }
@@ -128,9 +189,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     o.surface="DETAIL"
                     o.add(LEAVE_DETAIL,"DETAIL_BAR")
                 }
-                target==Store.JD && p.jdMainFrame && JdSearchLanding.canInspect(p) &&
-                    JdHomeSearch.hasNavigation(p,p.cells) && inspected==null && memory.inspections<2 -> {
-                    o.facts.add("NAVIGATION")
+                canReadLanding && JdSearchEvidence.canRead(p) -> {
+                    if (JdHomeSearch.hasNavigation(p,p.cells)) o.facts.add("NAVIGATION")
                     o.add(INSPECT_SEARCH)
                 }
             }
@@ -196,7 +256,12 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         session.log("home_search dispatched window="+p.window)
     }
 
-    private suspend fun inspect(p:ComparePage) {
+    private suspend fun inspect(p:ComparePage):ComparePage {
+        if (canReadLanding && !SearchBinding.home(p) && JdSearchEvidence.canRead(p)) {
+            val fresh=jdEvidence(p,p.window,"unknown")
+            if (fresh!=null) return inspectedHome?.let { JdHomeSearch.afterMain(fresh,it) } ?: fresh
+            return p
+        }
         memory.inspections++
         inspected=p
         val bar=SearchBinding.bar(p)
@@ -210,6 +275,9 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             inspectedHome!=null -> ToolOutcome.READ
             else -> ToolOutcome.UNAVAILABLE
         })
+        val fresh=observe(true)
+        if (p.identity!=fresh.identity) discardInspection()
+        return fresh
     }
 
     private suspend fun dispatch(tool:PlatformTool,p:ComparePage):Boolean {
@@ -373,9 +441,19 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         var settle=0
         while (!finished) {
             guard()
+            if (inspected!=null && inspected?.identity!=page.identity) discardInspection()
             var observation=describe(page)
+            // Missing home evidence is an observation problem. Complete the
+            // read before the first model decision, even if STOP is an option.
+            if (canReadLanding && observation.surface in setOf("UNKNOWN","HOME") &&
+                INSPECT_SEARCH in observation.tools && OPEN_SEARCH !in observation.tools) {
+                logEntry(page,observation)
+                page=inspect(page)
+                guard()
+                observation=describe(page)
+            }
             if (plan.isEmpty()) {
-                if (observation.tools.size==2 && settle++<2) {
+                if (observation.tools.size==2 && inspected==null && settle++<2) {
                     page=observe(false)
                     continue
                 }
@@ -385,8 +463,15 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     stop(page,"plan_limit")
                 }
                 val shot=visual?.takeIf { "VISUAL" in observation.facts }
-                plan.addAll(planner.plan(observation,shot))
+                logEntry(page,observation)
+                val proposal=planner.plan(observation,shot)
                 guard()
+                if (proposal==null) {
+                    discardInspection()
+                    page=observe(false)
+                    continue
+                }
+                plan.addAll(proposal)
                 if (plan.first()==STOP) stop(page,"plan_stop")
                 // Rebind the first action after a model call too. A stale
                 // observation never authorizes a tap in another window.
@@ -411,17 +496,13 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             }
             when (tool) {
                 WAIT -> {
+                    if (target==Store.JD && state.requireHome && memory.inspections<2) discardInspection()
                     page=observe(false)
                     val next=describe(page)
                     record(tool,if (next.surface==observation.surface && next.facts==observation.facts)
                         ToolOutcome.UNCHANGED else ToolOutcome.CHANGED)
                 }
-                INSPECT_SEARCH -> {
-                    inspect(page)
-                    val previous=page
-                    page=observe(true)
-                    if (page.identity!=previous.identity) discardInspection()
-                }
+                INSPECT_SEARCH -> page=inspect(page)
                 READ_RESULTS -> {
                     readResults(page)
                     if (!finished) page=observe(true)
@@ -455,6 +536,16 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 }
             }
         }
+    }
+
+    private fun logEntry(p:ComparePage,o:PlatformObservation) {
+        if (target!=Store.JD || !state.requireHome) return
+        var reason="ok"
+        val node=JdHomeSearch.entry(p) { reason=it }
+        if (node!=null && p.jdEntryPoint(node)==null) reason="no_safe_point"
+        session.log("jd_entry frame="+p.frame+" window="+p.window+" surface="+o.surface+
+            " native="+reason+" main="+p.jdMainFrame+" nav="+JdHomeSearch.hasNavigation(p,p.cells)+
+            " detail="+p.detail+" canRead="+JdSearchEvidence.canRead(p)+" samples="+memory.inspections)
     }
 
     private fun discardInspection() {

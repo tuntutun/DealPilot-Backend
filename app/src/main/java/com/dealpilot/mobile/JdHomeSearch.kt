@@ -90,7 +90,9 @@ internal object JdHomeSearch {
         return ComparePage(p.state,p.frame,true,confirmedHome=true)
     }
 
-    fun entry(p:ComparePage, reject:((String)->Unit)?=null):JSONObject? {
+    fun entry(p:ComparePage, reject:((String)->Unit)?=null):JSONObject? = resolve(p,false,reject)
+
+    private fun resolve(p:ComparePage, purchaseConflict:Boolean, reject:((String)->Unit)?):JSONObject? {
         fun denied(reason:String):JSONObject? { reject?.invoke(reason); return null }
         if (p.isCartSurface() || CartSurface.hasHeading(p.state) || !usable(p) || GuidedSurface.isCart(p.state))
             return denied("surface")
@@ -132,8 +134,37 @@ internal object JdHomeSearch {
         if (candidates.map { it.box() }.distinct().size!=1) return denied("multiple_bars")
         val entry=candidates.singleOrNull { root -> candidates.all { it===root || descendant(p,it,root) } }
             ?: return denied("ambiguous_wrapper")
-        if (purchaseBar(p,row.minOf { it.box.top },selected)) return denied("purchase_bar")
+        if (purchaseBar(p,row.minOf { it.box.top },selected)!=purchaseConflict) return denied("purchase_bar")
         return entry
+    }
+
+    /** Only the OCR corroboration path may inspect a bar rejected solely by the
+     * purchase heuristic. This never returns an executable control. */
+    data class FeedBar(val tabs:List<Box>,val selected:Box,val region:Box,val submit:Box,val gap:Pair<Int,Int>)
+
+    fun feedBar(p:ComparePage):FeedBar? {
+        if (!p.jdMainFrame || p.window<0) return null
+        val entry=resolve(p,true,null) ?: return null
+        val bar=entry.box()
+        val row=footer(p).sortedBy { it.role }
+        val home=row.singleOrNull { it.role==0 } ?: return null
+        // Some JD versions mark only the header's Home tab as selected.
+        val selected=if (home.selected) home.box else p.nodes.singleOrNull { n ->
+            val text=compact(p,n)
+            n.box().bottom<=bar.top && tabs.first().matches(text) && "未选中" !in text &&
+                (n.optBoolean("selected") || "已选中" in text)
+        }?.box() ?: return null
+        if (!selectedHome(p,row.map { if (it.role==0) it.copy(selected=true) else it }) ||
+            p.nodes.any { n -> n.box().top>p.height*.78 && n.box()!=home.box &&
+                kotlin.math.abs(n.box().y-home.box.y)<p.height*.015 &&
+                (n.optBoolean("selected") || "已选中" in compact(p,n)) }) return null
+        val submit=p.nodes.filter { n ->
+            val b=n.box()
+            b.left>p.width*.67 && bar.contains(b) && p.label(n)=="搜索" && descendant(p,n,entry)
+        }
+        val button=submit.singleOrNull { n -> submit.all { it===n || descendant(p,it,n) } } ?: return null
+        val gap=nativeGap(p,entry) ?: return null
+        return FeedBar(row.map { it.box },selected,bar,button.box(),gap)
     }
 
     private val purchaseLabels=setOf("加入购物车","加购物车","选规格","立即购买","加入购物袋","马上购买")
@@ -186,6 +217,19 @@ internal object JdHomeSearch {
     fun point(p:ComparePage, entry:JSONObject, avoid:List<Box> = emptyList()):Pair<Int,Int>? {
         if (this.entry(p)!==entry) return null
         val bar=entry.box()
+        val (left,right)=nativeGap(p,entry) ?: return null
+        var gaps=listOf(left to right)
+        for (box in avoid) {
+            if (bar.y !in box.top until box.bottom) continue
+            gaps=gaps.flatMap { (l,r) -> listOf(l to minOf(r,box.left),maxOf(l,box.right) to r) }
+                .filter { (l,r) -> r-l>=40 }
+        }
+        val (l,r)=gaps.maxByOrNull { it.second-it.first } ?: return null
+        return (l+r)/2 to bar.y
+    }
+
+    private fun nativeGap(p:ComparePage, entry:JSONObject):Pair<Int,Int>? {
+        val bar=entry.box()
         // Exclude structural wrappers and the full-width non-clickable hint. The hot-word
         // chips have their own, smaller hit boxes, including the empty wrapper around the text.
         val obstacles=p.nodes.filter { n ->
@@ -208,14 +252,7 @@ internal object JdHomeSearch {
             .minOfOrNull { it.left } ?: edge
         val left=obstacles.map { it.box() }.filter { it.left<right }.maxOfOrNull { it.right } ?: bar.left
         if (right-left<40) return null
-        var gaps=listOf(left to right)
-        for (box in avoid) {
-            if (bar.y !in box.top until box.bottom) continue
-            gaps=gaps.flatMap { (l,r) -> listOf(l to minOf(r,box.left),maxOf(l,box.right) to r) }
-                .filter { (l,r) -> r-l>=40 }
-        }
-        val (l,r)=gaps.maxByOrNull { it.second-it.first } ?: return null
-        return (l+r)/2 to bar.y
+        return left to right
     }
 }
 

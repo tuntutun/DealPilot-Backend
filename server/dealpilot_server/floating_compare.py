@@ -100,6 +100,7 @@ class CompareSession:
         self.pending = None
         self.revision = 0
         self.count = self.platform_calls = 0
+        self.plan_correction = None
         self.deadline = 0
         self.instance = ''
         self.retired = set()
@@ -255,6 +256,7 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
+        self.plan_correction = None
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings = {}, {}
@@ -540,6 +542,9 @@ class CompareSession:
                 data, count = compare_platform.observation(
                     self.destination, self.source_selection['query'], data,
                     compare_platform.MAX_TURNS - self.platform_calls, 11 - self.count)
+                if ('planError' in data and
+                        self.plan_correction != (self.revision, self.count, data['planError'])):
+                    return denied('stale')
                 prompt, schema = compare_platform.contract(data)
             elif self.replay and stage != 'selection' and data.get('source') != self.source_selection:
                 return denied('selection')
@@ -597,6 +602,7 @@ class CompareSession:
                     data = dict(data, previousAction=OBSERVATIONS[stage][1])
             site = self.origin if stage == 'selection' else self.destination
             key = self.pending = uuid.uuid4().hex
+        turn_log = None
         try:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
             if not navigating and not platform:
@@ -636,6 +642,9 @@ class CompareSession:
                         self.checked_cart = None
                     if navigating:
                         self.navigation = 'STOP'  # consume before I/O, even if cancelled
+                    # Only the immediately following admitted turn may consume
+                    # a correction. A rejected provider reply still costs one call.
+                    self.plan_correction = None
                     if platform:
                         self.platform_calls += 1
                     self.count += 1
@@ -651,16 +660,28 @@ class CompareSession:
                     self._expire(self.clock())
                     if self.pending != key or self.clock() >= self.deadline:
                         return denied('stale')
+                    if platform:
+                        receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms,
+                                       platformCalls=self.platform_calls)
+                        selected = []
+                        if response.get('ok'):
+                            output = compare_platform.parse_output(response.get('content'))
+                            error = compare_platform.plan_error(output, data['tools'])
+                            if error:
+                                if 'planError' not in data:
+                                    self.plan_correction = (self.revision, self.count, error)
+                                receipt.update(ok=False, error='model', issue='plan', planError=error)
+                            else:
+                                selected = output['plan']
+                                receipt.update(plan=selected, assessment=output['assessment'])
+                        else:
+                            receipt.update(ok=False, error='model', issue='provider')
+                        turn_log = (receipt, data['tools'], selected)
+                        return receipt
                     result, issue = None, 'provider'
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
-                            if platform:
-                                receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms,
-                                               platformCalls=self.platform_calls)
-                                if not compare_platform.valid_plan(output, data['tools']):
-                                    return dict(receipt, ok=False, error='model', issue='plan')
-                                return dict(receipt, plan=output['plan'], assessment=output['assessment'])
                             if navigating:
                                 action = compare_decisions.decision(output, 'nextAction', choices)
                                 if not action:
@@ -720,3 +741,5 @@ class CompareSession:
             with self.lock:
                 if self.pending == key:
                     self.pending = None
+            if turn_log is not None:
+                compare_platform.record_turn(getattr(self.ark, 'logger', None), *turn_log)

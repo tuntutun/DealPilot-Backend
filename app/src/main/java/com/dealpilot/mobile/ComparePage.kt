@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal class CompareHold(val hint: String, val observation: String = "", val restart: Boolean = false,
-                           val missingRow:MissingRow?=null) : Exception(hint)
+                           val missingRow:MissingRow?=null, val observedWindow:Int?=null) : Exception(hint)
 internal class CompareExit(val hint: String) : Exception(hint)
 internal class CompareNext(val hint: String) : Exception(hint)
 

@@ -49,6 +49,17 @@ internal class PlatformObservation(val page:ComparePage) {
         .put("history",memory.history())
 }
 
+/** Only server-validated enum values may be echoed to a new observation. */
+internal enum class PlanIssue {
+    FORMAT, ASSESSMENT, LENGTH, UNKNOWN_TOOL, DUPLICATE, FIRST_UNAVAILABLE,
+    STOP_MISMATCH, VISUAL_ORDER, TERMINAL_ORDER, DOUBLE_OPEN, DOUBLE_SUBMIT
+}
+
+internal fun JSONObject.platformIssue():PlanIssue? {
+    if (optBoolean("ok",true) || optString("error")!="model" || optString("issue")!="plan") return null
+    return PlanIssue.entries.singleOrNull { it.name==optString("planError") }
+}
+
 /** Each prefix is provisional. The first tool must be available now, and
  * the executor rechecks every later tool against a new independent frame. */
 internal class PlatformPlanner(private val session:ComparisonSession) {
@@ -56,7 +67,11 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
     private val memory=run.platformMemory
     val exhausted get()=memory.turns>=5 || run.calls>=10
 
-    suspend fun plan(observation:PlatformObservation,visual:SearchVisual?):List<PlatformTool> {
+    private var correction:PlanIssue?=null
+    private var corrected=false
+
+    /** A null result requests exactly one new observation. No failed plan survives. */
+    suspend fun plan(observation:PlatformObservation,visual:SearchVisual?):List<PlatformTool>? {
         if (exhausted) throw CompareExit("本轮搜索已达识别上限，已停止，请重新比价")
         val images=JSONArray()
         if (visual!=null) images.put(session.ui.encode(visual.crop))
@@ -65,15 +80,34 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         val step=run.step
         val started=System.nanoTime()
         memory.turns++
+        val context=observation.context(memory)
+        correction?.let { context.put("planError",it.name) }
+        val details="turn="+memory.turns+" surface="+observation.surface
+        session.log("platform offer "+details+" tools="+observation.tools.joinToString(",")+" images="+images.length())
+        session.log("platform facts turn="+memory.turns+" flags="+observation.facts.joinToString(",")+
+            " retry="+(correction?.name ?: "none"))
         val answer=session.request("compare_vision",run.token().put("stage","platform")
-            .put("context",observation.context(memory)).put("crops",images))
+            .put("context",context).put("crops",images))
         fun reject():Nothing=throw CompareHold("搜索计划与页面不符，已停止操作","invalid_plan")
         if (revision!=run.revision || step!=run.step || run.interrupted || run.pause.isNotEmpty() ||
-            run.current!=run.target || !answer.optBoolean("ok") || answer.optString("task")!=run.id ||
+            run.current!=run.target || answer.optString("task")!=run.id ||
             answer.optInt("revision",-1)!=revision || answer.optInt("protocol")!=2) reject()
         val calls=answer.optInt("calls",-1)
         if (calls!=before+1 || calls !in run.calls..11 || answer.optInt("platformCalls",-1)!=memory.turns) reject()
         run.calls=calls
+        if (!answer.optBoolean("ok")) {
+            val issue=answer.platformIssue() ?: reject()
+            val retry=!corrected && !exhausted && run.clock.remaining>8000
+            session.log("platform denied "+details+" reason="+issue.name+" retry="+retry)
+            if (!retry) {
+                if (exhausted) throw CompareExit("本轮搜索已达识别上限，已停止，请重新比价")
+                throw CompareHold("搜索计划与当前页面不符，请核对后继续","plan_unavailable")
+            }
+            corrected=true
+            correction=issue
+            return null
+        }
+        correction=null
         val assessment=answer.optString("assessment")
         if (assessment !in setOf("NAVIGATE","SEARCH","VERIFY","REOBSERVE","RECOVER","COLLECT","STOP")) reject()
         val list=answer.optJSONArray("plan") ?: reject()

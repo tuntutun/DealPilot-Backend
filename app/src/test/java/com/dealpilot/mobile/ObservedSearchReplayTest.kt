@@ -44,6 +44,20 @@ class ObservedSearchReplayTest {
         var declineType=false
         var declineHome=false
         var visionReady=true
+        var landingTimeout:Int?=null
+        var observations=0
+        var probe:((ComparePage?,Int)->JdSearchRead)?=null
+        override suspend fun jdLandingFrame(immediate:Boolean):ComparePage {
+            landingTimeout?.let {
+                landingTimeout=null
+                throw CompareHold("timeout","tree_timeout",observedWindow=it)
+            }
+            return next(Store.JD)
+        }
+        override suspend fun readJdSearch(page:ComparePage?,window:Int):JdSearchRead? {
+            observations++
+            return probe?.invoke(page,window)
+        }
         override fun encode(bytes:ByteArray)="masked_header"
         override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual {
             assertTrue(SearchVision.available(site,p))
@@ -51,7 +65,7 @@ class ObservedSearchReplayTest {
         }
         override suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean {
             assertTrue(visual.canOpen)
-            assertTrue(SearchVision.available(site,p))
+            assertTrue(SearchVision.available(site,p) || visual.matchesJd(p))
             visualTaps++
             accepted()
             firstFrames=emptyList()
@@ -294,6 +308,116 @@ class ObservedSearchReplayTest {
         },{},{}))
     }
 
+    // The incident traces contain timings and decisions only. Replay the
+    // failures against an archived home tree plus a synthetic feed conflict.
+    @Test fun unknownAndTreeTimeoutReadEvidenceBeforeAnyModelDecision()=runBlocking {
+        for (timeout in listOf(false,true)) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            val raw=recordedSearchState(HOME_CARDS)
+            raw.getJSONArray("targets").objects().single { it.optString("ref")=="n83" }
+                .getJSONObject("bounds").put("left",780)
+            val home=ComparePage(raw,1,true)
+            assertTrue(home.detail)
+            val fixture=JdSearchEvidenceTest()
+            val proof=requireNotNull(fixture.locate(home))
+            phone.firstFrames=List(10) { ComparePage(raw,it+1L,true) }
+            if (timeout) phone.landingTimeout=home.window
+            phone.probe={ page,id ->
+                assertEquals(timeout,page==null)
+                assertEquals(home.window,id)
+                assertTrue(phone.actions.isEmpty())
+                JdSearchRead(home,true,SearchVisual(byteArrayOf(1),true,proof))
+            }
+            agent(r,phone) { turn,request ->
+                assertEquals(0,turn)
+                assertEquals(1,phone.observations)
+                val ctx=request.getJSONObject("context")
+                assertEquals("HOME",ctx.getString("surface"))
+                assertTrue(ctx.getJSONArray("history").toString().contains("VISUAL_BOUND"))
+                assertTrue(ctx.getJSONArray("tools").toString().contains("OPEN_VISUAL"))
+                assertTrue(ctx.getJSONArray("facts").toString().contains("JD_MAIN_OBSERVED"))
+                assertEquals("masked_header",request.getJSONArray("crops").getString(0))
+                "OPEN_VISUAL TYPE SUBMIT READ_RESULTS RANK"
+            }.executeStep()
+            assertEquals(1,phone.visualTaps)
+            assertEquals(listOf(TYPE,SUBMIT),phone.actions)
+            assertEquals(CompareStep.RANK,r.step)
+        }
+    }
+
+    @Test fun unknownResumeReobservesWithoutWaitingForAManualTap()=runBlocking {
+        val r=planned()
+        val phone=Phone(HOME_CARDS,progress=r.searchState)
+        val page=screen(Store.JD,1,node("推荐",30,240))
+        phone.firstFrames=List(16) { page }
+        phone.probe={ _,_ -> JdSearchRead(page,false) }
+        for (attempt in 1..2) {
+            try {
+                agent(r,phone) { _,req ->
+                    val ctx=req.getJSONObject("context")
+                    assertEquals(attempt,phone.observations)
+                    assertTrue(ctx.getJSONArray("facts").toString().contains("JD_SEARCH_UNCERTAIN"))
+                    assertFalse(ctx.getJSONArray("tools").toString().contains("OPEN"))
+                    assertEquals(0,req.getJSONArray("crops").length())
+                    "STOP"
+                }.executeStep()
+                fail("no safe control")
+            } catch (e:CompareHold) { assertEquals("plan_stop",e.observation) }
+            r.searchState.assist.resume()
+            r.revision++
+        }
+        assertEquals(0,phone.visualTaps)
+        assertTrue(phone.actions.isEmpty())
+    }
+
+    @Test fun timeoutCannotUseAnotherWindowOrAProtectedTree()=runBlocking {
+        for (changed in listOf(true,false)) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            val page=screen(Store.JD,1,node("安全验证",30,290))
+            phone.landingTimeout=if (changed) page.window+1 else page.window
+            phone.probe={ _,_ -> JdSearchRead(page,true,SearchVisual(byteArrayOf(1),true)) }
+            try { agent(r,phone) { _,_ -> error("no model") }.executeStep(); fail("stale window") }
+            catch (e:CompareHold) { assertEquals("navigation_changed",e.observation) }
+            assertEquals(0,r.calls)
+            assertTrue(phone.actions.isEmpty())
+        }
+    }
+
+    @Test fun serverPlanFailureReobservesOnceAndChecksReceiptBeforeRetry()=runBlocking {
+        for (mode in listOf("corrected","repeat","revision","unknown")) {
+            val r=planned()
+            val phone=Phone(HOME_CARDS,progress=r.searchState)
+            r.platformPlan=true
+            var frames=0
+            var requests=0
+            val worker=JdReproductionAgent(ComparisonSession(r,phone,{ _,payload ->
+                requests++
+                val ctx=payload.getJSONObject("context")
+                assertTrue(phone.frames>frames)
+                frames=phone.frames
+                assertTrue(phone.actions.isEmpty())
+                if (requests==1) assertFalse(ctx.has("planError"))
+                else assertEquals("FIRST_UNAVAILABLE",ctx.getString("planError"))
+                val reply=r.token().put("calls",++r.calls).put("platformCalls",requests)
+                if (mode=="revision") reply.put("revision",r.revision+1)
+                if (requests==2 && mode=="corrected") reply.put("ok",true).put("assessment","SEARCH")
+                    .put("plan",JSONArray(listOf("OPEN_SEARCH","TYPE","SUBMIT","READ_RESULTS","RANK")))
+                else reply.put("ok",false).put("error","model").put("issue","plan")
+                    .put("planError",if (mode=="unknown") "do_anything" else "FIRST_UNAVAILABLE")
+            },{},{}))
+            try { worker.executeStep(); assertEquals("corrected",mode) }
+            catch (e:CompareHold) {
+                assertNotEquals("corrected",mode)
+                assertEquals(if (mode=="repeat") "plan_unavailable" else "invalid_plan",e.observation)
+            }
+            assertEquals(if (mode in setOf("revision","unknown")) 1 else 2,requests)
+            if (mode=="corrected") assertEquals(listOf(SEARCH,TYPE,SUBMIT),phone.actions)
+            else assertTrue(phone.actions.isEmpty())
+        }
+    }
+
     @Test fun plannerRunsOneBatchOnRecordedJdAndReplansOnlyWhenNecessary()=runBlocking {
         for (rejected in listOf(true,false)) {
             val r=planned()
@@ -323,7 +447,7 @@ class ObservedSearchReplayTest {
         }
     }
 
-    @Test fun plannerCanRequestVisionThenOpenANodeLessBarButNotAnUncertainOne()=runBlocking {
+    @Test fun plannerReceivesVisionBeforeDecidingToOpenANodeLessBarButNotAnUncertainOne()=runBlocking {
         for (positive in listOf(true,false)) {
             val r=planned()
             val phone=Phone(HOME_CARDS,progress=r.searchState)
@@ -336,16 +460,12 @@ class ObservedSearchReplayTest {
             val agent=agent(r,phone) { turn,payload ->
                 val ctx=payload.getJSONObject("context")
                 val available=ctx.getJSONArray("tools").toString()
-                if (turn==0) {
-                    assertFalse(available.contains("OPEN_SEARCH"))
-                    assertTrue(available.contains("INSPECT_SEARCH"))
-                    "INSPECT_SEARCH"
-                } else {
-                    assertEquals(1,turn)
-                    assertEquals("masked_header",payload.getJSONArray("crops").getString(0))
-                    assertEquals(positive,available.contains("OPEN_VISUAL"))
-                    "OPEN_VISUAL TYPE SUBMIT READ_RESULTS RANK"
-                }
+                assertEquals(0,turn)
+                assertFalse(available.contains("OPEN_SEARCH"))
+                assertFalse(available.contains("INSPECT_SEARCH"))
+                assertEquals("masked_header",payload.getJSONArray("crops").getString(0))
+                assertEquals(positive,available.contains("OPEN_VISUAL"))
+                "OPEN_VISUAL TYPE SUBMIT READ_RESULTS RANK"
             }
             try { agent.executeStep(); assertTrue(positive) }
             catch (e:CompareHold) { assertFalse(positive); assertEquals("invalid_plan",e.observation) }
