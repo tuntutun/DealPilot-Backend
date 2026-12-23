@@ -25,6 +25,8 @@ internal class ObservationPulse(private val wait:suspend (Long)->Unit = { delay(
 internal class SearchProgress {
     // New searches must actually reach a global home entry. A resumed editor
     // or result from the previous app session cannot satisfy a new request.
+    var recoveryDone=false
+    var observedAgain=false
     var launchSent=false
     var requireHome=false
     var entrySent=false
@@ -65,7 +67,8 @@ internal class EntryAttempt {
 
 internal class ObservedSearch(
     private val site: Store, private val ui: ComparePort, private val state: SearchProgress,
-    private val status: (String)->Unit, private val log: (String)->Unit
+    private val status: (String)->Unit, private val log: (String)->Unit,
+    private val recovery:SearchRecovery?=null
 ) {
     suspend fun execute(q: String) {
         val started=System.nanoTime()
@@ -136,6 +139,7 @@ internal class ObservedSearch(
             }
             if (!p.globalSearch) throw CompareHold("请打开${site.title}首页的全站搜索框")
             if (state.requireHome && (field!=null || list || p.resultsHeader || p.sheet)) {
+                if (i>=3 && recovery?.attempt(p)==true) { backed=true; continue }
                 if (i>=3) throw CompareHold("请回到"+site.title+"首页后继续，保留当前页面内容","home_not_reached")
                 continue
             }
@@ -148,7 +152,7 @@ internal class ObservedSearch(
             if (state.submitted) continue
             if (field==null) {
                 if (state.readBack || state.types>0 || p.resultsHeader || p.sheet) continue
-                if (resumeAfterTap) {
+                if (resumeAfterTap || state.recoveryDone && state.entrySent) {
                     if (i>=4) throw CompareHold("搜索入口已点击，请核对全站搜索框后继续","search_entry_sent")
                     continue
                 }
@@ -157,6 +161,10 @@ internal class ObservedSearch(
                     (p.jdEntryPoint(it)!=null).also { safe -> if (!safe) reason="no_safe_point" }
                 } else p.find(ReadAction.SEARCH)
                 val home=p.find(ReadAction.HOME)
+                if (entry==null && home==null && entryAttempt.attempts==0 && i>=3 && recovery?.attempt(p)==true) {
+                    repeated=0
+                    continue
+                }
                 if (site==Store.JD && entry==null && home==null && entryAttempt.attempts==0) {
                     val key="${p.window}/$reason/${p.confirmedHome}"
                     repeated=if (key==lastBlock) repeated+1 else 1

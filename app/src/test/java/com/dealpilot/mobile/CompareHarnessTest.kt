@@ -45,6 +45,27 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun confirmedCartHandsOffToPlannerBeforeRankingInBothDirections() = runBlocking {
+        for ((from,to) in listOf(Store.JD to Store.TB, Store.TB to Store.JD, Store.JD to Store.TM)) {
+            val phone=Replay(from,to).apply { planner=true; present=true; marked=true }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            assertTrue(run.platformPlan)
+            assertEquals(listOf("selection"),phone.calls)
+            assertEquals(0,phone.searchLaunches)
+            assertTrue(phone.actions.isEmpty())
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(listOf("selection","platform","rank","panel","cart_match"),phone.calls)
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(1,run.platformMemory.turns)
+            assertEquals("X201",phone.text)
+            assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions.take(3))
+            assertEquals(listOf(from,to),phone.opened)
+            assertTrue(phone.permissions.isEmpty())
+            assertEquals(0,phone.adds+phone.checks)
+        }
+    }
+
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var searchLaunches=0
@@ -64,6 +85,7 @@ class CompareHarnessTest {
         }
         var standard = false
         var replay = false
+        var planner = false
         var buttonAt=0L
         var ime=false
         var stuck=false
@@ -264,6 +286,8 @@ class CompareHarnessTest {
         fun request(name:String,payload:JSONObject):JSONObject {
             if (name=="start_compare" && standard) assertEquals("cartSku",payload.getString("mode"))
             if (name=="start_compare" && replay) assertEquals("cartReplay",payload.getString("mode"))
+            if (planner && name=="start_compare") return JSONObject().put("ok",true)
+                .put("toolPlan",1).put("platformPlan",1).put("platformCalls",0)
             if (name!="compare_vision") {
                 if (payload.optString("action")=="prepare") {
                     assertTrue(journal.contains(payload.getString("operation")))
@@ -273,6 +297,14 @@ class CompareHarnessTest {
             }
             val stage = payload.getString("stage")
             calls += stage
+            if (planner && stage=="platform") {
+                assertEquals("home",scene)
+                assertEquals("HOME",payload.getJSONObject("context").getString("surface"))
+                assertEquals(0,payload.getJSONArray("crops").length())
+                return JSONObject().put("protocol",2).put("ok",true).put("task",payload.getString("task"))
+                    .put("revision",payload.getInt("revision")).put("calls",calls.size).put("platformCalls",1)
+                    .put("assessment","SEARCH").put("plan",JSONArray(listOf("OPEN_SEARCH","TYPE","SUBMIT","READ_RESULTS")))
+            }
             if (retry && stage=="selection") {
                 if (calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1).put("issue","short_identity")
                 assertEquals("X201跑鞋",payload.getJSONObject("context").getString("title"))
@@ -311,6 +343,14 @@ class CompareHarnessTest {
             if (skip && stage=="cart_match") value.put("match","skip").put("equivalent",false)
             if (missing && stage=="selection") value.put("specs",JSONArray())
             return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
+                .apply {
+                    if (planner && payload.optInt("toolPlan")==1) put("nextAction",when(stage) {
+                        "selection" -> "CONFIRM"
+                        "rank" -> "INSPECT"
+                        "panel" -> "EVALUATE"
+                        else -> error("unexpected decision")
+                    })
+                }
         }
     }
     @Test fun launchDoesNotUseAnOldEditorOrResultsAndResumeDoesNotRelaunch() = runBlocking {

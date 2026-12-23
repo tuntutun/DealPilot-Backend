@@ -373,8 +373,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             val stop=CompareHistory.stopRequest(service)
             if (stop!=null) {
                 val reply=call("compare_control",stop)
-                if (reply?.optBoolean("ok")==true && reply.optString("task")==stop.optString("task"))
+                if (reply?.optBoolean("ok")==true && reply.optString("task")==stop.optString("task")) {
                     CompareHistory.acknowledge(service,stop.getString("task"))
+                    if (stop.optBoolean("review")) last?.takeIf { it.id==stop.optString("task") }?.let(::reviewFinished)
+                }
             }
             if (before!=null && !before.interrupted || before!==active) return@launch
             val status=call("compare_status",JSONObject().put("protocol",2)) ?: return@launch
@@ -487,6 +489,26 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 interrupt(r,"暂停已生效，服务连接恢复后请核对原选择")
         }
     }
+    // The first result has already been rendered and the shopping lease released.
+    // Never block sync, rewrite another task or recreate a deleted history row.
+    private fun reviewFinished(r:CompareRun) {
+        val payload=r.reviewRequest(false) ?: return
+        scope.launch {
+            val reply=withContext(Dispatchers.IO) {
+                runCatching { controller.server.call("compare_control",payload,timeoutMs=9000) }.getOrNull()
+            }
+            if (reply==null || !CompareHistory.applyReview(service,r,reply)) {
+                trace(r,"review unavailable")
+                return@launch
+            }
+            trace(r,"review verdict="+r.secondOpinion?.name)
+            if (last===r && active==null) {
+                saveResult(r,finishNote)
+                render()
+            }
+        }
+    }
+
     private fun finish(note: String, stopped:Boolean=false) {
         val r = active ?: return
         invalidate()
@@ -504,7 +526,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             return
         }
         r.event("end",note)
-        CompareHistory.finish(service,r.record(r.finalState(stopped),note),r.token().put("action","stop"))
+        val stop=r.token().put("action","stop")
+        if (r.reviewRequest(stopped)!=null) stop.put("review",true)
+        CompareHistory.finish(service,r.record(r.finalState(stopped),note),stop)
         nextSync=0
         sync()
         r.cartRead.clear()
@@ -517,9 +541,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
         expanded = true
         memory = emptyList()
         memoryQty = 0
-        if (r.first!=null || r.second!=null)
-            prefs.edit().putString("last",r.result(note,System.currentTimeMillis())).putLong("saved",System.currentTimeMillis()).apply()
+        if (r.first!=null || r.second!=null) saveResult(r,note)
         render()
+    }
+
+    private fun saveResult(r:CompareRun,note:String) {
+        val now=System.currentTimeMillis()
+        prefs.edit().putString("last",r.result(note,now)).putLong("saved",now).apply()
     }
 
     private fun hold(note: String) {
@@ -586,7 +614,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
             guard()
             val transition=fn=="compare_control" && data.optString("action") in setOf("skip","target")
             if (transition) heartbeat?.cancel()
-            val timeout = minOf(r.clock.remaining,if (fn == "compare_vision") 29000L else 9000L)
+            val navigating=fn=="compare_vision" && data.optString("stage")=="navigation"
+            val planning=fn=="compare_vision" && data.optString("stage")=="platform"
+            val timeout = minOf(r.clock.remaining,when {
+                navigating -> 7000L
+                planning -> 8000L
+                fn=="compare_vision" -> 29000L
+                else -> 9000L
+            })
             val answer = withContext(Dispatchers.IO) {
                 controller.server.call(fn,data,timeoutMs=timeout.coerceAtLeast(1))
             }
@@ -602,6 +637,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     interrupt(r,if (answer.optString("error")=="busy") rejectionMessage(answer) else "上次连接已断开，核对原选择后继续")
                     throw CancellationException()
                 }
+                if (planning && answer.optString("error")=="model")
+                    throw CompareHold("没能确认搜索下一步，请核对当前页面后继续","plan_unavailable")
+                if (navigating && answer.optString("error")=="model")
+                    throw CompareHold("没能确认全站搜索入口，请核对首页后继续","navigation_unavailable")
                 throw CompareExit(when(answer.optString("error")) {
                     "busy","limit" -> rejectionMessage(answer)
                     "pending" -> "上次操作待确认，请先核对目标购物车"
@@ -635,7 +674,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     if (control=="target") payload.put("checkpoint",r.checkpoint())
                     if (control=="recover") payload.put("add","off").put("check",false)
                     val reply=request("compare_control",payload)
-                    if (control=="recover") r.toolPlan=reply.optInt("toolPlan")==1 && r.replay!=null
+                    if (control=="recover") r.capabilities(reply)
+                    if (control=="resume") r.alignPlatformTurns(reply)
                     if (control=="reselect") r.observations.clear()
                     if (control !in setOf("skip","target")) pulse(r)
                 }
@@ -1078,7 +1118,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 val lead=if (done.exact(now) && difference!=0L)
                     (if (difference>0) done.target else done.source).title+"便宜 ¥"+CompareResult.money(kotlin.math.abs(difference))
                     else if (done.first!=null && done.second!=null) done.headline(now) else finishNote
-                listOf(lead,done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
+                listOf(lead,done.secondOpinion?.note.orEmpty(),done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
                     done.replay?.status().orEmpty(),"任务 "+done.id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
             }
             setup && pending.isNotBlank() && pending != reviewed -> {

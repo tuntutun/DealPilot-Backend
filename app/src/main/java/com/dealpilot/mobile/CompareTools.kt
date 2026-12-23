@@ -38,6 +38,10 @@ internal interface ComparePort : ReplayPort {
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
     suspend fun back(site: Store)
+    suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual?=null
+    suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean=false
+    suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean=false
+    suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean=false
     suspend fun inspectJdLanding(p:ComparePage):JdLanding = JdLanding.UNKNOWN
     suspend fun leaveJdDetail(old:ComparePage, returning:JdSearchReturn) {
         throw CompareHold("请回到京东首页后继续")
@@ -201,19 +205,81 @@ internal class CompareTools(
         }
         val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
-        expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
-        trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
         val start=SystemClock.elapsedRealtime()
-        runCatching { service.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
-            .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
-        if (searchHome) launchSent()
-        trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-start))
+        fun dispatchFrom(owner:android.content.Context) {
+            check()
+            if (searchHome) service.compareSafety.check(store)
+            expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
+            trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
+            val sentAt=SystemClock.elapsedRealtime()
+            runCatching { owner.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
+                .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
+            if (searchHome) launchSent()
+            trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-sentAt))
+        }
+        if (searchHome && SearchHandoffActivity.needed(store,android.os.Build.MANUFACTURER)) {
+            trace("handoff activity requested")
+            SearchHandoffActivity.fromForeground(service) { owner ->
+                trace("handoff activity visible ms="+(SystemClock.elapsedRealtime()-start))
+                dispatchFrom(owner)
+            }
+        } else dispatchFrom(service)
         val probe=LaunchForeground(SystemClock::elapsedRealtime)
         val ready=probe.await(changes,check) {
             withContext(Dispatchers.IO) { service.launchForeground(store,probe) }
         }
         trace("foreground "+store.code+" ms="+(SystemClock.elapsedRealtime()-start)+" ready=$ready "+probe.summary())
         if (!ready) throw CompareHold("请打开"+store.title+"后继续")
+    }
+
+    override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual? {
+        if (android.os.Build.VERSION.SDK_INT<34 || !SearchVision.available(site,p)) return null
+        return capture(site,p,true,searchWindow=true) { bitmap,lines,mask ->
+            val bound=SearchVision.locate(site,p,lines,mask,bitmap::getPixel) ?: return@capture null
+            SearchVisual(SearchVision.crop(bitmap,bound),bound.canOpen,bound)
+        }
+    }
+
+    override suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean {
+        val bound=visual.claim() ?: return false
+        if (site!=bound.site || !SearchVision.matches(p,bound)) return false
+        // A fresh, independent window read is mandatory after model latency. The
+        // gesture itself is outside all screenshot and obstruction retry loops.
+        val started=SystemClock.elapsedRealtime()
+        val current=capture(site,p,true,searchWindow=true) { bitmap,lines,mask ->
+            SearchVision.locate(site,p,lines,mask,bitmap::getPixel)
+        }
+        if (bound!=current) return false
+        beforeInteraction()
+        hide(true)
+        try {
+            delay(80)
+            val fresh=live(site).page
+            if (!SearchVision.matches(fresh,bound) || service.compareStore()!=site ||
+                service.compareCovered(fresh.state,bound.point)) return false
+            service.compareTarget(site,fresh.window,bound.region,"全站搜索栏")
+            // A blocked accessibility read or a held overlay can outlive the
+            // proof even when the surrounding nodes have not changed.
+            if (SystemClock.elapsedRealtime()-started>2500L) return false
+            return service.tapSearchPoint(bound.point,check) {
+                accepted()
+                expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
+                    box=bound.region,window=fresh.window,tap=bound.point))
+                trace("visual_search dispatched window="+fresh.window)
+            }
+        } finally { hide(false) }
+    }
+
+    override suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean {
+        if (p.pkg!=site.pkg || SearchBinding.bar(p)!==bar) return false
+        return capture(site,p,true) { _,lines,mask ->
+            !mask.covers(bar.box()) && SearchBinding.agrees(bar,lines)
+        }
+    }
+
+    override suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
+        if (p.pkg!=site.pkg || SearchBinding.node(p,op)!==node) return false
+        return visible(site,p) { dispatch(site,p,op,node,"",accepted) }
     }
 
     override suspend fun inspectJdLanding(p:ComparePage):JdLanding {
@@ -268,7 +334,7 @@ internal class CompareTools(
     private suspend fun actBound(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String,
                                  accepted:()->Unit):Boolean {
         n ?: return false
-        if (old.pkg != site.pkg) return false
+        if (old.pkg != site.pkg || op in setOf(ReadAction.RECOVER_SEARCH,ReadAction.RETURN_RESULTS)) return false
         return try {
             visible(site,old) { dispatch(site,old,op,n,q,accepted) }
         } catch (hold:CompareHold) {
@@ -301,7 +367,12 @@ internal class CompareTools(
                 }
                 CompareLive(verified,tree.views)
             } else tree
-            val fresh = current.page.rebind(old,n,op,q) ?: run {
+            if (op==ReadAction.FORWARD && q.isNotEmpty() &&
+                !old.sameResults(current.page,old.listings(),q))
+                throw CompareHold("搜索列表已变化，未滑动","result_changed")
+            val recovery=op==ReadAction.RECOVER_SEARCH || op==ReadAction.RETURN_RESULTS
+            val fresh = (if (recovery) SearchBinding.rebind(old,n,current.page,op)
+                else current.page.rebind(old,n,op,q)) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
                 return false
             }
@@ -327,6 +398,8 @@ internal class CompareTools(
                 ReadAction.TYPE,ReadAction.FOCUS,ReadAction.IME,ReadAction.SEARCH -> "搜索框"
                 ReadAction.SUBMIT -> "搜索按钮"
                 ReadAction.HOME -> "${site.title}首页按钮"
+                ReadAction.RECOVER_SEARCH -> "全站搜索框"
+                ReadAction.RETURN_RESULTS -> "搜索页返回按钮"
                 ReadAction.OPTION,ReadAction.PANEL -> "规格选项"
                 ReadAction.CART -> "购物车入口"
                 ReadAction.MORE,ReadAction.LESS -> "件数按钮"
@@ -413,9 +486,12 @@ internal class CompareTools(
     }
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
-                                    cards:List<Listing>?=null, process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
+                                    cards:List<Listing>?=null, searchWindow:Boolean=false,
+                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
         val cartRead=frames!=null
         fun verify(now:ComparePage) {
+            if (searchWindow && !SearchVision.available(store,now))
+                throw CompareHold("搜索入口已变化，请核对首页","navigation_changed")
             if (cards!=null) {
                 if (!p.sameResults(now,cards,query()))
                     throw CompareHold("搜索结果正在变化，请稍后继续","result_moving")
@@ -426,7 +502,16 @@ internal class CompareTools(
         hide(true)
         val shot=try {
             delay(150)
-            service.compareImage(store,p.window,check,trace,p,buffers=buffers,cartRead=cartRead)
+            val image=service.compareImage(store,p.window,check,trace,p,buffers=buffers,cartRead=cartRead,
+                mode=if (searchWindow) ShotMode.WINDOW else ShotMode.AUTO)
+            // A window screenshot can see through another overlay. Do not
+            // advertise a covered visual control as a possible action.
+            if (!searchWindow) image else try {
+                image.copy(mask=image.mask.union(service.compareMask(store,p.window)))
+            } catch (e:Throwable) {
+                image.bitmap.recycle()
+                throw e
+            }
         } finally { hide(false) }
         val bitmap=shot.bitmap
         val mask=shot.mask

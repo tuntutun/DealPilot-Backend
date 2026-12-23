@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_description">在你启动任务后，读取购物 App 页面并截图，执行搜索、导航和购物车核对。开启悬浮比价后，在购物页记录已选选项，点比价才截取商品局部图交给模型。加购与勾选由你完成。可在悬浮窗暂停或结束。</string>
+    <string name="search_handoff_jd">DealPilot 正在打开京东首页</string>
 </resources>

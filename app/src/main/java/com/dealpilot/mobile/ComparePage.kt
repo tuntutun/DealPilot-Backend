@@ -11,7 +11,7 @@ internal class CompareNext(val hint: String) : Exception(hint)
 internal fun JSONObject.box() = getJSONObject("bounds").let {
     Box(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
 }
-internal enum class ReadAction { DISMISS_AD, HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
+internal enum class ReadAction { RECOVER_SEARCH, RETURN_RESULTS, DISMISS_AD, HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
 
 internal data class Listing(val shop: String, val title: String, val node: JSONObject) {
     val key = shop.keyText() + "|" + title.keyText()

@@ -14,6 +14,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'server'), str(ROOT / 'kernel/DealPilot-Algorithm')]
+from dealpilot_server import compare_platform  # noqa: E402
 from dealpilot_server.floating_compare import CompareSession  # noqa: E402
 from dealpilot_server.worker import Worker  # noqa: E402
 
@@ -198,6 +199,209 @@ class LeaseTest(unittest.TestCase):
         self.token['task'] = 'b'*32
         self.assertEqual('selection', self.vision('selection', 0, dict(detailTitles=['X201']), product, 1)['error'])
         self.assertFalse(self.ark.answer.called)
+
+    def platform_home(self):
+        self.assertEqual(1, self.admit()['platformPlan'])
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        return dict(surface='HOME', facts=['HOME_SELECTED', 'ENTRY', 'NEED_HOME'],
+                    tools=['OPEN_SEARCH', 'WAIT', 'STOP'], history=[])
+
+    def test_platform_plan_is_goal_bound_and_replans_after_tool_receipts(self):
+        home = self.platform_home()
+        plan = ['OPEN_SEARCH', 'TYPE', 'SUBMIT', 'READ_RESULTS']
+        reply = self.vision('platform', 1, home, dict(assessment='SEARCH', plan=plan), 0)
+        self.assertEqual((plan, 2, 1), (reply['plan'], reply['calls'], reply['platformCalls']))
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual(('compare_platform', [], 'jd', 'X201跑鞋'),
+                         (request['role'], request['images'], request['input']['site'], request['input']['query']))
+        self.assertFalse(request['schema']['additionalProperties'])
+        self.assertNotIn('OPEN_VISUAL', request['schema']['properties']['plan']['items']['enum'])
+        history = [dict(tool='OPEN_SEARCH', outcome='SENT'), dict(tool='TYPE', outcome='REJECTED')]
+        editor = dict(surface='EDITOR', facts=['FIELD', 'EMPTY', 'SEARCH_SENT'],
+                      tools=['FOCUS', 'WAIT', 'STOP'], history=history)
+        revised = self.vision('platform', 1, editor, dict(assessment='RECOVER', plan=['FOCUS', 'TYPE', 'IME']), 0)
+        self.assertEqual('RECOVER', revised['assessment'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual((history, 4, 9), (request['input']['history'], request['input']['turnsLeft'],
+                                          request['input']['callsLeft']))
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.session.candidates)
+        self.assertIsNone(self.session.plan)
+        self.assertNotIn('OPEN_SEARCH', self.session.ledger.path.read_text())
+
+    def test_platform_rejects_extra_data_invalid_actions_and_mixed_protocol(self):
+        home = self.platform_home()
+        output = dict(assessment='SEARCH', plan=['OPEN_SEARCH'])
+        for bad in (dict(query='任意搜索词'), dict(site='tb'), dict(surface='pay'), dict(facts=['title']),
+                    dict(tools=['ADD']), dict(history=[dict(tool='TYPE', outcome='SENT', text='raw text')]),
+                    dict(history=[dict(tool='TYPE', outcome='TYPE')]),
+                    dict(history=[dict(tool='TYPE', outcome='SENT')]*9)):
+            self.assertFalse(self.vision('platform', 1, dict(home, **bad), output, 0)['ok'])
+        self.assertFalse(self.vision('platform', 1, home, output, 1)['ok'])
+        self.assertFalse(self.vision('platform', 0, home, output, 0)['ok'])
+        self.token['toolPlan'] = 1
+        self.assertFalse(self.vision('platform', 1, home, output, 0)['ok'])
+        del self.token['toolPlan']
+        self.assertEqual(1, self.ark.answer.call_count)
+        for bad in (dict(plan=['SUBMIT']), dict(plan=['OPEN_SEARCH', 'ADD']), dict(plan=['TYPE', 'TYPE']),
+                    dict(assessment='UNSAFE'), dict(x=77)):
+            reply = self.vision('platform', 1, home, dict(output, **bad), 0)
+            self.assertEqual(('model', 'plan'), (reply['error'], reply['issue']))
+        self.assertEqual('budget', self.vision('platform', 1, home, output, 0)['error'])
+
+    def test_platform_plan_batches_obey_action_boundaries(self):
+        for steps in ([], ['TYPE']*2, ['WAIT', 'OPEN_VISUAL'], ['OPEN_VISUAL', 'OPEN_SEARCH'],
+                      ['STOP', 'WAIT'], ['TYPE', 'STOP'], ['STOP'], ['TYPE', 'SUBMIT', 'IME'], ['INSPECT_SEARCH', 'OPEN_SEARCH'],
+                      ['READ_RESULTS', 'RANK', 'SCROLL'], ['HOME', 'OPEN_SEARCH', 'TYPE', 'IME', 'READ_RESULTS', 'RANK'],
+                      [{'tool': 'WAIT'}], 'WAIT'):
+            self.assertFalse(compare_platform.valid_plan(dict(assessment='SEARCH', plan=steps), compare_platform.TOOLS))
+        self.assertTrue(compare_platform.valid_plan(
+            dict(assessment='COLLECT', plan=['READ_RESULTS', 'RANK']), ['READ_RESULTS']))
+
+        self.assertTrue(compare_platform.valid_plan(dict(assessment='STOP', plan=['STOP']), ['STOP']))
+        self.assertFalse(compare_platform.valid_plan(dict(assessment='STOP', plan=['TYPE']), ['TYPE']))
+
+    def test_platform_resume_reports_only_admitted_calls(self):
+        home = self.platform_home()
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertEqual(0, self.control('resume', 3)['platformCalls'])
+        self.assertTrue(self.vision('platform', 3, home, dict(assessment='REOBSERVE', plan=['WAIT']), 0)['ok'])
+        self.assertTrue(self.control('pause', 4)['ok'])
+        receipt = self.control('resume', 5)
+        self.assertEqual((1, 2), (receipt['platformCalls'], receipt['calls']))
+
+    def test_platform_wait_retired_by_pause_and_budget_survives_worker_restart(self):
+        home = self.platform_home()
+        output = dict(assessment='REOBSERVE', plan=['WAIT'])
+
+        def pause(_):
+            self.assertTrue(self.control('pause', 2)['ok'])
+            return dict(ok=True, content=json.dumps(output))
+
+        self.ark.answer.side_effect = pause
+        self.assertEqual('stale', self.vision('platform', 1, home, output, 0)['error'])
+        self.ark.answer.side_effect = None
+        self.reset()
+        self.token['instance'] = '2'*32
+        resumed = self.control('recover', 3)
+        self.assertEqual((1, 1, 2), (resumed['platformPlan'], resumed['platformCalls'], resumed['calls']))
+        self.assertFalse(self.vision('platform', 3, home, output, 0)['ok'])
+        self.assertTrue(self.vision('selection', 3, *self.source())['ok'])
+        self.assertFalse(self.vision('platform', 3, home, output, 0)['ok'])
+        self.assertTrue(self.control('target', 4)['ok'])
+        for n in range(2, 6):
+            self.assertEqual(n, self.vision('platform', 4, home, output, 0)['platformCalls'])
+        self.assertEqual('budget', self.vision('platform', 4, home, output, 0)['error'])
+
+    def test_platform_accepts_one_masked_search_header_only_when_bound(self):
+        home = self.platform_home()
+        output = dict(assessment='SEARCH', plan=['OPEN_VISUAL', 'TYPE', 'SUBMIT'])
+        home.update(tools=['OPEN_VISUAL', 'WAIT', 'STOP'], facts=['HOME_SELECTED', 'VISUAL', 'VISUAL_BOUND'])
+        self.assertFalse(self.vision('platform', 1, home, output, 0)['ok'])
+        self.assertFalse(self.vision('platform', 1, home, output, 1)['ok'])  # wrong dimensions
+        out = io.BytesIO()
+        Image.new('RGB', (640, 112)).save(out, format='JPEG')
+        self.image = base64.b64encode(out.getvalue() + b'never-forward').decode()
+        uncertain = dict(home, facts=['VISUAL', 'VISUAL_UNCERTAIN'])
+        for ctx in (uncertain, dict(home, surface='EDITOR'), dict(home, facts=[])):
+            self.assertFalse(self.vision('platform', 1, ctx, output, 1)['ok'])
+        self.assertFalse(self.vision('platform', 1, home, output, 2)['ok'])
+
+        def inspect(request):
+            self.assertEqual(1, len(request['images']))
+            self.assertNotIn(b'never-forward', Path(request['images'][0]).read_bytes())
+            return dict(ok=True, content=json.dumps(output))
+
+        self.ark.answer.side_effect = inspect
+        self.assertEqual(output['plan'], self.vision('platform', 1, home, output, 1)['plan'])
+        self.assertFalse(Path(self.ark.answer.call_args.args[0]['images'][0]).exists())
+
+    def test_platform_turn_after_more_only_before_candidates_are_issued(self):
+        self.platform_home()
+        cards = [dict(id=i, title='X201', shop='店') for i in range(1, 5)]
+        context = dict(source=self.session.source_selection, cards=cards)
+        ranked = dict(items=[dict(id=i, match='near', reason='待核', evidence='X201', needsEvidence=True)
+                             for i in range(1, 5)])
+        self.token.update(toolPlan=1, allowRead=True)
+        self.assertTrue(self.vision('rank', 1, context, dict(ranked, nextAction='MORE'), 3)['ok'])
+        del self.token['toolPlan'], self.token['allowRead']
+        results = dict(surface='RESULTS', facts=['QUERY_MATCH', 'FOUR_TO_SEVEN', 'SCROLLABLE'],
+                       tools=['SCROLL', 'RANK'], history=[dict(tool='RANK', outcome='MORE')])
+        output = dict(assessment='COLLECT', plan=['SCROLL', 'READ_RESULTS', 'RANK'])
+        self.assertTrue(self.vision('platform', 1, results, output, 0)['ok'])
+        self.assertTrue(self.vision('rank', 1, context, ranked, 3)['ok'])
+        self.assertFalse(self.vision('platform', 1, results, output, 0)['ok'])
+
+    def test_navigation_replan_is_fenced_read_only_and_carries_no_cart_or_query(self):
+        reply = self.admit()
+        self.assertEqual((1, 1), (reply['navigationPlan'], reply['reviewPlan']))
+        source = self.vision('selection', 0, *self.source())['result']
+        home = dict(surface='home', binding='none', ocrSearch=False, homeSelected=True)
+        self.assertFalse(self.vision('navigation', 0, home, {}, 0)['ok'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        self.assertFalse(self.vision('navigation', 1, dict(home, title='sensitive'), {}, 0)['ok'])
+        self.assertFalse(self.vision('navigation', 1, home, {}, 1)['ok'])
+        again = self.vision('navigation', 1, home, dict(nextAction='OBSERVE_AGAIN'), 0)
+        self.assertEqual('OBSERVE_AGAIN', again['nextAction'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual([], request['images'])
+        self.assertNotIn('OPEN_SEARCH', request['schema']['properties']['nextAction']['enum'])
+        self.assertNotIn('source', request['input'])
+        home.update(binding='search_bar', ocrSearch=True)
+        action = self.vision('navigation', 1, home, dict(nextAction='OPEN_SEARCH'), 0)
+        self.assertEqual('OPEN_SEARCH', action['nextAction'])
+        self.assertEqual('OBSERVE_AGAIN', self.ark.answer.call_args.args[0]['input']['previousAction'])
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.session.candidates)
+        self.assertFalse(self.vision('navigation', 1, home, dict(nextAction='OPEN_SEARCH'), 0)['ok'])
+        self.assertEqual(source, self.session.source_selection)
+
+    def test_unbound_navigation_and_extra_fields_are_rejected(self):
+        self.admit()
+        self.vision('selection', 0, *self.source())
+        self.control('target', 1)
+        old = dict(surface='old_results', binding='back', ocrSearch=False, homeSelected=False)
+        result = self.vision('navigation', 1, old, dict(nextAction='RETURN', x=5), 0)
+        self.assertFalse(result['ok'])
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.vision('navigation', 1, old, dict(nextAction='RETURN'), 0)['ok'])
+
+    def test_independent_review_releases_lease_first_and_never_replays(self):
+        self.mapped_plan()
+        row, source = self.source()
+        row.update(source=source, rowSpec='曜石黑')
+        item = dict(item='X201', shop='商场', origin='selected', specs=['曜石黑'], qty=1, match='same',
+                    identity='same', equivalent=True, reason='勾选曜石黑', evidence='型号相同',
+                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='图示黑色')])
+        self.assertTrue(self.vision('cart_match', 1, row, item, 3)['ok'])
+        prices = dict(sourceCents=10000, targetCents=9900)
+        self.assertFalse(self.control('review', 1, **prices)['ok'])
+        reply = self.control('stop', 2, review=True)
+        self.assertTrue(reply['ok'])
+        self.assertEqual('idle', self.status()['state'])
+        self.assertFalse(self.control('review', 2, sourceCents=-1, targetCents=500)['ok'])
+        self.assertFalse(self.control('review', 3, **prices)['ok'])
+        pool = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(pool.shutdown)
+
+        def answer(_request):
+            # A separate worker thread can read the lease while the model is running.
+            self.assertEqual('idle', pool.submit(self.status).result(timeout=2)['state'])
+            return dict(ok=True, content=json.dumps(dict(verdict='SPEC')))
+
+        self.ark.answer.side_effect = answer
+        result = self.control('review', 2, **prices)
+        self.assertEqual('SPEC', result['verdict'])
+        self.assertEqual(6, result['calls'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual('compare_review', request['role'])
+        self.assertNotIn('match', request['input']['target'])
+        self.assertNotIn('reason', request['input']['source'])
+        self.assertFalse(request['images'])
+        self.assertFalse(self.control('review', 2, **prices)['ok'])
+        self.assertEqual(reply, self.control('stop', 2, review=True))
+        self.assertFalse(self.control('review', 2, **prices)['ok'])
 
     def test_target_cart_title_appends_a_fourth_crop_and_preserves_source(self):
         self.mapped_plan()

@@ -192,6 +192,35 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             error("Candidate taps require a receipt")
         return port.act(site,old,op,n,q)
     }
+    override suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
+        requireSite(site)
+        val state=run.searchState
+        if (site!=run.target || run.step!=CompareStep.SEARCH || !(run.navigationPlan || run.platformPlan) ||
+            !state.recoveryDone ||
+            !state.requireHome || state.entrySent || state.types>0 || state.submitted || state.readBack ||
+            run.replay?.locked!=false || !run.replay?.pending.isNullOrEmpty() || run.written ||
+            SearchBinding.node(p,op)!==node) return false
+        return port.navigate(site,p,op,node,accepted)
+    }
+    private fun requireVisualSearch(site:Store,p:ComparePage) {
+        requireSite(site)
+        val s=run.searchState
+        if (!run.platformPlan || run.step!=CompareStep.SEARCH || site!=run.target || p.pkg!=site.pkg ||
+            !s.requireHome || s.entrySent || s.readBack || s.types>0 || s.submitted ||
+            run.replay?.locked!=false || !run.replay?.pending.isNullOrEmpty() || run.written)
+            throw CompareHold("搜索状态已变化，未使用截图定位","visual_stale")
+    }
+
+    override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual? {
+        requireVisualSearch(site,p)
+        return port.inspectSearch(site,p)
+    }
+
+    override suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean {
+        requireVisualSearch(site,p)
+        return visual.canOpen && port.openVisual(site,p,visual,accepted)
+    }
+
     override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
         requireSite(site)
         check(site==run.target && run.step==CompareStep.SEARCH)

@@ -52,6 +52,25 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         return true
     }
     var toolPlan=false
+    val platformMemory=PlatformMemory()
+    var platformPlan=false
+    var navigationPlan=false
+    var reviewPlan=false
+    var secondOpinion:ReviewOpinion?=null
+    fun capabilities(reply:JSONObject) {
+        toolPlan=reply.optInt("toolPlan")==1 && replay!=null
+        navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
+        platformPlan=toolPlan && reply.optInt("platformPlan")==1
+        alignPlatformTurns(reply)
+        reviewPlan=toolPlan && reply.optInt("reviewPlan")==1
+    }
+    // Call only with the server receipt for this admission, recovery or resume.
+    fun alignPlatformTurns(reply:JSONObject) {
+        if (!platformPlan) return
+        val used=reply.optInt("platformCalls",-1)
+        if (used !in 0..5) throw CompareHold("未能核对搜索进度，请重新比价","invalid_progress")
+        platformMemory.turns=used
+    }
     val observations=mutableSetOf<Pair<String,Int>>()
     val searchState = SearchProgress()
     val cartRead = CartReadFlow()

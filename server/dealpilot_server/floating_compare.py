@@ -1,4 +1,4 @@
-"""Single-device comparison lease with single-use cart operation permits. Only product crops reach Ark."""
+"""Single-device comparison lease with single-use cart operation permits. Images are product crops or masked search headers."""
 import base64
 import json
 import os
@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import compare_decisions, compare_platform
 from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
                             safe_checkpoint, write_record)
 
@@ -98,13 +99,14 @@ class CompareSession:
         self.paused = None
         self.pending = None
         self.revision = 0
-        self.count = 0
+        self.count = self.platform_calls = 0
         self.deadline = 0
         self.instance = ''
         self.retired = set()
         self.lease_end = 0
         self.interrupted = False
         self.checkpoint = {}
+        self.review_ticket = self.checked_cart = None
         self.ledger = ComparisonLedger(self.directory)
         if self.ledger.data['current']:
             self._restore(self.ledger.data['current'])
@@ -116,6 +118,7 @@ class CompareSession:
         elapsed = max(0, self.wall() - item['savedAt'])
         lost = 0 if item['paused'] else min(elapsed, item['lease'])
         self.task, self.revision, self.count = item['task'], item['revision'], item['calls']
+        self.platform_calls = item.get('platformCalls', 0)
         self.instance = item['instance']
         self.retired = set(item.get('retired', []))
         self.origin, self.destination, self.mode = item['source'], item['target'], item['mode']
@@ -141,7 +144,8 @@ class CompareSession:
             end = now if self.paused is None else self.paused
             active = dict(task=self.task, instance=self.instance, source=self.origin,
                           target=self.destination, mode=self.mode, observing=self.observing,
-                          revision=self.revision, calls=self.count, checkpoint=self.checkpoint,
+                          revision=self.revision, calls=self.count, platformCalls=self.platform_calls,
+                          checkpoint=self.checkpoint,
                           # Keep the protocol-2 fields readable by an older worker on rollback.
                           remaining=self.deadline-end, side=self.deadline-end, idle=now-end,
                           onTarget=self.on_target, sourceLeft=self.deadline-end, targetLeft=self.deadline-end,
@@ -250,7 +254,7 @@ class CompareSession:
         self.add, self.check = req.get('add', 'off'), req.get('check', False)
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
-        self.count, self.phase = 0, 'selection'
+        self.count, self.platform_calls, self.phase = 0, 0, 'selection'
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings = {}, {}
@@ -261,13 +265,15 @@ class CompareSession:
         self.candidates = set()
         self._update(req)
         self.looked = set()
+        self.navigation = self.review_ticket = self.checked_cart = None
         self._save(start=self.task)
         return self._admission()
 
     def _admission(self):
         receipt = self._receipt()
         if self.instance and self.replay:
-            receipt['toolPlan'] = 1
+            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1,
+                           platformPlan=1, platformCalls=self.platform_calls)
         return receipt
 
     def _receipt(self):
@@ -346,8 +352,11 @@ class CompareSession:
         self.lease_end = now + LEASE_SECONDS
         self.phase = 'selection'
         self.looked = set()
+        self.navigation = self.checked_cart = None
         self._save()
-        return dict(self._status(instance=self.instance), toolPlan=int(self.replay))
+        return dict(self._status(instance=self.instance), toolPlan=int(self.replay),
+                    navigationPlan=int(self.replay), reviewPlan=int(self.replay),
+                    platformPlan=int(self.replay), platformCalls=self.platform_calls)
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -357,7 +366,14 @@ class CompareSession:
             if self.instance and req['revision'] <= self.revision:
                 return denied('stale')
             result = dict(self._receipt(), revision=req['revision'], state='stopped')
+            if (req.get('review') is True and self.replay and self.instance and self.checked_cart and
+                    self.source_selection and not self.interrupted and self.paused is None and not self.pending and
+                    self.count < 11 and self.deadline > now and not self._journal().get('pending')):
+                self.review_ticket = compare_decisions.ReviewTicket(
+                    self.task, self.instance, req['revision'], min(now + 15, self.deadline),
+                    self.source_selection, self.checked_cart, self.count)
             self._end(stop=result)
+            self.checked_cart = None
             return result
         if cmd == 'heartbeat' and self.instance:
             if req['revision'] != self.revision or self.paused is not None:
@@ -379,7 +395,7 @@ class CompareSession:
                 return denied('order')
             self.audit = None
             if cmd in ('skip', 'reselect'):
-                self.plan = self.chosen = None
+                self.plan = self.chosen = self.checked_cart = None
         if cmd == 'target' and self.phase != 'target':
             return denied('order')
         self.ark.cancel('compare-' + self.task)
@@ -401,6 +417,7 @@ class CompareSession:
                     self.add, self.check = 'off', False
         elif cmd == 'reselect':
             self.looked = set()
+            self.navigation = self.checked_cart = None
             self.retry_row = None
             self.source_selection = None
             self.phase = 'selection'
@@ -411,6 +428,9 @@ class CompareSession:
             self._save()
             if cmd == 'target':
                 return self._status(instance=self.instance)
+            if cmd == 'resume' and self.replay:
+                # A pause can cancel the client just before or after model admission.
+                return dict(self._receipt(), platformCalls=self.platform_calls)
         return self._receipt()
 
     def call(self, fn, req, busy=False):
@@ -419,7 +439,25 @@ class CompareSession:
         except (KeyError, TypeError, ValueError, OSError, ImportError, Image.DecompressionBombError):
             return denied('invalid')
 
+    def _review(self, req, busy):
+        with self.lock:
+            ticket = self.review_ticket
+            if busy or self.task or not ticket or not ticket.matches(req, self.clock()):
+                return denied('stale')
+            prices = {k: req.get(k) for k in ('sourceCents', 'targetCents')}
+            if not all(type(v) is int and 0 < v < 10**12 for v in prices.values()):
+                return denied('invalid')
+            self.review_ticket = None
+        # Never hold the shopping lease or lock while awaiting this optional review.
+        verdict = compare_decisions.review(self.ark, ticket, prices)
+        if not verdict:
+            return denied('model')
+        return dict(ok=True, protocol=2, task=ticket.task, revision=ticket.revision, calls=ticket.calls+1, verdict=verdict)
+
     def _call(self, fn, req, busy):
+        if (fn == 'compare_control' and req.get('action') == 'review' and req.get('protocol') == 2
+                and os.environ.get('DP_FLOAT_COMPARE', '1') == '1'):
+            return self._review(req, busy)
         with self.lock:
             now = self.clock()
             instance = req.get('instance', '')
@@ -469,8 +507,21 @@ class CompareSession:
                 return denied('budget')
             stage, data = req['stage'], req['context']
             extra = self.replay and self.phase == 'panel' and self.plan and stage in ('preadd', 'cart_match')
-            if ((stage != self.phase and not extra) or not isinstance(data, dict)
-                    or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd')
+            navigating = (stage == 'navigation' and self.phase == 'rank' and self.replay and self.instance
+                          and not self.issued and not self.listings and self.navigation in (None, 'OBSERVE_AGAIN'))
+            # The platform planner may observe until ranking issues candidate IDs.
+            # A MORE observation leaves the rank phase active and issues no candidates.
+            platform = stage == 'platform'
+            if platform:
+                if (fn != 'compare_vision' or self.phase != 'rank' or not self.on_target
+                        or not self.replay or not self.instance or not self.source_selection
+                        or self.issued or self.candidates or 'toolPlan' in req
+                        or self.listings and ('rank', 0) not in self.looked):
+                    return denied('order')
+                if self.platform_calls >= compare_platform.MAX_TURNS:
+                    return denied('budget')
+            if ((stage != self.phase and not extra and not navigating and not platform) or not isinstance(data, dict)
+                    or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd', 'navigation', 'platform')
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
             planning = req.get('toolPlan') == 1
@@ -482,7 +533,15 @@ class CompareSession:
             if has_detail and (not self.replay or stage not in ('selection', 'cart_match') or
                                not valid_detail_titles(data['detailTitles'])):
                 return denied('selection')
-            if self.replay and stage != 'selection' and data.get('source') != self.source_selection:
+            if navigating:
+                count = 0
+                data, prompt, schema, choices = compare_decisions.navigation(self.destination, data, self.navigation)
+            elif platform:
+                data, count = compare_platform.observation(
+                    self.destination, self.source_selection['query'], data,
+                    compare_platform.MAX_TURNS - self.platform_calls, 11 - self.count)
+                prompt, schema = compare_platform.contract(data)
+            elif self.replay and stage != 'selection' and data.get('source') != self.source_selection:
                 return denied('selection')
             if self.cart_mode and stage in ('selection', 'cart_match'):
                 if (data.get('mode') != 'cartSku' or type(data.get('qty')) is not int or
@@ -519,7 +578,7 @@ class CompareSession:
                     if (self.issued or self.ranked.get(number) != data['candidate'] or
                             self.listings[number] != (data.get('title'), data.get('shop'))):
                         return denied('candidate')
-                    self.plan = self.audit = self.chosen = None
+                    self.plan = self.audit = self.chosen = self.checked_cart = None
             if stage == 'preadd':
                 self.audit = None
                 if (self.issued or self.add == 'off' or data.get('plan') != self.plan or
@@ -540,9 +599,10 @@ class CompareSession:
             key = self.pending = uuid.uuid4().hex
         try:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
-            prompt, schema = model_contract(stage, mapped)
-            if mapped:
-                prompt += platform_instruction(stage, site)
+            if not navigating and not platform:
+                prompt, schema = model_contract(stage, mapped)
+                if mapped:
+                    prompt += platform_instruction(stage, site)
             if planning:
                 prompt, schema, choices = observation_contract(stage, prompt, schema, allow_read)
             if has_detail:
@@ -557,20 +617,35 @@ class CompareSession:
                     with Image.open(path, formats=('JPEG',)) as image:
                         if image.width * image.height > 1600000:
                             return denied('images')
-                        image.verify()
+                        if platform:
+                            if image.size != compare_platform.HEADER_SIZE:
+                                return denied('images')
+                            # Re-encode pixels only. Never forward file metadata or trailing bytes.
+                            clean = image.convert('RGB')
+                            clean.info.clear()
+                            clean.save(path, 'JPEG', quality=94)
+                        else:
+                            image.verify()
                     paths.append(str(path))
                 with self.lock:
                     self._expire(self.clock())
                     remaining = int((self.deadline - self.clock()) * 1000)
                     if self.pending != key or remaining < 500:
                         return denied('stale')
+                    if stage == 'cart_match':
+                        self.checked_cart = None
+                    if navigating:
+                        self.navigation = 'STOP'  # consume before I/O, even if cancelled
+                    if platform:
+                        self.platform_calls += 1
                     self.count += 1
                     self._save()
+                short_turn = navigating or platform
                 provider_start = time.monotonic()
                 response = self.ark.answer(dict(task_id='compare-' + req['task'], request_id=key,
                     role='compare_' + stage, input=data, instructions=prompt, schema=schema,
-                    images=paths, direct_image_result=True, request_budget_ms=min(24000, remaining),
-                    max_output_tokens=2500 if stage == 'rank' else 1800 if mapped else 850))
+                    images=paths, direct_image_result=True, request_budget_ms=min(5000 if short_turn else 24000, remaining),
+                    max_output_tokens=256 if short_turn else 2500 if stage == 'rank' else 1800 if mapped else 850))
                 provider_ms = round((time.monotonic() - provider_start) * 1000)
                 with self.lock:
                     self._expire(self.clock())
@@ -580,6 +655,18 @@ class CompareSession:
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
+                            if platform:
+                                receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms,
+                                               platformCalls=self.platform_calls)
+                                if not compare_platform.valid_plan(output, data['tools']):
+                                    return dict(receipt, ok=False, error='model', issue='plan')
+                                return dict(receipt, plan=output['plan'], assessment=output['assessment'])
+                            if navigating:
+                                action = compare_decisions.decision(output, 'nextAction', choices)
+                                if not action:
+                                    return denied('model')
+                                self.navigation = action
+                                return dict(self._receipt(), requestId=key, providerMs=provider_ms, nextAction=action)
                             if planning:
                                 action = output.pop('nextAction', None) if isinstance(output, dict) else None
                                 if action not in choices:
@@ -624,6 +711,8 @@ class CompareSession:
                         if not result['shop'].strip():
                             result['shop'] = data['shop']
                         self.plan, self.chosen = result, data['candidate']['id']
+                    elif self.replay and stage == 'cart_match':
+                        self.checked_cart = result if result['match'] != 'skip' else None
                     elif self.replay and stage == 'preadd':
                         self.audit = (key, self.clock(), result)
                     return dict(receipt, result=result)

@@ -41,6 +41,18 @@ internal object CompareHistory {
         if (stop!=null) e.putString("stop",stop.toString())
         e.apply()
     }
+    fun applyReview(c:Context,run:CompareRun,reply:JSONObject):Boolean {
+        val key="row_"+run.id
+        val row=read(c,key) ?: return false
+        if (row.optInt("revision")!=run.revision || row.optString("status")!="done" ||
+            !run.acceptReview(reply)) return false
+        val updated=run.record("done",row.optString("reason"))
+        for (field in listOf("summary","detail","exact","calls"))
+            row.put(field,updated.get(field))
+        edit(c).putString(key,row.toString()).apply()
+        return true
+    }
+
     fun route(c:Context,id:String?=null) {
         edit(c).putString("route",if (id!=null && prefs(c).contains("row_$id")) "result:$id" else "records").apply()
         c.startActivity(Intent(c,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or

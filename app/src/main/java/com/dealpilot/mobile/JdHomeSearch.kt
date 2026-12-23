@@ -35,6 +35,8 @@ internal object JdHomeSearch {
                 it.box.width>0 && it.box.height>0 && kotlin.math.abs(it.box.y-home.box.y)<=p.height*.015 }
     }
 
+    fun selectedMain(p:ComparePage)=usable(p) && selectedHome(p,footer(p))
+
     /** A feed refresh can remove the product action that required this check
      * in the first place. Do not downgrade to a weaker binding on the new tree. */
     fun stillHome(old:ComparePage,fresh:ComparePage):Boolean =
