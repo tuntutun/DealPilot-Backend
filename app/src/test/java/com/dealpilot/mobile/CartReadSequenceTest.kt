@@ -1,10 +1,127 @@
 package com.dealpilot.mobile
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
 class CartReadSequenceTest {
     private val sites=listOf(Store.JD,Store.TB)
+
+    @Test fun d001_517a744707OverlapsTwoJdDecodesWithDistinct356ChildWalks()=runBlocking {
+        val pulse=ObservationPulse {}
+        val frames=CartReadSequence(Store.JD,sampleCart(Store.JD,35)) { 0 }
+        var reads=0
+        for (frame in 35L..36L) {
+            val page=requireNotNull(frames.take())
+            assertEquals(frame,page.frame)
+            var reading=false
+            val result=frames.decodeRow(page,pulse,{
+                assertTrue(reading)
+                assertNull(frames.take())
+                frame
+            }) { stale ->
+                assertNotNull(stale)
+                reading=true
+                val walk=CartTreeRead("row_overlap",36,stale)
+                repeat(356) { i ->
+                    if (i==90) yield()
+                    walk.child(8,false)
+                    walk.check((i+1)*8L,11)
+                    reads++
+                }
+                sampleCart(Store.JD,frame+1)
+            }
+            assertEquals(frame,result)
+        }
+        assertEquals(712,reads)
+        assertEquals(37L,frames.take()?.frame)
+    }
+
+    @Test fun earlyTreeAndInterruptedWalkRequireAFreshTreeAfterDecode()=runBlocking {
+        for (interrupted in listOf(false,true)) {
+            val frames=CartReadSequence(Store.JD) { 0 }
+            val pulse=ObservationPulse {}
+            val release=CompletableDeferred<Unit>()
+            var finished=false
+            var calls=0
+            val value=frames.decodeRow(sampleCart(Store.JD,35),pulse,{
+                release.await()
+                finished=true
+                "local"
+            }) { stale ->
+                calls++
+                if (stale!=null) {
+                    assertFalse(finished)
+                    release.complete(Unit)
+                    if (interrupted) {
+                        pulse.signal()
+                        CartTreeRead("row_overlap",36,stale).check(10,1)
+                        fail("obsolete walk continued")
+                    }
+                } else assertTrue(finished)
+                sampleCart(Store.JD,35L+calls)
+            }
+            assertEquals("local",value)
+            assertEquals(2,calls)
+            assertEquals(37L,frames.take()?.frame)
+        }
+    }
+
+    @Test fun restoringTheOverlayBeforeTreeReadPreservesTheWakeUpAndNeverAddsASecondWalk()=runBlocking {
+        val frames=CartReadSequence(Store.JD) { 0 }
+        val release=CompletableDeferred<Unit>()
+        val waits=mutableListOf<Long>()
+        val pulse=ObservationPulse { waits+=it; yield() }
+        var calls=0
+        frames.decodeRow(sampleCart(Store.JD,35),pulse,{
+            pulse.signal()
+            release.await()
+        }) { stale ->
+            calls++
+            assertFalse(requireNotNull(stale).invoke())
+            release.complete(Unit)
+            yield()
+            sampleCart(Store.JD,36)
+        }
+        pulse.awaitChange()
+        assertEquals(listOf(120L,120L),waits)
+        assertEquals(1,calls)
+        assertEquals(36L,frames.take()?.frame)
+    }
+
+    @Test fun neitherAnEarlyChangeNorATimeoutCanBeReplacedWithAnotherWalk()=runBlocking {
+        for (issue in listOf("frame_changed","tree_timeout","window_switch")) {
+            val frames=CartReadSequence(Store.JD)
+            var calls=0
+            try {
+                frames.decodeRow(sampleCart(Store.JD,35),ObservationPulse {},{ "local" }) {
+                    calls++
+                    if (issue!="frame_changed") throw CompareHold("stop",issue)
+                    sampleCart(Store.JD,36,qty=3)
+                }
+                fail("invalid snapshot accepted")
+            } catch (e:CompareHold) { assertEquals(issue,e.observation) }
+            assertEquals(1,calls)
+            assertNull(frames.take())
+        }
+    }
+
+    @Test fun blockedOcrCancelsTraversalAndCannotPublishATree()=runBlocking {
+        val frames=CartReadSequence(Store.JD)
+        var calls=0
+        try {
+            frames.decodeRow<Unit>(sampleCart(Store.JD,35),ObservationPulse {},{ throw CompareExit("blocked") }) {
+                calls++
+                yield()
+                sampleCart(Store.JD,36)
+            }
+            fail("blocked OCR accepted")
+        } catch (e:CompareExit) { assertEquals("blocked",e.hint) }
+        assertEquals(1,calls)
+        assertNull(frames.take())
+    }
 
     @Test fun twoIndependentShotsNeedOnlyEntryAndTwoTrailingTreesOnEitherSide() {
         for (site in sites) {

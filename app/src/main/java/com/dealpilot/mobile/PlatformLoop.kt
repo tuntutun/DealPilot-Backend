@@ -23,6 +23,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private var confirmedBar:JSONObject?=null
     private var batch:Pair<ComparePage,List<Listing>>?=null
     private var finished=false
+    private val rejections=mutableMapOf<PlatformTool,Int>()
 
     private fun guard() {
         if (run.revision!=revision || run.step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT) ||
@@ -433,12 +434,33 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             JdHomeSearch.stillHome(before,after))
     }
 
+    /** Local steps use the same offered tools, live bindings, dispatch receipts
+     * and feedback as a planned step. No node, plan or image survives resume. */
+    private fun workflow(o:PlatformObservation):PlatformTool? {
+        val tools=o.tools
+        if (READ_RESULTS in tools && state.submitted) return READ_RESULTS
+        if (run.step!=CompareStep.SEARCH) return null
+        if (state.launchSent && state.requireHome && !state.entrySent) {
+            if (o.surface=="HOME" && OPEN_SEARCH in tools && lookup(o.page)!=null) return OPEN_SEARCH
+            if (o.surface=="OTHER_TAB" && HOME in tools) return HOME
+        }
+        if (state.requireHome || o.surface!="EDITOR" || state.submitted) return null
+        return when {
+            TYPE in tools -> TYPE
+            SUBMIT in tools && state.readBack -> SUBMIT
+            IME in tools && state.readBack -> IME
+            else -> null
+        }
+    }
+
     suspend fun execute() {
         guard()
+        if (run.calls>=11) throw CompareExit("已达识别上限，未发起新的搜索")
         session.status(target.title+"全站搜索“$query”")
         var page=observe(true)
         val plan=ArrayDeque<PlatformTool>()
         var settle=0
+        var landingChecks=0
         while (!finished) {
             guard()
             if (inspected!=null && inspected?.identity!=page.identity) discardInspection()
@@ -452,7 +474,36 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 guard()
                 observation=describe(page)
             }
-            if (plan.isEmpty()) {
+            // A launcher can briefly expose the previous tab. Wait locally,
+            // re-evaluate the whole page, and never apply a plan to the old tab.
+            if (state.launchSent && state.requireHome && observation.surface=="OTHER_TAB" &&
+                landingChecks++<2) {
+                plan.clear()
+                discardInspection()
+                page=observe(false)
+                continue
+            }
+            if (plan.isEmpty() && state.launchSent && state.requireHome && observation.tools.size==2 &&
+                visual==null) {
+                // Even a complete screenshot may not yield a safe entry. Native
+                // controls can appear while the feed settles. Recheck before planning.
+                if (++settle>3) stop(page,"entry_unbound")
+                if (settle==2 && target==Store.JD && memory.inspections<2) discardInspection()
+                page=observe(false)
+                continue
+            }
+            val local=if (plan.isEmpty()) workflow(observation)?.takeIf {
+                // One fresh binding after a definite pre-dispatch rejection.
+                (rejections[it] ?: 0)<2
+            } else null
+            if (local!=null) {
+                guard()
+                settle=0
+                logEntry(page,observation)
+                session.log("search workflow tool=$local surface="+observation.surface+
+                    " turn="+memory.turns+" frame="+page.frame)
+                plan.addLast(local)
+            } else if (plan.isEmpty()) {
                 if (observation.tools.size==2 && inspected==null && settle++<2) {
                     page=observe(false)
                     continue
@@ -525,6 +576,9 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                             else -> Unit
                         }
                         record(tool,ToolOutcome.REJECTED)
+                        // A failed model action goes back to the planner with
+                        // its receipt. Never start a second, local retry chain.
+                        rejections[tool]=if (local==null) 2 else (rejections[tool] ?: 0)+1
                         plan.clear()
                         page=observe(false)
                         continue

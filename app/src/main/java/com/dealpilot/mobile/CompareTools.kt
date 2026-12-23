@@ -87,7 +87,8 @@ internal class CompareTools(
     private val cartFlow:CartReadFlow=CartReadFlow(),
     private val awaitLaunchWindow:suspend ()->Unit={},
     private val launchSent:()->Unit={},
-    private val query:()->String={ "" }
+    private val query:()->String={ "" },
+    private val homeRefresh:TaobaoHomeRefresh?=null
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
     private val buffers=WindowBufferPolicy()
@@ -439,7 +440,12 @@ internal class CompareTools(
         var motion:CompareScroll?=null
         val success = try {
             delay(80)
+            if (homeRefresh?.pending==true) delay(homeRefresh.quietMs(SystemClock.uptimeMillis()))
             val tree=live(site)
+            if (homeRefresh?.pending==true) {
+                homeRefresh.beforeDispatch(op,tree.page,SystemClock.uptimeMillis())
+                trace("tb_home_scroll verified window="+tree.page.window)
+            }
             val current=if (op==ReadAction.SEARCH && old.confirmedHome) {
                 val verified=JdHomeSearch.afterMain(tree.page,old.window)
                 if (!verified.confirmedHome) {
@@ -567,7 +573,7 @@ internal class CompareTools(
     }
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
-                                    cards:List<Listing>?=null, searchWindow:Boolean=false,
+                                    cards:List<Listing>?=null, searchWindow:Boolean=false, cartRow:Boolean=false,
                                     process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
         val cartRead=frames!=null
         fun verify(now:ComparePage) {
@@ -612,7 +618,7 @@ internal class CompareTools(
             }
             if (bitmap.width!=p.width || bitmap.height!=p.height) CompareForeground.switching()
             val start=SystemClock.elapsedRealtime()
-            val result=withContext(Dispatchers.Default) {
+            suspend fun decode():T=withContext(Dispatchers.Default) {
                 val lines=if (ocr) {
                     val text=try { bridge.imageText(bitmap) }
                     catch (e:java.util.concurrent.TimeoutException) {
@@ -632,11 +638,21 @@ internal class CompareTools(
                     throw CompareExit("平台今天限制访问，已停止")
                 }
                 process(bitmap,lines,mask)
+            }.also {
+                trace("capture frame=${p.frame} masks=${mask.layers.size} ocr=$ocr ms="+(SystemClock.elapsedRealtime()-start))
             }
-            trace("capture frame=${p.frame} masks=${mask.layers.size} ocr=$ocr ms="+(SystemClock.elapsedRealtime()-start))
-            val latest=service.observeCompare(store,if (cartRead) "after_ocr" else null,trace)
-            check()
-            validate(store,latest)
+            suspend fun trailing(superseded:(()->Boolean)?):ComparePage {
+                check()
+                val phase=if (!cartRead) null else if (superseded!=null) "row_overlap" else "after_ocr"
+                val latest=service.observeCompare(store,phase,trace,superseded)
+                check()
+                validate(store,latest)
+                return latest
+            }
+            if (cartRow && store==Store.JD && frames!=null)
+                return@visible frames.decodeRow(p,changes,::decode,::trailing)
+            val result=decode()
+            val latest=trailing(null)
             if (frames!=null) frames.complete(p,latest) else verify(latest)
             result
         } finally { bitmap.recycle() }
@@ -802,7 +818,7 @@ internal class CompareTools(
                             quote: Boolean=false, afterReturn:Boolean=false): RowFrame {
         if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate"))
             throw CompareHold("请打开"+site.title+"购物车，单独勾选要比的商品")
-        return capture(site,p,true,frames) { image, lines, mask ->
+        return capture(site,p,true,frames,cartRow=true) { image, lines, mask ->
             val native=mask.visible(p.cells)
             if (CartSku.panel(lines+native,p.width,p.height)!=null)
                 throw CompareHold("请先收起规格面板，露出已勾选的商品",if (afterReturn) "sheet_loading" else "")

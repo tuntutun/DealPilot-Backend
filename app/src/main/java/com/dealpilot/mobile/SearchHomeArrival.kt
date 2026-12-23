@@ -4,6 +4,7 @@ package com.dealpilot.mobile
  * Defer one vertical event until the first observation. It is safe to retire
  * only when that exact window has disappeared and Home is independently bound. */
 internal class SearchHomeArrival {
+    val taobao=TaobaoHomeRefresh()
     private var started:Long?=null
     private var scrolled:Int?=null
 
@@ -13,6 +14,7 @@ internal class SearchHomeArrival {
     }
 
     fun cancel() {
+        taobao.cancel()
         started=null
         scrolled=null
     }
@@ -27,7 +29,9 @@ internal class SearchHomeArrival {
 
     fun observe(page:ComparePage) {
         val old=scrolled
-        cancel()
+        started=null
+        scrolled=null
+        taobao.observe(page)
         if (old==null) return
         if (page.window<0 || page.window==old || page.blocked || page.protected || !page.globalSearch ||
             page.sheet || page.detail || page.isCartSurface() || ComparePopup.modal(page) ||

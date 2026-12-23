@@ -41,6 +41,17 @@ class JdSearchEvidenceTest {
         assertNull(locate(normal))
     }
 
+    @Test fun nativeAnchorFailuresAreDistinguishableWithoutSavingPageText() {
+        val failures=listOf(home(false) to "main_window",
+            home { target(it,"n104").remove("parentRef") } to "submit_control",
+            home { target(it,"n83").getJSONObject("bounds").put("left",470) } to "purchase_geometry")
+        for ((page,expected) in failures) {
+            val reasons=mutableListOf<String>()
+            assertNull(JdSearchEvidence.locate(page,words,clear) { reasons+=it })
+            assertEquals(listOf("native_anchor_"+expected),reasons)
+        }
+    }
+
     @Test fun purchaseConflictBindsOnlyTheNativeGapAndCropsOnlyTheSearchLabel() {
         val p=home()
         var reason=""

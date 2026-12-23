@@ -34,9 +34,10 @@ internal object JdSearchEvidence {
 
     private fun actions(p:ComparePage,words:List<Cell>)=words.filter { it.y>p.height*.65 && buy.matches(it.label) }
 
-    private fun anchor(p:ComparePage):JdSearchAnchor? {
-        if (!canRead(p)) return null
-        val bar=JdHomeSearch.feedBar(p) ?: return null
+    private fun anchor(p:ComparePage,reject:(String)->Unit={}):JdSearchAnchor? {
+        fun denied(reason:String):JdSearchAnchor? { reject(reason); return null }
+        if (!canRead(p)) return denied("unsafe_surface")
+        val bar=JdHomeSearch.feedBar(p,reject) ?: return null
         val bottom=bar.tabs.minOf { it.top }
         val actions=actions(p,p.cells)
         if (actions.isEmpty() || actions.any { a ->
@@ -44,7 +45,7 @@ internal object JdSearchEvidence {
                 b.bottom>bottom-p.height/60 || b.height !in 1..p.height/13 || b.width !in 1..p.width/2 ||
                     b.left<0 || b.right>p.width || b.left<p.width/2 && b.right>p.width/2 ||
                     actions.any { it.label!=a.label && abs(it.y-a.y)<p.height/40 }
-            }) return null
+            }) return denied("purchase_geometry")
         // The native gap excludes the scanner, hot-word controls, camera and submit.
         // Pick a fixed point towards its right edge. OCR may veto but never move it.
         val (left,right)=bar.gap
@@ -52,7 +53,7 @@ internal object JdSearchEvidence {
         val y=bar.region.y
         if (bar.region.top<p.height*.025 || bar.region.height<p.width/22 ||
             x<maxOf(left+p.width/35,bar.region.left+p.width/8) ||
-            x>minOf(right,bar.submit.left)-p.width/35) return null
+            x>minOf(right,bar.submit.left)-p.width/35) return denied("entry_geometry")
         return JdSearchAnchor(bar,actions.map { it.label to it.rect },Box(x,y,x+1,y+1))
     }
 
@@ -63,7 +64,7 @@ internal object JdSearchEvidence {
     fun locate(p:ComparePage,lines:List<Cell>,mask:CompareMask,
                rejected:(String)->Unit={}):VisualBinding? {
         fun deny(reason:String):VisualBinding? { rejected(reason); return null }
-        val a=anchor(p) ?: return deny("native_anchor")
+        val a=anchor(p) { rejected("native_anchor_"+it) } ?: return null
         val bar=a.bar
         if ((bar.tabs+bar.selected+bar.region).any { !mask.pane.contains(it) || mask.covers(it) } ||
             !safe(p,lines)) return deny("mask_or_surface")
