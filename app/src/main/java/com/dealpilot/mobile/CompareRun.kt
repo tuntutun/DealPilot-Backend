@@ -51,6 +51,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         step=CompareStep.OPEN
         return true
     }
+    var toolPlan=false
+    val observations=mutableSetOf<Pair<String,Int>>()
     val searchState = SearchProgress()
     val cartRead = CartReadFlow()
     val changes = ObservationPulse()

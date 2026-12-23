@@ -71,6 +71,22 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         while (touching()) delay(32)
     }
 
+    // Give the system time to register the newly rendered progress window
+    // before switching apps. This is not a guarantee against process suspension.
+    suspend fun awaitLaunchWindow() {
+        if (android.os.Build.MANUFACTURER.lowercase() !in setOf("xiaomi","redmi","poco")) return
+        var stable:View?=null
+        var since=0L
+        repeat(22) {
+            val shown=window?.takeIf { it.isAttachedToWindow && it.isShown && it.isLaidOut && !pressed }
+            val now=SystemClock.uptimeMillis()
+            if (stable!==shown) { stable=shown; since=now }
+            if (shown!=null && now-since>=240L) return
+            delay(32)
+        }
+        throw CompareHold("比价悬浮窗尚未稳定，请松手后继续","launch_window")
+    }
+
     fun hide() {
         window?.let { old ->
             val id=runCatching { old.createAccessibilityNodeInfo()?.windowId }.getOrNull() ?: -1

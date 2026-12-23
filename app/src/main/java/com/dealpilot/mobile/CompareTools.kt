@@ -74,6 +74,8 @@ internal class CompareTools(
     private val awaitRelease: suspend () -> Unit = {},
     private val waiting: (String) -> Unit = {},
     private val cartFlow:CartReadFlow=CartReadFlow(),
+    private val awaitLaunchWindow:suspend ()->Unit={},
+    private val launchSent:()->Unit={},
     private val query:()->String={ "" }
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
@@ -190,7 +192,13 @@ internal class CompareTools(
         beforeInteraction()
         if (!ShopLaunch.needsLaunch(searchHome) { withContext(Dispatchers.IO) { service.compareStore() } == store }) return
         check()
-        if (searchHome) service.compareSafety.check(store)
+        if (searchHome) {
+            val waitingSince=SystemClock.elapsedRealtime()
+            awaitLaunchWindow()
+            beforeInteraction()
+            service.compareSafety.check(store)
+            trace("launch window ready ms="+(SystemClock.elapsedRealtime()-waitingSince))
+        }
         val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
         expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
@@ -198,6 +206,7 @@ internal class CompareTools(
         val start=SystemClock.elapsedRealtime()
         runCatching { service.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
             .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
+        if (searchHome) launchSent()
         trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-start))
         val probe=LaunchForeground(SystemClock::elapsedRealtime)
         val ready=probe.await(changes,check) {

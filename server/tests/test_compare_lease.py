@@ -296,6 +296,55 @@ class LeaseTest(unittest.TestCase):
             self.assertIsNone(self.session.plan)
             self.assertTrue(self.control('stop', 4)['ok'])
 
+    def test_observation_actions_do_not_advance_or_authorize_writes(self):
+        self.assertEqual(1, self.admit()['toolPlan'])
+        self.token.update(toolPlan=1, allowRead=True)
+        row, item = self.source()
+        reply = self.vision('selection', 0, row, dict(item, nextAction='READ_TITLE'))
+        self.assertEqual('read_title', reply['issue'])
+        self.assertIsNone(self.session.source_selection)
+        self.assertFalse(self.control('target', 1)['ok'])
+        self.assertFalse(self.vision('selection', 0, row, dict(item, nextAction='READ_TITLE'))['ok'])
+        result = self.vision('selection', 0, row, dict(item, nextAction='CONFIRM'))
+        self.assertEqual('READ_TITLE', self.ark.answer.call_args.args[0]['input']['previousAction'])
+        self.assertEqual(item, result['result'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        cards = [dict(id=i, title='X201', shop='') for i in range(1, 5)]
+        context = dict(source=item, cards=cards)
+        ranked = dict(items=[dict(id=i, match='near', reason='待核', evidence='X201', needsEvidence=True)
+                             for i in range(1, 5)])
+        reply = self.vision('rank', 1, context, dict(ranked, nextAction='MORE'), 3)
+        self.assertEqual('MORE', reply['nextAction'])
+        self.assertNotIn('result', reply)
+        self.assertFalse(self.session.candidates)
+        self.assertEqual('rank', self.session.phase)
+        result = self.vision('rank', 1, context, dict(ranked, nextAction='INSPECT'), 3)
+        candidate = result['result']['items'][0]
+        detail = dict(source=item, candidate=candidate, controls=[dict(id=1)], title='X201', shop='')
+        panel = dict(match='same', specs=['曜石黑'], identity='same', evidence='款号 X201', reason='选中黑色款',
+                     dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='配色图对应')],
+                     equivalent=True, optionIds=[1], shop='', item='X201')
+        reply = self.vision('panel', 1, detail, dict(panel, nextAction='READ_VISUAL'))
+        self.assertEqual('READ_VISUAL', reply['nextAction'])
+        self.assertIsNone(self.session.plan)
+        self.assertFalse(self.vision('panel', 1, detail, dict(panel, nextAction='READ_VISUAL'))['ok'])
+        self.assertIsNone(self.session.plan)
+        reply = self.vision('panel', 1, detail, dict(panel, nextAction='EVALUATE'))
+        self.assertEqual(self.session.plan, reply['result'])
+        self.assertNotIn('nextAction', self.session.plan)
+
+    def test_action_allowlist_is_per_request_and_preserves_old_protocol(self):
+        self.admit()
+        row, item = self.source()
+        self.token.update(toolPlan=1, allowRead=False)
+        for action in ('READ_TITLE', 'MORE', 'ADD', {'x': 20}, None):
+            answer = self.vision('selection', 0, row, dict(item, nextAction=action))
+            self.assertEqual('action', answer['issue'])
+            self.assertIsNone(self.session.source_selection)
+        del self.token['toolPlan']
+        self.assertEqual(item, self.vision('selection', 0, row, item)['result'])
+        self.assertNotIn('nextAction', self.ark.answer.call_args.args[0]['schema']['properties'])
+
     def mapped_plan(self, verdict='equal'):
         self.assertTrue(self.admit()['ok'])
         source = self.vision('selection', 0, *self.source())['result']

@@ -19,20 +19,42 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
     protected val status get()=session.status
     protected val log get()=session.log
 
-    protected suspend fun model(stage: String, context: JSONObject, images: List<String>): JSONObject {
+    protected suspend fun model(stage:String,context:JSONObject,images:List<String>) =
+        turn(stage,context,images,null).result
+
+    protected data class Decision(val result:JSONObject,val readAgain:Boolean=false)
+
+    protected suspend fun turn(stage:String,context:JSONObject,images:List<String>,allowRead:Boolean?):Decision {
+        val step=run.step
+        val revision=run.revision
+        val key=stage to (run.candidate?.getInt("id") ?: 0)
+        val planned=run.toolPlan && allowRead!=null
+        // Leave room for the follow-up model turn. Keep the same task-wide limits.
+        val offered=allowRead==true && key !in run.observations && run.calls<10 && run.clock.remaining>24000
         if (run.calls >= 11) throw CompareExit("达到识别次数上限")
         val started=System.nanoTime()
         val payload=run.token().put("stage",stage).put("context",context).put("crops",JSONArray(images))
+        if (planned) payload.put("toolPlan",1).put("allowRead",offered)
         val answer = request("compare_vision",payload)
         run.calls = answer.getInt("calls")
         val elapsed=(System.nanoTime()-started)/1_000_000
         log("model $stage ${answer.optString("requestId")} calls=${run.calls} requestMs=$elapsed "+
             "providerMs="+answer.optLong("providerMs",-1)+" images="+images.size)
-        if (stage=="selection" && answer.optBoolean("retrySelection")) {
-            log("selection retry "+answer.optString("issue"))
-            return answer
+        val retry=stage=="selection" && answer.optBoolean("retrySelection")
+        if (planned) {
+            val action=answer.optString("nextAction")
+            val again=ui.validateDecision(key,step,revision,action,offered,retry)
+            log("decision stage=$stage id="+key.second+" action="+action.ifBlank { "retry" }+" revision=$revision")
+            if (again || retry) {
+                run.observations.add(key)
+                return Decision(answer,true)
+            }
         }
-        return answer.getJSONObject("result")
+        if (retry) {
+            log("selection retry "+answer.optString("issue"))
+            return Decision(answer,true)
+        }
+        return Decision(answer.getJSONObject("result"))
     }
 
     protected suspend fun cartSelection(site: Store): CartEvidence {

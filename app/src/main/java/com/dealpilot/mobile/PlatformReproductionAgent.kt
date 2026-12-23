@@ -20,7 +20,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         }
         status("正在打开"+target.title+"首页")
         run.searchState.requireHome=true
-        ui.launchSearchHome(target)
+        if (!run.searchState.launchSent) ui.launchSearchHome(target)
+        else log("launch already dispatched, observing foreground")
         run.step=CompareStep.SEARCH
     }
 
@@ -71,28 +72,10 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 status("正在看${target.title}的搜索结果")
                 collect()
                 if (run.cards.isEmpty()) return "没有找到可核对的商品"
-                run.step = CompareStep.RANK
+                run.step = if (run.order.isEmpty()) CompareStep.RANK else CompareStep.NEXT
             }
             CompareStep.RANK -> {
-                status("正在对照主图和规格，共 ${run.cards.size} 件")
-                val cards = run.cards.values.toList()
-                val input = JSONArray(cards.mapIndexed { i,c -> JSONObject().put("id",i+1)
-                    .put("title",c.listing.title).put("shop",c.listing.shop) })
-                val packing=System.nanoTime()
-                val pairs = withContext(Dispatchers.Default) {
-                    // Two JPEG canvases at most. Preserve input IDs and ordering.
-                    cards.chunked(2).withIndex().chunked(2).flatMap { batch ->
-                        batch.map { (i,chunk) ->
-                            async { ui.pair(chunk.map { it.photo },i*2+1) }
-                        }.awaitAll()
-                    }
-                }
-                log("rank packMs="+(System.nanoTime()-packing)/1_000_000+" cards="+cards.size+" pairs="+pairs.size)
-                run.order = model("rank",JSONObject().put("source",product.evidence()).put("cards",input),
-                    listOf(product.reference)+pairs).getJSONArray("items").objects()
-                run.order.forEachIndexed { index, row ->
-                    log(PlatformCandidates.ranked(this.target,row.getInt("id"),index+1,row))
-                }
+                rank(false)
                 run.step = CompareStep.NEXT
             }
             CompareStep.NEXT -> {
@@ -135,6 +118,31 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
 
     private fun current() = run.cards.values.elementAt(run.candidate!!.getInt("id")-1)
 
+    private suspend fun rank(allowMore:Boolean):Boolean {
+        status("正在对照主图和规格，共 ${run.cards.size} 件")
+        val cards = run.cards.values.toList()
+        val input = JSONArray(cards.mapIndexed { i,c -> JSONObject().put("id",i+1)
+            .put("title",c.listing.title).put("shop",c.listing.shop) })
+        val packing=System.nanoTime()
+        val pairs = withContext(Dispatchers.Default) {
+            // Two JPEG canvases at most. Preserve input IDs and ordering.
+            cards.chunked(2).withIndex().chunked(2).flatMap { batch ->
+                batch.map { (i,chunk) ->
+                    async { ui.pair(chunk.map { it.photo },i*2+1) }
+                }.awaitAll()
+            }
+        }
+        log("rank packMs="+(System.nanoTime()-packing)/1_000_000+" cards="+cards.size+" pairs="+pairs.size)
+        val decision=turn("rank",JSONObject().put("source",product.evidence()).put("cards",input),
+            listOf(product.reference)+pairs,allowMore)
+        if (decision.readAgain) return true
+        run.order=decision.result.getJSONArray("items").objects()
+        run.order.forEachIndexed { index, row ->
+            log(PlatformCandidates.ranked(this.target,row.getInt("id"),index+1,row))
+        }
+        return false
+    }
+
     private suspend fun collect() {
         val started=System.nanoTime()
         val selection=product.evidence()
@@ -164,6 +172,17 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 PlatformCandidates.enough(target,selection,cards.map { it.listing }) -> "strong_card"
                 i==6 || run.cards.size>=8 -> "limit"
                 p.scrollNode(true)==null -> "end"
+                ("rank" to 0) in run.observations -> "observed_more"
+                run.toolPlan && run.cards.size>=4 -> {
+                    if (!rank(true)) "inspect" else {
+                        // The model round-trip may outlive the results window.
+                        val fresh=ui.next(target)
+                        if (!p.sameResults(fresh,cards.map { it.listing },query))
+                            throw CompareHold("搜索列表已变化，未继续滑动","result_changed")
+                        status("正在补看一屏搜索结果")
+                        if (!ui.act(target,fresh,ReadAction.FORWARD)) "scroll_rejected" else continue
+                    }
+                }
                 !ui.act(target,p,ReadAction.FORWARD) -> "scroll_rejected"
                 else -> continue
             }
@@ -290,10 +309,10 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         visit.guard()
     }
 
-    private suspend fun panel() {
+    private suspend fun panel(extra:Bound?=null) {
         val listing=current().listing
         val resumed=run.visit.detailSent && run.visit.sentRevision!=run.revision
-        val bound=if (resumed) resumedSheet ?: recoverCandidate(listing) else Bound(ui.page(target))
+        val bound=extra ?: if (resumed) resumedSheet ?: recoverCandidate(listing) else Bound(ui.page(target))
         resumedSheet=null
         val p=bound.page
         if (!canInspectDetail(p)) throw CompareHold("请回到候选商品详情再继续")
@@ -306,7 +325,17 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         val context = JSONObject().put("source",product.evidence()).put("candidate",run.candidate)
             .put("title",listing.title).put("shop",listing.shop).put("visible",JSONArray(picture.words))
             .put("controls",controls)
-        val item = model("panel",context,listOf(product.reference,ui.encode(picture.crop)))
+        val decision=turn("panel",context,listOf(product.reference,ui.encode(picture.crop)),
+            extra==null && !resumed && p.sheet && picture.localEvidence.isEmpty())
+        if (decision.readAgain) {
+            run.visit.guard()
+            val fresh=ui.next(target)
+            if (!sameEvidence(p,fresh) || CandidateBinding.anchors(p)!=CandidateBinding.anchors(fresh))
+                throw CompareHold("规格页已变化，未补读","candidate_window_changed")
+            status("正在补读当前商品的规格")
+            return panel(Bound(fresh,readCandidate(fresh,recovering=true,forceOcr=true)))
+        }
+        val item=decision.result
         run.event("candidate","第 ${run.index+1} 件 · "+listing.title,item.optString("reason"))
         if (item.getString("match") == "skip") throw CompareNext(item.getString("reason"))
         if (CompareResult.conflicts(run.selection!!.specs(),item.specs())) throw CompareNext("没有原选尺码")
@@ -314,7 +343,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             CandidateBinding.shopKey(listing.shop) != CandidateBinding.shopKey(item.getString("shop"))) throw CompareNext("详情店铺已变")
         val refreshed = ui.page(target)
         if (!sameEvidence(p,refreshed)) throw CompareHold("商品详情已更新，请核对页面后继续","candidate_window_changed")
-        if (resumed) {
+        if (resumed || extra!=null) {
             if (picture.localEvidence.isNotEmpty() && CandidateBinding.anchors(p)!=CandidateBinding.anchors(refreshed))
                 pending("核对期间商品信息发生变化")
             val result=CandidateBinding.inspect(listing,refreshed,picture.localEvidence)

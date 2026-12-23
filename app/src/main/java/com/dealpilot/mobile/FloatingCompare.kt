@@ -266,7 +266,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
 
     private fun expired(r:CompareRun,failure:CompareInterruption) {
         trace(r,"interrupted reason="+failure.causeCode+" ms="+failure.elapsed)
-        interrupt(r,failure.hint)
+        val duringLaunch=r.searchState.launchSent && !r.searchState.entrySent &&
+            r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH)
+        if (duringLaunch) trace(r,"launch interrupted site="+r.target.code+" step="+r.step)
+        interrupt(r,if (duringLaunch && failure.causeCode=="main_delayed")
+            "切换到${r.target.title}时比价长时间未响应，已暂停。请回到比价界面核对进度" else failure.hint)
     }
 
     fun tick() {
@@ -570,7 +574,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 r.searchState.arrival.begin(SystemClock.uptimeMillis())
         },{ site ->
             prefs.edit().putString("blocked_"+site.code,LocalDate.now().toString()).apply()
-        },{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
+        },{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,
+            awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
                 if (message.isNotEmpty()) r.event("waiting",message)
@@ -629,7 +634,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     val payload=r.token().put("action",control)
                     if (control=="target") payload.put("checkpoint",r.checkpoint())
                     if (control=="recover") payload.put("add","off").put("check",false)
-                    request("compare_control",payload)
+                    val reply=request("compare_control",payload)
+                    if (control=="recover") r.toolPlan=reply.optInt("toolPlan")==1 && r.replay!=null
+                    if (control=="reselect") r.observations.clear()
                     if (control !in setOf("skip","target")) pulse(r)
                 }
                 val done = MainComparisonAgent(r,ui,::request,{ text ->

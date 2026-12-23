@@ -143,6 +143,28 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             throw CompareHold("比价已暂停或操作平台已改变")
         if (run.candidate!=null) run.visit.guard()
     }
+    // A response is usable only by the owner of the observation. No model tool
+    // maps directly to taps, text input, an authorization or a write receipt.
+    fun validateDecision(key:Pair<String,Int>,step:CompareStep,revision:Int,action:String,
+                         offered:Boolean,retry:Boolean):Boolean {
+        val (stage,id)=key
+        requireSite(if (stage=="selection") run.source else run.target)
+        val valid=run.step==step && run.revision==revision && run.replay?.locked==false &&
+            run.replay?.pending.isNullOrEmpty() &&
+            !run.written && (run.candidate?.getInt("id") ?: 0)==id
+        val permitted=when (stage) {
+            "selection" -> step==CompareStep.CART_SOURCE && if (retry)
+                action.isEmpty() || offered && action=="READ_TITLE" else action=="CONFIRM"
+            "rank" -> step in setOf(CompareStep.COLLECT,CompareStep.RANK) &&
+                (action=="INSPECT" || offered && step==CompareStep.COLLECT && action=="MORE")
+            "panel" -> step==CompareStep.PANEL && id>0 &&
+                (action=="EVALUATE" || offered && action=="READ_VISUAL")
+            else -> false
+        }
+        if (!valid || !permitted) throw CompareHold("本次判断与当前步骤不符，已暂停","decision_changed")
+        return action in setOf("READ_TITLE","MORE","READ_VISUAL")
+    }
+
     override suspend fun launchSearchHome(store:Store) {
         requireSite(store)
         check(store==run.target && run.step==CompareStep.OPEN)

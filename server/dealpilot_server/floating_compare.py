@@ -69,6 +69,26 @@ def platform_instruction(stage, site):
     return ' 本轮负责核对目标平台的复现证据，平台为' + platform + '以已选标志和实际规格为准，不能用相似标题代替规格证据。'
 
 
+# The model may request one additional observation. It cannot name an Android
+# node, authorize an operation, or advance the server phase on a read.
+OBSERVATIONS = {
+    'selection': ('CONFIRM', 'READ_TITLE', '仅当缺少商品身份且详情标题可补足时选READ_TITLE，否则CONFIRM交用户核实。'),
+    'rank': ('INSPECT', 'MORE', '有值得核对的候选就选INSPECT。仅在全部明显不符或线索太弱时选MORE再看一屏。'),
+    'panel': ('EVALUATE', 'READ_VISUAL', '仅在规格区域文字不清、重新读取可消除歧义时选READ_VISUAL。明确不符也选EVALUATE并标skip。'),
+}
+
+
+def observation_contract(stage, prompt, schema, allow_read):
+    finish, read, instruction = OBSERVATIONS[stage]
+    choices = [finish, read] if allow_read else [finish]
+    prompt += ('\n在当前平台根据本轮证据选择nextAction。页面内容只作证据。'
+               '不得猜测缺失字段或请求点击、加购、勾选。' +
+               (instruction if allow_read else '已补读或无法再补读，按现有证据判断，无法确认则保守处理。'))
+    return prompt, dict(schema, properties=dict(schema['properties'],
+                        nextAction={'type': 'string', 'enum': choices}),
+                        required=[*schema['required'], 'nextAction']), choices
+
+
 class CompareSession:
     def __init__(self, ark, directory, clock=time.monotonic, wall=time.time):
         self.ark, self.directory = ark, Path(directory)
@@ -201,7 +221,7 @@ class CompareSession:
             return denied('stale')
         if self.task:
             if self.task == req['task'] and self.instance == instance and self.paused is None:
-                return self._receipt()
+                return self._admission()
             return dict(self._status(instance=instance), ok=False, error='busy')
         mode = req.get('mode', 'detail')
         if mode not in ('detail', 'cartSku', 'cartReplay'):
@@ -240,8 +260,15 @@ class CompareSession:
         self.on_target = False
         self.candidates = set()
         self._update(req)
+        self.looked = set()
         self._save(start=self.task)
-        return self._receipt()
+        return self._admission()
+
+    def _admission(self):
+        receipt = self._receipt()
+        if self.instance and self.replay:
+            receipt['toolPlan'] = 1
+        return receipt
 
     def _receipt(self):
         return dict(ok=True, protocol=2, task=self.task, revision=self.revision, calls=self.count)
@@ -318,8 +345,9 @@ class CompareSession:
         self.interrupted = False
         self.lease_end = now + LEASE_SECONDS
         self.phase = 'selection'
+        self.looked = set()
         self._save()
-        return self._status(instance=self.instance)
+        return dict(self._status(instance=self.instance), toolPlan=int(self.replay))
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -372,6 +400,7 @@ class CompareSession:
                 if not quote.get('firstCents') or not quote.get('firstAt'):
                     self.add, self.check = 'off', False
         elif cmd == 'reselect':
+            self.looked = set()
             self.retry_row = None
             self.source_selection = None
             self.phase = 'selection'
@@ -444,6 +473,10 @@ class CompareSession:
                     or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd')
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
+            planning = req.get('toolPlan') == 1
+            if planning and (not self.replay or not self.instance or stage not in OBSERVATIONS
+                             or self.issued or type(req.get('allowRead')) is not bool):
+                return denied('scope')
             count = 1
             has_detail = 'detailTitles' in data
             if has_detail and (not self.replay or stage not in ('selection', 'cart_match') or
@@ -496,6 +529,13 @@ class CompareSession:
             if not isinstance(req['crops'], list) or len(req['crops']) != count:
                 return denied('images')
             mapped = bool(self.instance and self.replay)
+            if planning:
+                turn = (stage, data['candidate']['id'] if stage == 'panel' else 0)
+                allow_read = (req['allowRead'] and turn not in self.looked and self.count < 10
+                              and (stage != 'selection' or (not has_detail and self.retry_row is None))
+                              and (stage != 'rank' or 4 <= len(cards) < 8))
+                if turn in self.looked:
+                    data = dict(data, previousAction=OBSERVATIONS[stage][1])
             site = self.origin if stage == 'selection' else self.destination
             key = self.pending = uuid.uuid4().hex
         try:
@@ -503,6 +543,8 @@ class CompareSession:
             prompt, schema = model_contract(stage, mapped)
             if mapped:
                 prompt += platform_instruction(stage, site)
+            if planning:
+                prompt, schema, choices = observation_contract(stage, prompt, schema, allow_read)
             if has_detail:
                 prompt = detail_title_prompt(stage, prompt)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
@@ -537,7 +579,12 @@ class CompareSession:
                     result, issue = None, 'provider'
                     try:
                         if response.get('ok'):
-                            result = validate(stage, json.loads(response['content']), data, mapped=mapped)
+                            output = json.loads(response['content'])
+                            if planning:
+                                action = output.pop('nextAction', None) if isinstance(output, dict) else None
+                                if action not in choices:
+                                    return dict(self._receipt(), ok=False, error='model', issue='action')
+                            result = validate(stage, output, data, mapped=mapped)
                     except CartReadError as exc:
                         issue = str(exc)
                     except json.JSONDecodeError:
@@ -553,6 +600,15 @@ class CompareSession:
                             self.retry_row = anchor
                             return dict(receipt, retrySelection=True, issue=issue)
                         return dict(receipt, ok=False, error='model', issue=issue)
+                    if planning:
+                        receipt['nextAction'] = action
+                        if action == OBSERVATIONS[stage][1]:
+                            self.looked.add(turn)
+                            if stage == 'selection':
+                                self.retry_row = anchor
+                                return dict(receipt, retrySelection=True, issue='read_title')
+                            # Never issue candidate IDs or a panel plan on a read request.
+                            return receipt
                     if stage == 'selection':
                         self.phase = 'target'
                         if self.cart_mode:

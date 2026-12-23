@@ -29,7 +29,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
                 if (permission!=null) start.put("observeCart",true).put("add",permission.add).put("check",permission.check)
                     .put("reviewed",permission.reviewed)
-                request("start_compare",start)
+                run.toolPlan=request("start_compare",start).optInt("toolPlan")==1 && permission!=null
                 run.accepted = true
                 if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
                 run.step = if (run.cartMode) CompareStep.CART_SOURCE else CompareStep.READ
@@ -43,12 +43,13 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
                 suspend fun identify():JSONObject {
                     status("正在核对"+source.title+"的商品名称、已选规格和件数")
-                    return model("selection",cartContext(evidence),images+detailImages(evidence))
+                    return turn("selection",cartContext(evidence),images+detailImages(evidence),
+                        evidence.detailPhoto==null).result
                 }
                 var selected=identify()
                 if (selected.optBoolean("retrySelection") && run.replay!=null) {
                     val issue=selected.optString("issue")
-                    if (evidence.detailPhoto==null && issue in setOf("model_unknown","short_identity","insufficient_identity","incomplete_or_qty")) {
+                    if (evidence.detailPhoto==null && issue in setOf("read_title","model_unknown","short_identity","insufficient_identity","incomplete_or_qty")) {
                         log("sku_title_retry reason=$issue")
                         evidence=ui.supplementTitle(source,evidence,status)
                         if (!row.sameProduct(evidence.row) || evidence.detailTitles.isEmpty() || evidence.detailPhoto==null)
