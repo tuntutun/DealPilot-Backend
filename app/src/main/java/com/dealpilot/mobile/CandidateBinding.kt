@@ -26,6 +26,18 @@ internal object CandidateBinding {
     // A hint can stop a scroll. It cannot establish the identity of a cart row.
     fun modelHints(text:String)=models(normalize(text))
 
+    // Only for locating a search result again before the tap. A price,
+    // delivery estimate or fan count cannot prove the identity of a product.
+    private val tailPrice=Regex("""(?<![0-9.])\d{1,6}(?:\.\d{1,2})?元(?=[,，\s]|$)""")
+    fun refreshedCard(wanted:Listing,rows:List<Listing>):Listing? {
+        val shop=shopKey(wanted.shop)
+        if (shop.isBlank()) return null
+        fun name(title:String)=normalize(tailPrice.find(title)?.let { title.take(it.range.first) } ?: title).keyText()
+        val key=name(wanted.title)
+        if (key.length<8 || key.none(Char::isDigit)) return null
+        return rows.singleOrNull { shopKey(it.shop)==shop && name(it.title)==key }
+    }
+
     // Only normalize listing decorations for read-only comparisons. Payment and
     // cart operations must still prove the merchant from the actual live store.
     fun shopKey(raw:String):String {
@@ -44,6 +56,15 @@ internal object CandidateBinding {
     fun anchors(p:ComparePage)=p.cells.filter {
         it.y<p.height*.90 && it.label.length in 4..160 && it.label.none { c -> c=='¥' || c=='￥' }
     }.map { it.label to it.rect }.toSet()
+
+    // Allow text to reflow during the read-only model turn. Include short
+    // titles and model numbers even if the line also contains a price.
+    private val price=Regex("""[¥￥]\s*\d+(?:\.\d{1,2})?|(?<![\d.])\d+(?:\.\d{1,2})?元""")
+    fun productLabels(p:ComparePage):List<String> {
+        val end=minOf(productEnd(p.cells,p.height),p.height*9/10)
+        return p.cells.filter { it.y<end && it.label.isNotBlank() }
+            .map { price.replace(it.label.trim(),"").trim() }.filter(String::isNotEmpty).sorted()
+    }
 
     fun inspect(wanted:Listing,p:ComparePage,ocr:List<Cell> = emptyList()):Evidence {
         if (!p.detail || p.isCartSurface() || p.blocked || p.protected || p.resultsHeader ||

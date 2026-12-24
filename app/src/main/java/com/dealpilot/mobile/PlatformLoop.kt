@@ -96,12 +96,20 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private suspend fun observe(immediate:Boolean):ComparePage {
         repeat(5) { i ->
             guard()
-            val p=landingFrame(immediate && i==0)
+            val raw=landingFrame(immediate && i==0)
+            val p=if (target==Store.JD && state.submitted) session.resolveJdPopup(raw) else raw
             guard()
             if (p.pkg!=target.pkg || p.window<0 || !p.state.optBoolean("screenReady") ||
                 p.state.optBoolean("protectedShop") || p.blocked || p.protected)
                 throw CompareHold("请先核对"+target.title+"的页面或验证提示","plan_protected")
             state.arrival.observe(p)
+            // JD briefly mixes filter/variant labels with the result list. Never
+            // act on this frame. A real modal has already been handled above.
+            if (target==Store.JD && state.submitted && i<2 && p.resultsHeader &&
+                !p.isCartSurface() && (!p.globalSearch || p.sheet) && p.resultQueryMatches(query)!=false) {
+                session.log("jd_results recheck=${i+1} global=${p.globalSearch} sheet=${p.sheet} window=${p.window}")
+                return@repeat
+            }
             if (state.assist.awaiting) {
                 // Resume may be on the same homepage or in a manually opened editor.
                 // Never require a manual tap when we can observe the home again.
@@ -359,6 +367,11 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         session.status("正在看"+target.title+"的搜索结果")
         val (page,cards)=observeResults(session.log) { attempt ->
             val current=if (attempt==1) p else observe(false)
+            if (target==Store.JD && attempt>1 && current.identity==p.identity &&
+                current.resultQueryMatches(query)!=false && !current.isCartSurface() && !current.detail &&
+                !current.suggestions && !ComparePopup.modal(current) && current.globalSearch &&
+                current.listings().isEmpty() && current.cells.none { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") })
+                throw CompareHold("京东搜索结果仍在加载，请确认后继续","result_moving")
             if (READ_RESULTS !in describe(current).tools || current.identity!=p.identity)
                 throw CompareHold("本次搜索列表已变化","result_changed")
             current to session.readBatch(current,memory.screens+1)

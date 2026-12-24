@@ -147,6 +147,22 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun jdResultRefreshReturnsToTheSameSearchAndChecksIdentityBeforeSpecs() = runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply {
+            planner=true; present=true; marked=true; identityEnabled=true
+            transientResult=true; unstableFrames=1
+        }
+        val (run,harness)=phone.harness("off",false)
+        harness.confirm(run)
+        assertEquals("两边购物车已核对",harness.execute())
+        assertEquals(listOf("selection","rank","page_identity","panel","cart_match"),phone.calls)
+        assertEquals(1,phone.actions.count { it==ReadAction.SUBMIT })
+        assertEquals(1,phone.actions.count { it==ReadAction.DETAIL })
+        assertEquals(1,phone.actions.count { it==ReadAction.PANEL })
+        assertEquals(0,phone.adds+phone.checks)
+        assertEquals(0,phone.mixedFrames)
+    }
+
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var searchLaunches=0
@@ -195,6 +211,9 @@ class CompareHarnessTest {
         var ime=false
         var stuck=false
         var unstableFrames=0
+        var mixedFrames=0
+        var transientResult=false
+        var identityEnabled=false
         var retry=false
         var supplemented=0
         var unknown=false
@@ -265,6 +284,10 @@ class CompareHarnessTest {
                 "list" -> {
                     if (empty) return screen(store,frame,node("无搜索结果",120,450))
                     val rows = mutableListOf(node("综合",32,182))
+                    if (mixedFrames>0) {
+                        mixedFrames--
+                        rows+=node("店内活动",80,260)
+                    }
                     if (header.isNotEmpty()) rows+=node("搜索栏内容 "+header,100,90,600)
                     val order = if (sorted) listOf(2,1) else listOf(1,2)
                     for ((i,num) in order.withIndex()) {
@@ -384,6 +407,7 @@ class CompareHarnessTest {
         override suspend fun cards(site: Store,p: ComparePage,cards: List<Listing>):List<Candidate> {
             if (unstableFrames>0) {
                 unstableFrames--
+                if (transientResult) mixedFrames=2
                 throw CompareHold("moving","result_moving")
             }
             return cards.map { Candidate(it,byteArrayOf(1)) }
@@ -397,6 +421,7 @@ class CompareHarnessTest {
             if (name=="start_compare" && replay) assertEquals("cartReplay",payload.getString("mode"))
             if (planner && name=="start_compare") return JSONObject().put("ok",true)
                 .put("toolPlan",1).put("platformPlan",1).put("platformCalls",0)
+                .put("identityPlan",if (identityEnabled) 1 else 0)
             if (name!="compare_vision") {
                 if (payload.optString("action")=="prepare") {
                     assertTrue(journal.contains(payload.getString("operation")))
@@ -432,6 +457,13 @@ class CompareHarnessTest {
             }
             fun product()=JSONObject().put("shop","跑鞋旗舰店").put("item","X201")
             val value = when (stage) {
+                "page_identity" -> {
+                    assertTrue(identityEnabled)
+                    assertTrue(payload.getJSONObject("context").getBoolean("sheet"))
+                    assertFalse(payload.getJSONObject("context").has("source"))
+                    assertEquals(2,payload.getJSONArray("crops").length())
+                    JSONObject().put("verdict","MATCH")
+                }
                 "selection" -> product().put("qty",2).put("unit","双").put("name","运动鞋").put("query","X201")
                     .put("modelKnown",!unknown).put("origin","selected").put("specs",JSONArray(listOf("黑色","42")))
                 "cart_match" -> product().put("match","same").put("origin","selected").put("qty",2)

@@ -458,9 +458,14 @@ internal class CompareTools(
                 !old.sameResults(current.page,old.listings(),q))
                 throw CompareHold("搜索列表已变化，未滑动","result_changed")
             val recovery=op==ReadAction.RECOVER_SEARCH || op==ReadAction.RETURN_RESULTS
+            if (op==ReadAction.DETAIL && site==Store.JD && query().isNotBlank() &&
+                current.page.resultQueryMatches(query())==false)
+                throw CompareHold("京东搜索词已变，未打开商品","query_unbound")
             val fresh = (if (recovery) SearchBinding.rebind(old,n,current.page,op)
                 else current.page.rebind(old,n,op,q)) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
+                if (op==ReadAction.DETAIL && site==Store.JD)
+                    throw CompareHold("京东商品卡正在刷新，未点击","jd_detail_rebind")
                 return false
             }
             val target=fresh.box()

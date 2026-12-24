@@ -54,6 +54,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var toolPlan=false
     val platformMemory=PlatformMemory()
     var platformPlan=false
+    var identityPlan=false
+    val dismissedAds=mutableSetOf<Int>()
     var navigationPlan=false
     var reviewPlan=false
     var secondOpinion:ReviewOpinion?=null
@@ -61,6 +63,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         toolPlan=reply.optInt("toolPlan")==1 && replay!=null
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
+        identityPlan=target==Store.JD && toolPlan && reply.optInt("identityPlan")==1
         alignPlatformTurns(reply)
         reviewPlan=toolPlan && reply.optInt("reviewPlan")==1
     }

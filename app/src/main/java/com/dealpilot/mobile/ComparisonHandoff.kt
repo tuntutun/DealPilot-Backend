@@ -32,6 +32,7 @@ internal class CandidateVisit {
         // One short tail, anchored at the first zero delta in the confirmed
         // destination. Neither repeated activity signals nor later scrolls renew it.
         var refreshAt:Long?=null
+        var shifted=false
         var deferred=false
         fun initial(at:Long)=at-start in 0L..900L
         fun allows(at:Long)=initial(at) || refreshAt?.let { at-it in 0L..650L }==true
@@ -109,6 +110,19 @@ internal class CandidateVisit {
         return true
     }
 
+    // A single pixel after the detail's initial layout (36be09f63c and
+    // e431c8d06d). This permits finishing a read, never reusing a tap point.
+    fun layoutShift(window:Int,eventAt:Long,now:Long):Boolean {
+        val t=landing ?: return false
+        if (t.site!=Store.JD || t.op!=ReadAction.DETAIL || !t.destination || t.window!=window ||
+            t.stale || t.shifted || t.refreshAt==null || eventAt !in t.last..now ||
+            now-t.start !in 0..2300L || now-eventAt>300) return false
+        t.shifted=true
+        t.last=eventAt
+        t.deferred=true
+        return true
+    }
+
     // A late refresh only permits the pending page read to finish. Its window
     // must still be the one validated by the platform's detail/sheet predicate.
     fun verifyLanding(page:ComparePage) {
@@ -124,14 +138,17 @@ internal class CandidateVisit {
 /** Called only for TYPE_VIEW_SCROLLED. Clicks, text edits and user takeover
  * still use the normal pause path, which cancels this transition. */
 internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy:Int,eventAt:Long,now:Long,
-                                               stop:ComparePlatformStop?):Boolean {
+                                               stop:ComparePlatformStop?,allowShift:Boolean=false):Boolean {
     if (step!=CompareStep.NEXT || candidate==null || current!=target || site!=target ||
         stop!=null || visit.blocked || interrupted || pause.isNotEmpty() || visit.sentRevision!=revision ||
-        dx!=0 || dy!=0) {
+        dx!=0 || dy!=0 && !(allowShift && site==Store.JD && (dy==1 || dy== -1))) {
         visit.cancelLanding()
         return false
     }
-    return visit.passive(target,window,eventAt,now)
+    if (dy==0) return visit.passive(target,window,eventAt,now)
+    if (visit.layoutShift(window,eventAt,now)) return true
+    visit.cancelLanding()
+    return false
 }
 
 /** The run mutex serializes owners. The platform is derived from the current

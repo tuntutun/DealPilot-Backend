@@ -197,8 +197,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             r.passiveCandidateRefresh(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
-                SystemClock.uptimeMillis(),phone.compareSafety.current(r))) {
-            trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy=0")
+                SystemClock.uptimeMillis(),phone.compareSafety.current(r),allowShift=e.action==0 && !window.touching())) {
+            trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy="+e.scrollDeltaY)
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==Store.JD &&
@@ -748,6 +748,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         val stage=when (detail.split(" ").getOrNull(1)) {
                             "selection" -> "读取已选规格"
                             "rank" -> "对照候选商品"
+                            "page_identity" -> "核对京东搜索卡和当前商品"
                             "panel" -> "核对候选规格"
                             "preadd" -> "加购前复核"
                             else -> "核对目标购物车"

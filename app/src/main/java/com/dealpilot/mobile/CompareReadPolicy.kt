@@ -34,7 +34,14 @@ internal fun ComparePage.sameResults(other:ComparePage, cards:List<Listing>, que
     val match=resultQueryMatches(query)
     if (match==false || match!=other.resultQueryMatches(query)) return false
     val current=other.listings().associateBy { it.key }
-    return cards.all { current[it.key]?.node?.box()==it.node.box() }
+    return cards.all {
+        val box=current[it.key]?.node?.box() ?: return@all false
+        val old=it.node.box()
+        // The screen can settle by a pixel during capture. No click uses
+        // these rectangles. Dispatch independently binds a fresh live node.
+        old==box || pkg==Store.JD.pkg && old.width==box.width && old.height==box.height &&
+            old.left==box.left && kotlin.math.abs(old.top-box.top)==1
+    }
 }
 
 /** Retry an observation only. Never include a scroll, a click or a model request in read(). */

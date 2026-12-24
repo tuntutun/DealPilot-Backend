@@ -111,11 +111,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 run.step = CompareStep.PANEL
             }
             CompareStep.PANEL -> {
-                if (target==Store.JD && run.replay!=null) {
-                    val goal=(listOf(product.item)+product.specs+"${product.qty}${product.unit}")
-                        .filter { it.isNotBlank() }.distinct().joinToString(" ")
-                    status("京东第 ${run.index+1} 件 · 正在核对规格\n目标 $goal")
-                } else status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
+                if (target!=Store.JD || run.replay==null)
+                    status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
                 run.visit.guard()
                 panel()
                 run.step = if (run.replay!=null) CompareStep.INVENTORY else CompareStep.TARGET_CART
@@ -215,7 +212,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
 
     // Never persist pixels or carry this observation through a pause. The same
     // agent consumes it immediately in PANEL, before the model request.
-    private data class Bound(val page:ComparePage,val photo:ProductRead?=null)
+    private data class Bound(val page:ComparePage,val photo:ProductRead?=null,val modelChecked:Boolean=false)
     private var resumedSheet:Bound?=null
 
     private fun pending(reason:String):Nothing {
@@ -244,7 +241,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             return result
         }
         fun changed():Nothing = throw CompareHold("商品页面已切换，请回到刚才的详情或跳过","candidate_window_changed")
-        val first=ui.next(target)
+        val first=session.resolveJdPopup(ui.next(target))
+        if (run.identityPlan) {
+            val p=if (canInspectDetail(first)) first else session.resolveJdPopup(ui.next(target))
+            if (first.identity!=p.identity || !canInspectDetail(p)) changed()
+            return verifyIdentity(p)
+        }
         when (val result=assess(first,"tree")) {
             CandidateBinding.Evidence.MATCH -> return Bound(first)
             CandidateBinding.Evidence.PAGE, CandidateBinding.Evidence.MISSING -> Unit
@@ -268,6 +270,52 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         return Bound(fresh,photo)
     }
 
+    // The two pictures belong to the target store. The source item and its
+    // desired options are intentionally absent from this read-only question.
+    private suspend fun verifyIdentity(page:ComparePage):Bound {
+        val revision=run.revision
+        val id=run.candidate!!.getInt("id")
+        val card=current()
+        fun checkPage(p:ComparePage) {
+            run.visit.guard()
+            if (revision!=run.revision || run.candidate?.optInt("id")!=id || !run.visit.detailSent ||
+                run.interrupted || run.pause.isNotBlank() || run.written || run.replay?.locked!=false ||
+                run.replay?.pending?.isNotBlank()==true || p.state.optBoolean("truncated") ||
+                !p.state.optBoolean("screenReady") || p.state.optBoolean("protectedShop") ||
+                ComparePopup.blocking(p) || !sameEvidence(page,p) ||
+                CandidateBinding.productLabels(page)!=CandidateBinding.productLabels(p))
+                throw CompareHold("当前商品已变化，请确认后继续","identity_stale")
+        }
+        checkPage(page)
+        if (run.calls>=10) pending("本轮识别次数不足，无法再核对商品和规格")
+        status("正在对照京东搜索卡和当前商品")
+        val photo=readCandidate(page,true,forceOcr=true)
+        checkPage(session.resolveJdPopup(ui.next(target)))
+        val words=(photo.words+photo.localEvidence.map { it.text })
+            .filter { ComparePage.safeText(it) && !Regex("""[\p{Cc}]|登录|验证|密码|www\.""").containsMatchIn(it) }
+            .distinct().take(32)
+        val context=JSONObject().put("id",id).put("sheet",page.sheet).put("visible",JSONArray(words))
+        val response=model("page_identity",context,listOf(ui.encode(card.photo),ui.encode(photo.crop)))
+        val fresh=session.resolveJdPopup(ui.next(target))
+        checkPage(fresh)
+        val verdict=response.optString("verdict")
+        log("candidate_identity id=$id result=$verdict window=${fresh.window}")
+        when (verdict) {
+            "MATCH" -> return Bound(fresh,photo,true)
+            "DIFFERENT" -> pending("当前商品与刚打开的搜索候选不一致")
+            else -> pending("模型未能核实当前商品与搜索候选一致")
+        }
+    }
+
+    private suspend fun waitDetail(sheet:Boolean=false):ComparePage {
+        val p=ui.waitPage(target) {
+            target==Store.JD && ComparePopup.blocking(it) || canInspectDetail(it) && (!sheet || it.sheet)
+        }
+        val page=session.resolveJdPopup(p)
+        if (canInspectDetail(page) && (!sheet || page.sheet)) return page
+        throw CompareHold("弹窗已关闭，请确认当前商品后继续","jd_detail_changed")
+    }
+
     private fun sameEvidence(before:ComparePage,after:ComparePage)=
         canInspectDetail(after) && before.identity==after.identity && before.sheet==after.sheet &&
             before.selected==after.selected && before.qty==after.qty &&
@@ -280,7 +328,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         visit.guard()
         val resuming=visit.detailSent
         val detail=if (!resuming) {
-            var page=ui.page(target)
+            var page=session.resolveJdPopup(ui.page(target))
             // Only leave a confirmed product when advancing to another candidate.
             // Never back out of an unexpected landing to replay a sent click.
             if (run.index>0) {
@@ -288,26 +336,55 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     if (page.listings().isNotEmpty()) break
                     if (!page.isCartSurface() && !canInspectDetail(page)) break
                     ui.back(target)
-                    page=ui.page(target)
+                    page=session.resolveJdPopup(ui.page(target))
                 }
             }
+            var refreshes=0
+            suspend fun reread(reason:String):ComparePage {
+                if (refreshes++>=3 || visit.detailSent)
+                    throw CompareHold("京东列表仍在变化，未点击，请确认后继续","jd_results_unstable")
+                log("jd_candidate recheck=$refreshes reason=$reason window=${page.window}")
+                val fresh=ui.next(target)
+                if (fresh.identity!=page.identity)
+                    throw CompareHold("京东窗口已切换，请确认搜索列表后继续","jd_results_window")
+                return fresh
+            }
             while (true) {
+                page=session.resolveJdPopup(page)
                 val cards=page.listings()
-                if (cards.isEmpty() || page.resultQueryMatches(product.evidence().getString("query"))==false)
+                if (page.resultQueryMatches(product.evidence().getString("query"))==false)
                     throw CompareHold("请回到刚才的搜索列表再继续")
+                if (cards.isEmpty()) {
+                    if (target!=Store.JD || page.isCartSurface() || page.blocked || page.protected ||
+                        page.detail && !page.resultsHeader || page.suggestions)
+                        throw CompareHold("请回到刚才的搜索列表再继续")
+                    page=reread("list_loading")
+                    continue
+                }
                 val item=cards.singleOrNull { it.key==wanted.key }
+                    ?: if (run.identityPlan) CandidateBinding.refreshedCard(wanted,cards) else null
                 if (item!=null) {
-                    if (!ui.dispatchVisit(target,page,ReadAction.DETAIL,item.node) {
-                        log("candidate_dispatch $tag op=detail count=1")
-                    }) throw CompareHold("商品卡片已变，未点击，请核对后继续")
+                    try {
+                        if (!ui.dispatchVisit(target,page,ReadAction.DETAIL,item.node) {
+                            log("candidate_dispatch $tag op=detail count=1")
+                        }) throw CompareHold("商品卡片已变，未点击，请核对后继续")
+                    } catch (e:CompareHold) {
+                        if (target!=Store.JD || visit.detailSent || e.observation!="jd_detail_rebind") throw e
+                        page=reread("rebind")
+                        continue
+                    }
                     break
+                }
+                if (target==Store.JD && refreshes<2 && visit.moves==0) {
+                    page=reread("candidate_missing")
+                    continue
                 }
                 if (visit.moves>=2 || page.scrollNode(false)==null) throw CompareNext("原商品卡片已变化")
                 visit.moves++
                 if (!ui.act(target,page,ReadAction.BACKWARD)) throw CompareNext("原商品卡片已变化")
                 page=ui.next(target)
             }
-            ui.waitPage(target,::canInspectDetail)
+            waitDetail()
         } else {
             val bound=recoverCandidate(wanted)
             if (visit.panelSent && !bound.page.sheet)
@@ -323,7 +400,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             if (!ui.dispatchVisit(target,detail,ReadAction.PANEL,button) {
                 log("candidate_dispatch $tag op=panel count=1")
             }) throw CompareHold("未能打开规格，请核对商品后手动展开")
-            ui.waitPage(target) { it.sheet && canInspectDetail(it) }
+            waitDetail(sheet=true)
             visit.cancelLanding()
         } else if (resuming && !detail.sheet && run.replay!=null) {
             pending("未找到安全的规格入口")
@@ -334,11 +411,18 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     private suspend fun panel(extra:Bound?=null) {
         val listing=current().listing
         val resumed=run.visit.detailSent && run.visit.sentRevision!=run.revision
-        val bound=extra ?: if (resumed) resumedSheet ?: recoverCandidate(listing) else Bound(ui.page(target))
+        val first=extra ?: resumedSheet ?: if (resumed) recoverCandidate(listing) else Bound(session.resolveJdPopup(ui.page(target)))
         resumedSheet=null
+        val bound=if (run.identityPlan && !first.modelChecked && extra==null && first.page.sheet &&
+            canInspectDetail(first.page)) verifyIdentity(first.page) else first
         val p=bound.page
         if (!canInspectDetail(p)) throw CompareHold("请回到候选商品详情再继续")
         if (run.replay!=null && !p.sheet) pending("未看到目标商品规格")
+        if (target==Store.JD && run.replay!=null && extra==null) {
+            val goal=(listOf(product.item)+product.specs+"${product.qty}${product.unit}")
+                .filter { it.isNotBlank() }.distinct().joinToString(" ")
+            status("京东第 ${run.index+1} 件 · 正在核对规格\n目标 $goal")
+        }
         val picture=bound.photo ?: readCandidate(p,resumed)
         val options = p.options()
         val controls = JSONArray(options.mapIndexed { i,n ->
@@ -363,9 +447,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         if (CompareResult.conflicts(run.selection!!.specs(),item.specs())) throw CompareNext("没有原选尺码")
         if (listing.shop.isNotBlank() && item.getString("shop").isNotBlank() &&
             CandidateBinding.shopKey(listing.shop) != CandidateBinding.shopKey(item.getString("shop"))) throw CompareNext("详情店铺已变")
-        val refreshed = ui.page(target)
+        val refreshed = session.resolveJdPopup(ui.page(target))
         if (!sameEvidence(p,refreshed)) throw CompareHold("商品详情已更新，请核对页面后继续","candidate_window_changed")
-        if (resumed || extra!=null) {
+        if (run.identityPlan) {
+            if (ComparePopup.blocking(refreshed) || CandidateBinding.productLabels(p)!=CandidateBinding.productLabels(refreshed))
+                pending("核对期间商品信息发生变化")
+        } else if (resumed || extra!=null) {
             if (picture.localEvidence.isNotEmpty() && CandidateBinding.anchors(p)!=CandidateBinding.anchors(refreshed))
                 pending("核对期间商品信息发生变化")
             val result=CandidateBinding.inspect(listing,refreshed,picture.localEvidence)

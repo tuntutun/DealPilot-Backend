@@ -149,7 +149,17 @@ class CompareWindowReadTest {
         assertFalse(original.sameResults(results(node("安全验证",0,0)),cards,"小米手环"))
         val moved=results()
         val first=moved.listings().first()
-        first.node.getJSONObject("bounds").put("top",first.node.box().top+10)
+        val card=first.node.box()
+        first.node.getJSONObject("bounds").put("top",card.top+1).put("bottom",card.bottom+1)
+        // Moving the parent alone clips the title. Only an intact card qualifies.
+        assertFalse(original.sameResults(moved,cards,"小米手环"))
+        for (child in moved.nodes.filter { it.optString("parentRef")==first.node.getString("ref") }) {
+            val r=child.box()
+            child.getJSONObject("bounds").put("top",r.top+1).put("bottom",r.bottom+1)
+        }
+        assertTrue(original.sameResults(moved,cards,"小米手环"))
+        assertNull(moved.rebind(original,cards.first().node,ReadAction.DETAIL,""))
+        first.node.getJSONObject("bounds").put("top",card.top+10).put("bottom",card.bottom)
         assertFalse(original.sameResults(moved,cards,"小米手环"))
     }
 

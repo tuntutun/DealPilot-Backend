@@ -428,6 +428,39 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.vision('rank', 1, context, ranked, 3)['ok'])
         self.assertFalse(self.vision('platform', 1, results, output, 0)['ok'])
 
+    def test_jd_identity_only_compares_ranked_card_to_current_product(self):
+        self.assertEqual(1, self.admit()['identityPlan'])
+        context = dict(id=1, visible=['卡骆驰 215014', '深蓝色 40'], sheet=True)
+        verdict = dict(verdict='MATCH')
+        self.assertFalse(self.vision('page_identity', 0, context, verdict)['ok'])
+        source = self.vision('selection', 0, *self.source())['result']
+        self.control('target', 1)
+        cards = [dict(id=1, title='卡骆驰 215014 黑色 43 420元', shop='官方旗舰店')]
+        ranked = dict(items=[dict(id=1, match='near', reason='配色待核', evidence='215014', needsEvidence=True)])
+        self.assertTrue(self.vision('rank', 1, dict(source=source, cards=cards), ranked)['ok'])
+        self.ark.answer.reset_mock()
+        for changed in (dict(id=2), dict(id=True), dict(visible=['配送至']), dict(sheet=1),
+                        dict(source=source), dict(x=3), dict(visible=['a']*33)):
+            self.assertFalse(self.vision('page_identity', 1, dict(context, **changed), verdict)['ok'])
+        self.assertFalse(self.vision('page_identity', 1, context, verdict, 1)['ok'])
+        self.ark.answer.assert_not_called()
+        result = self.vision('page_identity', 1, context, verdict)
+        self.assertEqual(verdict, result['result'])
+        self.assertEqual(3, result['calls'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual('compare_page_identity', request['role'])
+        self.assertEqual(2, len(request['images']))
+        self.assertEqual(dict(title=cards[0]['title'], shop=cards[0]['shop'], visible=context['visible']), request['input'])
+        self.assertFalse(self.vision('page_identity', 1, context, verdict)['ok'])
+        self.assertEqual('panel', self.session.phase)
+        self.assertIsNone(self.session.plan)
+        self.assertIsNone(self.session.chosen)
+        self.assertFalse(self.control('prepare', 1, kind='check', candidate=1, target='jd',
+                                      qty=1, operation='e'*32)['ok'])
+        extra = self.vision('page_identity', 1, dict(context, sheet=False), dict(verdict='MATCH', action='click'))
+        self.assertFalse(extra['ok'])
+        self.assertIsNone(self.session.plan)
+
     def test_navigation_replan_is_fenced_read_only_and_carries_no_cart_or_query(self):
         reply = self.admit()
         self.assertEqual((1, 1), (reply['navigationPlan'], reply['reviewPlan']))

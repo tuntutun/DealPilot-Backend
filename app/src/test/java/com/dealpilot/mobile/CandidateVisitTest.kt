@@ -23,6 +23,9 @@ class CandidateVisitTest {
         var visibleShop=shop
         var ocrTitle=""
         var reads=0
+        var rebindFailures=0
+        var popup:ComparePage?=null
+        var closeWorks=true
         var onCapture:()->Unit={}
         var onFresh:()->Unit={}
         override suspend fun next(store:Store):ComparePage {
@@ -56,6 +59,7 @@ class CandidateVisitTest {
 
         override fun page(store:Store):ComparePage {
             assertEquals(site,store)
+            popup?.let { return it }
             return when (scene) {
                 Scene.LIST,Scene.MOVED -> screen(site,++frame,node("综合",32,180),
                     node("",20,320,900,480,true),
@@ -78,6 +82,10 @@ class CandidateVisitTest {
         override suspend fun dispatchVisit(site:Store,old:ComparePage,op:ReadAction,node:JSONObject,
                                            accepted:()->Unit):Boolean {
             assertEquals(this.site,site)
+            if (rebindFailures>0) {
+                rebindFailures--
+                throw CompareHold("卡片刷新","jd_detail_rebind")
+            }
             assertSame(if (op==ReadAction.DETAIL) old.listings().single().node else old.find(ReadAction.PANEL),node)
             actions+=op
             accepted() // Android accepted the click, then the animation wait was cancelled.
@@ -127,8 +135,13 @@ class CandidateVisitTest {
             }
         }
 
-        override suspend fun act(site:Store, old:ComparePage, op:ReadAction, n:JSONObject?, q:String):Boolean =
-            error("unexpected action $op")
+        override suspend fun act(site:Store, old:ComparePage, op:ReadAction, n:JSONObject?, q:String):Boolean {
+            assertEquals(ReadAction.DISMISS_AD,op)
+            assertSame(old.find(op),n)
+            actions+=op
+            if (closeWorks) popup=null
+            return true
+        }
         override suspend fun back(site:Store) = error("unexpected back")
         override suspend fun launch(store:Store) = error("unexpected launch")
         override suspend fun product(site:Store,p:ComparePage):ProductRead = error("unexpected product read")
@@ -284,6 +297,103 @@ class CandidateVisitTest {
             assertEquals(listOf(ReadAction.DETAIL),phone.actions)
             assertEquals(1,phone.reads)
         }
+    }
+
+    @Test fun jdNumericItemIsComparedByTheModelBeforeThePanel()=runBlocking {
+        for (choice in listOf("MATCH","UNCERTAIN","DIFFERENT","CHANGED")) {
+            val phone=Phone(Store.JD,ReadAction.DETAIL,"卡骆驰暖棉鞋 215014 蓝 40 420元","官方旗舰店")
+            phone.task.identityPlan=true
+            phone.interrupted()
+            phone.scene=Scene.SHEET
+            phone.task.pause=""
+            phone.visibleTitle="卡骆驰 215014"
+            phone.ocrTitle="215014 深蓝色-410 40"
+            val stages=mutableListOf<String>()
+            val agent=JdReproductionAgent(ComparisonSession(phone.task,phone,{ method,req ->
+                assertEquals("compare_vision",method)
+                val stage=req.getString("stage")
+                stages+=stage
+                val context=req.getJSONObject("context")
+                assertEquals(2,req.getJSONArray("crops").length())
+                val result=when (stage) {
+                    "page_identity" -> {
+                        assertEquals(7,context.getInt("id"))
+                        assertFalse(context.has("source"))
+                        assertTrue(context.getBoolean("sheet"))
+                        assertTrue(context.getJSONArray("visible").toString().contains("215014"))
+                        if (choice=="CHANGED") phone.scene=Scene.WRONG_SHEET
+                        JSONObject().put("verdict",if (choice=="CHANGED") "MATCH" else choice)
+                    }
+                    "panel" -> JSONObject().put("match","near").put("needsEvidence",true)
+                        .put("item","215014").put("specs",JSONArray(listOf("43")))
+                        .put("shop","官方旗舰店").put("optionIds",JSONArray())
+                    else -> error(stage)
+                }
+                JSONObject().put("calls",2+stages.size).put("result",result)
+            },{},{}))
+            try {
+                agent.executeStep()
+                assertEquals("MATCH",choice)
+                agent.executeStep()
+                assertEquals(CompareStep.INVENTORY,phone.task.step)
+                assertFalse(phone.task.replay!!.verified)
+            } catch (e:CompareExit) {
+                assertTrue(choice in listOf("DIFFERENT","UNCERTAIN"))
+                assertNull(phone.task.replay!!.plan)
+            } catch (e:CompareHold) {
+                assertEquals("CHANGED",choice)
+                assertEquals("identity_stale",e.observation)
+            }
+            assertEquals(if (choice=="MATCH") listOf("page_identity","panel") else listOf("page_identity"),stages)
+            assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+            assertEquals(1,phone.reads)
+            assertFalse(phone.task.written)
+        }
+    }
+
+    @Test fun jdResultPopupGetsOneVerifiedCloseAndUnsentCardCanRebind()=runBlocking {
+        fun modal(label:String)=screen(Store.JD,1,node("综合",30,100),
+            node("",50,300,900,1050).put("className","Dialog"),
+            node(label,125,450,420,70).put("parentRef","n1"),
+            node("关闭",780,350,60,60,true).put("parentRef","n1"))
+        val phone=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal("广告"); rebindFailures=2 }
+        phone.interrupted()
+        assertEquals(listOf(ReadAction.DISMISS_AD,ReadAction.DETAIL),phone.actions)
+        val stuck=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal("广告"); closeWorks=false }
+        repeat(2) { assertEquals("jd_popup_pending",stuck.resumeAndHold().observation) }
+        assertEquals(listOf(ReadAction.DISMISS_AD),stuck.actions)
+        for (label in listOf("授权","隐私协议","未知提示","支付","确认订单")) {
+            val protected=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal(label) }
+            protected.resumeAndHold()
+            assertTrue(protected.actions.isEmpty())
+        }
+        val changing=Phone(Store.JD,ReadAction.DETAIL).apply { rebindFailures=6 }
+        assertEquals("jd_results_unstable",changing.resumeAndHold().observation)
+        assertTrue(changing.actions.isEmpty())
+    }
+
+    @Test fun priceRefreshRequiresOneUniqueSameShopAndItem() {
+        val card=Listing("店铺粉丝12万官方旗舰店","卡骆驰暖棉鞋 215014 蓝 40 420元,360元,PLUS价",JSONObject())
+        val fresh=card.copy(shop="官方旗舰店",title="卡骆驰暖棉鞋 215014 蓝 40 421元,次日达")
+        assertSame(fresh,CandidateBinding.refreshedCard(card,listOf(fresh)))
+        assertNull(CandidateBinding.refreshedCard(card,listOf(fresh,fresh.copy())))
+        assertNull(CandidateBinding.refreshedCard(card,listOf(fresh.copy(shop="其他专卖店"))))
+        assertNull(CandidateBinding.refreshedCard(card,listOf(fresh.copy(title=fresh.title.replace("215014","215015")))))
+    }
+
+    @Test fun nativeSkuDialogStaysOpenAndAnOverlaidDialogStillBlocks() {
+        val sku=screen(Store.JD,1,node("",0,340,1000,1660).put("className","SkuDialog"),
+            node("尺码",100,680).put("parentRef","n0"),
+            node("数量",100,1380).put("parentRef","n0"),
+            node("加入购物车",100,1700,700,100,true).put("parentRef","n0"))
+        assertTrue(sku.sheet)
+        assertFalse(ComparePopup.blocking(sku))
+        assertNull(sku.find(ReadAction.DISMISS_AD))
+        val other=node("",60,300,820,850).put("className","Dialog").put("ref","another")
+        sku.state.getJSONArray("targets").put(other)
+        val covered=ComparePage(sku.state,2)
+        assertTrue(ComparePopup.blocking(covered))
+        assertNull(covered.find(ReadAction.DISMISS_AD))
     }
 
     @Test fun recoveredSheetReusesVerifiedImageForExactlyOnePanelRequest()=runBlocking {
