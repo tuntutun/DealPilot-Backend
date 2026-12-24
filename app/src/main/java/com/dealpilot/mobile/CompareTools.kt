@@ -68,6 +68,7 @@ internal interface ComparePort : ReplayPort {
     suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation
     suspend fun cartEvidence(site: Store, progress: (String)->Unit, entry:ComparePage?=null): CartEvidence =
         error("Cart evidence unavailable")
+    suspend fun cartScene(site:Store,entry:ComparePage):CartScene = error("Cart scene unavailable")
     fun pendingCartRead(site:Store):Boolean=false
     suspend fun cartTotal(site: Store, row: SkuRow): Long? = error("Cart observation unavailable")
     fun encode(bytes: ByteArray): String = CompareImages.encoded(bytes)
@@ -569,6 +570,13 @@ internal class CompareTools(
                         view.text?.toString()!=q || view.actionList.none { it.id==enter }) return false
                     enter
                 }
+                ReadAction.PANEL -> {
+                    if (fresh.optBoolean("skuPopup") && !view.canOpenPopup()) return false
+                    if (fresh.optBoolean("skuExpand")) {
+                        if (view.actionList.none { it.id==AccessibilityNodeInfo.ACTION_EXPAND }) return false
+                        AccessibilityNodeInfo.ACTION_EXPAND
+                    } else AccessibilityNodeInfo.ACTION_CLICK
+                }
                 ReadAction.TYPE -> null // Shared editor dispatch below.
                 ReadAction.FOCUS -> AccessibilityNodeInfo.ACTION_FOCUS
                 ReadAction.FORWARD -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
@@ -746,10 +754,9 @@ internal class CompareTools(
             if (CartSku.panel(lines+native,p.width,p.height)!=null) throw CompareHold("请先收起规格面板")
             mask.selectedRow(p.cells+lines,p.width,p.height)
             mask.footer(p.cells+lines,p.width,p.height,false)
-            val cells=CompareImages.cart(image,lines,p,mask)
+            val cells=CompareImages.cart(image,lines,p,mask,bridge::imageText)
             val labels=native.filter { it.y<p.height*.23 && it.label.contains("购物车") }
-            val found=CartSku.inventory(site,p.width,p.height,cells+mask.visible(localQty(image,p,cells))+labels,
-                { CartSku.stepper(p.width,p.height,it,image::getPixel) }) {
+            val found=CartSku.inventory(site,p.width,p.height,cells+labels) {
                 CartSpecArrow.find(p.width,p.height,it.rect,image::getPixel)
             }
             for (mark in found.rows) {
@@ -762,8 +769,8 @@ internal class CompareTools(
     }
 
     override suspend fun inventory(site: Store, target: CartTarget): Inventory {
-        val hint=if (site==Store.JD) JdCartHint(target) else null
-        val scan=CartScan(target,jd=hint!=null)
+        val hint=JdCartHint(target)
+        val scan=CartScan(target,store=site)
         for (i in 0..11) {
             val frames=CartReadSequence(site)
             val p=cartObservation(site,"inventory")
@@ -787,8 +794,8 @@ internal class CompareTools(
             delay(90)
             val snapshot=live(site)
             val p=snapshot.page
-            if (p.binding(target,sheet.options,sheet.proof)!=sheet) return false
-            val button=p.addButton() ?: return false
+            if (p.binding(target,sheet.options,sheet.proof,sheet.fromPicker)!=sheet) return false
+            val button=p.addButton(sheet.fromPicker) ?: return false
             val box=button.box()
             if (service.compareCovered(p.state,box)) return false
             val view=snapshot.views[button.getString("ref")] ?: return false
@@ -813,7 +820,7 @@ internal class CompareTools(
 
     override suspend fun checkOne(site: Store, target: CartTarget, mark: CartMark): Boolean {
         val p=page(site)
-        if (mark.checked || !target.owns(mark.row) || target.qty!=mark.row.qty ||
+        if (mark.checked || !target.owns(mark.row) ||
             !target.matches(listOf(mark.row.title,mark.row.sku))) return false
         val read=CartScan(target).accept(slice(site,p)) ?: return false
         if (read.selected!=0 || read.mark!=mark) return false
@@ -836,9 +843,6 @@ internal class CompareTools(
 
     private data class RowFrame(val info: SkuRow, val crop: ByteArray,
                                 val titles: List<String>)
-    private fun localQty(image:Bitmap,p:ComparePage,lines:List<Cell>)=
-        cartQuantityCells(image,p,lines) { bridge.imageText(it) }
-
     private fun focusedTotal(site: Store, p: ComparePage, image: Bitmap, words: List<Cell>): Long? {
         val bottom=words.singleOrNull { it.y>p.height*.74 && it.x>p.width*.6 && it.text.contains("结算") } ?: return null
         val top=bottom.y-p.height/18
@@ -858,6 +862,20 @@ internal class CompareTools(
         } finally { part.recycle() }
     }
 
+    override suspend fun cartScene(site:Store,entry:ComparePage):CartScene {
+        if (!entry.isCartSurface() || entry.protected || entry.blocked || ComparePopup.blocking(entry))
+            throw CompareHold("请在购物车露出勾选商品","cart_scene_unavailable")
+        return capture(site,entry,true,CartReadSequence(site),cartRow=true) { image,lines,mask ->
+            val words=lines+entry.cells
+            if (CartSku.panel(lines+mask.visible(entry.cells),entry.width,entry.height)!=null)
+                throw CompareHold("请先收起购物车的规格弹层")
+            val cells=CompareImages.cart(image,lines,entry,mask)
+            CartScene.prepare(site,entry.window,entry.width,entry.height,cells,
+                { CartSpecArrow.find(entry.width,entry.height,it.rect,image::getPixel) },
+                { area -> CompareImages.crop(image,area,words,limit=1152) })
+        }
+    }
+
     private suspend fun row(site: Store, p: ComparePage, photo: Boolean, frames:CartReadSequence,
                             quote: Boolean=false, afterReturn:Boolean=false): RowFrame {
         if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate"))
@@ -868,26 +886,27 @@ internal class CompareTools(
                 throw CompareHold("请先收起规格面板，露出已勾选的商品",if (afterReturn) "sheet_loading" else "")
             mask.selectedRow(p.cells+lines,p.width,p.height)
             mask.footer(p.cells+lines,p.width,p.height,quote)
-            val cells=CompareImages.cart(image,lines,p,mask)
-            fun find(words: List<Cell>) = CartSku.locate(site,p.width,p.height,words,
-                { n -> CartSku.stepper(p.width,p.height,n,image::getPixel) }) { spec ->
-                CartSpecArrow.find(p.width,p.height,spec.rect,image::getPixel)
-            }
-            val item=try { find(cells) } catch (missing: CompareHold) {
-                mask.missing(missing,p.cells+lines,p.width,p.height)
-                if (!missing.observation.startsWith("row_missing ")) throw missing
-                val extras=mask.visible(checkedQuantityCells(image,p,cells,bridge::imageText))
-                try {
-                    if (extras.isEmpty()) throw missing
-                    find(cells+extras)
-                } catch (failed:CompareHold) {
-                    if (quote || afterReturn || failed.restart || !failed.observation.startsWith("row_missing ")) throw failed
-                    throw CompareHold(failed.hint,failed.observation,
-                        missingRow=MissingRow.from(p,mask,cells+extras))
-                }
+            val cells=CompareImages.cart(image,lines,p,mask,bridge::imageText)
+            val arrow={ spec:Cell -> CartSpecArrow.find(p.width,p.height,spec.rect,image::getPixel) }
+            val item=try {
+                val focus=cartFlow.focused(site)
+                if (focus!=null) {
+                    if (!quote && !afterReturn && focus.window!=p.window)
+                        throw CompareHold("重新核对当前购物车","focus_window")
+                    focus.bind(p.width,p.height,cells,arrow)
+                } else CartSku.locate(site,p.width,p.height,cells,arrow)
+            } catch (failed:CompareHold) {
+                mask.missing(failed,p.cells+lines,p.width,p.height)
+                if (quote || afterReturn || failed.restart || !failed.observation.startsWith("row_missing ")) throw failed
+                throw CompareHold(failed.hint,failed.observation,
+                    missingRow=MissingRow.from(p,mask,cells))
             }
             mask.row(item,p.width,p.height)
-            val clip=if (photo) CompareImages.crop(image,item.crop,lines+p.cells) else ByteArray(0)
+            val clip=if (item.summaryOnly && afterReturn) {
+                val area=item.arrow
+                CompareImages.crop(image,Box(item.crop.left,maxOf(item.crop.top,area.top-p.height/60),
+                    item.crop.right,item.crop.bottom),lines+p.cells)
+            } else if (photo) CompareImages.crop(image,item.crop,lines+p.cells) else ByteArray(0)
             val total=if (quote && item.total==null) focusedTotal(site,p,image,cells) else item.total
             val titles=if (photo) native.filter { c ->
                 c.rect.overlaps(item.crop) && c.y in item.crop.top..item.arrow.y &&
@@ -946,6 +965,7 @@ internal class CompareTools(
     override suspend fun openCartVisit(site:Store,frame:CartFrame,kind:CartVisit,sent:()->Unit) {
         val screen=frame.page
         val item=frame.row
+        check(!item.summaryOnly)
         val title=kind==CartVisit.TITLE
         val box=if (title) item.titleBox ?: throw CompareHold("没能定位该行商品名称，请让标题完整露出") else item.arrow
         val label=if (title) "商品名称" else "灰色规格箭头"
@@ -1071,10 +1091,10 @@ internal class CompareTools(
         val visual = capture(site,p,true) { picture, lines, mask ->
             mask.selectedRow(p.cells+lines,p.width,p.height)
             mask.footer(p.cells+lines,p.width,p.height,true)
-            CartReader.read(p.frame,site,target,CompareImages.cart(picture,lines,p,mask),p.width,p.height)
+            CartReader.read(p.frame,site,target,CompareImages.cart(picture,lines,p,mask,bridge::imageText),p.width,p.height)
         }
         if (read.note == "请只勾选这件商品" && p.cells.any { it.checked != null } ||
-            read.note.startsWith("车里有")) return read
+            read.note == "底部结算件数与目标不一致") return read
         return if (visual.cents != null || read.note == "还没确认车里有没有" ||
             visual.note == "请只勾选这件商品") visual else read
     }

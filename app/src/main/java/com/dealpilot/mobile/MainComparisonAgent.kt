@@ -42,7 +42,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 run.reference = ui.encode(evidence.rowPhoto)
                 val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
                 suspend fun identify():JSONObject {
-                    status("正在核对"+source.title+"的商品名称、已选规格和件数")
+                    status("正在核对"+source.title+"商品和已选规格 · 底部结算"+row.qty+"件")
                     return turn("selection",cartContext(evidence),images,false).result
                 }
                 var selected=identify()

@@ -94,7 +94,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     }
 
     private suspend fun foreground(raw:ComparePage):ComparePage {
-        if (target!=Store.JD || !run.popupPlan && !state.submitted || !ComparePopup.modal(raw)) return raw
+        if (target!=Store.JD && !run.cartVision || !run.popupPlan && !state.submitted || !ComparePopup.modal(raw)) return raw
         plan.clear()
         discardInspection()
         // A pending correction belongs to the interrupted request only.

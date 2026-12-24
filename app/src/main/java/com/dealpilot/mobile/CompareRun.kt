@@ -51,6 +51,27 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         step=CompareStep.OPEN
         return true
     }
+    private var observingWindow:Int?=null
+    private var shifted=false
+    suspend fun <T:Any> observeCurrent(page:ComparePage,read:suspend ()->T):T? {
+        if (!cartVision) return read()
+        check(observingWindow==null)
+        observingWindow=page.window
+        shifted=false
+        return try { read().takeUnless { shifted } } finally { observingWindow=null }
+    }
+    // Only a passive scroll during a read-only model turn can invalidate an
+    // observation. This never swallows an input or a pending write receipt.
+    fun invalidateOnScroll(site:Store?,window:Int,input:Boolean,dx:Int,dy:Int):Boolean {
+        if (input || site!=current || window<0 || observingWindow!=window || pause.isNotEmpty() ||
+            interrupted || !cartVision || replay?.pending?.isNotBlank()==true ||
+            step !in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET,CompareStep.NEXT,CompareStep.PANEL)) return false
+        if (dx!=0 || dy!=0) shifted=true
+        return true
+    }
+
+    var cartVision=false
+        private set
     var toolPlan=false
     val platformMemory=PlatformMemory()
     var platformPlan=false
@@ -63,9 +84,10 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var secondOpinion:ReviewOpinion?=null
     fun capabilities(reply:JSONObject) {
         toolPlan=reply.optInt("toolPlan")==1 && replay!=null
+        cartVision=toolPlan && reply.optInt("cartVision")==1
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
-        popupPlan=target==Store.JD && platformPlan && reply.optInt("popupPlan")==1
+        popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
         identityPlan=target==Store.JD && toolPlan && reply.optInt("identityPlan")==1
         alignPlatformTurns(reply)
         reviewPlan=toolPlan && reply.optInt("reviewPlan")==1
@@ -122,7 +144,10 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision).put("instance",instance)
     fun skip(reason: String) {
         check(canSkip)
-        replay?.apply { plan=null; proof=null; labels=emptyList(); note="未加购" }
+        replay?.apply {
+            plan=null; proof=null; viaPicker=false; pickerWindow=null; replanOptions=false
+            labels=emptyList(); note="未加购"
+        }
         lastSkip = "第${index+1}件，$reason"
         secondNote = reason
         visit.reset()

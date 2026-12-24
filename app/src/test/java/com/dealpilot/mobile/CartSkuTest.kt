@@ -67,7 +67,7 @@ class CartSkuTest {
         val pixels=IntArray(192*2079) { image.getRGB(it%192,277+it/192) }
         val checks=CompareCartChecks.detect(1280,2772,pixels,192,277)
         val words=CompareImages.ocr(shot.getJSONArray("words"))
-        // Historical full-frame OCR missed the quantity. Supply a separate local quantity read.
+        // This recorded frame has a readable checkout count and no row chip in OCR.
         val qty=Cell("×1",Box(1150,570,1220,650))
         fun read(cells:List<Cell>)=CartSku.locate(Store.TB,1280,2772,cells) {
             CartSpecArrow.find(1280,2772,it.rect,image::getRGB)
@@ -77,21 +77,20 @@ class CartSkuTest {
         assertEquals(949900L,item.total)
         assertTrue(item.crop.bottom<740)
         assertFails { read(words+qty) }
-        assertFails { read(words+checks) }
-        try { read(words+checks+qty.copy(text="×2")); fail("count") }
-        catch (e:CompareHold) { assertTrue(e.observation.startsWith("count_mismatch")) }
+        assertEquals(1,read(words+checks).qty)
+        assertEquals(1,read(words+checks+qty.copy(text="×2")).qty)
+        assertFails { read(words.filterNot { "结算" in it.text }+checks+qty) }
         try { read(words+checks+qty+Cell("已选复选框",Box(40,1800,85,1845),true)); fail("extra") }
         catch (e:CompareHold) { assertTrue(e.observation.startsWith("extra_check")) }
     }
 
-    @Test fun recordedJdGreyBarUsesActualStepperAndRefusesMissingDecimal() {
+    @Test fun recordedJdUsesCheckoutAndRefusesMissingDecimal() {
         val shot=JSONObject(javaClass.getResourceAsStream("/cart-053/evidence.json")!!.bufferedReader().readText())
         val image=Recorded("cart-053/selected.png")
         val pixels=IntArray(192*2079) { image.getRGB(it%192,277+it/192) }
         val checks=CompareCartChecks.detect(1280,2772,pixels,192,277)
         val words=CompareImages.ocr(shot.getJSONArray("words"))
-        val item=CartSku.locate(Store.JD,1280,2772,words+checks,
-            { CartSku.stepper(1280,2772,it,image::getRGB) }) {
+        val item=CartSku.locate(Store.JD,1280,2772,words+checks) {
             CartSpecArrow.find(1280,2772,it.rect,image::getRGB)
         }
         assertEquals(1,item.qty)
@@ -101,6 +100,39 @@ class CartSkuTest {
         assertEquals(1078800L,CartSku.fallbackTotal(Store.JD,words,1280,2772,zoom))
         assertNull(CartSku.fallbackTotal(Store.JD,words,1280,2772,words))
         assertNull(CartSku.fallbackTotal(Store.JD,words,1280,2772,zoom+zoom.last()))
+    }
+
+    @Test fun firstImageLocatorUsesTheRealJdArrowAndCheckoutWithChangedOcrLayout() {
+        val shot=JSONObject(javaClass.getResourceAsStream("/cart-053/evidence.json")!!.bufferedReader().readText())
+        val image=Recorded("cart-053/selected.png")
+        val w=image.width
+        val h=image.height
+        val pixels=IntArray(192*2079) { image.getRGB(it%192,277+it/192) }
+        val check=CompareCartChecks.detect(w,h,pixels,192,277).single()
+        val words=CompareImages.ocr(shot.getJSONArray("words"))
+        val spec=words.single { "冰川蓝色" in it.text }
+        val original=words.single { "iPhone" in it.text }
+        fun arrow(c:Cell)=CartSpecArrow.find(w,h,c.rect,image::getRGB)
+        // Change only OCR inputs. Do not present these variants as real phone captures.
+        for (title in listOf(original.text,"国家补贴 小米手机","国家补贴 运动鞋")) {
+            for (dy in listOf(check.y-spec.y,115,116)) {
+                val b=check.rect
+                val offset=spec.y+dy-check.y
+                val moved=check.copy(rect=Box(b.left,b.top+offset,b.right,b.bottom+offset))
+                val cells=words.map { if (it==original) it.copy(text=title) else it }+moved+
+                    Cell("",Box(47,609,93,651),true)+Cell("品牌官方旗舰店",Box(155,608,471,652))
+                val scene=CartScene.prepare(Store.JD,7,w,h,cells,::arrow) { byteArrayOf(1) }
+                fun id(c:Cell)=scene.parts.indexOfFirst { it.cell==c }+1
+                val result=JSONObject().put("action","OPEN_SPEC")
+                    .put("title",id(original.copy(text=title))).put("spec",id(spec)).put("mark",id(moved))
+                val focus=requireNotNull(scene.choice(result))
+                val row=focus.bind(w,h,cells,::arrow)
+                assertEquals(title,row.title)
+                assertEquals(1,row.qty)
+                assertEquals(spec.text,row.sku)
+                assertEquals(arrow(spec),row.arrow)
+            }
+        }
     }
 
     @Test fun recordedJdAppearanceHeadingAndConfirmationBoundTheReadOnlyCrop() {

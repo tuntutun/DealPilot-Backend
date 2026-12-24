@@ -71,7 +71,8 @@ class CompareRulesTest {
         assertNotNull(check.accept(read(sampleCart(Store.JD,4)),3))
     }
     @Test fun rejectsMixedSelectionWrongRowOrInventedAmount() {
-        for(p in listOf(sampleCart(Store.JD,1,qty=1),sampleCart(Store.JD,2,count=3),sampleCart(Store.JD,3,selected=false),
+        assertEquals(119800L,read(sampleCart(Store.JD,1,qty=1)).cents)
+        for(p in listOf(sampleCart(Store.JD,2,count=3),sampleCart(Store.JD,3,selected=false),
             sampleCart(Store.JD,4,sku="曜石黑 EU421"),sampleCart(Store.JD,5,sku="曜石黑 EU41"),
             sampleCart(Store.JD,6,"1.235"), sampleCart(Store.JD,7,"起99.9"),sampleCart(Store.JD,8,"100",2,2,"曜石黑 EU42",true,
                 node("合计：￥102",330,1780)))) assertNull(p.frame.toString(),read(p).cents)

@@ -203,6 +203,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     /** The coordinate comes only from two independent local cart observations. No model coordinates. */
     internal suspend fun openCartSpec(site: Store, prior: ComparePage, current: ComparePage,
                                       row: SkuRow, guard: () -> Unit, onDispatch: () -> Unit): Boolean {
+        if (row.summaryOnly) return false
         val arrow=row.arrow
         fun allowed(p: ComparePage) = p.pkg==site.pkg && p.identity==prior.identity && !p.blocked && !p.protected &&
             (p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")) && !p.sheet &&
@@ -696,6 +697,10 @@ class PhoneAccessibilityService : AccessibilityService() {
                     .put("selected", node.isSelected).put("checked", if (node.isCheckable) node.isChecked else JSONObject.NULL)
                     .put("value", node.text?.toString()).put("enabled", node.isEnabled)
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
+                if (node.isClickable && (SelectedSkuCart.isAdd(text) || text in setOf("加购物车","加入购物袋"))) {
+                    if (node.canOpenPopup()) json.put("skuPopup",true)
+                    if (node.actionList.any { it.id==AccessibilityNodeInfo.ACTION_EXPAND }) json.put("skuExpand",true)
+                }
                 result += Node(json, node); nextParent = ref
             }
             NodeChildTraversal.forEach(node.childCount, { checkBudget(); result.size >= maxNodes },

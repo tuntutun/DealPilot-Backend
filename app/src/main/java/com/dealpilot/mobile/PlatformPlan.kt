@@ -95,7 +95,7 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         session.log("platform facts turn="+memory.turns+" flags="+observation.facts.joinToString(",")+
             " retry="+(correction?.name ?: "none"))
         val answer=session.request("compare_vision",run.token().put("stage",if (popup) "popup" else "platform")
-            .put("context",context).put("crops",images))
+            .put("context",context).put("crops",images).apply { if (run.cartVision) put("cartVision",1) })
         fun reject():Nothing=throw CompareHold(if (popup) "弹窗已变化，未执行操作" else "搜索计划与页面不符，已停止操作","invalid_plan")
         if (revision!=run.revision || step!=run.step || run.interrupted || run.pause.isNotEmpty() ||
             run.current!=run.target || answer.optString("task")!=run.id ||

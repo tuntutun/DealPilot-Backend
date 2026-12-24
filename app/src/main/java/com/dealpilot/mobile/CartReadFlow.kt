@@ -23,9 +23,11 @@ internal class CartReadFlow(private val target:Store?=null) {
         var returning:CartVisitRead?=null
     }
     private var visit:Visit?=null
-    fun needsTitle(site:Store,row:SkuRow) = site==target && CartTitle.incomplete(row.title)
+    var focus:CartFocus?=null
+    fun focused(site:Store)=focus?.takeIf { it.site==site }
+    fun needsTitle(site:Store,row:SkuRow) = site==target && focused(site)==null && CartTitle.incomplete(row.title)
     fun pending(site:Store) = visit?.site==site
-    fun clear() { visit=null }
+    fun clear() { visit=null; focus=null }
     // If the user closed the sheet while paused, require an explicit re-read on a verified cart.
     // Never treat a cart that is still visible behind an opening panel as a failed tap.
     fun returnedManually(site:Store,page:ComparePage):Boolean {
@@ -63,6 +65,15 @@ internal class CartReadFlow(private val target:Store?=null) {
             return fresh
         }
 
+        if (frame.row.summaryOnly) {
+            check(pending==null && focused(site)?.readOnly==true)
+            progress("正在复核购物车行内已选规格")
+            val fresh=ui.stableRow(site,frame.row)
+            if (!frame.row.sameProduct(fresh.row) || !fresh.row.summaryOnly || fresh.photo.isEmpty())
+                throw CompareHold("已选摘要正在变化，请重新核对","row_changed",true)
+            return CartEvidence(frame.row,frame.photo,fresh.photo,listOf(frame.row.sku),
+                listOf(fresh.row.sku),frame.titles)
+        }
         // Source evidence is always the selected row and its own options sheet.
         // Only a target-cart verification may need to disambiguate a truncated title.
         if (pending?.kind==CartVisit.TITLE || pending==null && needsTitle(site,frame.row)) {

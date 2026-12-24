@@ -219,6 +219,9 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         requireSite(site)
         if (op==ReadAction.DETAIL || op==ReadAction.PANEL && run.step==CompareStep.NEXT)
             error("Candidate taps require a receipt")
+        if (op==ReadAction.PANEL && n!=null && ComparePage.unsafe.containsMatchIn(old.label(n)) &&
+            (!run.cartVision || site!=run.target || run.step!=CompareStep.RESTORE || run.replay?.viaPicker!=true ||
+                run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==n)) return false
         return port.act(site,old,op,n,q)
     }
     override suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
@@ -275,6 +278,8 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
                 ReadAction.PANEL -> !v.detailSent || v.panelSent
                 else -> true
             }) throw CompareHold("候选已打开或不再有效，请核对当前页面","visit_sent")
+        if (op==ReadAction.PANEL && ComparePage.unsafe.containsMatchIn(old.label(node)) &&
+            (!run.cartVision || run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==node)) return false
         return port.dispatchVisit(site,old,op,node) {
             v.accepted(op,site,old.window,run.revision)
             accepted()

@@ -83,8 +83,9 @@ def popup_observation(context, turns_left, calls_left):
 
 
 def popup_contract(data):
+    store = {'jd': '京东', 'tb': '淘宝', 'tm': '天猫'}[data['site']]
     prompt = (
-        '你只处理京东当前弹窗。依据 facts、可用 tools 和按时间排列的 history 选择一步，'
+        '你只处理' + store + '当前弹窗。依据 facts、可用 tools 和按时间排列的 history 选择一步，'
         '只返回 assessment 和仅含一个工具的 plan。SEARCH、RESULTS、PRODUCT 分别表示搜索、列表、商品。'
         'SKU_OPTIONS 表示候选商品的规格面板，优先 READ_SKU 保留面板交给后续核对，不代表同款或同规格。'
         '只有明确广告 AD_LABEL 且有已核实的 AD_CLOSE 时才可 DISMISS_AD。CLOSE_LABEL 单独出现不能关闭。'
