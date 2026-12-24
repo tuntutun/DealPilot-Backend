@@ -178,9 +178,13 @@ internal object JdHomeSearch {
         // the same height need evidence of separate scrolling cards, even on Home.
         return actions.any { action ->
             val b=action.rect
-            if (b.bottom>bottom || b.height !in 1..(p.height*.08).toInt() ||
+            if (b.height !in 1..(p.height*.08).toInt() || b.bottom>p.height ||
                 b.width<=0 || b.left<0 || b.right>p.width) return@any true
             val peers=actions.filter { it.label!=action.label && kotlin.math.abs(it.y-action.y)<p.height/40 }
+            // The two-column feed scrolls underneath the floating tab strip.
+            // Only a small add icon belonging to a scrolling card can cross it.
+            if (b.bottom>bottom) return@any !selected || peers.isNotEmpty() ||
+                !overlappingFeedIcon(p,action,bottom)
             when {
                 selected && (peers.isNotEmpty() || action.label=="加入购物袋" ||
                     action.y>p.height*.85 && b.width>p.width*.35) ->
@@ -190,6 +194,34 @@ internal object JdHomeSearch {
                 else -> action.label !in setOf("加入购物车","加购物车","选规格") || b.width>p.width*.18
             }
         }
+    }
+
+    private fun overlappingFeedIcon(p:ComparePage,action:Cell,tabsTop:Int):Boolean {
+        val icon=action.rect
+        val button=p.node(action.ref) ?: return false
+        if (action.label !in setOf("加入购物车","加购物车") ||
+            !button.optBoolean("enabled") || !button.optBoolean("clickable") ||
+            button.optBoolean("editable") || !button.isNull("checked") ||
+            icon.width>p.width/7 || icon.height>p.height/16 ||
+            icon.width !in icon.height*2/3..icon.height*3/2) return false
+        var child=button
+        var card:Box?=null
+        repeat(12) {
+            val parent=p.node(child.optString("parentRef")) ?: return false
+            val b=parent.box()
+            if (!b.contains(icon)) return false
+            if (parent.optBoolean("verticalScroll")) {
+                val item=card ?: return false
+                return b.contains(item) && b.width>=p.width*.8 && b.bottom>=tabsTop
+            }
+            if (b.left>=0 && b.right<=p.width && b.width in p.width/3..p.width/2 &&
+                (b.right<=p.width/2 || b.left>=p.width/2) &&
+                b.top<=tabsTop-p.height/10 && b.height>=p.height/10 &&
+                b.right-icon.right<=p.width/20 && b.bottom-icon.bottom<=p.height/30)
+                card=b
+            child=parent
+        }
+        return false
     }
 
     private fun inFeedCard(p:ComparePage,action:Cell,bottom:Int):Boolean {

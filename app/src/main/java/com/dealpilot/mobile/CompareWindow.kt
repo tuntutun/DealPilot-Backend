@@ -182,6 +182,16 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x24ffffff),bg(fill),bg(white))
         stateListAnimator=null
         setOnClickListener { act(cmd) }
+        // The secure overlay is obscured in screen captures. Expose only
+        // this temporary test control's bounds to the local debug runner.
+        if (BuildConfig.DEBUG && cmd=="jdEntryProbe") post {
+            val b=android.graphics.Rect()
+            if (isShown && getGlobalVisibleRect(b)) {
+                val xy=IntArray(2)
+                getLocationOnScreen(xy)
+                android.util.Log.i("DPJdEntry","button x="+(xy[0]+width/2)+" y="+(xy[1]+height/2))
+            }
+        }
     }
 
     private fun line()=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
