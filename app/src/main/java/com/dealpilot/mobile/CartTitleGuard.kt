@@ -4,62 +4,6 @@ import android.graphics.Bitmap
 import org.json.JSONArray
 import kotlin.math.abs
 
-/** When full-frame OCR drops a small Taobao ×N, zoom only the right edge near
- * the checked item. A store header can precede it. Never infer N from checkout. */
-internal object CartQuantityZoom {
-    private val chip=Regex("[×xX][1-9]\\d{0,2}")
-
-    fun region(p:ComparePage, cells:List<Cell>):Box? {
-        if (p.pkg!=Store.TB.pkg) return null
-        val w=p.width
-        val h=p.height
-        val marks=cells.filter { it.checked==true && it.x<w*.16 && it.y in h/10..h*85/100 }
-        if (marks.size !in 1..2) return null
-        val y=marks.maxOf { it.y }
-        val box=Box(w*74/100,maxOf(h/10,y-w/3),w,minOf(h*85/100,y+w/4))
-        if (cells.any { it.rect.overlaps(box) && chip.matches(it.text.replace(" ","")) }) return null
-        return box
-    }
-
-    fun translate(region:Box, local:List<Cell>):List<Cell> = local.mapNotNull { c ->
-        val label=c.text.replace(" ","")
-        val b=c.rect
-        if (!chip.matches(label) || b.left<=0 || b.top<=0 || b.right>=region.width*2 ||
-            b.bottom>=region.height*2 || b.width<4 || b.height<4) return@mapNotNull null
-        Cell(label, Box(region.left+b.left/2,region.top+b.top/2,region.left+b.right/2,region.top+b.bottom/2))
-    }
-}
-
-internal fun checkedQuantityCells(image:Bitmap, p:ComparePage, cells:List<Cell>,
-                                  read:(Bitmap)->JSONArray):List<Cell> {
-    val extra=cartQuantityCells(image,p,cells,read)
-    val region=CartQuantityZoom.region(p,cells+extra) ?: return extra
-    val crop=Bitmap.createBitmap(image,region.left,region.top,region.width,region.height)
-    try {
-        val zoom=Bitmap.createScaledBitmap(crop,region.width*2,region.height*2,true)
-        try {
-            return extra+CartQuantityZoom.translate(region,CompareImages.ocr(read(zoom)))
-        } finally { zoom.recycle() }
-    } finally { crop.recycle() }
-}
-
-/** Full-frame OCR often drops the small ×1 chip. Re-read just the quantity column locally. */
-internal fun cartQuantityCells(image: Bitmap, p: ComparePage, lines: List<Cell>,
-                               read: (Bitmap) -> JSONArray): List<Cell> {
-    val left=p.width*76/100
-    val top=p.height/9
-    val part=Bitmap.createBitmap(image,left,top,p.width-left,p.height*73/100)
-    return try {
-        CompareImages.ocr(read(part)).mapNotNull { cell ->
-            val label=cell.text.replace(" ","")
-            if (!Regex("""(?:[×xX]?[1-9]\d{0,2}|[+＋−-])""").matches(label)) return@mapNotNull null
-            val b=cell.rect
-            val box=Box(b.left+left,b.top+top,b.right+left,b.bottom+top)
-            Cell(label,box).takeUnless { lines.any { old -> old.rect.overlaps(box) && old.text==label } }
-        }
-    } finally { part.recycle() }
-}
-
 /** Only a local title fragment above the checked row's grey arrow is eligible.
  * The detail page supplies a name, never the selected SKU or quantity. */
 internal object CartTitleGuard {
@@ -155,17 +99,14 @@ internal object CartTitleGuard {
         if (CartSku.panel(lines+mask.visible(p.cells),p.width,p.height)!=null) return null
         mask.selectedRow(p.cells+lines,p.width,p.height)
         mask.footer(p.cells+lines,p.width,p.height,false)
-        val cells=CompareImages.cart(image,lines,p,mask)
-        fun locate(words: List<Cell>)=CartSku.locate(site,p.width,p.height,words,
-            { CartSku.stepper(p.width,p.height,it,image::getPixel) }) {
+        val cells=CompareImages.cart(image,lines,p,mask,read)
+        val fresh=try {
+            CartSku.locate(site,p.width,p.height,cells) {
                 CartSpecArrow.find(p.width,p.height,it.rect,image::getPixel)
             }
-        val fresh=try { locate(cells) } catch (e: CompareHold) {
+        } catch (e: CompareHold) {
             mask.missing(e,p.cells+lines,p.width,p.height)
-            if (!e.observation.startsWith("row_missing")) throw e
-            val extras=mask.visible(checkedQuantityCells(image,p,cells,read))
-            if (extras.isEmpty()) throw e
-            locate(cells+extras)
+            throw e
         }
         mask.row(fresh,p.width,p.height)
         val bound=titleFragment(fresh,image,read)

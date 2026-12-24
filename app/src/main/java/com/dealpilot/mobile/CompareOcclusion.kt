@@ -102,9 +102,8 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
 
     /** Protect the right-hand title/SKU area, not the entire thumbnail or the store checkbox. */
     fun row(row: SkuRow, width: Int, height: Int) {
-        requireVisible(row.arrow,"灰色规格箭头")
+        requireVisible(row.arrow,if (row.summaryOnly) "已选规格摘要" else "灰色规格箭头")
         requireVisible(Box(width/4,row.crop.top,row.crop.right,row.crop.bottom),"商品名称或规格")
-        requireVisible(Box(width*76/100,row.crop.top,width,minOf(row.crop.bottom+height/18,height*85/100)),"商品件数区域")
     }
 
     fun footer(cells: List<Cell>, width: Int, height: Int, quote: Boolean) {
@@ -140,7 +139,6 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
                     mark.y-c.y in -height/50..height/24 } ?: return
                 val r=spec.rect
                 requireVisible(Box(r.right-width/38,r.top,r.right+width/13,r.bottom),"灰色规格箭头区域")
-                requireVisible(Box(width*76/100,r.top-height/18,width,r.bottom+height/15),"商品件数区域")
             }
             error.observation=="footer_missing" -> {
                 val total=cells.firstOrNull { it.y>height*.74 && ("合计" in it.text || "总计" in it.text) } ?: return

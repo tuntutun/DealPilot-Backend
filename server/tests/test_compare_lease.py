@@ -555,6 +555,22 @@ class LeaseTest(unittest.TestCase):
         self.assertFalse(self.session.issued)
         self.assertFalse(compare_platform.valid_plan(read, ['READ_SKU']))
 
+    def test_taobao_popup_uses_the_admitted_site_and_no_raw_screen_text(self):
+        self.admit(source='jd', target='tb')
+        self.vision('selection', 0, *self.source())
+        self.control('target', 1)
+        ctx = dict(surface='POPUP', candidate=0, facts=['RESULTS', 'AD_LABEL', 'CLOSE_LABEL', 'AD_CLOSE'],
+                   tools=['WAIT', 'DISMISS_AD', 'STOP'], history=[])
+        close = dict(assessment='RECOVER', plan=['DISMISS_AD'])
+        self.assertFalse(self.vision('popup', 1, ctx, close, 0)['ok'])
+        self.token.update(cartVision=1)
+        self.assertEqual(['DISMISS_AD'], self.vision('popup', 1, ctx, close, 0)['plan'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertIn('淘宝', request['instructions'])
+        self.assertEqual('tb', request['input']['site'])
+        self.assertFalse(request['images'])
+        self.assertFalse(self.vision('popup', 1, dict(ctx, site='jd'), close, 0)['ok'])
+
     def test_popup_rejects_multi_step_and_disallowed_actions_and_shares_platform_limit(self):
         self.admit()
         self.vision('selection', 0, *self.source())
@@ -772,6 +788,124 @@ class LeaseTest(unittest.TestCase):
             self.assertFalse(self.vision('cart_match', 3, dict(row, source=source), {})['ok'])
             self.assertIsNone(self.session.plan)
             self.assertTrue(self.control('stop', 4)['ok'])
+
+    def test_cart_picture_goes_first_and_ids_cannot_invent_a_control(self):
+        self.assertEqual(1, self.admit()['cartVision'])
+        cells = [dict(id=i, text=text, kind=kind, x=100, y=100*i)
+                 for i, (text, kind) in enumerate([('', 'checked'), ('国家补贴 手机', 'text'),
+                                                   ('蓝色 256G', 'arrow')], 1)]
+        scene = dict(attempt=1, cells=cells)
+        result = dict(action='OPEN_SPEC', mark=1, title=2, spec=3)
+        self.assertFalse(self.vision('cart_locate', 0, scene, result, 1)['ok'])
+        self.token.update(cartVision=1)
+        self.assertFalse(self.vision('cart_locate', 0, scene, result, 2)['ok'])
+        self.assertFalse(self.vision('cart_locate', 0, dict(scene, cells=[dict(cells[0], text='送至地址')]), result, 1)['ok'])
+        self.assertFalse(self.ark.answer.called)
+        self.assertEqual(result, self.vision('cart_locate', 0, scene, result, 1)['result'])
+        for invalid in (dict(result, spec=2), dict(result, qty=2), dict(result, action='ADD'),
+                        dict(result, mark=True), dict(result, x=2), dict(result, action='READ_ROW')):
+            receipt = self.vision('cart_locate', 0, scene, invalid, 1)
+            self.assertEqual(dict(action='REOBSERVE'), receipt['result'])
+        self.assertEqual('selection', self.session.phase)
+        self.assertIsNone(self.session.source_selection)
+        self.assertFalse(self.control('target', 1)['ok'])
+
+    def test_row_summary_uses_independent_evidence_without_opening_detail(self):
+        self.admit(source='jd', target='tb')
+        self.token.update(cartVision=1)
+        row, item = self.source()
+        row.update(rowOnly=True, selected=['黑色'])
+        self.assertFalse(self.vision('selection', 0, row, item, 1)['ok'])
+        self.assertFalse(self.vision('selection', 0, dict(row, selected=['默认']), item)['ok'])
+        self.assertEqual(item, self.vision('selection', 0, row, item)['result'])
+        prompt = self.ark.answer.call_args.args[0]['instructions']
+        self.assertIn('摘要近照', prompt)
+        self.assertNotIn('点开灰色规格箭头后的面板', prompt)
+
+    def visual_candidate(self):
+        self.admit()
+        self.token.update(cartVision=1)
+        item = self.vision('selection', 0, *self.source())['result']
+        self.assertTrue(self.control('target', 1)['ok'])
+        card = dict(title='X201 跑鞋', shop='运动旗舰店')
+        pick = dict(id=1, match='near', needsEvidence=True, evidence='X201', reason='待核')
+        rank = self.vision('rank', 1, dict(source=item, cards=[dict(id=1, **card)]), dict(items=[pick]))
+        return dict(source=item, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+
+    def test_source_and_target_use_only_the_checkout_quantity(self):
+        self.admit(observeCart=True)
+        self.token.update(cartVision=1)
+        row, item = self.source()
+        row['qty'] = 3
+        self.assertFalse(self.vision('selection', 0, dict(row, qty=0), item)['ok'])
+        self.assertFalse(self.vision('selection', 0, dict(row, qty=True), item)['ok'])
+        source = self.vision('selection', 0, row, dict(item, qty=201))['result']
+        self.assertEqual(3, source['qty'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertNotIn('qty', request['schema']['properties'])
+        self.assertNotIn('qty', request['schema']['required'])
+        self.assertIn('底部结算栏', request['instructions'])
+        self.assertEqual(3, self.session.source_selection['qty'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        card = dict(title='X201 跑鞋', shop='运动旗舰店')
+        pick = dict(id=1, match='near', needsEvidence=True, evidence='X201', reason='待核')
+        rank = self.vision('rank', 1, dict(source=source, cards=[dict(id=1, **card)]), dict(items=[pick]))
+        ctx = dict(source=source, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+        same = dict(match='same', specs=['曜石黑'], identity='same', evidence='X201', reason='黑色',
+                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='对应')],
+                    equivalent=True, shop='运动旗舰店', item='X201')
+        self.assertTrue(self.vision('panel', 1, ctx, dict(same, optionIds=[1]))['ok'])
+        target = dict(row, source=source, rowSpec='曜石黑', shop='运动旗舰店')
+        reply = self.vision('cart_match', 1, target, dict(same, origin='selected'), 3)
+        self.assertEqual(3, reply['result']['qty'])
+        self.assertTrue(reply['result']['equivalent'])
+        self.assertNotIn('qty', self.ark.answer.call_args.args[0]['schema']['properties'])
+        changed = self.vision('cart_match', 1, dict(target, qty=4), dict(same, origin='selected', qty=3), 3)
+        self.assertEqual(4, changed['result']['qty'])
+        self.assertFalse(changed['result']['equivalent'])
+
+    def test_entry_only_uses_offered_actions_and_a_bound_candidate(self):
+        self.visual_candidate()
+        ctx = dict(id=1, inline=True, sheet=True, visible=['运动鞋'], attempt=1,
+                   choices=['OPEN_ADD_PICKER', 'INSPECT', 'SKIP'])
+        select = dict(action='OPEN_ADD_PICKER', verdict='MATCH')
+        self.assertFalse(self.vision('sku_entry', 1, dict(ctx, id=2), select)['ok'])
+        self.assertFalse(self.vision('sku_entry', 1, dict(ctx, choices=['ADD', 'SKIP']), select)['ok'])
+        for bad in (dict(select, action='ADD'), dict(select, action='OPEN_SPEC'),
+                    dict(select, verdict='UNKNOWN'), dict(select, coord=100)):
+            self.assertEqual('REOBSERVE', self.vision('sku_entry', 1, ctx, bad)['result']['action'])
+        self.assertEqual(select, self.vision('sku_entry', 1, ctx, select)['result'])
+        self.assertIsNone(self.session.plan)
+        self.assertIsNone(self.session.audit)
+        self.assertEqual('panel', self.session.phase)
+
+    def test_bad_panel_ids_offer_one_scoped_correction_then_stop(self):
+        ctx = self.visual_candidate()
+        self.token.update(toolPlan=1, allowRead=False)
+        response = dict(match='same', specs=['曜石黑'], identity='same', evidence='X201', reason='黑色',
+                        dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='对应')],
+                        equivalent=True, optionIds=[9], shop='运动旗舰店', item='X201', nextAction='EVALUATE')
+        for expected in (True, False):
+            reply = self.vision('panel', 1, ctx, response)
+            self.assertEqual(expected, reply['retryPanel'])
+            self.assertEqual('optionIds', reply['field'])
+            self.assertNotIn('result', reply)
+            self.assertIsNone(self.session.plan)
+            self.assertIsNone(self.session.audit)
+        self.assertIn('上次回复未通过校验，检查 optionIds', self.ark.answer.call_args.args[0]['instructions'])
+
+    def test_malformed_panel_can_recover_without_consuming_cart_permit(self):
+        ctx = self.visual_candidate()
+        self.token.update(toolPlan=1, allowRead=False)
+        reply = self.vision('panel', 1, ctx, dict(nextAction='EVALUATE', item='x'))
+        self.assertTrue(reply['retryPanel'])
+        self.assertIsNone(self.session.plan)
+        response = dict(match='same', specs=['曜石黑'], identity='same', evidence='X201', reason='黑色',
+                        dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='对应')],
+                        equivalent=True, optionIds=[1], shop='运动旗舰店', item='X201', nextAction='EVALUATE')
+        self.assertEqual([1], self.vision('panel', 1, ctx, response)['result']['optionIds'])
+        self.assertFalse(self.session.issued)
+        self.assertIsNone(self.session.audit)
 
     def test_observation_actions_do_not_advance_or_authorize_writes(self):
         self.assertEqual(1, self.admit()['toolPlan'])

@@ -35,11 +35,12 @@ class CompareReplayTest {
 
     @Test fun neverInferAbsenceFromPartialPageAndFindUncheckedRowOnNextPage() {
         val cart=sampleCart(Store.TB,1,count=0,selected=false)
-        val slice=CartSku.inventory(Store.TB,1000,2000,cart.cells,{false}) {
+        val slice=CartSku.inventory(Store.TB,1000,2000,cart.cells) {
             if (it.text.contains("EU42")) Box(611,470,626,478) else null
         }
         val hit=slice.rows.single()
         assertFalse(hit.checked)
+        assertEquals(0,hit.row.qty)
         val other=hit.copy(row=hit.row.copy(title="Y800",shop="星空专卖店"))
         val first=CartSlice(listOf(other),0,2,false)
         val scan=CartScan(target)
@@ -52,9 +53,24 @@ class CompareReplayTest {
         assertNull(CartScan(target).accept(first.copy(count=1,rows=listOf(hit.copy(row=hit.row.copy(sku="EU41"))))))
     }
 
+    @Test fun inventoryOnlyBindsTheFooterAfterTheTargetIsTheSoleCheckedRow() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            fun scan(cells:List<Cell>)=CartSku.inventory(site,1000,2000,cells) {
+                if ("EU42" in it.text) Box(611,470,626,478) else null
+            }
+            val cells=sampleCart(site,1,count=3,qty=1).cells
+            val selected=scan(cells)
+            assertEquals(3,selected.rows.single().row.qty)
+            assertEquals(3,selected.selected)
+            val mixed=scan(cells+Cell("",Box(52,990,116,1054),true))
+            assertNull(mixed.selected)
+            assertEquals(0,mixed.rows.single().row.qty)
+        }
+    }
+
     @Test fun explicitEmptyCartRequiredAndLoadingNeverCounts() {
         val words=listOf(Cell("购物车",Box(80,120,310,173)),Cell("购物车还是空的",Box(250,580,745,650)))
-        fun read(cells:List<Cell>)=CartSku.inventory(Store.TB,1000,2000,cells,{false}) { null }
+        fun read(cells:List<Cell>)=CartSku.inventory(Store.TB,1000,2000,cells) { null }
         assertTrue(read(words).empty)
         assertFalse(read(words.take(1)).empty)
         assertFalse(read(words+Cell("正在加载",Box(120,220,350,290))).empty)

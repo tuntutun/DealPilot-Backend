@@ -5,7 +5,7 @@ import android.util.Base64
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 
-/** No cart or full-display encoder. Cards and the main product are clipped before leaving the phone. */
+/** Only masked, cropped evidence may leave the phone. Checkout OCR stays local. */
 internal data class CompareShot(val bitmap: Bitmap, val mask: CompareMask, val mode:ShotMode=ShotMode.DISPLAY)
 
 internal object CompareImages {
@@ -58,7 +58,8 @@ internal object CompareImages {
         Cell(it.getString("text").trim(), Box(b.getInt(0), b.getInt(1), b.getInt(2), b.getInt(3)))
     }
 
-    fun cart(image: Bitmap, lines: List<Cell>, page: ComparePage, mask: CompareMask?=null): List<Cell> {
+    fun cart(image: Bitmap, lines: List<Cell>, page: ComparePage, mask: CompareMask?=null,
+             read: ((Bitmap)->JSONArray)?=null): List<Cell> {
         val w = image.width
         val h = image.height
         val stride = w * 15 / 100
@@ -69,7 +70,28 @@ internal object CompareImages {
         val marks=CompareCartChecks.detect(w,h,pixels,stride,top)
         val visible=mask?.visible(marks) ?: marks
         val cells=cartCells(w,h,lines,native,visible)
-        return mask?.visible(cells) ?: cells
+        val evidence=mask?.visible(cells) ?: cells
+        if (read==null || evidence.any { CartSku.checkoutCount(it,w,h)!=null }) return evidence
+        // No amount or bare number is admissible. Re-read only the lower-right
+        // checkout button at 2x, never the per-row column or the cart header.
+        val region=Box(w/2,h*72/100,w,h)
+        val part=Bitmap.createBitmap(image,region.left,region.top,region.width,region.height)
+        try {
+            val zoom=Bitmap.createScaledBitmap(part,region.width*2,region.height*2,true)
+            try {
+                val extra=checkoutZoom(w,h,region,ocr(read(zoom)))
+                return evidence+(mask?.visible(extra) ?: extra)
+            } finally { zoom.recycle() }
+        } finally { part.recycle() }
+    }
+
+    internal fun checkoutZoom(w:Int,h:Int,region:Box,local:List<Cell>):List<Cell> = local.mapNotNull { c ->
+        val b=c.rect
+        if (b.left<=0 || b.top<=0 || b.right>=region.width*2 || b.bottom>=region.height*2 ||
+            b.width<4 || b.height<4) return@mapNotNull null
+        val translated=Cell(c.text,Box(region.left+b.left/2,region.top+b.top/2,
+            region.left+b.right/2,region.top+b.bottom/2))
+        translated.takeIf { CartSku.checkoutCount(it,w,h)!=null }
     }
 
     /** Reconcile only cart controls and missing text in the item columns. Never
@@ -77,8 +99,6 @@ internal object CompareImages {
     internal fun cartCells(w:Int, h:Int, lines:List<Cell>, native:List<Cell>, marks:List<Cell>):List<Cell> {
         val checks=CompareCartChecks.reconcile(w,h,marks,native)
         val values=lines.toMutableList()
-        val chip=Regex("""(?:数量[:：]?|[xX×])?[1-9][0-9]{0,2}|[+＋−-]""")
-        val buttonSuffix=Regex("""[,，、\s]*按钮$""")
         val amount=Regex("合计|总计|实付|[¥￥]")
         for (c in native) {
             if (c.checked!=null || c.rect.left<0 || c.rect.right>w || c.rect.height !in 1..h/11) continue
@@ -91,16 +111,10 @@ internal object CompareImages {
                 continue
             }
             if (c.y !in h/10..h*84/100 || c.rect.height !in w/72..w/14 || c.rect.width<=0) continue
-            // navigationLabel strips the leading ×, + and − as decoration.
-            val label=c.text.trim().replace(buttonSuffix,"")
-            val quantity=c.x>w*.6 && chip.matches(label.replace(" ",""))
-            if (!quantity) {
-                if (c.rect.left !in w/11..w*54/100 || label.length !in 2..100 ||
-                    !ComparePage.safeText(label) || amount.containsMatchIn(label)) continue
-                if (c.rect.left<=w/4 && c.rect.right<w/5) continue
-            }
-            if (values.none { it.rect.overlaps(c.rect) && (!quantity || it.text==label) })
-                values+=if (quantity) c.copy(text=label) else c
+            if (c.rect.left !in w/11..w*54/100 || c.text.length !in 2..100 ||
+                !ComparePage.safeText(c.text) || amount.containsMatchIn(c.text)) continue
+            if (c.rect.left<=w/4 && c.rect.right<w/5) continue
+            if (values.none { it.rect.overlaps(c.rect) }) values+=c
         }
         return values+checks
     }

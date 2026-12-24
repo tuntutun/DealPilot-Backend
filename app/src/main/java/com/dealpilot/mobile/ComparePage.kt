@@ -85,7 +85,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     val identity get() = listOf(pkg,window,width,height)
     val selected get() = cells.filter { (it.selected || it.checked == true || it.label.startsWith("已选")) &&
         safeText(it.text) && it.y < height*.94 && it.label !in setOf("商品","详情","评价","推荐") }.map { it.text }.distinct()
-    val qty get() = cells.mapNotNull { quantity.matchEntire(it.text.replace(" ",""))?.groupValues?.get(1)?.toIntOrNull() }
+    val qty get() = if (isCartSurface()) cells.mapNotNull { CartSku.checkoutCount(it,width,height) }.singleOrNull() ?: 0
+        else cells.mapNotNull { quantity.matchEntire(it.text.replace(" ",""))?.groupValues?.get(1)?.toIntOrNull() }
         .distinct().singleOrNull() ?: cells.singleOrNull { n ->
             sheet && n.text.matches(Regex("[1-9][0-9]{0,2}")) && n.x > width*.55 &&
                 cells.any { it.text in setOf("+","＋","增加数量") && it.x>n.x && kotlin.math.abs(it.y-n.y)<height*.018 }
@@ -157,11 +158,14 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             (shops.isEmpty() || shops.singleOrNull()==target.shop.storeKey())
     }
 
-    fun addButton(): JSONObject? {
-        if (!sheet || inlineSpecs && qty==0 || cart || headedCart || protected || blocked || !state.optBoolean("screenReady")) return null
+    fun addButton(fromPicker:Boolean=false): JSONObject? {
+        if (!sheet || inlineSpecs && qty==0 || cart || headedCart || protected || blocked ||
+            !state.optBoolean("screenReady") || ComparePopup.blocking(this)) return null
         return nodes.singleOrNull { n ->
             val box=n.box()
-            clickable(n) && (SelectedSkuCart.isAdd(label(n)) || label(n) in setOf("加购物车","加入购物袋")) &&
+            clickable(n) && !n.optBoolean("skuPopup") && !n.optBoolean("skuExpand") &&
+                (SelectedSkuCart.isAdd(label(n)) || label(n) in setOf("加购物车","加入购物袋") ||
+                fromPicker && label(n) in setOf("确定","确认") && SkuEntry.confirm(this)) &&
                 box.top>height*.68 && box.width>width*.22 && box.height in height/50..height/8 &&
                 nodes.none { other -> other!==n && other.box().overlaps(box) &&
                     (other.optBoolean("clickable") && !descendant(n,other) || unsafe.containsMatchIn(label(other))) }
@@ -173,7 +177,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         return DetailProof(window,target.shop,target.item)
     }
 
-    fun binding(target: CartTarget, labels: List<String>, proof: DetailProof? = null): ReplaySheet? {
+    fun binding(target: CartTarget, labels: List<String>, proof: DetailProof? = null, fromPicker:Boolean=false): ReplaySheet? {
         if (!belongs(target) || !sheet || qty!=target.qty || selected.isEmpty() ||
             labels.isEmpty() || !labels.all(::chosen) ||
             cells.any { it.label in setOf("库存不足","已售罄","无货","已下架","已失效","不可购买") }) return null
@@ -181,8 +185,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         // Some sheets cover the store name. A verified same-window detail can supply it
         // only while the item remains visible. A pause or any conflicting shop invalidates it.
         if (detailProof(target)==null && proof!=DetailProof(window,target.shop,target.item)) return null
-        val button=addButton() ?: return null
-        return ReplaySheet(window,target.shop,target.item,labels,selected.sorted(),qty,button.box(),proof)
+        val button=addButton(fromPicker) ?: return null
+        return ReplaySheet(window,target.shop,target.item,labels,selected.sorted(),qty,button.box(),proof,fromPicker)
     }
 
     private fun stepButton(n: JSONObject,up: Boolean): Boolean {
@@ -306,10 +310,12 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         if (cart && op !in setOf(ReadAction.HOME,ReadAction.FORWARD,ReadAction.BACKWARD)) return null
         val allowed = when (op) {
             ReadAction.DISMISS_AD -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty &&
-                (pkg!=Store.JD.pkg || ComparePopup.evidence(old)==ComparePopup.evidence(this))
+                ComparePopup.evidence(old)==ComparePopup.evidence(this)
             ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
                 listings().count { it.key == item.key && it.node === live } == 1
             } == true
+            ReadAction.PANEL -> if (unsafe.containsMatchIn(label(live))) SkuEntry.samePicker(old,this,n,live)
+                else find(op)===live && old.find(op)===n
             ReadAction.MORE,ReadAction.LESS -> old.qty==qty && old.selected==selected &&
                 old.find(op)===n && find(op)===live
             ReadAction.OPTION -> old.options().any { it === n } && options().any { it === live } &&

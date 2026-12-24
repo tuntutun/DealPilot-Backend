@@ -244,6 +244,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
             memory = emptyList()
             memoryQty = 0
         }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            r.invalidateOnScroll(site,e.windowId,e.action!=0 || window.touching(),e.scrollDeltaX,e.scrollDeltaY)) {
+            trace(r,"observe_scroll recheck window="+e.windowId+" dy="+e.scrollDeltaY)
+            return
+        }
         val system=pkg=="android" || pkg=="com.android.systemui"
         trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} system=$system lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
         hold(when {
@@ -610,6 +615,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         invalidate()
         r.revision++
         r.replay?.proof = null
+        r.replay?.pickerWindow = null
         r.clock.pause()
         // The heartbeat was cancelled by invalidate(). A ticker can run before
         // drive() joins the pause RPC. Do not charge paused time to its lease.
@@ -697,7 +703,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     throw CancellationException()
                 }
                 if (planning && data.optString("stage")=="popup" && answer.optString("error")=="model")
-                    throw CompareHold("未能判断京东弹窗，请核对后继续","popup_unavailable")
+                    throw CompareHold("未能判断"+r.target.title+"弹窗，请核对后继续","popup_unavailable")
                 if (planning && answer.optString("error")=="model")
                     throw CompareHold("没能确认搜索下一步，请核对当前页面后继续","plan_unavailable")
                 if (navigating && answer.optString("error")=="model")

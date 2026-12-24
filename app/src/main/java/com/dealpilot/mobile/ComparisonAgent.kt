@@ -34,12 +34,22 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         if (run.calls >= 11) throw CompareExit("达到识别次数上限")
         val started=System.nanoTime()
         val payload=run.token().put("stage",stage).put("context",context).put("crops",JSONArray(images))
+        if (run.cartVision) payload.put("cartVision",1)
         if (planned) payload.put("toolPlan",1).put("allowRead",offered)
         val answer = request("compare_vision",payload)
         run.calls = answer.getInt("calls")
         val elapsed=(System.nanoTime()-started)/1_000_000
         log("model $stage ${answer.optString("requestId")} calls=${run.calls} requestMs=$elapsed "+
             "providerMs="+answer.optLong("providerMs",-1)+" images="+images.size)
+        if (stage=="panel" && planned && run.cartVision && answer.has("retryPanel")) {
+            ui.validateDecision(key,step,revision,"EVALUATE",false,false)
+            val field=answer.optString("field").takeIf { it.matches(Regex("[a-zA-Z]{1,32}")) } ?: "structure"
+            log("panel_invalid field=$field retry="+answer.optBoolean("retryPanel"))
+            if (!answer.optBoolean("retryPanel") || key in run.observations || run.calls>=11)
+                throw CompareNext("规格结果未通过校验，已跳过该候选")
+            run.observations.add(key)
+            return Decision(answer,true)
+        }
         val retry=stage=="selection" && answer.optBoolean("retrySelection")
         if (planned) {
             val action=answer.optString("nextAction")
@@ -59,7 +69,51 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
 
     protected suspend fun cartSelection(site: Store): CartEvidence {
         if (ui.pendingCartRead(site)) return ui.cartEvidence(site,status)
-        return ui.cartEvidence(site,status,cartEntry(site))
+        var page=cartEntry(site)
+        if (!run.cartVision || site==target && run.calls>=10) {
+            run.cartRead.focus=null
+            return ui.cartEvidence(site,status,page)
+        }
+        val rev=run.revision
+        var issue="unclear"
+        for (attempt in 1..2) {
+            if (run.calls>=10) break
+            status("正在看"+site.title+"购物车，区分店铺和勾选商品")
+            run.cartRead.focus=null
+            val look=run.observeCurrent(page) {
+                val scene=ui.cartScene(site,page)
+                scene to model("cart_locate",scene.context(attempt),listOf(ui.encode(scene.photo)))
+            }
+            if (look==null) {
+                issue="scroll"
+                if (attempt==1) page=cartEntry(site,ui.next(site))
+                continue
+            }
+            val (scene,output)=look
+            if (run.revision!=rev || run.pause.isNotBlank() || site!=run.current || run.interrupted ||
+                scene.window!=page.window || scene.site!=site)
+                throw CompareHold("购物车已切换，请重新核对","focus_stale")
+            val action=output.optString("action")
+            val focus=scene.choice(output)
+            log("cart_vision attempt=$attempt action=$action bound="+(focus!=null)+" frame="+page.frame)
+            if (action=="STOP") throw CompareHold("请只勾选本次要比的一行商品","cart_multiple")
+            if (focus!=null) {
+                run.cartRead.focus=focus
+                try {
+                    // The input screenshot predates a network round trip. Reacquire locally.
+                    return ui.cartEvidence(site,status,null)
+                } catch (e:CompareHold) {
+                    if (!e.observation.startsWith("focus_") || ui.pendingCartRead(site)) throw e
+                    issue=e.observation
+                    log("cart_vision reobserve reason=$issue")
+                }
+            }
+            if (attempt==1 && run.calls<10) page=cartEntry(site,ui.next(site))
+        }
+        throw CompareHold(when(issue) {
+            "focus_arrow" -> "已找到商品，规格入口位置变化，请露出当前选项"
+            else -> "没能确认唯一勾选的商品和已选规格，请让该行完整显示"
+        },"cart_vision_$issue")
     }
 
     protected suspend fun cartEntry(site:Store, first:ComparePage?=null):ComparePage {
@@ -93,6 +147,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         .put("rowSpec",evidence.row.sku).put("selected",JSONArray(evidence.selected))
         .put("visible",JSONArray(evidence.visible)).put("titleEvidence",JSONArray(evidence.titles))
         .apply {
+            if (evidence.row.summaryOnly) put("rowOnly",true)
             if (evidence.detailTitles.isNotEmpty()) put("detailTitles",JSONArray(evidence.detailTitles))
         }
 
@@ -141,7 +196,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
                 return price to ""
             }
             note = read.note.ifBlank { "合计待核" }
-            if (read.note.startsWith("车里有")) break
+            if (read.note=="底部结算件数与目标不一致") break
             if (read.note == "请只勾选这件商品") throw CompareHold("请在${site.title}只勾选这件商品后继续")
             if (read.note == "还没确认车里有没有" && !ui.act(site,p,ReadAction.FORWARD)) break
             delay(550)

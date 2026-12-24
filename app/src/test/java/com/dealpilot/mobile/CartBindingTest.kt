@@ -59,17 +59,14 @@ class CartBindingTest {
         stopped("row_missing") { read(cart-title+title.copy(text="立即下单")) }
     }
 
-    @Test fun separateCountsMustBeLocalAndBareDigitsNeedBothStepperButtons() {
-        val minus=Cell("−",Box(762,545,790,584))
-        val plus=Cell("+",Box(882,545,910,584))
-        val digit=Cell("2",Box(823,547,845,581))
-        val bare=cart-qty+digit
-        assertEquals(2,read(bare+minus+plus).qty)
-        stopped("row_missing") { read(bare+plus) }
-        stopped("row_missing") { read(bare+minus) }
-        stopped("row_missing") { read(cart-qty+Cell("返赠 ×2",Box(801,501,970,545))) }
-        stopped("row_missing") { read(cart-qty+Cell("另一件商品",Box(405,584,763,634))+
-            Cell("×2",Box(789,584,850,632))) }
+    @Test fun onlyCheckoutCountsEvenWhenRowChipsAreMissingOrConflicting() {
+        val bare=cart-qty+Cell("7",Box(823,547,845,581))
+        assertEquals(2,read(cart-qty).qty)
+        assertEquals(2,read(bare+Cell("−",Box(762,545,790,584))+Cell("+",Box(882,545,910,584))).qty)
+        assertEquals(2,read(cart-qty+Cell("返赠 ×7",Box(801,501,970,545))).qty)
+        stopped("footer_missing") { read(cart-checkout) }
+        stopped("footer_missing") { read(cart+checkout.copy(text="结算(7)")) }
+        stopped("footer_count") { read(cart-checkout+checkout.copy(text="结算(0)")) }
         val combined=read(cart-qty-title+title.copy(text="星河耳机 x2"))
         assertEquals("星河耳机",combined.title)
         assertNull(combined.titleBox)
@@ -93,10 +90,11 @@ class CartBindingTest {
         val unchecked=CompareImages.cartCells(1000,2000,lines,
             listOf(headerMark.copy(checked=false),header,title,qty,checkout.copy(text="去结算(0)")),
             listOf(itemMark.copy(checked=false)))
-        val slice=CartSku.inventory(Store.TB,1000,2000,unchecked,{false}) { if ("EU42" in it.text) arrow else null }
+        val slice=CartSku.inventory(Store.TB,1000,2000,unchecked) { if ("EU42" in it.text) arrow else null }
         assertFalse(slice.rows.single().checked)
         assertEquals(itemMark.rect,slice.rows.single().box)
-        stopped("check_missing") { read(unchecked) }
+        assertEquals(0,slice.rows.single().row.qty)
+        stopped("footer_count") { read(unchecked) }
     }
 
     @Test fun dimmedRecordedTaobaoStillFindsTheCheckedRowAndThreeEmptyRings() {

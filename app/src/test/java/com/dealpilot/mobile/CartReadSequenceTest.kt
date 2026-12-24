@@ -210,23 +210,14 @@ class CartReadSequenceTest {
         assertNotEquals(key(a),key(a.copy(checked=true)))
     }
 
-    @Test fun taobaoZoomBindsOnlyAnExplicitChipOnTheCheckedRow() {
-        val p=sampleCart(Store.TB,1)
-        val cells=p.cells.filterNot { it.text.startsWith("×") }+Cell("店铺",Box(50,241,111,307),true)
-        val crop=requireNotNull(CartQuantityZoom.region(p,cells))
-        val chip=Cell("× 2",Box(60,(540-crop.top)*2,202,(570-crop.top)*2))
-        val extra=CartQuantityZoom.translate(crop,listOf(chip,chip.copy(text="2"),
-            chip.copy(text="¥2"),chip.copy(text="赠×2"),chip.copy(rect=chip.rect.copy(left=0))))
-        assertEquals(listOf(Cell("×2",Box(770,540,841,570))),extra)
-        assertNull(CartQuantityZoom.region(p,cells+extra))
-        assertNull(CartQuantityZoom.region(sampleCart(Store.JD,1),cells))
-        assertNull(CartQuantityZoom.region(p,cells.filterNot { it.checked==true }))
-        val arrow=Box(611,470,626,478)
-        fun locate(words:List<Cell>)=CartSku.locate(Store.TB,p.width,p.height,words) {
-            if ("EU42" in it.text) arrow else null
-        }
-        assertEquals(2,locate(cells+extra).qty)
-        try { locate(cells+extra.single().copy(text="×3")); fail("wrong quantity") }
-        catch (e:CompareHold) { assertTrue(e.observation.startsWith("count_mismatch")) }
+    @Test fun zoomOnlyAcceptsCompleteCheckoutLabelsInTheFixedFooter() {
+        val crop=Box(500,1440,1000,2000)
+        val checkout=Cell("去结算（ 3 件 ）",Box(440,620,960,820))
+        val results=CompareImages.checkoutZoom(1000,2000,crop,listOf(
+            checkout,checkout.copy(text="×3"),checkout.copy(text="3"),checkout.copy(text="合计￥3"),
+            checkout.copy(text="购物车(9)"),checkout.copy(rect=checkout.rect.copy(left=0)),
+            checkout.copy(rect=Box(5,620,95,820)),checkout.copy(rect=Box(440,2,960,56))))
+        assertEquals(Box(720,1750,980,1850),results.single().rect)
+        assertEquals(3,CartSku.checkoutCount(results.single(),1000,2000))
     }
 }

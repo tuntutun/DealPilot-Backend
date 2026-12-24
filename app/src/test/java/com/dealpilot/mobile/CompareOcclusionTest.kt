@@ -118,11 +118,9 @@ class CompareOcclusionTest {
             fun pixel(x:Int,y:Int):Int=if(mask.covers(Box(x,y,x+1,y+1))) -1 else rgb.invoke(data,x,y) as Int
             val pixels=IntArray(192*2079) { pixel(it%192,277+it/192) }
             val checks=CompareCartChecks.detect(1280,2772,pixels,192,277)
-            val qty=if(pair.second==Store.TB) listOf(Cell("×1",Box(1150,570,1220,650))) else emptyList()
-            val words=CompareImages.ocr(selected.getJSONArray("words"))+checks+qty
+            val words=CompareImages.ocr(selected.getJSONArray("words"))+checks
             mask.selectedRow(words,1280,2772)
-            val item=CartSku.locate(pair.second,1280,2772,mask.visible(words),
-                { CartSku.stepper(1280,2772,it,::pixel) }) {
+            val item=CartSku.locate(pair.second,1280,2772,mask.visible(words)) {
                     CartSpecArrow.find(1280,2772,it.rect,::pixel)
                 }
             mask.row(item,1280,2772)

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import cart_selection, compare_decisions, compare_platform
+from . import cart_selection, compare_decisions, compare_observe, compare_platform
 from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
                             safe_checkpoint, write_record)
 
@@ -101,6 +101,7 @@ class CompareSession:
         self.revision = 0
         self.count = self.platform_calls = 0
         self.plan_correction = None
+        self.panel_correction = None
         self.deadline = 0
         self.instance = ''
         self.retired = set()
@@ -256,7 +257,7 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
-        self.plan_correction = None
+        self.plan_correction = self.panel_correction = None
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings = {}, {}
@@ -274,7 +275,7 @@ class CompareSession:
     def _admission(self):
         receipt = self._receipt()
         if self.instance and self.replay:
-            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1,
+            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1, cartVision=1,
                            platformPlan=1, platformCalls=self.platform_calls, identityPlan=int(self.destination == 'jd'),
                            popupPlan=int(self.destination == 'jd'))
         return receipt
@@ -358,7 +359,7 @@ class CompareSession:
         self.navigation = self.checked_cart = None
         self._save()
         return dict(self._status(instance=self.instance), toolPlan=int(self.replay),
-                    navigationPlan=int(self.replay), reviewPlan=int(self.replay),
+                    navigationPlan=int(self.replay), reviewPlan=int(self.replay), cartVision=int(self.replay),
                     platformPlan=int(self.replay), platformCalls=self.platform_calls,
                     identityPlan=int(self.replay and self.destination == 'jd'),
                     popupPlan=int(self.replay and self.destination == 'jd'))
@@ -511,6 +512,31 @@ class CompareSession:
             if self.count >= 11 or now >= self.deadline:
                 return denied('budget')
             stage, data = req['stage'], req['context']
+            observe = stage in ('cart_locate', 'sku_entry')
+            vision = req.get('cartVision') == 1 and self.replay and bool(self.instance)
+            if observe:
+                if (not vision or fn != 'compare_vision' or 'toolPlan' in req or not isinstance(data, dict)
+                        or len(json.dumps(data)) > 40000):
+                    return denied('scope')
+                store = {'jd': '京东', 'tb': '淘宝', 'tm': '天猫'}[self.destination if self.on_target else self.origin]
+                try:
+                    if stage == 'cart_locate':
+                        if not (self.phase == 'selection' and not self.on_target or
+                                self.phase == 'panel' and self.on_target and self.plan):
+                            return denied('order')
+                        data, prompt, schema = compare_observe.cart(data, store)
+                    else:
+                        number = data.get('id')
+                        if (self.phase != 'panel' or not self.on_target or self.issued or type(number) is not int
+                                or number not in self.candidates or number not in self.listings):
+                            return denied('candidate')
+                        lines = data.get('visible')
+                        if (not isinstance(lines, list) or len(lines) > 32 or any(
+                                not isinstance(s, str) or not 1 <= len(s) <= 120 or _UNSAFE_TITLE.search(s) for s in lines)):
+                            return denied('scope')
+                        data, prompt, schema = compare_observe.entry(data, self.listings[number], store)
+                except (ValueError, TypeError, KeyError):
+                    return denied('scope')
             identity = stage == 'page_identity'
             if identity:
                 if (fn != 'compare_vision' or self.phase != 'panel' or not self.on_target or
@@ -542,7 +568,7 @@ class CompareSession:
                              and (not self.listings or ('rank', 0) in self.looked))
                 if popup:
                     candidate = data.get('candidate')
-                    if (self.destination != 'jd' or type(candidate) is not int or
+                    if (self.destination != 'jd' and not vision or type(candidate) is not int or
                             not (searching and candidate == 0 or self.phase == 'panel'
                                  and candidate in self.candidates and candidate in self.listings)):
                         return denied('candidate')
@@ -550,7 +576,7 @@ class CompareSession:
                     return denied('order')
                 if self.platform_calls >= compare_platform.MAX_TURNS:
                     return denied('budget')
-            if ((stage != self.phase and not extra and not navigating and not platform and not identity) or not isinstance(data, dict)
+            if not observe and ((stage != self.phase and not extra and not navigating and not platform and not identity) or not isinstance(data, dict)
                     or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd', 'navigation', 'platform', 'popup', 'page_identity')
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
@@ -564,7 +590,9 @@ class CompareSession:
             if has_detail and (not self.replay or stage not in ('selection', 'cart_match') or
                                not valid_detail_titles(data['detailTitles'])):
                 return denied('selection')
-            if identity:
+            if observe:
+                count = 2 if stage == 'sku_entry' else 1
+            elif identity:
                 count = 2
                 data, prompt, schema = compare_decisions.page_identity(self.listings[data['id']], lines)
             elif navigating:
@@ -574,6 +602,7 @@ class CompareSession:
                 turns = compare_platform.MAX_TURNS - self.platform_calls
                 if popup:
                     data, count = compare_platform.popup_observation(data, turns, 11 - self.count)
+                    data['site'] = self.destination
                     prompt, schema = compare_platform.popup_contract(data)
                 else:
                     data, count = compare_platform.observation(
@@ -583,6 +612,11 @@ class CompareSession:
                         self.plan_correction != (self.revision, self.count, stage, data.get('candidate'), data['planError'])):
                     return denied('stale')
             elif self.replay and stage != 'selection' and data.get('source') != self.source_selection:
+                return denied('selection')
+            checkout_bound = vision and self.cart_mode and stage in ('selection', 'cart_match')
+            row_only = data.get('rowOnly') is True
+            if row_only and (not vision or has_detail or stage not in ('selection', 'cart_match')
+                             or not data.get('rowSpec') or data.get('selected') != [data['rowSpec']]):
                 return denied('selection')
             if self.cart_mode and stage in ('selection', 'cart_match'):
                 if (data.get('mode') != 'cartSku' or type(data.get('qty')) is not int or
@@ -599,7 +633,7 @@ class CompareSession:
                         return denied('selection')
                     data = dict(data, observeCart=True, secondLook=self.retry_row is not None)
                     # Older clients can send a wider cart-row crop on retry.
-                    if not has_detail and self.retry_row is not None and len(req['crops']) == 3:
+                    if not row_only and not has_detail and self.retry_row is not None and len(req['crops']) == 3:
                         count = 3
             elif data.get('mode') == 'cartSku':
                 return denied('selection')
@@ -610,7 +644,11 @@ class CompareSession:
                 if self.replay:
                     self.listings = {c['id']: (c['title'], c['shop']) for c in cards}
                 count += (len(cards)+1)//2
+            correction = None
             if stage == 'panel':
+                if vision and self.panel_correction and self.panel_correction[:3] == (
+                        self.revision, self.count, data['candidate']['id']):
+                    correction = self.panel_correction[3]
                 if data['candidate']['id'] not in self.candidates:
                     return denied('candidate')
                 count = 2
@@ -641,7 +679,7 @@ class CompareSession:
         turn_log = None
         try:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
-            if not navigating and not platform and not identity:
+            if not navigating and not platform and not identity and not observe:
                 prompt, schema = model_contract(stage, mapped)
                 if mapped:
                     prompt += platform_instruction(stage, site)
@@ -651,6 +689,18 @@ class CompareSession:
                 prompt = detail_title_prompt(stage, prompt)
             if selecting:
                 prompt, schema = cart_selection.contract(prompt, schema)
+            if checkout_bound:
+                prompt, schema = compare_observe.checkout_contract(prompt, schema)
+            if row_only:
+                prompt = prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照').replace(
+                    '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
+                prompt += (' 当前没有可操作的规格箭头。最后一图仅是同一商品行的已选摘要近照。'
+                           '只按两次画面均清晰可见的已选原文读取。如有省略、冲突或其他商品干扰，specs 留空。')
+            if vision and stage == 'panel':
+                prompt, schema = compare_observe.panel_contract(prompt, schema, correction)
+                if data.get('optionsChanged') is True:
+                    prompt += (' 选项发生联动，请按当前控件重新对照原规格，包含已经选对及仍需选择的编号。'
+                               '无法核实或所需规格不可用则明确说明，不能改选替代品。')
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -682,13 +732,14 @@ class CompareSession:
                         self.navigation = 'STOP'  # consume before I/O, even if cancelled
                     # Only the immediately following admitted turn may consume
                     # a correction. A rejected provider reply still costs one call.
-                    self.plan_correction = None
+                    self.plan_correction = self.panel_correction = None
                     if platform:
                         self.platform_calls += 1
-                    if identity:
+                    if identity or stage == 'sku_entry':
                         # A resumed observation supersedes any unconsumed plan.
                         self.plan = self.audit = self.chosen = self.checked_cart = None
-                        self.looked.add(identity_turn)
+                        if identity:
+                            self.looked.add(identity_turn)
                     self.count += 1
                     self._save()
                 short_turn = navigating or platform
@@ -720,6 +771,15 @@ class CompareSession:
                             receipt.update(ok=False, error='model', issue='provider')
                         turn_log = (receipt, data['tools'], selected)
                         return receipt
+                    if observe:
+                        receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
+                        if not response.get('ok'):
+                            return dict(receipt, ok=False, error='model', issue='provider')
+                        try:
+                            value = compare_observe.validate(stage, data, json.loads(response['content']))
+                        except (KeyError, TypeError, ValueError):
+                            return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
+                        return dict(receipt, result=value)
                     result, issue, output = None, 'provider', None
                     try:
                         if response.get('ok'):
@@ -738,7 +798,13 @@ class CompareSession:
                             if planning:
                                 action = output.pop('nextAction', None) if isinstance(output, dict) else None
                                 if action not in choices:
+                                    if vision and stage == 'panel':
+                                        raise ValueError('invalid action')
                                     return dict(self._receipt(), ok=False, error='model', issue='action')
+                            if checkout_bound and isinstance(output, dict):
+                                # The kernel still compares counts on both sides. The
+                                # provider cannot supply, override or default either.
+                                output = dict(output, qty=data['qty'])
                             if selecting and self.observing:
                                 result = cart_selection.validate_selection(output, data, action if planning else None)
                             else:
@@ -748,11 +814,19 @@ class CompareSession:
                     except json.JSONDecodeError:
                         issue = 'invalid_json'
                     except (KeyError, TypeError, ValueError) as exc:
-                        issue = {'unconfirmed cart specification': 'missing_specs',
+                        issue = {'invalid action': 'action', 'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
                                  'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
+                        if vision and stage == 'panel' and planning and issue in ('schema', 'invalid_json', 'action'):
+                            field = ('nextAction' if issue == 'action' else
+                                     compare_observe.panel_field(output, schema, data['controls']))
+                            retry = not correction and self.count < 11 and self.deadline - self.clock() > 2
+                            if retry:
+                                self.panel_correction = (self.revision, self.count, number, field)
+                            # Never return a partial option list, issue a plan or advance the phase.
+                            return dict(receipt, retryPanel=retry, issue=issue, field=field)
                         if selecting and issue == 'schema':
                             receipt['field'] = cart_selection.field_error(output, schema)
                         if (self.observing and stage == 'selection' and self.retry_row is None

@@ -10,7 +10,8 @@ internal data class SkuDialogKey(val revision:Int,val candidate:Int,val window:I
 /** Interrupt the current plan. Every model choice expires on the next observation.
  * Only a freshly bound ad close can produce a gesture. */
 internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):ComparePage {
-    if (run.target!=Store.JD || run.replay==null || first.pkg!=Store.JD.pkg) return first
+    val site=run.target
+    if (site!=Store.JD && !run.cartVision || run.replay==null || first.pkg!=site.pkg) return first
     if (!ComparePopup.modal(first)) {
         run.observedSku=null
         return first
@@ -25,16 +26,16 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
             p.identity!=first.identity || p.window<0 || p.protected || p.blocked || !p.state.optBoolean("screenReady") ||
             p.state.optBoolean("protectedShop") || p.state.optBoolean("truncated") || p.isCartSurface() ||
             run.written || run.replay?.locked!=false || !run.replay?.pending.isNullOrEmpty() ||
-            run.current!=Store.JD || run.pause.isNotEmpty() || run.interrupted ||
+            run.current!=site || run.pause.isNotEmpty() || run.interrupted ||
             step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT,CompareStep.NEXT,CompareStep.PANEL))
-            throw CompareHold("请核对京东当前窗口或验证提示后继续","jd_popup_changed")
+            throw CompareHold("请核对"+site.title+"当前窗口或验证提示后继续","jd_popup_changed")
     }
-    fun pending():Nothing=throw CompareHold("京东弹窗仍在，请处理弹窗后继续","jd_popup_pending")
+    fun pending():Nothing=throw CompareHold(site.title+"弹窗仍在，请处理弹窗后继续","jd_popup_pending")
     fun record(tool:PlatformTool,result:ToolOutcome) {
         run.platformMemory.remember(tool,result)
-        log("jd_popup window=${first.window} candidate=$candidate tool=$tool outcome=$result")
+        log(site.code+"_popup window=${first.window} candidate=$candidate tool=$tool outcome=$result")
     }
-    suspend fun observe()=ui.next(Store.JD).also(::guard)
+    suspend fun observe()=ui.next(site).also(::guard)
     fun key(p:ComparePage)=SkuDialogKey(revision,candidate,p.window,CandidateBinding.productLabels(p),p.selected,p.qty)
     guard(first)
     var page=first
@@ -65,7 +66,7 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
         if (before.window in run.dismissedAds) o.facts.add("CLOSE_ATTEMPTED")
         else if (close!=null && run.dismissedAds.size<2) o.add(DISMISS_AD,"AD_CLOSE")
         if (sku!=null) o.add(READ_SKU,"SKU_OPTIONS")
-        status("正在判断京东弹窗")
+        status("正在判断"+site.title+"弹窗")
         val tool=planner.plan(o,null)?.singleOrNull()
         val fresh=observe()
         page=fresh
@@ -94,8 +95,8 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
                     return@repeat
                 }
                 if (run.dismissedAds.size>=2 || !run.dismissedAds.add(fresh.window)) pending()
-                status("正在关闭京东广告")
-                val sent=ui.act(Store.JD,fresh,ReadAction.DISMISS_AD,live)
+                status("正在关闭"+site.title+"广告")
+                val sent=ui.act(site,fresh,ReadAction.DISMISS_AD,live)
                 record(tool,if (sent) SENT else REJECTED)
                 page=observe()
                 val result=ComparePopup.evidence(page)

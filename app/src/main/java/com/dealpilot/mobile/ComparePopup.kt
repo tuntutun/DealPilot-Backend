@@ -26,7 +26,7 @@ internal object ComparePopup {
         val nodes=groups.flatMap { listOf(it)+members(p,it) }
         val labels=nodes.map(p::label).filter { it.isNotBlank() }
         if (nodes.any { it.optBoolean("editable") } || labels.any { restricted.containsMatchIn(it) })
-            throw CompareHold("请自行处理京东登录、授权或交易提示后继续","jd_popup_protected")
+            throw CompareHold("请自行处理登录、授权或交易提示后继续","jd_popup_protected")
         val flags=buildSet {
             add(when { p.resultsHeader -> "RESULTS"; p.detail -> "PRODUCT"; else -> "SEARCH" })
             if (groups.size>1) add("MULTIPLE")
@@ -58,10 +58,10 @@ internal object ComparePopup {
     }
 
     fun close(p:ComparePage):JSONObject? {
-        val jdProduct=p.pkg==Store.JD.pkg && (p.resultsHeader || p.detail)
+        val product=p.pkg in setOf(Store.JD.pkg,Store.TB.pkg,Store.TM.pkg) && (p.resultsHeader || p.detail)
         if (!p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") ||
             p.state.optBoolean("protectedShop") || p.protected || p.blocked ||
-            p.isCartSurface() || p.sheet || !jdProduct && (p.detail || p.resultsHeader || p.searchField!=null) ||
+            p.isCartSurface() || p.sheet || !product && (p.detail || p.resultsHeader || p.searchField!=null) ||
             !p.globalSearch || GuidedSurface.offerSurface(p.state)) return null
         val group=p.nodes.singleOrNull { body(p,it) } ?: return null
         val members=members(p,group)

@@ -267,6 +267,7 @@ class CompareHarnessTest {
         var header=""
         var present = false
         var marked = false
+        var checkoutCount = 2
         var loseReply = false
         var near = false
         var incomplete = false
@@ -287,6 +288,12 @@ class CompareHarnessTest {
             })
             return run to CompareHarness(run,this,{n,p -> request(n,p)},{},{})
         }
+        var cartVision=false
+        var picker=false
+        var brokenPanel=false
+        var linkedSizes=false
+        var sceneRetry=false
+        val pickerReceipts=mutableListOf<String>()
         var inlineSpecs = false
         var inlineOnly = false
         var hideCart = false
@@ -311,9 +318,9 @@ class CompareHarnessTest {
             return when (scene) {
                 "sheet" -> screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
                     node("颜色",45,504),node("曜石黑",120,600,270,80,true).put("selected",color),
-                    node("尺码",45,780),node("EU42",120,870,200,70,true).put("selected",size),
+                    node("尺码",45,780),node(if (linkedSizes && color) "欧码42" else "EU42",120,870,200,70,true).put("selected",size),
                     node("数量",45,1430),node("−",600,1430,80,60,true),node(qty.toString(),700,1430,60,60),
-                    node("+",785,1430,80,60,true),node("加入购物车",120,1760,740,120,true)).let { sheet ->
+                    node("+",785,1430,80,60,true),node(if (picker) "确定" else "加入购物车",120,1760,740,120,true)).let { sheet ->
                         if (!popups || store!=dest) sheet else {
                             val targets=sheet.state.getJSONArray("targets")
                             for (index in 0 until targets.length()) targets.getJSONObject(index).put("parentRef","dialog")
@@ -325,7 +332,7 @@ class CompareHarnessTest {
                     screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
                         node("颜色",45,504),node("曜石黑",120,600,270,80,true),
                         node("尺码",45,780),node("EU42",120,870,200,70,true),
-                        node("加入购物车",240,1750,340,80,true),
+                        node("加入购物车",240,1750,340,80,true).put("skuPopup",picker),
                         node(if (hideCart) "" else "购物车",60,1750,120,80,true))
                 } else if (pendingToolbar>0) {
                     pendingToolbar--
@@ -386,8 +393,8 @@ class CompareHarnessTest {
             assertEquals(dest,site)
             assertEquals("targetCart",scene)
             val box=Box(50,85,410,154)
-            val row=SkuRow("X201跑鞋","曜石黑 EU42","跑鞋旗舰店",2,box,box,null)
-            return Inventory(if (present) CartMark(row,box,marked) else null,if(marked) 2 else 0,!present && !incomplete)
+            val row=SkuRow("X201跑鞋","曜石黑 EU42","跑鞋旗舰店",if (marked) checkoutCount else 0,box,box,null)
+            return Inventory(if (present) CartMark(row,box,marked) else null,if(marked) checkoutCount else 0,!present && !incomplete)
         }
         override suspend fun addOne(site: Store,target: CartTarget,sheet: ReplaySheet): Boolean {
             assertEquals(dest,site)
@@ -395,7 +402,8 @@ class CompareHarnessTest {
             assertEquals(1,journal.size)
             assertEquals(2,qty)
             assertTrue(color && size)
-            assertEquals(sheet,page(site).binding(target,sheet.options,sheet.proof))
+            assertEquals(picker,sheet.fromPicker)
+            assertEquals(sheet,page(site).binding(target,sheet.options,sheet.proof,sheet.fromPicker))
             adds++
             present=true
             scene="item"
@@ -434,10 +442,19 @@ class CompareHarnessTest {
                     assertEquals(845,n!!.box().top)
                     scene=if (replay) "item" else "detail"
                 }
-                ReadAction.PANEL -> { assertEquals("选规格",old.label(n!!)); scene="sheet" }
+                ReadAction.PANEL -> {
+                    assertEquals(if (picker) "加入购物车" else "选规格",old.label(n!!))
+                    if (picker) {
+                        assertSame(n,SkuEntry.picker(old))
+                        assertTrue(permissions.isEmpty())
+                        pickerReceipts+=scene
+                    }
+                    scene="sheet"
+                }
                 ReadAction.OPTION -> when (old.label(n!!)) {
                     "曜石黑" -> color=true
                     "EU42" -> size=true
+                    "欧码42" -> size=true
                     else -> error("wrong control")
                 }
                 ReadAction.MORE -> { assertEquals("+",old.label(n!!));qty++ }
@@ -446,9 +463,16 @@ class CompareHarnessTest {
             }
             return true
         }
+        override suspend fun cartScene(site:Store,entry:ComparePage):CartScene {
+            assertTrue(cartVision && entry.isCartSurface())
+            return CartScene.prepare(site,entry.window,1000,2000,entry.cells,
+                { if (it.rect.top==452) Box(611,470,626,478) else null },{ byteArrayOf(9) })
+        }
         override suspend fun cartEvidence(site: Store,progress: (String)->Unit,entry:ComparePage?):CartEvidence {
-            assertEquals(site.pkg,requireNotNull(entry).pkg)
-            assertTrue(entry.isCartSurface())
+            if (!cartVision) {
+                assertEquals(site.pkg,requireNotNull(entry).pkg)
+                assertTrue(entry.isCartSurface())
+            }
             assertEquals(if (site==orig)"sourceCart" else "targetCart",scene)
             opened+=site
             val sku=if (site==orig)"黑色 42" else "曜石黑 EU42"
@@ -480,6 +504,7 @@ class CompareHarnessTest {
             if (planner && name=="start_compare") return JSONObject().put("ok",true)
                 .put("toolPlan",1).put("platformPlan",1).put("platformCalls",0)
                 .put("identityPlan",if (identityEnabled) 1 else 0)
+                .put("cartVision",if (cartVision) 1 else 0)
                 .put("popupPlan",if (popups) 1 else 0)
             if (name!="compare_vision") {
                 if (payload.optString("action")=="prepare") {
@@ -531,7 +556,27 @@ class CompareHarnessTest {
                 }
             }
             fun product()=JSONObject().put("shop","跑鞋旗舰店").put("item","X201")
+            if (linkedSizes && color && stage=="panel") assertTrue(payload.getJSONObject("context").getBoolean("optionsChanged"))
+            if (brokenPanel && stage=="panel" && calls.count { it=="panel" }==1)
+                return JSONObject().put("calls",calls.size).put("retryPanel",true).put("field","optionIds")
             val value = when (stage) {
+                "cart_locate" -> {
+                    assertEquals(1,payload.getInt("cartVision"))
+                    assertEquals(1,payload.getJSONArray("crops").length())
+                    val cells=payload.getJSONObject("context").getJSONArray("cells").objects()
+                    fun id(test:(JSONObject)->Boolean)=cells.single(test).getInt("id")
+                    if (sceneRetry && calls.size==1) JSONObject().put("action","REOBSERVE")
+                    else JSONObject().put("action","OPEN_SPEC")
+                        .put("mark",id { it.getString("kind")=="checked" })
+                        .put("title",id { it.getString("text").contains("X201") })
+                        .put("spec",id { it.getString("kind")=="arrow" })
+                }
+                "sku_entry" -> {
+                    assertEquals(2,payload.getJSONArray("crops").length())
+                    val action=if (picker) "OPEN_ADD_PICKER" else "OPEN_SPEC"
+                    assertTrue(payload.getJSONObject("context").getJSONArray("choices").toString().contains(action))
+                    JSONObject().put("action",action).put("verdict","MATCH")
+                }
                 "page_identity" -> {
                     assertTrue(identityEnabled)
                     assertTrue(payload.getJSONObject("context").getBoolean("sheet"))
@@ -776,6 +821,75 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun firstVisionAndPickerThenCheckCartReopenSelectAndWriteOnceInBothDirections() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=Replay(from,to).apply {
+                planner=true; cartVision=true; picker=true; inlineOnly=true; brokenPanel=true; sceneRetry=true
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            assertEquals(listOf("cart_locate","cart_locate","selection"),phone.calls)
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(listOf("item","item"),phone.pickerReceipts)
+            assertEquals(listOf("add","check"),phone.permissions)
+            assertEquals(1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertEquals(2,phone.calls.count { it=="panel" })
+            assertTrue(phone.calls.indexOf("sku_entry") < phone.calls.indexOf("panel"))
+            assertTrue(phone.calls.lastIndexOf("panel") < phone.calls.indexOf("preadd"))
+            assertEquals("cart_match",phone.calls.last())
+            assertTrue(phone.calls.size<=11)
+            assertTrue(phone.journal.isEmpty())
+        }
+    }
+
+    @Test fun existingTargetWithADifferentCheckoutCountNeverChangesQuantityNorRepeatsACheck() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            for (alreadyChecked in listOf(false,true)) {
+                val phone=Replay(from,to).apply {
+                    planner=true; cartVision=true; picker=true; inlineOnly=true
+                    present=true; marked=alreadyChecked; checkoutCount=3
+                }
+                val (run,h)=phone.harness()
+                h.confirm(run)
+                repeat(2) {
+                    try { h.execute(); fail("wrong checkout count") }
+                    catch (e:CompareHold) { assertEquals("cart_checkout_count",e.observation) }
+                }
+                assertEquals(0,phone.adds)
+                assertEquals(if (alreadyChecked) 0 else 1,phone.checks)
+                assertFalse(phone.actions.any { it in setOf(ReadAction.MORE,ReadAction.LESS,ReadAction.FORWARD) })
+                assertFalse("cart_match" in phone.calls)
+            }
+        }
+    }
+
+    @Test fun changedOptionsUseANewObservationAndNeverRepeatASelectedChoice() = runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply {
+            planner=true; cartVision=true; picker=true; inlineOnly=true; linkedSizes=true
+        }
+        val (r,h)=phone.harness()
+        h.confirm(r)
+        assertEquals("两边购物车已核对",h.execute())
+        assertEquals(2,phone.calls.count { it=="panel" })
+        assertEquals(2,phone.actions.count { it==ReadAction.OPTION })
+        assertEquals(2,phone.pickerReceipts.size)
+        assertEquals(1,phone.adds)
+    }
+
+    @Test fun existingItemNeverReopensPickerOrAddsAgain() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=Replay(from,to).apply {
+                planner=true; cartVision=true; picker=true; inlineOnly=true; present=true; marked=true
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(1,phone.pickerReceipts.size)
+            assertEquals(0,phone.adds+phone.checks)
+            assertTrue(phone.permissions.isEmpty())
+        }
+    }
     @Test fun inlineSpecsDoNotSendBackFromDetailToSearchInEitherDirection() = runBlocking {
         for ((source,target) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
             for (partial in listOf(false,true)) {

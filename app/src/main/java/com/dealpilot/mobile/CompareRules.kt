@@ -71,7 +71,6 @@ internal class StableQuote {
 internal object CartReader {
     private val currency = Regex("""^(?:合计|总计|实付)[:：]?[¥￥]?((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,8})(?:\.[0-9]{1,2})?)元?$""")
     private val price = Regex("""^[¥￥]([0-9]{1,8}(?:\.[0-9]{1,2})?)$""")
-    private val checkout = Regex("""^(?:去|领券)?结算[（(](\d+)[)）]$""")
     private val quantity = Regex("""^(?:数量[:：]?|[xX×])(\d{1,3})(?:件|双|个)?$""")
     private val shopLabel = Regex("店|自营|超市|专柜|商行|商场|旗舰|专营")
     private val excluded = Regex("全选|勾选店铺|选中店铺|全店|全不选")
@@ -86,10 +85,9 @@ internal object CartReader {
             return fail("还没确认到购物车")
         if (cells.any { Regex("计算中|更新中|正在加载|重算中|刷新中|价格变动").containsMatchIn(it.text) })
             return fail("购物车正在重算")
-        val footer = cells.filter { it.y > h*.74 && it.rect.height < h*.1 }
-        val checkoutCell = footer.singleOrNull { it.x > w*.6 && checkout.matches(plain(it)) }
-            ?: return fail("没确认单独勾选")
-        val totalQty = checkout.matchEntire(plain(checkoutCell))!!.groupValues[1].toIntOrNull()
+        val checkoutCell = cells.singleOrNull { CartSku.checkoutCount(it,w,h)!=null }
+            ?: return fail("没确认底部结算件数")
+        val totalQty = CartSku.checkoutCount(checkoutCell,w,h)
         val body = cells.filter { it.y in (h*.09).toInt() until checkoutCell.rect.top && it.rect.height < h*.23 }
         val shops = body.filter { c -> c.text.keyText().contains(target.shop.keyText()) && target.shop.isNotBlank() }
         val items = body.filter { c -> c.x > w*.24 && target.item.isNotBlank() &&
@@ -108,20 +106,13 @@ internal object CartReader {
                 !quantity.matches(plain(it)) && !it.text.contains("¥") && !it.text.contains("￥") &&
                 !Regex("已售|满减|返赠|赠品|库存|倒计时").containsMatchIn(it.text) }
             if (!target.matches(identity.map { it.text })) return@mapNotNull null
-            val qty = row.mapNotNull { c ->
-                val name = plain(c)
-                quantity.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
-                    ?: name.toIntOrNull()?.takeIf { it in 1..999 && c.x > w*.63 &&
-                        row.any { sign -> plain(sign) in setOf("+","＋","-","−") &&
-                            kotlin.math.abs(sign.y-c.y)<h*.022 && kotlin.math.abs(sign.x-c.x)<w*.16 } }
-            }.singleOrNull() ?: return@mapNotNull null
             val checks = body.filter { c -> c.x < w*.18 && c.checked != null && c.y in bounds &&
                 c.y > store.rect.bottom && !excluded.containsMatchIn(c.text) }
-            qty to (checks.singleOrNull()?.checked == true)
+            checks.singleOrNull()?.checked == true
         }
-        val (qty, checked) = matched.singleOrNull() ?: return fail("未确认商品规格和件数")
-        if (qty != target.qty) return fail("车里有${qty}件，需要${target.qty}件")
-        if (!checked || totalQty != qty) return fail("请只勾选这件商品")
+        val checked = matched.singleOrNull() ?: return fail("未确认商品规格")
+        if (!checked) return fail("请只勾选这件商品")
+        if (totalQty != target.qty) return fail("底部结算件数与目标不一致")
         if (body.any { it.checked == true && it.x < w*.18 && it !in shops &&
                 !excluded.containsMatchIn(it.text) && items.none { t -> it.y in t.rect.top-h/80..t.rect.bottom+h*13/100 } &&
                 shops.none { s -> kotlin.math.abs(it.y-s.y) < h*.024 } }) return fail("请只勾选这件商品")
