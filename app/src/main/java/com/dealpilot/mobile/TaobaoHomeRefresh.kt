@@ -3,8 +3,8 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 import kotlin.math.abs
 
-/** Defer at most one small vertical refresh before search. A moving entry
- * needs two new, stable observations before a semantic click is possible. */
+/** Coalesce one short layout burst before searching. The last event invalidates
+ * previous observations. Never extend the absolute startup or dispatch deadline. */
 internal class TaobaoHomeRefresh {
     private var started:Long?=null
     private var before:ComparePage?=null
@@ -12,6 +12,10 @@ internal class TaobaoHomeRefresh {
     private var earlyWindow:Int?=null
     private var observed=false
     private var offsetReported=false
+    private var burstStart=0L
+    private var movement=0
+    var events=0
+        private set
     val pending get()=received!=null
 
     fun begin(now:Long) {
@@ -26,6 +30,9 @@ internal class TaobaoHomeRefresh {
         earlyWindow=null
         observed=false
         offsetReported=false
+        burstStart=0L
+        events=0
+        movement=0
     }
 
     private fun home(p:ComparePage):Boolean {
@@ -48,7 +55,7 @@ internal class TaobaoHomeRefresh {
         if (pending) {
             val old=before
             if (old==null) {
-                if (earlyWindow!=p.window || !home(p)) changed()
+                if (earlyWindow!=p.window || !home(p) || movement>p.height/30) changed()
                 before=p
             } else if (!sameHome(old,p)) changed()
         }
@@ -59,21 +66,24 @@ internal class TaobaoHomeRefresh {
     fun defer(window:Int,dx:Int,dy:Int,eventAt:Long,now:Long,input:Boolean,offset:Boolean=false):Boolean {
         val start=started ?: return false
         val old=before
-        if (pending || input || window<0 || dx!=0 || eventAt !in start..now || now-eventAt>250L) return false
+        if (input || window<0 || dx!=0 || eventAt !in start..now || now-eventAt>250L) return false
+        val limit=if (dy==0) 4500L else 2500L
+        if (now-start>limit || events>=3 || pending && (now-burstStart !in 0L..400L ||
+                eventAt<burstStart || now-(received ?: now)>200L)) return false
         if (old==null) {
-            // Resume can deliver a layout callback before the first tree.
-            // Capture only its window. The next observation must prove Home,
-            // then dispatch still needs two independent stable frames.
-            if (observed || offset || now-start>600L || dy !in -24..24) return false
+            // No action until the selected tab and the same window have been seen.
+            if (observed || offset || now-start>1500L || dy !in -50..50 || movement+abs(dy)>64 ||
+                earlyWindow!=null && earlyWindow!=window) return false
             earlyWindow=window
-        } else {
-            val limit=if (dy==0) 4500L else 2500L
-            if (window!=old.window || dy !in -old.height/50..old.height/50 || now-start>limit) return false
-        }
+        } else if (window!=old.window || dy !in -old.height/50..old.height/50 ||
+            movement+abs(dy)>old.height/30) return false
         // An absolute list index/offset alone does not prove a gesture. If one
         // is reported, require the original feed anchors to stay put as well.
         if (offset && (old==null || !hasAnchors(old))) return false
-        offsetReported=offset
+        if (!pending) burstStart=eventAt
+        events++
+        movement+=abs(dy)
+        offsetReported=offsetReported || offset
         received=now
         return true
     }
@@ -104,22 +114,24 @@ internal class TaobaoHomeRefresh {
     }
 
     fun settled(old:ComparePage,button:JSONObject,first:ComparePage,last:ComparePage):JSONObject? {
-        if (!canReobserve(old,button,first) || !sameHome(first,last) || feed(first)!=feed(last)) return null
+        if (!canReobserve(old,button,first) || !sameHome(first,last)) return null
+        // A carousel may replace its copy without moving the search control.
+        if (feed(first).map { it.rect }!=feed(last).map { it.rect }) return null
         val entry=first.find(ReadAction.SEARCH) ?: return null
         return last.rebind(first,entry,ReadAction.SEARCH,"")
     }
 
-    // Let a second scroll, a click, or a window transition interrupt first.
+    // A second small refresh restarts only this quiet period.
     fun quietMs(now:Long)=received?.let { (it+200L-now).coerceIn(0L,200L) } ?: 0L
 
     fun beforeDispatch(op:ReadAction,fresh:ComparePage,now:Long,settling:ComparePage?=null) {
         val at=received ?: return
-        if (op!=ReadAction.SEARCH || now-at !in 200L..2500L) changed()
+        if (op!=ReadAction.SEARCH || now-at<200L || now-burstStart>2500L) changed()
         val old=before ?: changed()
         val bar=old.find(ReadAction.SEARCH) ?: changed()
         if (offsetReported && feed(old)!=feed(fresh)) changed()
         if (settling==null) {
-            if (earlyWindow!=null || !sameHome(old,fresh) || !hasAnchors(old) || feed(old)!=feed(fresh) ||
+            if (earlyWindow!=null || events>1 || !sameHome(old,fresh) || !hasAnchors(old) || feed(old)!=feed(fresh) ||
                 fresh.rebind(old,bar,ReadAction.SEARCH,"")==null) changed()
         } else if (settled(old,bar,settling,fresh)==null) changed()
         cancel()

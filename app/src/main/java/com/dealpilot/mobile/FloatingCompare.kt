@@ -184,20 +184,21 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.changes.signal()
             return
         }
-        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==r.current &&
-            r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
-            r.searchState.arrival.deferScroll(e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis())) {
-            trace(r,"search launch_scroll recheck window="+e.windowId)
-            return
-        }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==Store.TB && r.current==site &&
-            r.target==site && r.platformPlan && r.step==CompareStep.SEARCH && r.searchState.launchSent &&
+            r.target==site && r.platformPlan && r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) && r.searchState.launchSent &&
             r.searchState.requireHome && !r.searchState.entrySent && !r.searchState.submitted && r.searchState.types==0 &&
             (expected==null || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
             phone.compareSafety.current(r)==null && r.searchState.arrival.taobao.defer(e.windowId,
                 e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis(),
                 input=e.action!=0 || window.touching(),offset=e.fromIndex>0 || e.scrollY>0)) {
             trace(r,"tb_home_scroll recheck window="+e.windowId+" dy="+e.scrollDeltaY)
+            return
+        }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==r.current &&
+            !(site==Store.TB && r.platformPlan) && e.action==0 && !window.touching() &&
+            r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
+            r.searchState.arrival.deferScroll(e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis())) {
+            trace(r,"search launch_scroll recheck window="+e.windowId)
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
@@ -1072,7 +1073,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 r.pause = ""
                 r.clock.resume()
                 if (r.step==CompareStep.SEARCH && r.current==Store.JD) r.searchState.assist.resume()
-                if (r.step==CompareStep.SEARCH && r.current==Store.TB && r.platformPlan && r.searchState.requireHome)
+                if (r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) && r.current==Store.TB && r.platformPlan && r.searchState.requireHome)
                     r.searchState.arrival.taobao.begin(SystemClock.uptimeMillis())
                 trace(r,"resume step="+r.step)
                 r.event("resume","继续比价")

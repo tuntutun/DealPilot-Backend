@@ -697,9 +697,12 @@ class PhoneAccessibilityService : AccessibilityService() {
                     .put("selected", node.isSelected).put("checked", if (node.isCheckable) node.isChecked else JSONObject.NULL)
                     .put("value", node.text?.toString()).put("enabled", node.isEnabled)
                     .put("bounds", JSONObject().put("left", rect.left).put("top", rect.top).put("right", rect.right).put("bottom", rect.bottom))
-                if (node.isClickable && (SelectedSkuCart.isAdd(text) || text in setOf("加购物车","加入购物袋"))) {
+                // In both apps the labelled text can belong to a non-clickable child.
+                if (node.isClickable && (text.isBlank() || SkuEntry.isAdd(text) || SelectedSkuCart.isAdd(text))) {
                     if (node.canOpenPopup()) json.put("skuPopup",true)
                     if (node.actionList.any { it.id==AccessibilityNodeInfo.ACTION_EXPAND }) json.put("skuExpand",true)
+                    if (node.actionList.any { it.id==AccessibilityNodeInfo.ACTION_CLICK && SkuEntry.opensOptions(it.label) })
+                        json.put("skuChoice",true)
                 }
                 result += Node(json, node); nextParent = ref
             }

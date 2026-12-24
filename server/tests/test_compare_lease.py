@@ -879,6 +879,35 @@ class LeaseTest(unittest.TestCase):
         self.assertIsNone(self.session.audit)
         self.assertEqual('panel', self.session.phase)
 
+    def test_picker_strip_never_grants_a_cart_write_or_a_blind_click(self):
+        self.visual_candidate()
+        ctx = dict(id=1, inline=False, sheet=False, visible=['运动鞋'], attempt=1,
+                   choices=['FIND_SPEC', 'REOBSERVE', 'SKIP'], entry='plain', sought=False, toolbar=True)
+        select = dict(action='FIND_SPEC', verdict='MATCH')
+        self.assertFalse(self.vision('sku_entry', 1, ctx, select)['ok'])
+        self.assertFalse(self.vision('sku_entry', 1, ctx, select, 3)['ok'])  # portrait is not a toolbar
+        out = io.BytesIO()
+        Image.new('RGB', (300, 45)).save(out, format='JPEG')
+        strip = base64.b64encode(out.getvalue()).decode()
+
+        def submit(data, result):
+            self.ark.answer.return_value = dict(ok=True, content=json.dumps(result))
+            return self.session.call('compare_vision', dict(self.token, stage='sku_entry', revision=1,
+                                     context=data, crops=[self.image, self.image, strip]))
+        for bad in (dict(ctx, attempt=2), dict(ctx, sought=True), dict(ctx, toolbar=1),
+                    dict(ctx, entry='payment'), dict(ctx, choices=['OPEN_ADD_PICKER', 'SKIP'])):
+            self.assertFalse(submit(bad, select)['ok'])
+        self.assertEqual('REOBSERVE', submit(ctx, dict(select, verdict='UNKNOWN'))['result']['action'])
+        self.assertEqual(select, submit(ctx, select)['result'])
+        self.assertIn('底部操作栏', self.ark.answer.call_args.args[0]['instructions'])
+        for proof in ('choice', 'required', 'popup', 'expand', 'visual'):
+            fresh = dict(ctx, attempt=2, sought=True, entry=proof, choices=['OPEN_ADD_PICKER', 'SKIP'])
+            pick = dict(action='OPEN_ADD_PICKER', verdict='MATCH')
+            self.assertEqual(pick, submit(fresh, pick)['result'])
+        self.assertIsNone(self.session.plan)
+        self.assertIsNone(self.session.audit)
+        self.assertFalse(self.session.issued)
+
     def test_bad_panel_ids_offer_one_scoped_correction_then_stop(self):
         ctx = self.visual_candidate()
         self.token.update(toolPlan=1, allowRead=False)

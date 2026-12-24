@@ -18,7 +18,9 @@ internal data class Listing(val shop: String, val title: String, val node: JSONO
 }
 
 internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFrame:Boolean=false,
-                           val confirmedHome:Boolean=false) {
+                           val confirmedHome:Boolean=false, val skuPrompt:SkuEntry.Prompt?=null) {
+    fun withPrompt(value:SkuEntry.Prompt?) =
+        if (skuPrompt==value) this else ComparePage(state,frame,jdMainFrame,confirmedHome,value)
     val width = state.getInt("width")
     val height = state.getInt("height")
     val window = state.getInt("windowId")
@@ -49,8 +51,15 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         } && cells.any {
             it.rect.top>height*.75 && it.rect.width<width*.38 && GuidedSurface.namedCartControl(it.label)
         }
+    private fun selector(n:JSONObject):Boolean {
+        if (!clickable(n) || n.box().height>height/6) return false
+        val text=SkuEntry.caption(this,n)
+        return panelLabel.matches(text) && safeText(text) &&
+            nodes.none { it!==n && descendant(it,n) && (it.optBoolean("clickable") ||
+                it.optBoolean("editable") || unsafe.containsMatchIn(label(it))) }
+    }
     // A detail with no safe expander can still expose inline options for reading.
-    val sheet = specText && !(inlineSpecs && nodes.any { clickable(it) && panelLabel.matches(label(it)) })
+    val sheet = specText && !(inlineSpecs && nodes.any(::selector))
     val explicitSheet get() = ComparePopup.modal(this) ||
         cells.any { it.label=="关闭规格" || it.label=="关闭规格面板" }
     val sheetCanClose get() = sheet && !inlineSpecs && !isCartSurface() && !resultsHeader &&
@@ -67,7 +76,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     val globalSearch = cells.none { it.y < height*.28 && localSearch.containsMatchIn(it.text) }
     val jdSearchHome get() = pkg==Store.JD.pkg && JdHomeSearch.entry(this)!=null
     val detail = sheet || !resultsHeader && cells.any { it.y > height*.65 &&
-        it.label in setOf("加入购物车","加购物车","立即购买","选规格","加入购物袋") } && !jdSearchHome
+        (SkuEntry.isAdd(it.label) || it.label in setOf("立即购买","选规格")) } && !jdSearchHome
     val searchField get() = nodes.singleOrNull { it.optBoolean("editable") && it.box().bottom < height*.28 }
     val suggestions = cells.any { it.label in setOf("历史搜索","搜索历史","猜你想搜","搜索发现","热门搜索","最近搜索","清空历史") }
     fun resultQueryMatches(query: String): Boolean? {
@@ -94,7 +103,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
 
     private fun clickable(n: JSONObject) = n.optBoolean("clickable") && n.optBoolean("enabled") &&
         !n.optBoolean("editable") && n.isNull("checked") && Box(0,0,width,height).contains(n.box())
-    private fun descendant(n: JSONObject, root: JSONObject): Boolean {
+    internal fun descendant(n: JSONObject, root: JSONObject): Boolean {
         var at = n
         repeat(40) {
             if (at === root) return true
@@ -162,13 +171,11 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         if (!sheet || inlineSpecs && qty==0 || cart || headedCart || protected || blocked ||
             !state.optBoolean("screenReady") || ComparePopup.blocking(this)) return null
         return nodes.singleOrNull { n ->
-            val box=n.box()
-            clickable(n) && !n.optBoolean("skuPopup") && !n.optBoolean("skuExpand") &&
-                (SelectedSkuCart.isAdd(label(n)) || label(n) in setOf("加购物车","加入购物袋") ||
-                fromPicker && label(n) in setOf("确定","确认") && SkuEntry.confirm(this)) &&
-                box.top>height*.68 && box.width>width*.22 && box.height in height/50..height/8 &&
-                nodes.none { other -> other!==n && other.box().overlaps(box) &&
-                    (other.optBoolean("clickable") && !descendant(n,other) || unsafe.containsMatchIn(label(other))) }
+            if (!clickable(n) || n.optBoolean("skuPopup") || n.optBoolean("skuExpand") ||
+                n.optBoolean("skuChoice") || n.box().top<=height*.68 || n.box().width<=width*.22) return@singleOrNull false
+            val text=SkuEntry.caption(this,n)
+            (SelectedSkuCart.isAdd(text) || SkuEntry.isAdd(text) ||
+                fromPicker && text in setOf("确定","确认") && SkuEntry.confirm(this)) && SkuEntry.fits(this,n)
         }
     }
 
@@ -234,6 +241,13 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             .put("text",homeLabel(n))
         return copy
     }
+    fun searchRefusal(old:ComparePage,previous:JSONObject,entry:JSONObject):String {
+        if (!state.optBoolean("screenReady") || !globalSearch || protected || blocked) return "surface"
+        val fresh=entryState(entry)
+        val bound=fresh.getJSONArray("targets").objects().singleOrNull { it.optString("ref")==entry.optString("ref") }
+        return SearchEntryGuard.refusal(old.entryState(previous),fresh,bound) ?: "node_binding"
+    }
+
     private fun containedLabel(n: JSONObject, accept: (String) -> Boolean): Boolean {
         if (accept(label(n))) return true
         if (label(n).isNotBlank()) return false
@@ -287,7 +301,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 ReadAction.MORE,ReadAction.LESS -> stepButton(n,op==ReadAction.MORE)
                 ReadAction.CART -> !cart && (!sheet || inlineSpecs) && (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38 &&
                     (containedLabel(n) { GuidedSurface.namedCartControl(it) } || jdCartWithBadge(n))
-                ReadAction.PANEL -> detail && !sheet && !cart && panelLabel.matches(name)
+                ReadAction.PANEL -> detail && !sheet && !cart && selector(n)
                 else -> false
             }
         }.singleOrNull()
@@ -314,8 +328,12 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
                 listings().count { it.key == item.key && it.node === live } == 1
             } == true
-            ReadAction.PANEL -> if (unsafe.containsMatchIn(label(live))) SkuEntry.samePicker(old,this,n,live)
-                else find(op)===live && old.find(op)===n
+            ReadAction.PANEL -> if (SkuEntry.addControl(old,n) || SkuEntry.addControl(this,live))
+                SkuEntry.samePicker(old,this,n,live)
+                else find(op)===live && old.find(op)===n && SkuEntry.caption(old,n)==SkuEntry.caption(this,live)
+            ReadAction.FORWARD -> find(op)===live && old.find(op)===n && (!old.detail ||
+                SkuEntry.canSeek(old) && SkuEntry.canSeek(this) && old.selected==selected && old.qty==qty &&
+                CandidateBinding.productLabels(old)==CandidateBinding.productLabels(this))
             ReadAction.MORE,ReadAction.LESS -> old.qty==qty && old.selected==selected &&
                 old.find(op)===n && find(op)===live
             ReadAction.OPTION -> old.options().any { it === n } && options().any { it === live } &&
@@ -350,8 +368,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         private val heading = Regex("""(?:颜色分类|颜色|机身颜色|外观|尺码|鞋码|尺寸|规格分类|套餐类型|套餐|选择规格|商品规格|机身内存|版本|版本选择|款式|容量|型号|内存容量|存储容量|存储版本|包装)(?:[（(]\d+[)）])?""")
         internal val localSearch = Regex("店内|搜本店|搜店铺|外卖搜索|秒送搜索|小时达搜索|附近门店搜索|搜索本店|店铺内搜索")
         private val quantity = Regex("(?:购买)?数量[:：]?([1-9][0-9]{0,2})(?:件|双|个)?")
-        private val panelLabel = Regex("^(?:选规格|选择规格|已选|选择颜色|选择尺码|规格)(?:[:： ，,].*)?$")
-        private val purchaseControls = setOf("加入购物车","加购物车","加入购物袋","立即购买")
+        private val panelLabel = Regex("^(?:选规格|选择(?:商品规格|规格|颜色|尺码|款式|版本|容量|套餐|型号|尺寸|分类)|已选(?:择|规格)?|规格)(?:[:： ，,].*)?$")
+        private val purchaseControls = setOf("加入购物车","添加到购物车","加购物车","加入购物袋","立即购买")
         private val sheetControls = setOf("确定","确认","关闭","关闭规格","关闭规格面板","×","✕","✖")
         private val searchBarId=Regex("(?:(?:tb|tmall|home|header)_)*search(?:_?(?:box|bar|view|layout|container|entry))+",RegexOption.IGNORE_CASE)
         private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME)

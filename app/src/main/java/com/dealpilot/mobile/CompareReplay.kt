@@ -11,6 +11,7 @@ internal interface ReplayJournal {
 
 internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "") {
     var viaPicker=false
+    var pickerRequirement:String?=null
     var pickerWindow:Int?=null
     var replanOptions=false
     var identified = false
@@ -172,6 +173,8 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
                     !replay.priceVerified -> "原购物车未核价"
                     else -> "规格仍待确认"
                 }
+                log("add blocked identified="+replay.identified+" priced="+replay.priceVerified+
+                    " needsEvidence="+replay.plan?.optBoolean("needsEvidence"))
                 replay.note="仅供参考，未加购或勾选"
                 throw CompareHold(reason+"，请核对"+wanted.item+" "+wanted.specs.joinToString(" ")+"，不会自动加购或勾选")
             }
@@ -235,6 +238,12 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         if (replay.viaPicker && (!p.sheet || p.inlineSpecs)) {
             if (!r.cartVision || !p.belongs(wanted)) throw CompareHold("请核对刚才的商品和店铺")
             replay.proof=p.detailProof(wanted)
+            val requirement=replay.pickerRequirement
+            if (requirement!=null && SkuEntry.probe(p).reason=="plain") {
+                val fresh=ui.entryProduct(site,p).prompt
+                if (fresh?.text!=requirement) throw CompareHold("原选规格提示已变化，未点击","picker_changed")
+                p=p.withPrompt(fresh)
+            }
             val picker=SkuEntry.picker(p) ?: throw CompareHold("加购入口已变化，未重新打开","picker_changed")
             status("正在重新展开"+site.title+"规格，尚未加购")
             if (!ui.act(site,p,ReadAction.PANEL,picker)) throw CompareHold("规格入口已变化，未点击")
@@ -264,6 +273,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
                 throw CompareHold("请核对当前规格和件数")
         }
         if (!replay.canAdd) {
+            log("add blocked scope="+replay.add+" near="+replay.near+" verified="+replay.verified)
             replay.note="未自动加购"
             replay.locked=true
             r.step=CompareStep.RECONCILE
@@ -272,7 +282,12 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         }
         if (r.calls>=10 || r.clock.remaining<12000) throw CompareExit("剩余识别次数或时间不足以复核，未加购")
         val fromPicker=replay.viaPicker && replay.pickerWindow==current.window
-        val sheet=current.binding(wanted,replay.labels,replay.proof,fromPicker) ?: throw CompareHold("请露出店名、商品、已选规格、件数和「加入购物车」按钮")
+        val sheet=current.binding(wanted,replay.labels,replay.proof,fromPicker) ?: run {
+            log("add blocked binding belongs="+current.belongs(wanted)+" sheet="+current.sheet+
+                " selected="+replay.labels.all(current::chosen)+" qtyMatch="+(current.qty==r.qty)+
+                " button="+(current.addButton(fromPicker)!=null)+" fromPicker="+fromPicker)
+            throw CompareHold("请露出店名、商品、已选规格、件数和「加入购物车」按钮")
+        }
         if (sheet.window!=replay.window) throw CompareHold("商品窗口已更换，未加购")
         status("正在复核${site.title}实际选中的${wanted.specs.joinToString(" ")} · ${r.qty}件")
         val product=ui.product(site,current)

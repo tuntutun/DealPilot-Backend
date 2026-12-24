@@ -13,7 +13,8 @@ import org.json.JSONObject
 
 internal data class CompareLive(val page: ComparePage, val views: Map<String, AccessibilityNodeInfo>)
 internal data class ProductRead(val crop: ByteArray, val words: List<String>,
-                                val localEvidence:List<Cell> = emptyList())
+                                val localEvidence:List<Cell> = emptyList(), val toolbar:ByteArray?=null,
+                                val prompt:SkuEntry.Prompt?=null)
 internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val sheetPhoto: ByteArray,
                                 val selected: List<String>, val visible: List<String>,
                                 val titles: List<String> = emptyList(), val detailPhoto: ByteArray? = null,
@@ -64,6 +65,7 @@ internal interface ComparePort : ReplayPort {
         act(site,old,op,node).also { if (it) accepted() }
     suspend fun product(site: Store, p: ComparePage): ProductRead
     suspend fun recoveryProduct(site:Store,p:ComparePage):ProductRead = product(site,p)
+    suspend fun entryProduct(site:Store,p:ComparePage):ProductRead = recoveryProduct(site,p)
     suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate>
     suspend fun readCart(site: Store, p: ComparePage, target: CartTarget): Observation
     suspend fun cartEvidence(site: Store, progress: (String)->Unit, entry:ComparePage?=null): CartEvidence =
@@ -450,20 +452,46 @@ internal class CompareTools(
 
     private suspend fun dispatch(site: Store, old: ComparePage, op: ReadAction, n: JSONObject, q: String,
                                  accepted:()->Unit={}): Boolean {
+        // A visual-only requirement must still be present in a second masked
+        // capture immediately before binding the real native action.
+        val verified=if (op==ReadAction.PANEL && old.skuPrompt!=null && SkuEntry.addControl(old,n)) {
+            val current=page(site)
+            if (current.identity!=old.identity || current.selected!=old.selected || current.qty!=old.qty ||
+                CandidateBinding.productLabels(current)!=CandidateBinding.productLabels(old)) return false
+            val proof=entryProduct(site,current).prompt
+            if (proof!=old.skuPrompt) {
+                trace("sku_picker blocked=prompt_changed")
+                return false
+            }
+            proof
+        } else null
         hide(true)
         var motion:CompareScroll?=null
         val success = try {
             delay(80)
-            if (homeRefresh?.pending==true) delay(homeRefresh.quietMs(SystemClock.uptimeMillis()))
-            var tree=live(site)
+            var tree:CompareLive
             var settling:ComparePage?=null
-            if (site==Store.TB && op==ReadAction.SEARCH && homeRefresh!=null &&
-                (homeRefresh.pending || tree.page.rebind(old,n,op,q)==null) &&
-                homeRefresh.canReobserve(old,n,tree.page)) {
-                settling=tree.page
-                trace("tb_search recheck frame="+tree.page.frame+" scroll="+homeRefresh.pending)
-                delay(200)
+            if (site==Store.TB && op==ReadAction.SEARCH && homeRefresh!=null) {
+                // Each accepted refresh invalidates both reads. The burst is
+                // bounded by TaobaoHomeRefresh and no tap has been sent here.
+                while (true) {
+                    val events=homeRefresh.events
+                    delay(homeRefresh.quietMs(SystemClock.uptimeMillis()))
+                    if (events!=homeRefresh.events) continue
+                    tree=live(site)
+                    if (events!=homeRefresh.events) continue
+                    settling=null
+                    if ((!homeRefresh.pending && tree.page.rebind(old,n,op,q)!=null) ||
+                        !homeRefresh.canReobserve(old,n,tree.page)) break
+                    settling=tree.page
+                    trace("tb_search recheck frame="+tree.page.frame+" events="+events)
+                    delay(200)
+                    tree=live(site)
+                    if (events==homeRefresh.events) break
+                }
+            } else {
                 tree=live(site)
+                if (verified!=null) tree=tree.copy(page=tree.page.withPrompt(verified))
             }
             if (homeRefresh?.pending==true) {
                 homeRefresh.beforeDispatch(op,tree.page,SystemClock.uptimeMillis(),settling)
@@ -488,6 +516,8 @@ internal class CompareTools(
                 else if (settling!=null) homeRefresh?.settled(old,n,settling,current.page)
                 else current.page.rebind(old,n,op,q)) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
+                if (op==ReadAction.PANEL) trace("sku_picker blocked=rebind before="+
+                    SkuEntry.probe(old).reason+" current="+SkuEntry.probe(current.page).reason)
                 if (site==Store.TB && op==ReadAction.SEARCH) {
                     val entry=current.page.find(op)
                     val cause=when {
@@ -496,7 +526,7 @@ internal class CompareTools(
                         entry.box()!=n.box() -> "bounds"
                         !BoundButton.same(entry,n) -> "attributes"
                         settling!=null && current.page.rebind(old,n,op,q)!=null -> "unstable"
-                        else -> "binding"
+                        else -> current.page.searchRefusal(old,n,entry)
                     }
                     trace("tb_search rejected cause=$cause reread="+(settling!=null))
                 }
@@ -571,7 +601,10 @@ internal class CompareTools(
                     enter
                 }
                 ReadAction.PANEL -> {
+                    if (!view.isClickable || view.isEditable || !current.captionStillBound(fresh)) return false
                     if (fresh.optBoolean("skuPopup") && !view.canOpenPopup()) return false
+                    if (fresh.optBoolean("skuChoice") && view.actionList.none {
+                            it.id==AccessibilityNodeInfo.ACTION_CLICK && SkuEntry.opensOptions(it.label) }) return false
                     if (fresh.optBoolean("skuExpand")) {
                         if (view.actionList.none { it.id==AccessibilityNodeInfo.ACTION_EXPAND }) return false
                         AccessibilityNodeInfo.ACTION_EXPAND
@@ -710,7 +743,9 @@ internal class CompareTools(
     override suspend fun product(site:Store,p:ComparePage) = readProduct(site,p,false)
     override suspend fun recoveryProduct(site:Store,p:ComparePage) = readProduct(site,p,true)
 
-    private suspend fun readProduct(site:Store,p:ComparePage,recovery:Boolean):ProductRead {
+    override suspend fun entryProduct(site:Store,p:ComparePage) = readProduct(site,p,true,entry=true)
+
+    private suspend fun readProduct(site:Store,p:ComparePage,recovery:Boolean,entry:Boolean=false):ProductRead {
         if (!p.detail || p.cart || p.headedCart) throw CompareHold("请先打开商品详情或规格面板")
         return capture(site,p,recovery || p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12) { picture, lines, mask ->
             val all = mask.visible(p.cells) + lines
@@ -731,7 +766,11 @@ internal class CompareTools(
                     (it.rect.overlaps(box) || ComparePage.shopName.matches(it.label) ||
                         it.text.length in 5..120 && it.y < minOf(box.bottom+p.height*.23,p.height*.72))
             }
-            ProductRead(CompareImages.crop(picture,box,all),facts,evidence)
+            val toolbar=if (entry) CompareImages.toolbarBox(p,all,mask)?.let {
+                CompareImages.crop(picture,it,all,toolbar=true)
+            } else null
+            val prompt=if (toolbar!=null) SkuEntry.visualPrompt(p,lines) else null
+            ProductRead(CompareImages.crop(picture,box,all),facts,evidence,toolbar,prompt)
         }
     }
 
@@ -787,6 +826,21 @@ internal class CompareTools(
         return Inventory(null,null)
     }
 
+    /** A blank clickable parent must still own exactly the same visible label at dispatch. */
+    private fun CompareLive.captionStillBound(button:JSONObject):Boolean {
+        if (page.label(button).isNotBlank()) return true
+        val caption=SkuEntry.caption(page,button)
+        if (caption.isBlank()) return false
+        val child=page.nodes.singleOrNull { it!==button && page.label(it)==caption && page.descendant(it,button) }
+            ?: return false
+        val live=views[child.getString("ref")] ?: return false
+        if (!live.refresh() || !live.isVisibleToUser || live.isPassword || live.isClickable || live.isEditable ||
+            live.isCheckable || live.windowId!=page.window || live.packageName?.toString()!=page.pkg) return false
+        val raw=listOfNotNull(live.text?.toString(),live.contentDescription?.toString()).distinct().joinToString(" ")
+        val rect=android.graphics.Rect().also { live.getBoundsInScreen(it) }
+        return child.optString("text")==raw && child.box()==Box(rect.left,rect.top,rect.right,rect.bottom)
+    }
+
     override suspend fun addOne(site: Store, target: CartTarget, sheet: ReplaySheet): Boolean {
         beforeInteraction()
         hide(true)
@@ -797,11 +851,13 @@ internal class CompareTools(
             if (p.binding(target,sheet.options,sheet.proof,sheet.fromPicker)!=sheet) return false
             val button=p.addButton(sheet.fromPicker) ?: return false
             val box=button.box()
-            if (service.compareCovered(p.state,box)) return false
+            if (service.compareCovered(p.state,box) || !snapshot.captionStillBound(button)) return false
             val view=snapshot.views[button.getString("ref")] ?: return false
             if (!view.refresh() || !view.isVisibleToUser || view.isPassword || !view.isEnabled ||
                 !view.isClickable || view.isCheckable || view.isEditable || view.windowId!=sheet.window ||
-                view.packageName?.toString()!=site.pkg) return false
+                view.packageName?.toString()!=site.pkg || view.canOpenPopup() ||
+                view.actionList.any { it.id==AccessibilityNodeInfo.ACTION_EXPAND ||
+                    it.id==AccessibilityNodeInfo.ACTION_CLICK && SkuEntry.opensOptions(it.label) }) return false
             val rect=android.graphics.Rect().also { view.getBoundsInScreen(it) }
             val text=listOfNotNull(view.text?.toString(),view.contentDescription?.toString()).distinct().joinToString(" ")
             if (Box(rect.left,rect.top,rect.right,rect.bottom)!=box || text!=button.optString("text") ||

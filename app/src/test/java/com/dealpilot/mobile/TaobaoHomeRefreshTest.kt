@@ -49,6 +49,49 @@ class TaobaoHomeRefreshTest {
         }
     }
 
+    @Test fun bindingFailureReportsTheRejectedFieldWithoutKeepingTheSearchHint() {
+        val p=home()
+        val next=home(2)
+        val a=p.find(ReadAction.SEARCH)!!
+        val b=next.find(ReadAction.SEARCH)!!
+        for (n in listOf(a,b)) n.getJSONObject("bounds").put("right",600)
+        assertNull(next.rebind(p,a,ReadAction.SEARCH,""))
+        assertEquals("width",next.searchRefusal(p,a,b))
+    }
+
+    @Test fun recordedTaobaoPairsInvalidateBothFramesAndSettleBeforeOneSearch() {
+        for ((first,last) in listOf(749L to 818L,542L to 650L)) {
+            val r=armed(home(window=5888))
+            assertTrue(r.scroll(window=5888,at=first,now=first))
+            assertTrue(r.scroll(window=5888,dy=27,at=last,now=last))
+            assertEquals(200L,r.quietMs(last))
+            assertEquals(2,r.events)
+            r.beforeDispatch(ReadAction.SEARCH,home(3,5888,label="轮播新文案"),last+400,home(2,5888))
+            assertFalse(r.pending)
+        }
+        val early=TaobaoHomeRefresh().apply { begin(0) }
+        assertTrue(early.scroll(dy=0,at=1279,now=1279))
+        early.observe(home())
+        early.beforeDispatch(ReadAction.SEARCH,home(3),1900,home(2))
+        assertTrue(TaobaoHomeRefresh().apply { begin(0) }.scroll(dy=46,at=1162,now=1162))
+    }
+
+    @Test fun smallBurstNeverOverridesUserInputWindowChangesOrQuietPeriod() {
+        fun burst()=armed().apply {
+            assertTrue(scroll(at=400,now=400))
+            assertTrue(scroll(dy=27,at=469,now=469))
+        }
+        assertFalse(burst().scroll(at=500,now=500,dy=1,input=true))
+        assertFalse(burst().scroll(at=500,now=500,dy=1,window=3))
+        assertFalse(burst().scroll(at=500,now=500,dy=20))
+        assertFalse(burst().scroll(at=800,now=800,dy=1))
+        for (last in listOf(home(3,window=5),home(3,selected=false),home(3,entryY=92),home(3,label="安全验证"))) {
+            assertThrows(CompareHold::class.java) { burst().beforeDispatch(ReadAction.SEARCH,last,900,home(2)) }
+        }
+        assertThrows(CompareHold::class.java) { burst().beforeDispatch(ReadAction.SEARCH,home(3),660,home(2)) }
+        assertThrows(CompareHold::class.java) { burst().beforeDispatch(ReadAction.SEARCH,home(3),900) }
+    }
+
     @Test fun staleOrContinuousScrollAndTouchEvidenceStillPause() {
         val refresh=armed()
         assertFalse(refresh.scroll(input=true))
@@ -59,7 +102,9 @@ class TaobaoHomeRefreshTest {
         assertFalse(refresh.scroll(at=1700))
         assertFalse(refresh.scroll(at=2600,now=2601))
         assertTrue(refresh.scroll())
-        assertFalse(refresh.scroll(at=1650,now=1651))
+        assertTrue(refresh.scroll(at=1650,now=1651))
+        assertTrue(refresh.scroll(at=1660,now=1661))
+        assertFalse(refresh.scroll(at=1670,now=1671))
         refresh.cancel()
         assertFalse(refresh.scroll())
         assertFalse(armed(home(selected=false)).scroll())

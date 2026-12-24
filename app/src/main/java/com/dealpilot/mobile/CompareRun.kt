@@ -70,6 +70,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         return true
     }
 
+    var skuVision=false
+        private set
     var cartVision=false
         private set
     var toolPlan=false
@@ -85,6 +87,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     fun capabilities(reply:JSONObject) {
         toolPlan=reply.optInt("toolPlan")==1 && replay!=null
         cartVision=toolPlan && reply.optInt("cartVision")==1
+        skuVision=cartVision && reply.optInt("skuVision")==1
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
@@ -145,7 +148,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     fun skip(reason: String) {
         check(canSkip)
         replay?.apply {
-            plan=null; proof=null; viaPicker=false; pickerWindow=null; replanOptions=false
+            plan=null; proof=null; viaPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
             labels=emptyList(); note="未加购"
         }
         lastSkip = "第${index+1}件，$reason"
