@@ -183,11 +183,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         return CompareMask(Box(pane.left,pane.top,pane.right,pane.bottom),layers)
     }
 
-    internal fun compareTarget(site: Store, window: Int, box: Box, field: String) {
+    internal fun compareTarget(site: Store, window: Int, box: Box, field: String, action:ReadAction?=null) {
         val mask=compareMask(site,window)
         if (!mask.pane.contains(box)) throw CompareHold("请让${field}完整显示")
         mask.requireIsolated()
-        mask.requireVisible(box,field)
+        if (site==Store.JD && action==ReadAction.DETAIL) mask.requireJdCard(box,field)
+        else mask.requireVisible(box,field)
     }
 
     /** The coordinate comes only from two independent local cart observations. No model coordinates. */
@@ -400,7 +401,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                     if (before.pane!=after.pane) CompareForeground.switching()
                     val physical=before.union(after)
                     physical.requireIsolated()
-                    if (before.layers.toSet()!=after.layers.toSet())
+                    if (!before.stableForShot(after,byWindow && site==Store.JD && marker==null))
                         throw CompareHold("上层窗口正在移动，正在重新观察","window_moving")
                     val ms=android.os.SystemClock.elapsedRealtime()-start
                     trace("shot method=$chosen window=$window size="+image.width+"x"+image.height+

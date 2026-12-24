@@ -126,6 +126,27 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun jdWaitsForTheCartButtonAfterThePanelAndOpensItOnce() = runBlocking {
+        for (delay in listOf(2,10)) {
+            val phone=Replay(Store.TB,Store.JD).apply {
+                planner=true; present=true; marked=true; toolbarDelay=delay
+            }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            if (delay==2) {
+                assertEquals("两边购物车已核对",harness.execute())
+                assertEquals(1,phone.actions.count { it==ReadAction.CART })
+                assertEquals(listOf("selection","rank","panel","cart_match"),phone.calls)
+            } else {
+                try { harness.execute(); fail("missing button") }
+                catch (e:CompareHold) { assertEquals("jd_cart_entry",e.observation) }
+                assertFalse(ReadAction.CART in phone.actions)
+                assertEquals(7,phone.pendingToolbar)
+            }
+            assertEquals(0,phone.adds+phone.checks)
+        }
+    }
+
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var searchLaunches=0
@@ -168,6 +189,8 @@ class CompareHarnessTest {
         var standard = false
         var replay = false
         var planner = false
+        var toolbarDelay=0
+        var pendingToolbar=0
         var buttonAt=0L
         var ime=false
         var stuck=false
@@ -222,7 +245,10 @@ class CompareHarnessTest {
                     node("尺码",45,780),node("EU42",120,870,200,70,true).put("selected",size),
                     node("数量",45,1430),node("−",600,1430,80,60,true),node(qty.toString(),700,1430,60,60),
                     node("+",785,1430,80,60,true),node("加入购物车",120,1760,740,120,true))
-                "item" -> screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
+                "item" -> if (pendingToolbar>0) {
+                    pendingToolbar--
+                    screen(store,frame,node("X201运动鞋",60,330),node("加入购物车",240,1750,340,80,true))
+                } else screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
                     node("选规格",120,650,780,90,true),node("加入购物车",240,1750,340,80,true),
                     node("购物车",60,1750,120,80,true))
                 "source","detail" -> screen(store,frame,node("X201运动鞋黑色42码",50,400),
@@ -262,6 +288,7 @@ class CompareHarnessTest {
         }
         override suspend fun back(site: Store) {
             assertEquals(dest,site)
+            if (scene=="sheet") pendingToolbar=toolbarDelay
             scene=when (scene) {
                 "targetCart","sheet" -> "item"
                 "item" -> "list"

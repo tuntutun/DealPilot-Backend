@@ -295,6 +295,7 @@ class CandidateVisitTest {
         phone.visibleShop="运动专营店"
         phone.ocrTitle="男子篮球训练跑鞋 IM4136 405"
         var calls=0
+        val progress=mutableListOf<String>()
         val agent=JdReproductionAgent(ComparisonSession(phone.task,phone,{ method,req ->
             assertEquals("compare_vision",method)
             assertEquals("panel",req.getString("stage"))
@@ -304,10 +305,12 @@ class CandidateVisitTest {
             JSONObject().put("calls",3).put("result",JSONObject().put("match","same")
                 .put("item","IM4136-405").put("shop","运动专营店").put("specs",JSONArray(listOf("43")))
                 .put("needsEvidence",true).put("optionIds",JSONArray()))
-        },{},{}))
+        },{ progress+=it },{}))
         assertNull(agent.executeStep())
         assertNull(agent.executeStep())
         assertEquals(CompareStep.INVENTORY,phone.task.step)
+        assertTrue(progress.any { "核对规格" in it && "目标 X201 43 1双" in it })
+        assertFalse(phone.task.replay!!.verified)
         assertEquals(1,calls)
         assertEquals(1,phone.reads)
         assertEquals(listOf(ReadAction.DETAIL),phone.actions)
