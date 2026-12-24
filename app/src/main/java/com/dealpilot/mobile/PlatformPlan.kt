@@ -7,7 +7,7 @@ import org.json.JSONObject
  * text, package launch, permission or shopping mutation primitive. */
 internal enum class PlatformTool {
     WAIT, HOME, DISMISS_AD, RETURN, LEAVE_DETAIL, OPEN_SEARCH, INSPECT_SEARCH, OPEN_VISUAL,
-    FOCUS, TYPE, SUBMIT, IME, READ_RESULTS, SCROLL, RANK, STOP
+    FOCUS, TYPE, SUBMIT, IME, READ_RESULTS, SCROLL, RANK, STOP, READ_SKU
 }
 
 internal enum class ToolOutcome {
@@ -36,7 +36,7 @@ internal class PlatformMemory {
     })
 }
 
-internal class PlatformObservation(val page:ComparePage) {
+internal class PlatformObservation(val page:ComparePage,val popupCandidate:Int?=null) {
     var surface="UNKNOWN"
     val facts=linkedSetOf<String>()
     val tools=linkedSetOf<PlatformTool>()
@@ -81,14 +81,19 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         val started=System.nanoTime()
         memory.turns++
         val context=observation.context(memory)
+        val popup=observation.popupCandidate!=null
+        if (popup) {
+            check(run.popupPlan && observation.surface=="POPUP" && visual==null)
+            context.put("candidate",observation.popupCandidate)
+        }
         correction?.let { context.put("planError",it.name) }
         val details="turn="+memory.turns+" surface="+observation.surface
         session.log("platform offer "+details+" tools="+observation.tools.joinToString(",")+" images="+images.length())
         session.log("platform facts turn="+memory.turns+" flags="+observation.facts.joinToString(",")+
             " retry="+(correction?.name ?: "none"))
-        val answer=session.request("compare_vision",run.token().put("stage","platform")
+        val answer=session.request("compare_vision",run.token().put("stage",if (popup) "popup" else "platform")
             .put("context",context).put("crops",images))
-        fun reject():Nothing=throw CompareHold("搜索计划与页面不符，已停止操作","invalid_plan")
+        fun reject():Nothing=throw CompareHold(if (popup) "弹窗已变化，未执行操作" else "搜索计划与页面不符，已停止操作","invalid_plan")
         if (revision!=run.revision || step!=run.step || run.interrupted || run.pause.isNotEmpty() ||
             run.current!=run.target || answer.optString("task")!=run.id ||
             answer.optInt("revision",-1)!=revision || answer.optInt("protocol")!=2) reject()
@@ -101,7 +106,7 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
             session.log("platform denied "+details+" reason="+issue.name+" retry="+retry)
             if (!retry) {
                 if (exhausted) throw CompareExit("本轮搜索已达识别上限，已停止，请重新比价")
-                throw CompareHold("搜索计划与当前页面不符，请核对后继续","plan_unavailable")
+                throw CompareHold(if (popup) "请核对京东弹窗后继续" else "搜索计划与当前页面不符，请核对后继续","plan_unavailable")
             }
             corrected=true
             correction=issue
@@ -110,12 +115,14 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         correction=null
         val assessment=answer.optString("assessment")
         if (assessment !in setOf("NAVIGATE","SEARCH","VERIFY","REOBSERVE","RECOVER","COLLECT","STOP")) reject()
+        if (popup && assessment !in setOf("VERIFY","REOBSERVE","RECOVER","STOP")) reject()
         val list=answer.optJSONArray("plan") ?: reject()
-        if (list.length() !in 1..5) reject()
+        if (list.length() !in 1..5 || popup && list.length()!=1) reject()
         val plan=(0 until list.length()).map { index ->
             PlatformTool.entries.singleOrNull { it.name==list.opt(index) } ?: reject()
         }
-        if (plan.first() !in observation.tools || plan.distinct().size!=plan.size ||
+        if (!popup && PlatformTool.READ_SKU in plan ||
+            plan.first() !in observation.tools || plan.distinct().size!=plan.size ||
             PlatformTool.STOP in plan && plan.size!=1 ||
             (assessment=="STOP")!=(plan.first()==PlatformTool.STOP) ||
             plan.drop(1).contains(PlatformTool.OPEN_VISUAL) ||

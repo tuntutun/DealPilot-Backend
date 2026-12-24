@@ -275,7 +275,8 @@ class CompareSession:
         receipt = self._receipt()
         if self.instance and self.replay:
             receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1,
-                           platformPlan=1, platformCalls=self.platform_calls)
+                           platformPlan=1, platformCalls=self.platform_calls, identityPlan=int(self.destination == 'jd'),
+                           popupPlan=int(self.destination == 'jd'))
         return receipt
 
     def _receipt(self):
@@ -358,7 +359,9 @@ class CompareSession:
         self._save()
         return dict(self._status(instance=self.instance), toolPlan=int(self.replay),
                     navigationPlan=int(self.replay), reviewPlan=int(self.replay),
-                    platformPlan=int(self.replay), platformCalls=self.platform_calls)
+                    platformPlan=int(self.replay), platformCalls=self.platform_calls,
+                    identityPlan=int(self.replay and self.destination == 'jd'),
+                    popupPlan=int(self.replay and self.destination == 'jd'))
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -508,22 +511,47 @@ class CompareSession:
             if self.count >= 11 or now >= self.deadline:
                 return denied('budget')
             stage, data = req['stage'], req['context']
+            identity = stage == 'page_identity'
+            if identity:
+                if (fn != 'compare_vision' or self.phase != 'panel' or not self.on_target or
+                        self.destination != 'jd' or not self.replay or not self.instance or
+                        self.issued or 'toolPlan' in req or not isinstance(data, dict) or
+                        set(data) != {'id', 'visible', 'sheet'} or type(data['sheet']) is not bool or type(data['id']) is not int
+                        or data['id'] not in self.candidates or data['id'] not in self.listings):
+                    return denied('candidate')
+                lines = data['visible']
+                if (not isinstance(lines, list) or len(lines) > 32 or
+                        any(not isinstance(s, str) or not 1 <= len(s) <= 120 or _UNSAFE_TITLE.search(s) for s in lines)):
+                    return denied('scope')
+                identity_turn = (stage, data['id'], self.revision, data['sheet'])
+                if identity_turn in self.looked:
+                    return denied('stale')
             extra = self.replay and self.phase == 'panel' and self.plan and stage in ('preadd', 'cart_match')
             navigating = (stage == 'navigation' and self.phase == 'rank' and self.replay and self.instance
                           and not self.issued and not self.listings and self.navigation in (None, 'OBSERVE_AGAIN'))
             # The platform planner may observe until ranking issues candidate IDs.
             # A MORE observation leaves the rank phase active and issues no candidates.
-            platform = stage == 'platform'
+            popup = stage == 'popup'
+            platform = stage in ('platform', 'popup')
             if platform:
-                if (fn != 'compare_vision' or self.phase != 'rank' or not self.on_target
+                if (fn != 'compare_vision' or not self.on_target
                         or not self.replay or not self.instance or not self.source_selection
-                        or self.issued or self.candidates or 'toolPlan' in req
-                        or self.listings and ('rank', 0) not in self.looked):
+                        or self.issued or 'toolPlan' in req or not isinstance(data, dict)):
+                    return denied('order')
+                searching = (self.phase == 'rank' and not self.candidates
+                             and (not self.listings or ('rank', 0) in self.looked))
+                if popup:
+                    candidate = data.get('candidate')
+                    if (self.destination != 'jd' or type(candidate) is not int or
+                            not (searching and candidate == 0 or self.phase == 'panel'
+                                 and candidate in self.candidates and candidate in self.listings)):
+                        return denied('candidate')
+                elif not searching:
                     return denied('order')
                 if self.platform_calls >= compare_platform.MAX_TURNS:
                     return denied('budget')
-            if ((stage != self.phase and not extra and not navigating and not platform) or not isinstance(data, dict)
-                    or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd', 'navigation', 'platform')
+            if ((stage != self.phase and not extra and not navigating and not platform and not identity) or not isinstance(data, dict)
+                    or stage not in ('selection', 'rank', 'panel', 'cart_match', 'preadd', 'navigation', 'platform', 'popup', 'page_identity')
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
             planning = req.get('toolPlan') == 1
@@ -535,17 +563,24 @@ class CompareSession:
             if has_detail and (not self.replay or stage not in ('selection', 'cart_match') or
                                not valid_detail_titles(data['detailTitles'])):
                 return denied('selection')
-            if navigating:
+            if identity:
+                count = 2
+                data, prompt, schema = compare_decisions.page_identity(self.listings[data['id']], lines)
+            elif navigating:
                 count = 0
                 data, prompt, schema, choices = compare_decisions.navigation(self.destination, data, self.navigation)
             elif platform:
-                data, count = compare_platform.observation(
-                    self.destination, self.source_selection['query'], data,
-                    compare_platform.MAX_TURNS - self.platform_calls, 11 - self.count)
+                turns = compare_platform.MAX_TURNS - self.platform_calls
+                if popup:
+                    data, count = compare_platform.popup_observation(data, turns, 11 - self.count)
+                    prompt, schema = compare_platform.popup_contract(data)
+                else:
+                    data, count = compare_platform.observation(
+                        self.destination, self.source_selection['query'], data, turns, 11 - self.count)
+                    prompt, schema = compare_platform.contract(data)
                 if ('planError' in data and
-                        self.plan_correction != (self.revision, self.count, data['planError'])):
+                        self.plan_correction != (self.revision, self.count, stage, data.get('candidate'), data['planError'])):
                     return denied('stale')
-                prompt, schema = compare_platform.contract(data)
             elif self.replay and stage != 'selection' and data.get('source') != self.source_selection:
                 return denied('selection')
             if self.cart_mode and stage in ('selection', 'cart_match'):
@@ -605,7 +640,7 @@ class CompareSession:
         turn_log = None
         try:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
-            if not navigating and not platform:
+            if not navigating and not platform and not identity:
                 prompt, schema = model_contract(stage, mapped)
                 if mapped:
                     prompt += platform_instruction(stage, site)
@@ -647,6 +682,10 @@ class CompareSession:
                     self.plan_correction = None
                     if platform:
                         self.platform_calls += 1
+                    if identity:
+                        # A resumed observation supersedes any unconsumed plan.
+                        self.plan = self.audit = self.chosen = self.checked_cart = None
+                        self.looked.add(identity_turn)
                     self.count += 1
                     self._save()
                 short_turn = navigating or platform
@@ -666,10 +705,10 @@ class CompareSession:
                         selected = []
                         if response.get('ok'):
                             output = compare_platform.parse_output(response.get('content'))
-                            error = compare_platform.plan_error(output, data['tools'])
+                            error = compare_platform.plan_error(output, data['tools'], popup=popup)
                             if error:
                                 if 'planError' not in data:
-                                    self.plan_correction = (self.revision, self.count, error)
+                                    self.plan_correction = (self.revision, self.count, stage, data.get('candidate'), error)
                                 receipt.update(ok=False, error='model', issue='plan', planError=error)
                             else:
                                 selected = output['plan']
@@ -682,6 +721,11 @@ class CompareSession:
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
+                            if identity:
+                                verdict = compare_decisions.decision(output, 'verdict', compare_decisions.PAGE_VERDICTS)
+                                if not verdict:
+                                    return dict(self._receipt(), ok=False, error='model', issue='identity')
+                                return dict(self._receipt(), requestId=key, providerMs=provider_ms, result=output)
                             if navigating:
                                 action = compare_decisions.decision(output, 'nextAction', choices)
                                 if not action:

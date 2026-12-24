@@ -2,7 +2,7 @@ package com.dealpilot.mobile
 
 import org.json.JSONObject
 
-/** Strictly for a shopping app's own search landing page. External windows
+/** Strictly for the shopping app's own labelled ads. External windows
  * remain touch blockers. Never use a generic BACK action or an OCR coordinate. */
 internal object ComparePopup {
     private val modal=Regex("poplayer|popupwindow|dialog|modal",RegexOption.IGNORE_CASE)
@@ -16,24 +16,60 @@ internal object ComparePopup {
     }
     fun modal(p:ComparePage)=p.nodes.any { body(p,it) }
 
+    // Labels are used only for a local comparison across the model turn.
+    // The planner receives flags, never text or nodes from an interruption.
+    data class Evidence(val labels:List<String>,val flags:Set<String>,val sku:Boolean)
+    private val restricted=Regex("同意|协议|隐私|授权|登录|验证|开通|付款|支付|下单|结算|确认订单|密码")
+    fun evidence(p:ComparePage):Evidence? {
+        val groups=p.nodes.filter { body(p,it) }
+        if (groups.isEmpty()) return null
+        val nodes=groups.flatMap { listOf(it)+members(p,it) }
+        val labels=nodes.map(p::label).filter { it.isNotBlank() }
+        if (nodes.any { it.optBoolean("editable") } || labels.any { restricted.containsMatchIn(it) })
+            throw CompareHold("请自行处理京东登录、授权或交易提示后继续","jd_popup_protected")
+        val flags=buildSet {
+            add(when { p.resultsHeader -> "RESULTS"; p.detail -> "PRODUCT"; else -> "SEARCH" })
+            if (groups.size>1) add("MULTIPLE")
+            if (labels.any { ad.matches(it) || it in setOf("关闭广告","跳过广告") }) add("AD_LABEL")
+            if (labels.any { it in names }) add("CLOSE_LABEL")
+        }
+        return Evidence(labels,flags,!blocking(p) && "AD_LABEL" !in flags)
+    }
+
+    // A native SKU dialog is the requested page. A second dialog above it is not.
+    fun blocking(p:ComparePage):Boolean {
+        val groups=p.nodes.filter { body(p,it) }
+        if (groups.isEmpty()) return false
+        if (groups.size!=1 || !p.sheet || p.resultsHeader) return true
+        val group=groups.single()
+        val inside=members(p,group)
+        return inside.none { p.label(it) in setOf("尺码","颜色","颜色分类","商品规格","型号","已选","选择规格","数量","购买数量") } ||
+            inside.any { ad.matches(p.label(it)) || p.label(it) in setOf("关闭广告","跳过广告") ||
+                Regex("用户协议|隐私|授权|验证|登录|确认订单|支付").containsMatchIn(p.label(it)) }
+    }
+
+    private fun members(p:ComparePage,group:JSONObject)=p.nodes.filter { n ->
+        var parent=n
+        repeat(20) {
+            parent=p.node(parent.optString("parentRef")) ?: return@filter false
+            if (parent===group) return@filter true
+        }
+        false
+    }
+
     fun close(p:ComparePage):JSONObject? {
+        val jdProduct=p.pkg==Store.JD.pkg && (p.resultsHeader || p.detail)
         if (!p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") ||
             p.state.optBoolean("protectedShop") || p.protected || p.blocked ||
-            p.isCartSurface() || p.sheet || p.detail || p.resultsHeader || p.searchField!=null ||
+            p.isCartSurface() || p.sheet || !jdProduct && (p.detail || p.resultsHeader || p.searchField!=null) ||
             !p.globalSearch || GuidedSurface.offerSurface(p.state)) return null
         val group=p.nodes.singleOrNull { body(p,it) } ?: return null
-        val members=p.nodes.filter { n ->
-            var parent=n
-            repeat(20) {
-                parent=p.node(parent.optString("parentRef")) ?: return@filter false
-                if (parent===group) return@filter true
-            }
-            false
-        }
+        val members=members(p,group)
         if (sensitive.containsMatchIn(p.label(group)) || members.any { it.optBoolean("editable") || sensitive.containsMatchIn(p.label(it)) }) return null
         val close=members.singleOrNull { p.label(it) in names && it.optBoolean("clickable") } ?: return null
         val b=close.box()
         if (!close.optBoolean("enabled") || !close.isNull("checked") || close.optBoolean("selected") ||
+            close.optBoolean("scrollable") ||
             b.width !in 1..p.width*16/100 || b.height !in 1..p.height*9/100 ||
             !group.box().contains(b) || !Box(0,0,p.width,p.height).contains(b)) return null
         if (members.any { it!==close && it.optBoolean("clickable") && it.box().overlaps(b) }) return null

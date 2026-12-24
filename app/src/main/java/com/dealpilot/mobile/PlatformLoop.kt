@@ -15,7 +15,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private val revision=run.revision
     private val state=run.searchState
     private val memory=run.platformMemory
-    private val planner=PlatformPlanner(session)
+    private var planner=PlatformPlanner(session)
+    private val plan=ArrayDeque<PlatformTool>()
     private var submittedHere=false
     private var inspectedHome:Int?=null
     private var inspected:ComparePage?=null
@@ -93,15 +94,31 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         }
     }
 
+    private suspend fun foreground(raw:ComparePage):ComparePage {
+        if (target!=Store.JD || !run.popupPlan && !state.submitted || !ComparePopup.modal(raw)) return raw
+        plan.clear()
+        discardInspection()
+        // A pending correction belongs to the interrupted request only.
+        planner=PlatformPlanner(session)
+        return session.resolveJdPopup(raw)
+    }
+
     private suspend fun observe(immediate:Boolean):ComparePage {
         repeat(5) { i ->
             guard()
-            val p=landingFrame(immediate && i==0)
+            val p=foreground(landingFrame(immediate && i==0))
             guard()
             if (p.pkg!=target.pkg || p.window<0 || !p.state.optBoolean("screenReady") ||
                 p.state.optBoolean("protectedShop") || p.blocked || p.protected)
                 throw CompareHold("请先核对"+target.title+"的页面或验证提示","plan_protected")
             state.arrival.observe(p)
+            // JD briefly mixes filter/variant labels with the result list. Never
+            // act on this frame. A real modal has already been handled above.
+            if (target==Store.JD && state.submitted && i<2 && p.resultsHeader &&
+                !p.isCartSurface() && (!p.globalSearch || p.sheet) && p.resultQueryMatches(query)!=false) {
+                session.log("jd_results recheck=${i+1} global=${p.globalSearch} sheet=${p.sheet} window=${p.window}")
+                return@repeat
+            }
             if (state.assist.awaiting) {
                 // Resume may be on the same homepage or in a manually opened editor.
                 // Never require a manual tap when we can observe the home again.
@@ -259,7 +276,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
 
     private suspend fun inspect(p:ComparePage):ComparePage {
         if (canReadLanding && !SearchBinding.home(p) && JdSearchEvidence.canRead(p)) {
-            val fresh=jdEvidence(p,p.window,"unknown")
+            val fresh=jdEvidence(p,p.window,"unknown")?.let { foreground(it) }
             if (fresh!=null) return inspectedHome?.let { JdHomeSearch.afterMain(fresh,it) } ?: fresh
             return p
         }
@@ -359,6 +376,11 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         session.status("正在看"+target.title+"的搜索结果")
         val (page,cards)=observeResults(session.log) { attempt ->
             val current=if (attempt==1) p else observe(false)
+            if (target==Store.JD && attempt>1 && current.identity==p.identity &&
+                current.resultQueryMatches(query)!=false && !current.isCartSurface() && !current.detail &&
+                !current.suggestions && !ComparePopup.modal(current) && current.globalSearch &&
+                current.listings().isEmpty() && current.cells.none { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") })
+                throw CompareHold("京东搜索结果仍在加载，请确认后继续","result_moving")
             if (READ_RESULTS !in describe(current).tools || current.identity!=p.identity)
                 throw CompareHold("本次搜索列表已变化","result_changed")
             current to session.readBatch(current,memory.screens+1)
@@ -458,7 +480,6 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         if (run.calls>=11) throw CompareExit("已达识别上限，未发起新的搜索")
         session.status(target.title+"全站搜索“$query”")
         var page=observe(true)
-        val plan=ArrayDeque<PlatformTool>()
         var settle=0
         var landingChecks=0
         while (!finished) {
@@ -529,6 +550,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 if (plan.first()!=WAIT) {
                     val previous=page
                     page=observe(true)
+                    if (plan.isEmpty()) continue // interrupted by a modal
                     observation=describe(page)
                     if (!sameBinding(plan.first(),previous,page)) {
                         record(plan.first(),ToolOutcome.CHANGED)

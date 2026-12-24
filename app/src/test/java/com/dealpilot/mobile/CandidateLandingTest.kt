@@ -19,6 +19,28 @@ class CandidateLandingTest {
                                   at:Long=1573,now:Long=at,stop:ComparePlatformStop?=null)=
         passiveCandidateRefresh(site,window,dx,dy,at,now,stop)
 
+    @Test fun tinyLayoutShiftAfterJdDetailMustFinishTheSameRead() {
+        fun CompareRun.shift(at:Long,dy:Int=1,window:Int=1) =
+            passiveCandidateRefresh(Store.JD,window,0,dy,at,at,null,allowShift=true)
+        // Arrival times relative to the dispatched tap in 36be09f63c and e431c8d06d.
+        for ((first,tail) in listOf(773L to 1582L,714L to 2009L)) {
+            val r=confirmed()
+            assertTrue(r.scroll(1,at=1000+first))
+            if (first==773L) assertTrue(r.scroll(1,at=1957))
+            assertTrue(r.shift(1000+tail))
+            r.visit.verifyLanding(screen(Store.JD,2,node("选规格",10,1400)))
+            assertFalse(r.shift(1010+tail))
+        }
+        fun ready()=confirmed().also { assertTrue(it.scroll(1,at=1714)) }
+        assertFalse(confirmed().shift(2500))
+        assertFalse(ready().shift(2500,dy=2))
+        assertFalse(ready().shift(3301))
+        assertFalse(ready().shift(2500,window=2))
+        assertFalse(ready().apply { revision++ }.shift(2500))
+        assertFalse(ready().scroll(1,dy=1,at=2500))
+        assertFalse(confirmed(op=ReadAction.PANEL).apply { scroll(1,at=1700) }.shift(2500))
+    }
+
     @Test fun task95bcc6a5e6ZeroDeltaInTheNewJdDetailAt573ms() {
         // The DP trace recorded both windows and zero deltas. Android recorded
         // ProductDetailActivity separately. The event binding here is synthetic.

@@ -197,8 +197,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
             r.passiveCandidateRefresh(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
-                SystemClock.uptimeMillis(),phone.compareSafety.current(r))) {
-            trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy=0")
+                SystemClock.uptimeMillis(),phone.compareSafety.current(r),allowShift=e.action==0 && !window.touching())) {
+            trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy="+e.scrollDeltaY)
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==Store.JD &&
@@ -660,7 +660,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             val transition=fn=="compare_control" && data.optString("action") in setOf("skip","target")
             if (transition) heartbeat?.cancel()
             val navigating=fn=="compare_vision" && data.optString("stage")=="navigation"
-            val planning=fn=="compare_vision" && data.optString("stage")=="platform"
+            val planning=fn=="compare_vision" && data.optString("stage") in setOf("platform","popup")
             val timeout = minOf(r.clock.remaining,when {
                 navigating -> 7000L
                 planning -> 8000L
@@ -685,6 +685,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     interrupt(r,if (answer.optString("error")=="busy") rejectionMessage(answer) else "上次连接已断开，核对原选择后继续")
                     throw CancellationException()
                 }
+                if (planning && data.optString("stage")=="popup" && answer.optString("error")=="model")
+                    throw CompareHold("未能判断京东弹窗，请核对后继续","popup_unavailable")
                 if (planning && answer.optString("error")=="model")
                     throw CompareHold("没能确认搜索下一步，请核对当前页面后继续","plan_unavailable")
                 if (navigating && answer.optString("error")=="model")
@@ -748,6 +750,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         val stage=when (detail.split(" ").getOrNull(1)) {
                             "selection" -> "读取已选规格"
                             "rank" -> "对照候选商品"
+                            "page_identity" -> "核对京东搜索卡和当前商品"
                             "panel" -> "核对候选规格"
                             "preadd" -> "加购前复核"
                             else -> "核对目标购物车"
