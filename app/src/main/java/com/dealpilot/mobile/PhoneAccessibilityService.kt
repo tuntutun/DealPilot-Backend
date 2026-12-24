@@ -188,6 +188,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!mask.pane.contains(box)) throw CompareHold("请让${field}完整显示")
         mask.requireIsolated()
         if (site==Store.JD && action==ReadAction.DETAIL) mask.requireJdCard(box,field)
+        else if (site==Store.TB && action==ReadAction.HOME) mask.requireTaobaoHome(box,field)
         else mask.requireVisible(box,field)
     }
 

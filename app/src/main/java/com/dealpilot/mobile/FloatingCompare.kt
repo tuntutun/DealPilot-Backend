@@ -191,7 +191,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             (expected==null || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
             phone.compareSafety.current(r)==null && r.searchState.arrival.taobao.defer(e.windowId,
                 e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis(),
-                input=e.action!=0 || e.fromIndex>0 || e.scrollY>0 || window.touching())) {
+                input=e.action!=0 || window.touching(),offset=e.fromIndex>0 || e.scrollY>0)) {
             trace(r,"tb_home_scroll recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
@@ -680,7 +680,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target
                     journal.store(answer.getString("operation"),site,"unknown")
                 }
-                trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error")+" "+answer.optString("issue"))
+                trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error")+" "+answer.optString("issue")+
+                    if (answer.has("field")) " field="+answer.optString("field") else "")
                 if (r.accepted && answer.optString("error") in setOf("stale","busy","paused")) {
                     interrupt(r,if (answer.optString("error")=="busy") rejectionMessage(answer) else "上次连接已断开，核对原选择后继续")
                     throw CancellationException()
@@ -695,8 +696,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     "busy","limit" -> rejectionMessage(answer)
                     "pending" -> "上次操作待确认，请先核对目标购物车"
                     "scope" -> "当前选择或授权已变化，已停止操作"
-                    "model" -> if (answer.optString("issue")=="insufficient_identity")
-                        "原商品名称不完整，补看后仍无法确认，未用残缺型号搜索"
+                    "model" -> if (r.step==CompareStep.CART_SOURCE && answer.optString("issue") in setOf("schema","invalid_json","action"))
+                        "商品识别结果格式有误，请重新识别"
+                    else if (r.step==CompareStep.CART_SOURCE && answer.optString("issue")=="incomplete_or_qty")
+                        "商品信息不完整或件数不一致，请核对购物车"
+                    else if (r.step==CompareStep.CART_SOURCE && answer.optString("issue")=="provider")
+                        "商品识别服务未能返回结果，请稍后重试"
+                    else if (answer.optString("issue")=="insufficient_identity")
+                        "商品名和已选规格不足以生成搜索词，请核对原商品"
                     else if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET)) "未能确认"+r.current.title+"购物车的已选规格，未用默认款替代" else "未能确认商品或选项，已停止"
                     "budget" -> "已达到本轮时间或识别次数上限"
                     "stale" -> "本轮已失效，请重新比价"

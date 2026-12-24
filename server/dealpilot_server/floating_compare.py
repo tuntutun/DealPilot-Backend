@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import compare_decisions, compare_platform
+from . import cart_selection, compare_decisions, compare_platform
 from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
                             safe_checkpoint, write_record)
 
@@ -555,6 +555,7 @@ class CompareSession:
                     or len(json.dumps(data)) > 40000):
                 return denied('order')
             planning = req.get('toolPlan') == 1
+            selecting = self.cart_mode and stage == 'selection'
             if planning and (not self.replay or not self.instance or stage not in OBSERVATIONS
                              or self.issued or type(req.get('allowRead')) is not bool):
                 return denied('scope')
@@ -648,6 +649,8 @@ class CompareSession:
                 prompt, schema, choices = observation_contract(stage, prompt, schema, allow_read)
             if has_detail:
                 prompt = detail_title_prompt(stage, prompt)
+            if selecting:
+                prompt, schema = cart_selection.contract(prompt, schema)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -717,7 +720,7 @@ class CompareSession:
                             receipt.update(ok=False, error='model', issue='provider')
                         turn_log = (receipt, data['tools'], selected)
                         return receipt
-                    result, issue = None, 'provider'
+                    result, issue, output = None, 'provider', None
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
@@ -736,7 +739,10 @@ class CompareSession:
                                 action = output.pop('nextAction', None) if isinstance(output, dict) else None
                                 if action not in choices:
                                     return dict(self._receipt(), ok=False, error='model', issue='action')
-                            result = validate(stage, output, data, mapped=mapped)
+                            if selecting and self.observing:
+                                result = cart_selection.validate_selection(output, data, action if planning else None)
+                            else:
+                                result = validate(stage, output, data, mapped=mapped)
                     except CartReadError as exc:
                         issue = str(exc)
                     except json.JSONDecodeError:
@@ -747,6 +753,8 @@ class CompareSession:
                                  'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
+                        if selecting and issue == 'schema':
+                            receipt['field'] = cart_selection.field_error(output, schema)
                         if (self.observing and stage == 'selection' and self.retry_row is None
                                 and self.count < 11 and self.deadline - self.clock() > 2):
                             self.retry_row = anchor

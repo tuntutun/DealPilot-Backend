@@ -18,11 +18,12 @@ internal interface CartReadPort {
 
 /** A successful dispatch advances to observation before waiting for Android's animation callback.
  * A resume inside a sheet never taps its arrow again. All data here is in memory for one run only. */
-internal class CartReadFlow {
+internal class CartReadFlow(private val target:Store?=null) {
     private class Visit(val site:Store, val frame:CartFrame, val kind:CartVisit, val title:TitleRead?) {
         var returning:CartVisitRead?=null
     }
     private var visit:Visit?=null
+    fun needsTitle(site:Store,row:SkuRow) = site==target && CartTitle.incomplete(row.title)
     fun pending(site:Store) = visit?.site==site
     fun clear() { visit=null }
     // If the user closed the sheet while paused, require an explicit re-read on a verified cart.
@@ -34,12 +35,11 @@ internal class CartReadFlow {
         return page.cells.any { CartSku.checkoutCount(it,page.width,page.height)!=null }
     }
 
-    suspend fun read(ui:CartReadPort, site:Store, progress:(String)->Unit, supplement:CartEvidence?=null,
-                     entry:ComparePage?=null):CartEvidence {
+    suspend fun read(ui:CartReadPort, site:Store, progress:(String)->Unit, entry:ComparePage?=null):CartEvidence {
         val pending=visit
         if (pending!=null && pending.site!=site) throw CompareHold("请回到刚才的购物车")
         progress(if (pending==null) "正在确认"+site.title+"勾选的商品和件数" else "继续核对"+site.title+"刚才的商品")
-        var frame=pending?.frame ?: ui.stableRow(site,supplement?.row,entry)
+        var frame=pending?.frame ?: ui.stableRow(site,null,entry)
         var title=pending?.title
         suspend fun open(kind:CartVisit) {
             if (visit!=null) return
@@ -63,13 +63,14 @@ internal class CartReadFlow {
             return fresh
         }
 
-        if (pending?.kind==CartVisit.TITLE || pending==null && (supplement!=null || CartTitle.incomplete(frame.row.title))) {
+        // Source evidence is always the selected row and its own options sheet.
+        // Only a target-cart verification may need to disambiguate a truncated title.
+        if (pending?.kind==CartVisit.TITLE || pending==null && needsTitle(site,frame.row)) {
             progress("商品名不完整，正在打开"+site.title+"商品详情核对名称和型号")
             open(CartVisit.TITLE)
             title=readAndClose().title
             frame=returned()
             if (title==null) throw CompareHold("已回到购物车，详情页没读到对应的完整商品名，请核对商品","title_unconfirmed",true)
-            if (supplement!=null) return supplement.copy(detailPhoto=title.photo,detailTitles=title.titles)
         }
         progress("正在从"+site.title+"购物车的灰色规格按钮查看已选项")
         open(CartVisit.OPTIONS)

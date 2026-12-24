@@ -44,6 +44,27 @@ class CompareOcclusionTest {
         assertEquals(home.box(),page.actionHit(ReadAction.OPTION,home)!!.area)
     }
 
+    @Test fun taobaoHomeIgnoresOnlyTheThinBottomStrip() {
+        val home=Box(0,2540,256,2718) // centre from the trace, synthetic tab bounds
+        val strip=CompareLayer(5031,3,CoverSource.OTHER,Box(0,2693,1280,2772))
+        val layer=CompareMask(display,listOf(strip))
+        assertEquals(2629,home.y)
+        assertTrue(layer.covers(home))
+        layer.requireTaobaoHome(home,"首页")
+        layer.requireTaobaoHome(Box(0,2486,256,2772),"首页")
+        blocked("首页") { layer.requireTaobaoHome(Box(0,2600,256,2772),"首页") }
+        blocked("规格") { layer.requireVisible(home,"规格") }
+        for (cover in listOf(strip.copy(type=1),strip.copy(source=CoverSource.OWN),
+            strip.copy(source=CoverSource.KEYBOARD),strip.copy(box=Box(0,2693,280,2772)),
+            strip.copy(box=Box(0,2615,1280,2772)),menu.copy(box=Box(0,2600,160,2680)))) {
+            val error=assertThrows(CompareObstruction::class.java) {
+                CompareMask(display,listOf(strip,cover)).requireTaobaoHome(home,"首页")
+            }
+            assertSame(cover,error.layer)
+            assertEquals("首页",error.field)
+        }
+    }
+
     @Test fun searchGestureAcceptsOnlyTheTappedChildInTheBoundWindow() {
         val tap=Box(661,270,662,271)
         val event=ExpectedEvent(Store.JD,1,800,Box(0,218,1080,322),window=18,tap=tap)

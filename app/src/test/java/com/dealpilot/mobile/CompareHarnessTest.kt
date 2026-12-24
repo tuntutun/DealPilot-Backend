@@ -230,7 +230,7 @@ class CompareHarnessTest {
         var identityEnabled=false
         var popups=false
         var retry=false
-        var supplemented=0
+        val sourceImages=mutableListOf<String>()
         var unknown=false
         var quoteMiss=false
         var header=""
@@ -414,12 +414,6 @@ class CompareHarnessTest {
             val row=SkuRow("X201跑鞋",sku,"跑鞋旗舰店",2,box,box,null)
             return CartEvidence(row,byteArrayOf(2),byteArrayOf(3),listOf(sku),listOf("尺码","颜色"))
         }
-        override suspend fun supplementTitle(site:Store,evidence:CartEvidence,progress:(String)->Unit):CartEvidence {
-            assertEquals(orig,site)
-            assertEquals("sourceCart",scene)
-            supplemented++
-            return evidence.copy(detailTitles=listOf("X201跑鞋 旗舰版"),detailPhoto=byteArrayOf(9))
-        }
         override suspend fun cartTotal(site:Store,row:SkuRow): Long {
             assertEquals(site,opened.last())
             if (quoteMiss) { quoteMiss=false; throw CompareHold("未看到勾选","check_missing") }
@@ -475,11 +469,13 @@ class CompareHarnessTest {
                     .put("revision",payload.getInt("revision")).put("calls",calls.size).put("platformCalls",1)
                     .put("assessment","SEARCH").put("plan",JSONArray(listOf("OPEN_SEARCH","TYPE","SUBMIT","READ_RESULTS")))
             }
-            if (retry && stage=="selection") {
-                if (calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1).put("issue","short_identity")
-                assertEquals("X201跑鞋",payload.getJSONObject("context").getString("title"))
-                assertEquals("X201跑鞋 旗舰版",payload.getJSONObject("context").getJSONArray("detailTitles").getString(0))
-                assertEquals(3,payload.getJSONArray("crops").length())
+            if (replay && stage=="selection") {
+                if (planner) assertFalse(payload.getBoolean("allowRead"))
+                assertFalse(payload.getJSONObject("context").has("detailTitles"))
+                val crops=payload.getJSONArray("crops")
+                assertEquals(2,crops.length())
+                sourceImages+=crops.toString()
+                if (retry && calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1).put("issue","model_unknown")
             }
             if (standard) {
                 val data=payload.getJSONObject("context")
@@ -641,6 +637,19 @@ class CompareHarnessTest {
         assertEquals(listOf(ReadAction.SUBMIT),phone.actions)
     }
 
+    @Test fun missingModelGoesStraightToConfirmationWithNoDetailOrWrite() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=Replay(from,to).apply { planner=true; unknown=true }
+            val (r,harness)=phone.harness("near",true)
+            harness.confirm(r)
+            assertEquals(listOf("selection"),phone.calls)
+            assertEquals(listOf(from),phone.opened)
+            assertFalse(r.replay!!.identified)
+            assertTrue(phone.actions.isEmpty())
+            assertTrue(phone.permissions.isEmpty())
+        }
+    }
+
     @Test fun secondLookOnlyOnceAndResumeAfterMissDoesNotRereadOrWriteUnknownItem() = runBlocking {
         val phone=Replay(Store.TB,Store.JD).apply { retry=true; unknown=true; quoteMiss=true }
         val (r,harness)=phone.harness("near",true)
@@ -649,7 +658,8 @@ class CompareHarnessTest {
         harness.confirm(r)
         try { harness.execute(); fail("unknown") } catch(e:CompareHold) { assertTrue(e.hint.contains("型号未确认")) }
         assertEquals(listOf("selection","selection","rank","panel"),phone.calls)
-        assertEquals(1,phone.supplemented)
+        assertEquals(2,phone.sourceImages.size)
+        assertEquals(1,phone.sourceImages.distinct().size)
         assertEquals(listOf(Store.TB),phone.opened)
         assertTrue(phone.permissions.isEmpty())
     }
