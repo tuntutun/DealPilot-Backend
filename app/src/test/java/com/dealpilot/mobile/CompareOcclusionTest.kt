@@ -50,15 +50,16 @@ class CompareOcclusionTest {
         val layer=CompareMask(display,listOf(strip))
         assertEquals(2629,home.y)
         assertTrue(layer.covers(home))
-        layer.requireTaobaoHome(home,"首页")
-        layer.requireTaobaoHome(Box(0,2486,256,2772),"首页")
-        blocked("首页") { layer.requireTaobaoHome(Box(0,2600,256,2772),"首页") }
+        layer.requireTaobaoTab(home,"首页")
+        layer.requireTaobaoTab(Box(768,2486,1024,2772),"购物车入口")
+        layer.requireTaobaoTab(Box(0,2486,256,2772),"首页")
+        blocked("首页") { layer.requireTaobaoTab(Box(0,2600,256,2772),"首页") }
         blocked("规格") { layer.requireVisible(home,"规格") }
         for (cover in listOf(strip.copy(type=1),strip.copy(source=CoverSource.OWN),
             strip.copy(source=CoverSource.KEYBOARD),strip.copy(box=Box(0,2693,280,2772)),
             strip.copy(box=Box(0,2615,1280,2772)),menu.copy(box=Box(0,2600,160,2680)))) {
             val error=assertThrows(CompareObstruction::class.java) {
-                CompareMask(display,listOf(strip,cover)).requireTaobaoHome(home,"首页")
+                CompareMask(display,listOf(strip,cover)).requireTaobaoTab(home,"首页")
             }
             assertSame(cover,error.layer)
             assertEquals("首页",error.field)

@@ -34,9 +34,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         status("正在打开"+target.title+"首页")
         run.searchState.requireHome=true
         if (!run.searchState.launchSent) {
-            ui.launchSearchHome(target)
-            // The phone also records this at dispatch, before waiting for foreground.
-            run.searchState.launchSent=true
+            run.searchState.awaitingForeground=true
+            try {
+                ui.launchSearchHome(target)
+                // The phone also records this at dispatch, before waiting for foreground.
+                run.searchState.launchSent=true
+            } finally { run.searchState.awaitingForeground=false }
         }
         else log("launch already dispatched, observing foreground")
         run.step=CompareStep.SEARCH
@@ -394,7 +397,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         }
         visit.cancelLanding()
         visit.guard()
-        log("candidate_landing $tag kind="+if (detail.sheet) "panel" else "product")
+        log("candidate_landing $tag kind="+when {
+            detail.inlineSpecs -> "inline"
+            detail.sheet -> "panel"
+            else -> "product"
+        })
         val button=detail.find(ReadAction.PANEL)
         if (!detail.sheet && button!=null && !visit.panelSent) {
             if (!ui.dispatchVisit(target,detail,ReadAction.PANEL,button) {

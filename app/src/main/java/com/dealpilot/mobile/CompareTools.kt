@@ -45,6 +45,10 @@ internal interface ComparePort : ReplayPort {
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
     suspend fun back(site: Store)
+    suspend fun closeCartSheet(site:Store,old:ComparePage) {
+        if (!page(site).sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
+        back(site)
+    }
     suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual?=null
     suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean=false
     suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean=false
@@ -397,6 +401,17 @@ internal class CompareTools(
         beforeInteraction()
         val p = page(site)
         if (p.nodes.isEmpty()) throw CompareHold("请手动返回上一页")
+        sendBack(site)
+    }
+
+    override suspend fun closeCartSheet(site:Store,old:ComparePage) {
+        beforeInteraction()
+        val fresh=live(site).page
+        if (!fresh.sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
+        sendBack(site)
+    }
+
+    private suspend fun sendBack(site:Store) {
         expect(ExpectedEvent(site, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
         check()
         if (!service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
@@ -472,9 +487,18 @@ internal class CompareTools(
                 else if (settling!=null) homeRefresh?.settled(old,n,settling,current.page)
                 else current.page.rebind(old,n,op,q)) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
-                if (site==Store.TB && op==ReadAction.SEARCH)
-                    trace("tb_search rejected sameWindow="+(old.identity==current.page.identity)+
-                        " entry="+(current.page.find(op)!=null)+" reread="+(settling!=null))
+                if (site==Store.TB && op==ReadAction.SEARCH) {
+                    val entry=current.page.find(op)
+                    val cause=when {
+                        old.identity!=current.page.identity -> "window"
+                        entry==null -> "entry_missing"
+                        entry.box()!=n.box() -> "bounds"
+                        !BoundButton.same(entry,n) -> "attributes"
+                        settling!=null && current.page.rebind(old,n,op,q)!=null -> "unstable"
+                        else -> "binding"
+                    }
+                    trace("tb_search rejected cause=$cause reread="+(settling!=null))
+                }
                 if (op==ReadAction.DETAIL && site==Store.JD)
                     throw CompareHold("京东商品卡正在刷新，未点击","jd_detail_rebind")
                 return false

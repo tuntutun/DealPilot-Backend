@@ -59,6 +59,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         return Store.entries.firstOrNull { it.pkg == pkg }
     }
 
+    internal fun compareLaunching(run:CompareRun,eventPackage:String):Boolean {
+        if (run.step!=CompareStep.OPEN || !run.searchState.awaitingForeground || !compareReady()) return false
+        return run.searchState.transientLaunch(eventPackage,applicationRoot()?.packageName?.toString(),
+            packageName,run.source,run.target)
+    }
+
     // Launch polling only. Observe the current owner without fetching its feed.
     // The normal page and action paths still rebind and validate the full tree.
     internal fun launchForeground(site:Store, probe:LaunchForeground):Boolean {
@@ -188,7 +194,9 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!mask.pane.contains(box)) throw CompareHold("请让${field}完整显示")
         mask.requireIsolated()
         if (site==Store.JD && action==ReadAction.DETAIL) mask.requireJdCard(box,field)
-        else if (site==Store.TB && action==ReadAction.HOME) mask.requireTaobaoHome(box,field)
+        else if (site==Store.TB && (action==ReadAction.HOME || action==ReadAction.CART &&
+                box.top>mask.pane.bottom-mask.pane.height/5 && box.height<=mask.pane.height/8))
+            mask.requireTaobaoTab(box,field)
         else mask.requireVisible(box,field)
     }
 

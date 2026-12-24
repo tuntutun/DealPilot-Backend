@@ -127,6 +127,35 @@ class TaobaoHomeRefreshTest {
         }
     }
 
+    @Test fun firstCallbackBeforeResumeObservationMustBindHomeAndTwoNewTrees() {
+        fun early(at:Long=146L)=TaobaoHomeRefresh().apply {
+            begin(0)
+            assertTrue(scroll(at=at-5,now=at))
+        }
+        for (time in listOf(146L,257L)) {
+            val refresh=early(time)
+            refresh.observe(home())
+            refresh.beforeDispatch(ReadAction.SEARCH,home(3),time+600,home(2))
+            assertFalse(refresh.pending)
+        }
+        for (p in listOf(home(window=99),home(selected=false),home(site=Store.JD),home(label="登录验证")))
+            assertThrows(CompareHold::class.java) { early().observe(p) }
+        val one=early().apply { observe(home()) }
+        assertThrows(CompareHold::class.java) { one.beforeDispatch(ReadAction.SEARCH,home(2),900) }
+        assertFalse(TaobaoHomeRefresh().apply { begin(0) }.scroll(at=140,now=146,input=true))
+        assertFalse(TaobaoHomeRefresh().apply { begin(0) }.scroll(at=140,now=146,dy=55))
+    }
+
+    @Test fun zeroDisplacementDuringSlowStartupStillRequiresAStableHome() {
+        val refresh=armed()
+        assertTrue(refresh.scroll(dy=0,at=3540,now=3552))
+        refresh.beforeDispatch(ReadAction.SEARCH,home(3),4052,home(2))
+        assertFalse(refresh.pending)
+        assertFalse(armed().scroll(dy=0,at=4550,now=4551))
+        assertFalse(armed().scroll(dy=0,at=3540,now=3552,input=true))
+        assertFalse(armed().scroll(dy=0,at=3540,now=3552,window=7))
+    }
+
     @Test fun anUnverifiedRefreshCannotAuthorizeOtherControlsOrOutliveItsDeadline() {
         for ((op,now) in listOf(ReadAction.HOME to 1842L, ReadAction.TYPE to 1842L,
                 ReadAction.SEARCH to 1800L, ReadAction.SEARCH to 4200L)) {

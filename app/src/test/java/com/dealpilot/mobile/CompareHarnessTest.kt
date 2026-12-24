@@ -256,6 +256,10 @@ class CompareHarnessTest {
             })
             return run to CompareHarness(run,this,{n,p -> request(n,p)},{},{})
         }
+        var inlineSpecs = false
+        var inlineOnly = false
+        var hideCart = false
+        var partialPanel = false
         var missing = false
         var different = false
         var skip = false
@@ -286,12 +290,19 @@ class CompareHarnessTest {
                             ComparePage(sheet.state,frame)
                         }
                     }
-                "item" -> if (pendingToolbar>0) {
+                "item" -> if (inlineOnly) {
+                    screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
+                        node("颜色",45,504),node("曜石黑",120,600,270,80,true),
+                        node("尺码",45,780),node("EU42",120,870,200,70,true),
+                        node("加入购物车",240,1750,340,80,true),
+                        node(if (hideCart) "" else "购物车",60,1750,120,80,true))
+                } else if (pendingToolbar>0) {
                     pendingToolbar--
                     screen(store,frame,node("X201运动鞋",60,330),node("加入购物车",240,1750,340,80,true))
                 } else screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
                     node("选规格",120,650,780,90,true),node("加入购物车",240,1750,340,80,true),
-                    node("购物车",60,1750,120,80,true))
+                    node("购物车",60,1750,120,80,true),
+                    node(if (inlineSpecs) "尺码" else "",48,610))
                 "source","detail" -> screen(store,frame,node("X201运动鞋黑色42码",50,400),
                     node("加入购物车",240,1750,340,80,true),node("购物车",60,1750,120,80,true))
                 "sourceCart" -> sampleCart(store,frame,sku="黑色 42")
@@ -509,7 +520,8 @@ class CompareHarnessTest {
                 }
                 "preadd" -> JSONObject().put("match",if(near) "near" else "same").put("qty",qty)
                     .put("confirmed",color && size).put("specs",JSONArray(listOf("曜石黑","EU42")))
-                "panel" -> product().put("match",if(near) "near" else "same").put("specs",JSONArray(listOf("曜石黑","EU42")))
+                "panel" -> product().put("match",if(near || partialPanel) "near" else "same").put("specs",JSONArray(listOf("曜石黑","EU42")))
+                    .put("needsEvidence",partialPanel)
                     .put("equivalent",true).put("optionIds",if (replay) JSONArray(listOf(1,2)) else JSONArray()).put("reason","尺码对应").put("evidence","款号和颜色一致")
                 else -> error("unexpected model")
             }
@@ -729,6 +741,50 @@ class CompareHarnessTest {
             assertEquals(1,phone.checks)
             assertTrue(phone.journal.isEmpty())
             assertTrue(run.result("成功",System.currentTimeMillis()).contains(target.title+" 2双 便宜40"))
+        }
+    }
+
+    @Test fun inlineSpecsDoNotSendBackFromDetailToSearchInEitherDirection() = runBlocking {
+        for ((source,target) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            for (partial in listOf(false,true)) {
+                val phone=Replay(source,target).apply {
+                    planner=true; inlineSpecs=true; partialPanel=partial; identityEnabled=target==Store.JD
+                }
+                val (r,harness)=phone.harness("near",true)
+                harness.confirm(r)
+                if (partial) {
+                    val error=try { harness.execute(); fail("missing evidence"); null } catch(e:CompareHold) { e }
+                    assertTrue(error!!.hint.contains("规格仍待确认"))
+                    assertEquals("targetCart",phone.scene)
+                    assertEquals(0,phone.adds+phone.checks)
+                    assertTrue(phone.permissions.isEmpty())
+                } else {
+                    assertEquals("两边购物车已核对",harness.execute())
+                    assertEquals(listOf("add","check"),phone.permissions)
+                    assertEquals(1,phone.adds)
+                    assertEquals(1,phone.checks)
+                }
+                assertEquals(1,phone.actions.count { it==ReadAction.DETAIL })
+                assertTrue(phone.actions.indexOf(ReadAction.PANEL) in 1 until phone.actions.indexOf(ReadAction.CART))
+            }
+        }
+    }
+
+    @Test fun inferredSheetWithoutASeparatePanelNeverBacksIntoSearchResults() = runBlocking {
+        for (hidden in listOf(false,true)) {
+            val phone=Replay(Store.TB,Store.JD).apply {
+                planner=true; inlineOnly=true; identityEnabled=true; partialPanel=true; hideCart=hidden
+            }
+            val (r,harness)=phone.harness("near",true)
+            harness.confirm(r)
+            try { harness.execute(); fail("no verified variant") } catch(e:CompareHold) {
+                if (hidden) assertEquals("cart_sheet_uncertain",e.observation)
+                else assertTrue(e.hint.contains("规格仍待确认"))
+            }
+            assertEquals(if (hidden) "item" else "targetCart",phone.scene)
+            assertEquals(if (hidden) 0 else 1,phone.actions.count { it==ReadAction.CART })
+            assertFalse(ReadAction.PANEL in phone.actions)
+            assertTrue(phone.permissions.isEmpty())
         }
     }
 

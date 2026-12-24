@@ -5,6 +5,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LaunchForegroundTest {
+    @Test fun transientOwnerIsOnlyToleratedWhileProvingTheDestination() {
+        for ((from,to) in listOf(Store.TB to Store.JD, Store.JD to Store.TB)) {
+            val s=SearchProgress().apply { requireHome=true }
+            fun wait(owner:String?,event:String="android")=s.transientLaunch(event,owner,"dp",from,to)
+            assertFalse(wait(null))
+            s.awaitingForeground=true
+            assertTrue(wait("dp"))
+            assertTrue(wait(from.pkg))
+            s.launchSent=true
+            assertTrue(wait(null))
+            assertTrue(wait(to.pkg))
+            assertFalse(wait("other.app"))
+            assertFalse(wait(null,"other.app"))
+            s.awaitingForeground=false
+            assertFalse(wait("dp"))
+        }
+    }
+
     @Test fun foregroundHandoffRequiresLiveTicketAndCancelsLateCallbacks()=runBlocking {
         val slot=HandoffSlot<String>()
         var previous=""

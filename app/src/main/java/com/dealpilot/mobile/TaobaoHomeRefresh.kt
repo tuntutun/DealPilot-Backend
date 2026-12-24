@@ -9,6 +9,8 @@ internal class TaobaoHomeRefresh {
     private var started:Long?=null
     private var before:ComparePage?=null
     private var received:Long?=null
+    private var earlyWindow:Int?=null
+    private var observed=false
     private var offsetReported=false
     val pending get()=received!=null
 
@@ -21,6 +23,8 @@ internal class TaobaoHomeRefresh {
         started=null
         before=null
         received=null
+        earlyWindow=null
+        observed=false
         offsetReported=false
     }
 
@@ -40,9 +44,13 @@ internal class TaobaoHomeRefresh {
 
     fun observe(p:ComparePage) {
         if (started==null) return
+        observed=true
         if (pending) {
-            val old=before ?: changed()
-            if (!sameHome(old,p)) changed()
+            val old=before
+            if (old==null) {
+                if (earlyWindow!=p.window || !home(p)) changed()
+                before=p
+            } else if (!sameHome(old,p)) changed()
         }
         else if (p.searchField!=null || p.resultsHeader) cancel()
         else before=p.takeIf { home(it) }
@@ -50,12 +58,21 @@ internal class TaobaoHomeRefresh {
 
     fun defer(window:Int,dx:Int,dy:Int,eventAt:Long,now:Long,input:Boolean,offset:Boolean=false):Boolean {
         val start=started ?: return false
-        val old=before ?: return false
-        if (pending || input || window!=old.window || dx!=0 || dy==0 || dy !in -old.height/60..old.height/60 ||
-            eventAt !in start..now || now-start !in 0L..2500L || now-eventAt>250L) return false
+        val old=before
+        if (pending || input || window<0 || dx!=0 || eventAt !in start..now || now-eventAt>250L) return false
+        if (old==null) {
+            // Resume can deliver a layout callback before the first tree.
+            // Capture only its window. The next observation must prove Home,
+            // then dispatch still needs two independent stable frames.
+            if (observed || offset || now-start>600L || dy !in -24..24) return false
+            earlyWindow=window
+        } else {
+            val limit=if (dy==0) 4500L else 2500L
+            if (window!=old.window || dy !in -old.height/50..old.height/50 || now-start>limit) return false
+        }
         // An absolute list index/offset alone does not prove a gesture. If one
         // is reported, require the original feed anchors to stay put as well.
-        if (offset && !hasAnchors(old)) return false
+        if (offset && (old==null || !hasAnchors(old))) return false
         offsetReported=offset
         received=now
         return true
@@ -63,7 +80,7 @@ internal class TaobaoHomeRefresh {
 
     private fun changed():Nothing {
         cancel()
-        throw CompareHold("页面发生滚动，请确认位置后继续","tb_home_scroll_changed")
+        throw CompareHold("淘宝首页或搜索入口仍在变化，未点击。请等页面稳定后继续","tb_home_scroll_changed")
     }
 
     private fun hasAnchors(page:ComparePage):Boolean {
@@ -102,7 +119,7 @@ internal class TaobaoHomeRefresh {
         val bar=old.find(ReadAction.SEARCH) ?: changed()
         if (offsetReported && feed(old)!=feed(fresh)) changed()
         if (settling==null) {
-            if (!sameHome(old,fresh) || !hasAnchors(old) || feed(old)!=feed(fresh) ||
+            if (earlyWindow!=null || !sameHome(old,fresh) || !hasAnchors(old) || feed(old)!=feed(fresh) ||
                 fresh.rebind(old,bar,ReadAction.SEARCH,"")==null) changed()
         } else if (settled(old,bar,settling,fresh)==null) changed()
         cancel()

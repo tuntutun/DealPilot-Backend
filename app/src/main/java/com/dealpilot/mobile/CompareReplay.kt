@@ -100,18 +100,27 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     private suspend fun cart() {
         var p=ui.readCartEntry(site,log)
         if (isCart(p)) return
-        if (p.sheet && p.detail) {
-            ui.back(site)
-            p=ui.waitPage(site) { !it.sheet }
+        if (p.sheet && !p.inlineSpecs) {
+            if (!p.sheetCanClose || p.window!=replay.window || !r.visit.panelSent && !p.explicitSheet) {
+                log("cart_entry ambiguous_sheet window="+p.window)
+                throw CompareHold("无法确认规格面板是否展开，未执行返回。请露出购物车入口后继续","cart_sheet_uncertain")
+            }
+            log("cart_entry close_sheet window="+p.window)
+            ui.closeCartSheet(site,p)
+            p=ui.waitPage(site) { !it.sheet || it.inlineSpecs }
+        } else if (p.inlineSpecs) {
+            log("cart_entry inline window="+p.window)
         }
         if (isCart(p)) return
+        if (p.resultsHeader)
+            throw CompareHold("当前是搜索列表，请回到刚才的商品再继续","cart_entry_results")
         if (site==Store.JD) {
             val origin=p.identity
             // The first frame after closing a sheet often lacks its toolbar.
             // Observe again only before dispatch, never repeat a sent click.
             for (attempt in 1..3) {
                 if (isCart(p)) return
-                if (p.identity!=origin || p.pkg!=site.pkg || p.sheet || p.protected || p.blocked ||
+                if (p.identity!=origin || p.pkg!=site.pkg || p.sheet && !p.inlineSpecs || p.protected || p.blocked ||
                     ComparePopup.modal(p) || !p.state.optBoolean("screenReady")) break
                 val node=p.find(ReadAction.CART)
                 log("jd_cart_entry read=$attempt available=${node!=null} window=${p.window}")
@@ -132,7 +141,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         val after = r.step==CompareStep.RECONCILE
         status(when {
             after -> "回到${site.title}购物车核对商品和件数"
-            site==Store.JD && replay.plan?.optBoolean("needsEvidence")==true -> "规格待核实，正在查京东购物车，不加购、不勾选"
+            replay.plan?.optBoolean("needsEvidence")==true -> "规格待核实，正在查${site.title}购物车，不加购、不勾选"
             else -> "正在查${site.title}购物车，已有的商品不重复加"
         })
         if (replay.outcome.isNotEmpty()) {

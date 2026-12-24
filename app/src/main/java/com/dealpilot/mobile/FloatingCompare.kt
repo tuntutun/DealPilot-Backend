@@ -164,6 +164,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.visit.destination(site,e.windowId,e.className?.toString(),e.eventTime)
             if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
                 r.searchState.jdReturn.destination(e.windowId)
+            if (site==null && phone.compareLaunching(r,pkg)) {
+                trace(r,"launch window transient dispatched="+r.searchState.launchSent)
+                r.changes.signal()
+                return
+            }
             if (site != r.current && !(r.step == CompareStep.OPEN && site == r.source) &&
                 phone.compareStore() != r.current) hold("已切换页面，点继续前请回到"+r.current.title)
             return
@@ -241,8 +246,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         val system=pkg=="android" || pkg=="com.android.systemui"
         trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} system=$system lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
-        hold(if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)
-            "页面发生滚动，请确认位置后继续" else "检测到手动操作，已暂停")
+        hold(when {
+            e.eventType!=AccessibilityEvent.TYPE_VIEW_SCROLLED -> "检测到点击或输入，已暂停"
+            r.step==CompareStep.SEARCH && r.current==Store.TB && !r.searchState.entrySent &&
+                r.searchState.requireHome -> "淘宝首页搜索入口还没稳定，未点击。请等页面稳定后继续"
+            r.step==CompareStep.NEXT && r.visit.detailSent -> "商品页还在变化，已暂停核对。请停留在该商品后继续"
+            else -> "页面发生滚动，请确认位置后继续"
+        })
     }
 
     fun taskChanged(status: JSONObject) {

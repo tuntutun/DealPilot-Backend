@@ -33,6 +33,7 @@ internal class CandidateVisit {
         // destination. Neither repeated activity signals nor later scrolls renew it.
         var refreshAt:Long?=null
         var shifted=false
+        var trailingZero=false
         var deferred=false
         fun initial(at:Long)=at-start in 0L..900L
         fun allows(at:Long)=initial(at) || refreshAt?.let { at-it in 0L..650L }==true
@@ -110,14 +111,20 @@ internal class CandidateVisit {
         return true
     }
 
-    // A single pixel after the detail's initial layout (36be09f63c and
-    // e431c8d06d). This permits finishing a read, never reusing a tap point.
-    fun layoutShift(window:Int,eventAt:Long,now:Long):Boolean {
+    // One small shift and its zero-delta callback may finish a pending JD
+    // detail read. The original tap fixes the deadline for both callbacks.
+    fun layoutShift(window:Int,dy:Int,eventAt:Long,now:Long):Boolean {
         val t=landing ?: return false
         if (t.site!=Store.JD || t.op!=ReadAction.DETAIL || !t.destination || t.window!=window ||
-            t.stale || t.shifted || t.refreshAt==null || eventAt !in t.last..now ||
+            t.stale || t.refreshAt==null || eventAt !in t.last..now ||
             now-t.start !in 0..2300L || now-eventAt>300) return false
-        t.shifted=true
+        if (dy==0) {
+            if (!t.shifted || t.trailingZero || eventAt-t.last>350) return false
+            t.trailingZero=true
+        } else {
+            if (dy !in -2..2 || t.shifted) return false
+            t.shifted=true
+        }
         t.last=eventAt
         t.deferred=true
         return true
@@ -141,12 +148,12 @@ internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy
                                                stop:ComparePlatformStop?,allowShift:Boolean=false):Boolean {
     if (step!=CompareStep.NEXT || candidate==null || current!=target || site!=target ||
         stop!=null || visit.blocked || interrupted || pause.isNotEmpty() || visit.sentRevision!=revision ||
-        dx!=0 || dy!=0 && !(allowShift && site==Store.JD && (dy==1 || dy== -1))) {
+        dx!=0 || dy!=0 && !(allowShift && site==Store.JD && dy in -2..2)) {
         visit.cancelLanding()
         return false
     }
+    if (allowShift && visit.layoutShift(window,dy,eventAt,now)) return true
     if (dy==0) return visit.passive(target,window,eventAt,now)
-    if (visit.layoutShift(window,eventAt,now)) return true
     visit.cancelLanding()
     return false
 }
@@ -202,6 +209,11 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
     override suspend fun back(site:Store) {
         requireSite(site)
         port.back(site)
+    }
+    override suspend fun closeCartSheet(site:Store,old:ComparePage) {
+        requireSite(site)
+        check(site==run.target && run.step in setOf(CompareStep.INVENTORY,CompareStep.RECONCILE))
+        port.closeCartSheet(site,old)
     }
     override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
         requireSite(site)
