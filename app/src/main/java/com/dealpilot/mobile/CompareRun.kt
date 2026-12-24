@@ -79,7 +79,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     }
     val observations=mutableSetOf<Pair<String,Int>>()
     val searchState = SearchProgress()
-    val cartRead = CartReadFlow()
+    val cartRead = CartReadFlow(target)
     val changes = ObservationPulse()
     val canSkip get() = candidate!=null && replay?.locked!=true
     var cartRow: SkuRow? = null
@@ -117,7 +117,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     val unit get() = selection?.optString("unit")?.ifBlank { "件" } ?: "件"
     val itemText get() = selection?.let {
         listOf(it.getString("name"),it.specs().joinToString(" "),qty.toString()+unit).joinToString(" ") +
-            if (!it.getBoolean("modelKnown")) "\n原型号未确认，只按已知信息找候选，不自动加购或勾选" else ""
+            if (!it.getBoolean("modelKnown")) "\n按商品名和已选规格搜索，不自动加购或勾选" else ""
     }.orEmpty()
     fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision).put("instance",instance)
     fun skip(reason: String) {

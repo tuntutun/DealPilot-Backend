@@ -26,6 +26,9 @@ internal class PlatformMemory {
     var focused=false
     var inspections=0
     var blockedScroll=false
+    // A resume creates a new loop, but is still the same search. Never
+    // replenish its pre-dispatch retries or retain any target handles.
+    val rejections=mutableMapOf<PlatformTool,Int>()
     private val recent=ArrayDeque<Pair<PlatformTool,ToolOutcome>>()
     fun remember(tool:PlatformTool,outcome:ToolOutcome) {
         if (recent.size>=8) recent.removeFirst()

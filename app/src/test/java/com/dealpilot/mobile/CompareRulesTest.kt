@@ -20,6 +20,37 @@ internal fun sampleCart(site:Store,frame:Long,total:String="1,198.00",count:Int=
         node("全选",80,1780),node("合计：￥$total",285,1770,300),node("去结算($count)",720,1750,260,100),*extra)
 
 class CompareRulesTest {
+    @Test fun cartNavigationDistinguishesInlineOptionsFromASeparateSheet() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            val page=screen(site,1,node("颜色",60,650),node("黑色",90,720,90,60,true),
+                node("购物车",50,1750,120,80,true),node("加入购物车",300,1750,340,80,true))
+            assertTrue(page.inlineSpecs)
+            assertFalse(page.sheetCanClose)
+            assertEquals("购物车",page.label(page.find(ReadAction.CART)!!))
+            assertNull(page.addButton())
+            val complete=screen(site,2,node("X201跑鞋",80,360),node("跑鞋旗舰店",100,412),
+                node("颜色",60,650),node("黑色",90,720,90,60,true).put("selected",true),
+                node("数量 1",560,1450),node("购物车",50,1750,120,80,true),
+                node("加入购物车",300,1750,340,80,true))
+            val target=CartTarget("跑鞋旗舰店","X201",listOf("黑色"),1)
+            assertNotNull(complete.binding(target,listOf("黑色")))
+            assertNull(complete.binding(target.copy(qty=2),listOf("黑色")))
+            assertNull(complete.binding(target,listOf("白色")))
+            assertFalse(complete.sheetCanClose)
+            fun sheet(frame:Long,qty:Int=1)=screen(site,frame,node("尺码",60,650),
+                node("已选 42",120,730),node("购买数量 "+qty,560,1600),node("加入购物车",200,1750,740,80,true))
+            val initial=sheet(1)
+            assertTrue(initial.sheetCanClose)
+            assertNull(initial.find(ReadAction.CART))
+            assertTrue(sheet(2).sameCartSheet(initial))
+            assertFalse(sheet(2,2).sameCartSheet(initial))
+            assertFalse(initial.sameCartSheet(initial))
+            assertFalse(page.sameCartSheet(initial))
+            val guess=screen(site,2,node("尺码",60,650),node("加入购物车",200,1750,740,80,true))
+            assertFalse(guess.sheetCanClose)
+        }
+    }
+
     private val row = CartTarget("跑鞋旗舰店","X201",listOf("曜石黑","EU42"),2)
     private fun read(p: ComparePage) = CartReader.read(p.frame,Store.JD,row,p.cells,1000,2000)
     @Test fun existingOnlyAndTwoDifferentObservations() {

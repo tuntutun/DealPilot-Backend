@@ -45,6 +45,10 @@ internal interface ComparePort : ReplayPort {
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
     suspend fun back(site: Store)
+    suspend fun closeCartSheet(site:Store,old:ComparePage) {
+        if (!page(site).sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
+        back(site)
+    }
     suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual?=null
     suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean=false
     suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean=false
@@ -65,8 +69,6 @@ internal interface ComparePort : ReplayPort {
     suspend fun cartEvidence(site: Store, progress: (String)->Unit, entry:ComparePage?=null): CartEvidence =
         error("Cart evidence unavailable")
     fun pendingCartRead(site:Store):Boolean=false
-    suspend fun supplementTitle(site:Store, evidence:CartEvidence, progress:(String)->Unit):CartEvidence =
-        throw CompareHold("请让商品名称完整显示后继续")
     suspend fun cartTotal(site: Store, row: SkuRow): Long? = error("Cart observation unavailable")
     fun encode(bytes: ByteArray): String = CompareImages.encoded(bytes)
     fun pair(images: List<ByteArray>, first: Int): String = CompareImages.numbered(images,first)
@@ -399,6 +401,17 @@ internal class CompareTools(
         beforeInteraction()
         val p = page(site)
         if (p.nodes.isEmpty()) throw CompareHold("请手动返回上一页")
+        sendBack(site)
+    }
+
+    override suspend fun closeCartSheet(site:Store,old:ComparePage) {
+        beforeInteraction()
+        val fresh=live(site).page
+        if (!fresh.sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
+        sendBack(site)
+    }
+
+    private suspend fun sendBack(site:Store) {
         expect(ExpectedEvent(site, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
         check()
         if (!service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
@@ -441,9 +454,18 @@ internal class CompareTools(
         val success = try {
             delay(80)
             if (homeRefresh?.pending==true) delay(homeRefresh.quietMs(SystemClock.uptimeMillis()))
-            val tree=live(site)
+            var tree=live(site)
+            var settling:ComparePage?=null
+            if (site==Store.TB && op==ReadAction.SEARCH && homeRefresh!=null &&
+                (homeRefresh.pending || tree.page.rebind(old,n,op,q)==null) &&
+                homeRefresh.canReobserve(old,n,tree.page)) {
+                settling=tree.page
+                trace("tb_search recheck frame="+tree.page.frame+" scroll="+homeRefresh.pending)
+                delay(200)
+                tree=live(site)
+            }
             if (homeRefresh?.pending==true) {
-                homeRefresh.beforeDispatch(op,tree.page,SystemClock.uptimeMillis())
+                homeRefresh.beforeDispatch(op,tree.page,SystemClock.uptimeMillis(),settling)
                 trace("tb_home_scroll verified window="+tree.page.window)
             }
             val current=if (op==ReadAction.SEARCH && old.confirmedHome) {
@@ -462,8 +484,21 @@ internal class CompareTools(
                 current.page.resultQueryMatches(query())==false)
                 throw CompareHold("京东搜索词已变，未打开商品","query_unbound")
             val fresh = (if (recovery) SearchBinding.rebind(old,n,current.page,op)
+                else if (settling!=null) homeRefresh?.settled(old,n,settling,current.page)
                 else current.page.rebind(old,n,op,q)) ?: run {
                 trace("$op blocked=rebind frame=${current.page.frame}")
+                if (site==Store.TB && op==ReadAction.SEARCH) {
+                    val entry=current.page.find(op)
+                    val cause=when {
+                        old.identity!=current.page.identity -> "window"
+                        entry==null -> "entry_missing"
+                        entry.box()!=n.box() -> "bounds"
+                        !BoundButton.same(entry,n) -> "attributes"
+                        settling!=null && current.page.rebind(old,n,op,q)!=null -> "unstable"
+                        else -> "binding"
+                    }
+                    trace("tb_search rejected cause=$cause reread="+(settling!=null))
+                }
                 if (op==ReadAction.DETAIL && site==Store.JD)
                     throw CompareHold("京东商品卡正在刷新，未点击","jd_detail_rebind")
                 return false
@@ -859,7 +894,8 @@ internal class CompareTools(
                     c.rect.height<p.height*.08 && c.rect.width>p.width*.17 &&
                     ComparePage.safeText(c.text) && c.text.length>=4
             }.map { it.text }.distinct().take(4) else emptyList()
-            val bound=if (quote) item else CartTitleGuard.titleFragment(item,image,bridge::imageText)
+            val bound=if (!quote && cartFlow.needsTitle(site,item))
+                CartTitleGuard.titleFragment(item,image,bridge::imageText) else item
             RowFrame(bound.copy(total=total),clip,titles)
         }
     }
@@ -867,8 +903,6 @@ internal class CompareTools(
     override fun pendingCartRead(site:Store)=cartFlow.pending(site)
     override suspend fun cartEvidence(site:Store,progress:(String)->Unit,entry:ComparePage?):CartEvidence =
         cartFlow.read(this,site,progress,entry=entry)
-    override suspend fun supplementTitle(site:Store,evidence:CartEvidence,progress:(String)->Unit):CartEvidence =
-        cartFlow.read(this,site,progress,evidence)
 
     private suspend fun <T:Any> waitForCart(phase:String,hint:String,read:suspend ()->T?) =
         awaitCartRead(phase,SystemClock::elapsedRealtime,trace,{ changes.awaitChange(); check() },hint=hint,sample=read)

@@ -39,8 +39,27 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     fun isCartSurface()=cart || headedCart || state.optBoolean("cartHeaderCandidate")
     val blocked = cells.any { limits.containsMatchIn(it.text) }
     val protected = GuidedSurface.protectedShop(state) || cells.any { gate.containsMatchIn(it.text) }
-    val sheet = cells.any { heading.matches(it.label) } && cells.any {
+    private val specText = cells.any { heading.matches(it.label) } && cells.any {
         it.label.matches(Regex("数量|购买数量|已选.*|确定|加入购物车")) }
+    // A detail can display size/color rows beside its ordinary cart toolbar.
+    // Those words and an add button alone are not evidence of an overlay.
+    val inlineSpecs = specText && !cart && !protected && !blocked && !ComparePopup.modal(this) &&
+        !state.optBoolean("truncated") && cells.none { it.label in sheetControls } && cells.any {
+            it.rect.top>height*.75 && it.rect.width>=width*.2 && it.label in purchaseControls
+        } && cells.any {
+            it.rect.top>height*.75 && it.rect.width<width*.38 && GuidedSurface.namedCartControl(it.label)
+        }
+    // A detail with no safe expander can still expose inline options for reading.
+    val sheet = specText && !(inlineSpecs && nodes.any { clickable(it) && panelLabel.matches(label(it)) })
+    val explicitSheet get() = ComparePopup.modal(this) ||
+        cells.any { it.label=="关闭规格" || it.label=="关闭规格面板" }
+    val sheetCanClose get() = sheet && !inlineSpecs && !isCartSurface() && !resultsHeader &&
+        !protected && !blocked && !state.optBoolean("truncated") && state.optBoolean("screenReady") &&
+        !ComparePopup.blocking(this) && (explicitSheet || qty>0)
+    fun sameCartSheet(old:ComparePage) = identity==old.identity && frame>old.frame &&
+        old.sheetCanClose && sheetCanClose && old.explicitSheet==explicitSheet &&
+        old.qty==qty && old.selected==selected &&
+        old.options().map(old::label)==options().map(::label)
     val headedCart = CartSurface.hasHeading(state) && !sheet &&
         cells.none { it.y > height*.65 && it.label in setOf("加入购物车","立即购买") }
     val resultsHeader = cells.any { it.y < height*.38 &&
@@ -139,7 +158,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     }
 
     fun addButton(): JSONObject? {
-        if (!sheet || cart || headedCart || protected || blocked || !state.optBoolean("screenReady")) return null
+        if (!sheet || inlineSpecs && qty==0 || cart || headedCart || protected || blocked || !state.optBoolean("screenReady")) return null
         return nodes.singleOrNull { n ->
             val box=n.box()
             clickable(n) && (SelectedSkuCart.isAdd(label(n)) || label(n) in setOf("加购物车","加入购物袋")) &&
@@ -262,9 +281,9 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             val r = n.box()
             clickable(n) && !unsafe.containsMatchIn(name) && when (op) {
                 ReadAction.MORE,ReadAction.LESS -> stepButton(n,op==ReadAction.MORE)
-                ReadAction.CART -> !cart && !sheet && (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38 &&
+                ReadAction.CART -> !cart && (!sheet || inlineSpecs) && (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38 &&
                     (containedLabel(n) { GuidedSurface.namedCartControl(it) } || jdCartWithBadge(n))
-                ReadAction.PANEL -> detail && !sheet && !cart && Regex("^(?:选规格|选择规格|已选|选择颜色|选择尺码|规格)(?:[:： ，,].*)?$").matches(name)
+                ReadAction.PANEL -> detail && !sheet && !cart && panelLabel.matches(name)
                 else -> false
             }
         }.singleOrNull()
@@ -319,12 +338,15 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     companion object {
         val unsafe = Regex("购物袋|加购|加入|放入|领券|减购|领红包|自动|去使用|试用|退款|领补贴|收货|退货|修改|收取|清空|预订|抢购|保存|完成|换购|送礼|评价|客服|领用|优惠|领取|购买|下单|支付|结算|付款|确认|确定|提交|勾选|全选|删除|移除|开通|关注|收藏|分享|同意|授权|立即抢|订阅|拍下|兑换|去抢|一键|秒杀|切换账号|联系客服")
         val limits = Regex("操作.{0,4}频繁|访问受限|账号异常|访问过于频繁")
-        val gate = Regex("验证码|安全验证|滑块|请先登录|请登录|立即登录|账号登录|短信登录|人脸识别|确认订单|收银台|输入密码")
+        val gate = Regex("验证码|安全验证|登录验证|滑块|请先登录|请登录|立即登录|账号登录|短信登录|人脸识别|确认订单|收银台|输入密码")
         val personal = Regex("地址|配送至|收货|送至|定位|电话|联系人|[0-9]{3}[*＊]{3,}|1[3-9][0-9]{9}|@|://|订单号|账号|隐私|昵称|小区|门牌")
         val shopName = Regex("^.{1,40}(?:旗舰店|专卖店|专营店|授权经销商|自营店|自营|店铺|超市|商行|商城|官方店|小店|折扣店|品牌店)$")
         private val heading = Regex("""(?:颜色分类|颜色|机身颜色|外观|尺码|鞋码|尺寸|规格分类|套餐类型|套餐|选择规格|商品规格|机身内存|版本|版本选择|款式|容量|型号|内存容量|存储容量|存储版本|包装)(?:[（(]\d+[)）])?""")
         internal val localSearch = Regex("店内|搜本店|搜店铺|外卖搜索|秒送搜索|小时达搜索|附近门店搜索|搜索本店|店铺内搜索")
         private val quantity = Regex("(?:购买)?数量[:：]?([1-9][0-9]{0,2})(?:件|双|个)?")
+        private val panelLabel = Regex("^(?:选规格|选择规格|已选|选择颜色|选择尺码|规格)(?:[:： ，,].*)?$")
+        private val purchaseControls = setOf("加入购物车","加购物车","加入购物袋","立即购买")
+        private val sheetControls = setOf("确定","确认","关闭","关闭规格","关闭规格面板","×","✕","✖")
         private val searchBarId=Regex("(?:(?:tb|tmall|home|header)_)*search(?:_?(?:box|bar|view|layout|container|entry))+",RegexOption.IGNORE_CASE)
         private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME)
         fun safeText(s: String) = s.isNotBlank() && s.length <= 120 && !personal.containsMatchIn(s) &&

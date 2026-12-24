@@ -35,6 +35,14 @@ internal class SearchProgress {
     var recoveryDone=false
     var observedAgain=false
     var launchSent=false
+    var awaitingForeground=false
+    // A system notification during the DP-to-shop handoff is not a completed
+    // switch. LaunchForeground still has to prove the target before SEARCH.
+    fun transientLaunch(eventPackage:String,owner:String?,host:String,source:Store,target:Store):Boolean {
+        if (!awaitingForeground || !requireHome || entrySent || types!=0 || submitted) return false
+        if (owner==host || owner==source.pkg || owner==target.pkg) return true
+        return owner==null && eventPackage in setOf("android","com.android.systemui")
+    }
     var requireHome=false
     var entrySent=false
     val arrival=SearchHomeArrival()

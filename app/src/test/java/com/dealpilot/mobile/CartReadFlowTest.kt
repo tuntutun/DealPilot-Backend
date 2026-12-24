@@ -57,10 +57,10 @@ class CartReadFlowTest {
         }
     }
 
-    @Test fun shortTitleOpensDetailThenReturnsToSameRowBeforeOpeningGrayControl() = runBlocking {
+    @Test fun targetCartShortTitleStillBindsToTheSameRowBeforeOpeningGrayControl() = runBlocking {
         for (site in stores) {
             val cart=Cart(site)
-            val e=CartReadFlow().read(cart,site,{})
+            val e=CartReadFlow(target=site).read(cart,site,{})
             assertEquals(listOf("cart","tap TITLE","observe TITLE","back","cart","tap OPTIONS","observe OPTIONS","back","cart"),cart.calls)
             assertEquals(listOf("白色","512GB"),e.selected)
             assertEquals(2,e.row.qty)
@@ -72,26 +72,36 @@ class CartReadFlowTest {
         }
     }
 
-    @Test fun normalTitleSkipsDetailsAndTransientWindowSwitchDoesNotReplayTap() = runBlocking {
-        for (site in stores) {
-            val cart=Cart(site,"X201 运动鞋").apply { transition=true }
-            val flow=CartReadFlow()
+    @Test fun sourceReadsOnlyTheSheetEvenForShortAndModelLessTitles() = runBlocking {
+        for (site in Store.entries) for (name in listOf("X201 运动鞋","小米1…","袜子","纯棉浴巾")) {
+            val cart=Cart(site,name).apply { transition=true }
+            val flow=CompareRun(site,if (site==Store.JD) Store.TB else Store.JD,CompareClock { 0 },emptyList(),0,true).cartRead
             val e=flow.read(cart,site,{})
             assertEquals(listOf("cart","tap OPTIONS","observe OPTIONS","back","cart"),cart.calls)
             assertNull(e.detailPhoto)
             assertFalse(flow.pending(site))
-            val extra=flow.read(cart,site,{},e)
-            assertEquals(listOf("cart","tap TITLE","observe TITLE","back","cart"),cart.calls.takeLast(5))
-            assertSame(e.sheetPhoto,extra.sheetPhoto)
-            assertSame(e.rowPhoto,extra.rowPhoto)
-            assertEquals(1,extra.detailTitles.size)
+            assertTrue(e.detailTitles.isEmpty())
+            assertEquals(listOf("白色","512GB"),e.selected)
+            assertEquals(2,e.row.qty)
+        }
+    }
+
+    @Test fun sourceResumeNeverOpensTitleAndRechecksOriginalRow() = runBlocking {
+        for (site in stores) {
+            val cart=Cart(site).apply { pauseOnce=CartVisit.OPTIONS }
+            val flow=CartReadFlow()
+            try { flow.read(cart,site,{}); fail("pause") } catch (_:CompareHold) {}
+            cart.after=cart.item.copy(qty=3)
+            try { flow.read(cart,site,{}); fail("quantity changed") }
+            catch (hold:CompareHold) { assertEquals("row_changed",hold.observation) }
+            assertEquals(listOf("cart","tap OPTIONS","observe OPTIONS","back","cart"),cart.calls)
         }
     }
 
     @Test fun interruptionAfterDispatchAndAfterBackOnlyResumesObservation() = runBlocking {
         for (site in stores) for (kind in CartVisit.entries) {
             val cart=Cart(site).apply { pauseOnce=kind }
-            val flow=CartReadFlow()
+            val flow=CartReadFlow(target=site)
             try { flow.read(cart,site,{}); fail("pause") } catch (_:CompareHold) {}
             assertTrue(flow.pending(site))
             cart.pauseOnBack=true
@@ -115,7 +125,7 @@ class CartReadFlowTest {
                 3 -> cart.item.copy(title="小米17")
                 else -> { cart.missingTitle=true; cart.item }
             }
-            try { CartReadFlow().read(cart,site,{}); fail("changed") }
+            try { CartReadFlow(target=site).read(cart,site,{}); fail("changed") }
             catch (e:CompareHold) { assertTrue(e.restart) }
             assertTrue(cart.calls.contains("back"))
             assertFalse(cart.calls.contains("tap OPTIONS"))

@@ -40,6 +40,19 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
         throw CompareObstruction(layer,box,field,pane.right)
     }
 
+    // Taobao exposes semantic tabs whose lower edge can extend into
+    // the full-width Android navigation strip. No gesture is sent.
+    fun requireTaobaoTab(box:Box,field:String) {
+        val blocked=layers.firstOrNull { layer ->
+            val edge=layer.box
+            layer.box.overlaps(box) && !(layer.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM &&
+                layer.source in setOf(CoverSource.SYSTEM,CoverSource.OTHER) &&
+                edge.left==pane.left && edge.right==pane.right && edge.bottom==pane.bottom &&
+                edge.height in 1..pane.height/25 && edge.top>box.y && box.bottom-edge.top<=box.height/3)
+        }
+        if (blocked!=null) throw CompareObstruction(blocked,box,field,pane.right)
+    }
+
     // Only an independent, small system shortcut on an edge of the display.
     // Never exempt the keyboard, another app, DP itself or an unknown window.
     private fun shortcut(layer: CompareLayer): Boolean {

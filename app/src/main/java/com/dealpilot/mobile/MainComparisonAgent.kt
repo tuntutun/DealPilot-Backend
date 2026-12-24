@@ -37,26 +37,21 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 log("agent source site="+source.code)
             }
             CompareStep.CART_SOURCE -> {
-                var evidence = cartSelection(source)
+                val evidence = cartSelection(source)
                 val row = evidence.row
                 run.reference = ui.encode(evidence.rowPhoto)
                 val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
                 suspend fun identify():JSONObject {
                     status("正在核对"+source.title+"的商品名称、已选规格和件数")
-                    return turn("selection",cartContext(evidence),images+detailImages(evidence),
-                        evidence.detailPhoto==null).result
+                    return turn("selection",cartContext(evidence),images,false).result
                 }
                 var selected=identify()
                 if (selected.optBoolean("retrySelection") && run.replay!=null) {
-                    val issue=selected.optString("issue")
-                    if (evidence.detailPhoto==null && issue in setOf("read_title","model_unknown","short_identity","insufficient_identity","incomplete_or_qty")) {
-                        log("sku_title_retry reason=$issue")
-                        evidence=ui.supplementTitle(source,evidence,status)
-                        if (!row.sameProduct(evidence.row) || evidence.detailTitles.isEmpty() || evidence.detailPhoto==null)
-                            throw CompareHold("没能确认详情页对应原商品，请核对购物车","detail_mismatch",true)
-                    }
+                    // An invalid answer or a legacy server may request one retry.
+                    // Reuse this exact pair of crops without another UI operation.
+                    log("selection retry issue="+selected.optString("issue")+" field="+selected.optString("field"))
                     selected=identify()
-                    if (selected.optBoolean("retrySelection")) throw CompareExit("补看后还没确认商品，请核实原购物车")
+                    if (selected.optBoolean("retrySelection")) throw CompareExit("再次识别仍无法确认商品，请核实原购物车")
                 }
                 verifySelection(selected,evidence)
                 if (run.replay!=null && selected.optString("query").isBlank())

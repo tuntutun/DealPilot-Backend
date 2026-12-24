@@ -160,6 +160,94 @@ class LeaseTest(unittest.TestCase):
         self.assertNotIn('官方展示', self.session.ledger.path.read_text())
         self.assertEqual(row['selected'], self.status()['checkpoint']['specs'])
 
+    def test_cart_confirm_with_no_model_uses_two_images_and_returns_specs_once(self):
+        self.admit()
+        self.token.update(toolPlan=1, allowRead=False)
+        row, product = self.source()
+        row.update(title='棉质浴巾', rowSpec='青竹色 大号 两条装', selected=[])
+        product.update(name='棉质浴巾', query='', item='', modelKnown=False, unit='组',
+                       specs=['青竹色', '大号', '两条装'], nextAction='CONFIRM')
+        reply = self.vision('selection', 0, row, product)
+        self.assertEqual(('CONFIRM', 1, False), (reply['nextAction'], reply['calls'], reply['result']['modelKnown']))
+        self.assertEqual('棉质浴巾 青竹色 大号 两条装', reply['result']['query'])
+        self.assertEqual('棉质浴巾', reply['result']['item'])
+        self.assertEqual(product['specs'], reply['result']['specs'])
+        self.assertNotIn('retrySelection', reply)
+        self.assertIsNone(self.session.retry_row)
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual(2, len(request['images']))
+        self.assertFalse(request['input']['secondLook'])
+        self.assertEqual(['CONFIRM'], request['schema']['properties']['nextAction']['enum'])
+        self.assertIn('商品可以没有型号', request['instructions'])
+        self.assertTrue(self.control('target', 1)['ok'])
+
+    def test_earlier_phone_confirm_is_not_overridden_by_unknown_model(self):
+        self.admit()
+        self.token.update(toolPlan=1, allowRead=True)
+        row, product = self.source()
+        product.update(item='运动鞋', query='运动鞋', modelKnown=False, nextAction='CONFIRM')
+        reply = self.vision('selection', 0, row, product)
+        self.assertEqual('CONFIRM', reply['nextAction'])
+        self.assertFalse(reply['result']['modelKnown'])
+        self.assertEqual('运动鞋 黑色', reply['result']['query'])
+        self.assertEqual(1, self.ark.answer.call_count)
+
+    def test_unplanned_cart_selection_does_not_require_a_model_number(self):
+        self.admit()
+        row, product = self.source()
+        row.update(title='运动鞋', rowSpec='黑色')
+        product.update(item='运动鞋', query='运动鞋', modelKnown=False)
+        reply = self.vision('selection', 0, row, product)
+        self.assertEqual(('运动鞋 黑色', False), (reply['result']['query'], reply['result']['modelKnown']))
+        self.assertEqual(1, self.ark.answer.call_count)
+        self.assertIsNone(self.session.retry_row)
+
+    def test_cart_confirmation_does_not_search_with_a_partial_model(self):
+        self.admit()
+        self.token.update(toolPlan=1, allowRead=False)
+        row, product = self.source()
+        row.update(title='小米1…', rowSpec='白色 512GB', selected=['白色', '512GB'])
+        product.update(name='小米1', item='小米1', query='小米1', specs=row['selected'],
+                       modelKnown=False, nextAction='CONFIRM')
+        reply = self.vision('selection', 0, row, product)
+        self.assertEqual(('小米 白色 512GB', False), (reply['result']['query'], reply['result']['modelKnown']))
+        self.assertEqual(1, self.ark.answer.call_count)
+        self.assertIsNone(self.session.retry_row)
+
+    def test_optional_model_cannot_replace_missing_selection_or_override_qty(self):
+        self.admit()
+        self.token.update(toolPlan=1, allowRead=False)
+        row, product = self.source()
+        product.update(modelKnown=False, nextAction='CONFIRM')
+        invalid = self.vision('selection', 0, row, dict(product, origin='default', specs=[]))
+        self.assertTrue(invalid['retrySelection'])
+        self.assertEqual('missing_specs', invalid['issue'])
+        invalid = self.vision('selection', 0, row, dict(product, qty=2))
+        self.assertEqual('incomplete_or_qty', invalid['issue'])
+        self.assertIsNone(self.session.source_selection)
+        self.assertFalse(self.control('target', 1)['ok'])
+
+    def test_selection_limits_match_kernel_and_log_only_validated_field_names(self):
+        self.admit()
+        self.token.update(toolPlan=1, allowRead=False)
+        row, product = self.source()
+        product.update(nextAction='CONFIRM')
+        first = self.vision('selection', 0, row, dict(product, reason='长'*121))
+        self.assertEqual(('schema', 'reason', True), (first['issue'], first['field'], first['retrySelection']))
+        fields = self.ark.answer.call_args.args[0]['schema']['properties']
+        for key, limit in [('name', 120), ('item', 120), ('reason', 120), ('query', 60), ('unit', 4)]:
+            self.assertEqual(limit, fields[key]['maxLength'])
+        self.assertEqual(8, fields['specs']['maxItems'])
+        self.assertEqual(120, fields['specs']['items']['maxLength'])
+        other = self.vision('selection', 0, row, dict(product, specs=['a']*9))
+        self.assertEqual(('schema', 'specs'), (other['issue'], other['field']))
+        extra = self.vision('selection', 0, row, dict(product, privateKey='privateValue'))
+        self.assertEqual('structure', extra['field'])
+        self.assertNotIn('private', str(extra))
+        self.assertIsNone(self.session.source_selection)
+        ok = self.vision('selection', 0, row, dict(product, reason='字'*120))
+        self.assertTrue(ok['ok'])
+
     def test_retry_with_detail_is_bound_to_original_cart_row(self):
         self.admit()
         row, product = self.source()

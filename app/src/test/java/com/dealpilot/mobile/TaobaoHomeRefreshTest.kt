@@ -5,10 +5,10 @@ import org.junit.Test
 
 class TaobaoHomeRefreshTest {
     private fun home(frame:Long=1,window:Int=4482,offset:Int=0,selected:Boolean=true,
-                     entryX:Int=70,label:String="推荐商品",site:Store=Store.TB):ComparePage {
-        val p=screen(site,frame,node("搜索栏",entryX,80,690,84,true),
+                     entryX:Int=70,label:String="推荐商品",site:Store=Store.TB,entryY:Int=80,tab:String="首页"):ComparePage {
+        val p=screen(site,frame,node("搜索栏",entryX,entryY,690,84,true),
             node(label,70,630+offset),node("频道精选",70,1240+offset),
-            node("首页",20,1820,155,95,true).put("selected",selected),
+            node(tab,20,1820,155,95,true).put("selected",selected),
             node("购物车",575,1820,155,95,true),node("我的",810,1820,155,95,true))
         return ComparePage(p.state.put("windowId",window),frame)
     }
@@ -64,8 +64,96 @@ class TaobaoHomeRefreshTest {
         assertFalse(refresh.scroll())
         assertFalse(armed(home(selected=false)).scroll())
         assertFalse(armed(home(site=Store.TM)).scroll())
-        assertFalse(armed(home(label="")).scroll())
+        assertFalse(armed(home(label="")).defer(4482,0,22,1630,1642,input=false,offset=true))
         assertFalse(TaobaoHomeRefresh().apply { begin(0) }.scroll())
+    }
+
+    @Test fun homeStatusCanBeInTheTabLabelWithoutANativeSelectedFlag() {
+        for (tab in listOf("首页，已选中","首页，首页已选中，按钮")) {
+            val refresh=armed(home(selected=false,tab=tab))
+            assertTrue(refresh.scroll())
+            refresh.beforeDispatch(ReadAction.SEARCH,home(3,selected=false,tab=tab),2100,home(2,selected=false,tab=tab))
+            assertFalse(refresh.pending)
+        }
+        assertFalse(armed(home(selected=false,tab="首页，未选中")).scroll())
+    }
+
+    @Test fun taobaoRefreshRequiresTwoNewStableFramesForAMovedEntry() {
+        // Recorded deltas and resume timings. New entry coordinates are synthetic.
+        for ((dy,elapsed) in listOf(22 to 406L,22 to 1885L,25 to 2030L)) {
+            val old=home(window=5042)
+            val n=old.find(ReadAction.SEARCH)!!
+            val first=home(2,5042,offset=dy,entryY=80+dy)
+            val last=home(3,5042,offset=dy,entryY=80+dy)
+            val refresh=armed(old)
+            assertTrue(refresh.defer(5042,0,dy,elapsed-10,elapsed,input=false))
+            assertNull(first.rebind(old,n,ReadAction.SEARCH,""))
+            refresh.observe(first)
+            assertTrue(refresh.canReobserve(old,n,first))
+            refresh.beforeDispatch(ReadAction.SEARCH,last,elapsed+410,first)
+            assertFalse(refresh.pending)
+            assertSame(last.find(ReadAction.SEARCH),refresh.settled(old,n,first,last))
+        }
+    }
+
+    @Test fun rebindRejectsAnotherMoveAnotherTabAndChangedOrUntrustedControls() {
+        val old=home()
+        val entry=old.find(ReadAction.SEARCH)!!
+        val first=home(2,entryY=102)
+        val refresh=armed(old)
+        assertTrue(refresh.canReobserve(old,entry,first))
+        for (bad in listOf(home(3,entryY=103),home(3,entryY=102,offset=1),home(3,window=1,entryY=102),
+            home(3,selected=false,entryY=102),home(3,label="安全验证",entryY=102),
+            home(3,entryY=102).apply { state.put("truncated",true) },
+            home(3,entryY=102).apply { nodes.first().put("resourceId","different") },first))
+            assertNull(refresh.settled(old,entry,first,bad))
+        assertFalse(refresh.canReobserve(old,entry,home(2,entryY=200)))
+        assertFalse(refresh.canReobserve(old,entry,home(2,entryX=71)))
+        assertFalse(refresh.canReobserve(old,entry,home(2,entryY=102).apply { nodes.first().put("className","Other") }))
+    }
+
+    @Test fun sparseFeedNeedsReobservationAndAbsoluteOffsetRequiresStationaryContent() {
+        val sparse=armed(home(label=""))
+        assertTrue(sparse.scroll())
+        sparse.beforeDispatch(ReadAction.SEARCH,home(3,label=""),2100,home(2,label=""))
+        assertFalse(sparse.pending)
+        val fixed=armed()
+        assertTrue(fixed.defer(4482,0,22,300,320,input=false,offset=true))
+        fixed.beforeDispatch(ReadAction.SEARCH,home(3),800,home(2))
+        val moved=armed()
+        assertTrue(moved.defer(4482,0,22,300,320,input=false,offset=true))
+        assertThrows(CompareHold::class.java) {
+            moved.beforeDispatch(ReadAction.SEARCH,home(3,offset=22),800,home(2,offset=22))
+        }
+    }
+
+    @Test fun firstCallbackBeforeResumeObservationMustBindHomeAndTwoNewTrees() {
+        fun early(at:Long=146L)=TaobaoHomeRefresh().apply {
+            begin(0)
+            assertTrue(scroll(at=at-5,now=at))
+        }
+        for (time in listOf(146L,257L)) {
+            val refresh=early(time)
+            refresh.observe(home())
+            refresh.beforeDispatch(ReadAction.SEARCH,home(3),time+600,home(2))
+            assertFalse(refresh.pending)
+        }
+        for (p in listOf(home(window=99),home(selected=false),home(site=Store.JD),home(label="登录验证")))
+            assertThrows(CompareHold::class.java) { early().observe(p) }
+        val one=early().apply { observe(home()) }
+        assertThrows(CompareHold::class.java) { one.beforeDispatch(ReadAction.SEARCH,home(2),900) }
+        assertFalse(TaobaoHomeRefresh().apply { begin(0) }.scroll(at=140,now=146,input=true))
+        assertFalse(TaobaoHomeRefresh().apply { begin(0) }.scroll(at=140,now=146,dy=55))
+    }
+
+    @Test fun zeroDisplacementDuringSlowStartupStillRequiresAStableHome() {
+        val refresh=armed()
+        assertTrue(refresh.scroll(dy=0,at=3540,now=3552))
+        refresh.beforeDispatch(ReadAction.SEARCH,home(3),4052,home(2))
+        assertFalse(refresh.pending)
+        assertFalse(armed().scroll(dy=0,at=4550,now=4551))
+        assertFalse(armed().scroll(dy=0,at=3540,now=3552,input=true))
+        assertFalse(armed().scroll(dy=0,at=3540,now=3552,window=7))
     }
 
     @Test fun anUnverifiedRefreshCannotAuthorizeOtherControlsOrOutliveItsDeadline() {

@@ -164,6 +164,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.visit.destination(site,e.windowId,e.className?.toString(),e.eventTime)
             if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
                 r.searchState.jdReturn.destination(e.windowId)
+            if (site==null && phone.compareLaunching(r,pkg)) {
+                trace(r,"launch window transient dispatched="+r.searchState.launchSent)
+                r.changes.signal()
+                return
+            }
             if (site != r.current && !(r.step == CompareStep.OPEN && site == r.source) &&
                 phone.compareStore() != r.current) hold("已切换页面，点继续前请回到"+r.current.title)
             return
@@ -191,7 +196,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             (expected==null || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
             phone.compareSafety.current(r)==null && r.searchState.arrival.taobao.defer(e.windowId,
                 e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis(),
-                input=e.action!=0 || e.fromIndex>0 || e.scrollY>0 || window.touching())) {
+                input=e.action!=0 || window.touching(),offset=e.fromIndex>0 || e.scrollY>0)) {
             trace(r,"tb_home_scroll recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
@@ -241,8 +246,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         val system=pkg=="android" || pkg=="com.android.systemui"
         trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} system=$system lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
-        hold(if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)
-            "页面发生滚动，请确认位置后继续" else "检测到手动操作，已暂停")
+        hold(when {
+            e.eventType!=AccessibilityEvent.TYPE_VIEW_SCROLLED -> "检测到点击或输入，已暂停"
+            r.step==CompareStep.SEARCH && r.current==Store.TB && !r.searchState.entrySent &&
+                r.searchState.requireHome -> "淘宝首页搜索入口还没稳定，未点击。请等页面稳定后继续"
+            r.step==CompareStep.NEXT && r.visit.detailSent -> "商品页还在变化，已暂停核对。请停留在该商品后继续"
+            else -> "页面发生滚动，请确认位置后继续"
+        })
     }
 
     fun taskChanged(status: JSONObject) {
@@ -680,7 +690,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target
                     journal.store(answer.getString("operation"),site,"unknown")
                 }
-                trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error")+" "+answer.optString("issue"))
+                trace(r,"request "+answer.optString("requestId")+" "+answer.optString("error")+" "+answer.optString("issue")+
+                    if (answer.has("field")) " field="+answer.optString("field") else "")
                 if (r.accepted && answer.optString("error") in setOf("stale","busy","paused")) {
                     interrupt(r,if (answer.optString("error")=="busy") rejectionMessage(answer) else "上次连接已断开，核对原选择后继续")
                     throw CancellationException()
@@ -695,8 +706,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     "busy","limit" -> rejectionMessage(answer)
                     "pending" -> "上次操作待确认，请先核对目标购物车"
                     "scope" -> "当前选择或授权已变化，已停止操作"
-                    "model" -> if (answer.optString("issue")=="insufficient_identity")
-                        "原商品名称不完整，补看后仍无法确认，未用残缺型号搜索"
+                    "model" -> if (r.step==CompareStep.CART_SOURCE && answer.optString("issue") in setOf("schema","invalid_json","action"))
+                        "商品识别结果格式有误，请重新识别"
+                    else if (r.step==CompareStep.CART_SOURCE && answer.optString("issue")=="incomplete_or_qty")
+                        "商品信息不完整或件数不一致，请核对购物车"
+                    else if (r.step==CompareStep.CART_SOURCE && answer.optString("issue")=="provider")
+                        "商品识别服务未能返回结果，请稍后重试"
+                    else if (answer.optString("issue")=="insufficient_identity")
+                        "商品名和已选规格不足以生成搜索词，请核对原商品"
                     else if (r.cartMode && r.step in setOf(CompareStep.CART_SOURCE,CompareStep.CART_TARGET)) "未能确认"+r.current.title+"购物车的已选规格，未用默认款替代" else "未能确认商品或选项，已停止"
                     "budget" -> "已达到本轮时间或识别次数上限"
                     "stale" -> "本轮已失效，请重新比价"

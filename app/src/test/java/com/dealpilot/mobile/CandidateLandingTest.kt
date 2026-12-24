@@ -33,12 +33,31 @@ class CandidateLandingTest {
         }
         fun ready()=confirmed().also { assertTrue(it.scroll(1,at=1714)) }
         assertFalse(confirmed().shift(2500))
-        assertFalse(ready().shift(2500,dy=2))
+        assertFalse(ready().shift(2500,dy=3))
         assertFalse(ready().shift(3301))
         assertFalse(ready().shift(2500,window=2))
         assertFalse(ready().apply { revision++ }.shift(2500))
         assertFalse(ready().scroll(1,dy=1,at=2500))
         assertFalse(confirmed(op=ReadAction.PANEL).apply { scroll(1,at=1700) }.shift(2500))
+    }
+
+    @Test fun jdDetailRechecksTheSameWindowAfterTwoPixelsOrALateZeroCallback() {
+        fun CompareRun.refresh(at:Long,dy:Int,window:Int=1) =
+            passiveCandidateRefresh(Store.JD,window,0,dy,1000+at,1000+at,null,allowShift=true)
+        val two=confirmed()
+        assertTrue(two.refresh(874,0))
+        assertTrue(two.refresh(1507,2))
+        assertFalse(two.refresh(1530,1))
+        fun shifted()=confirmed().also {
+            assertTrue(it.refresh(671,0))
+            assertTrue(it.refresh(1266,1))
+        }
+        val late=shifted()
+        assertTrue(late.refresh(1500,0))
+        late.visit.verifyLanding(screen(Store.JD,2,node("选规格",10,1400)))
+        assertFalse(late.refresh(1520,0))
+        assertFalse(shifted().refresh(1500,0,2))
+        assertFalse(shifted().refresh(1700,0))
     }
 
     @Test fun task95bcc6a5e6ZeroDeltaInTheNewJdDetailAt573ms() {
