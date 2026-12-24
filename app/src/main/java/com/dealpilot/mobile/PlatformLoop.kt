@@ -15,7 +15,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private val revision=run.revision
     private val state=run.searchState
     private val memory=run.platformMemory
-    private val planner=PlatformPlanner(session)
+    private var planner=PlatformPlanner(session)
+    private val plan=ArrayDeque<PlatformTool>()
     private var submittedHere=false
     private var inspectedHome:Int?=null
     private var inspected:ComparePage?=null
@@ -93,11 +94,19 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         }
     }
 
+    private suspend fun foreground(raw:ComparePage):ComparePage {
+        if (target!=Store.JD || !run.popupPlan && !state.submitted || !ComparePopup.modal(raw)) return raw
+        plan.clear()
+        discardInspection()
+        // A pending correction belongs to the interrupted request only.
+        planner=PlatformPlanner(session)
+        return session.resolveJdPopup(raw)
+    }
+
     private suspend fun observe(immediate:Boolean):ComparePage {
         repeat(5) { i ->
             guard()
-            val raw=landingFrame(immediate && i==0)
-            val p=if (target==Store.JD && state.submitted) session.resolveJdPopup(raw) else raw
+            val p=foreground(landingFrame(immediate && i==0))
             guard()
             if (p.pkg!=target.pkg || p.window<0 || !p.state.optBoolean("screenReady") ||
                 p.state.optBoolean("protectedShop") || p.blocked || p.protected)
@@ -267,7 +276,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
 
     private suspend fun inspect(p:ComparePage):ComparePage {
         if (canReadLanding && !SearchBinding.home(p) && JdSearchEvidence.canRead(p)) {
-            val fresh=jdEvidence(p,p.window,"unknown")
+            val fresh=jdEvidence(p,p.window,"unknown")?.let { foreground(it) }
             if (fresh!=null) return inspectedHome?.let { JdHomeSearch.afterMain(fresh,it) } ?: fresh
             return p
         }
@@ -471,7 +480,6 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         if (run.calls>=11) throw CompareExit("已达识别上限，未发起新的搜索")
         session.status(target.title+"全站搜索“$query”")
         var page=observe(true)
-        val plan=ArrayDeque<PlatformTool>()
         var settle=0
         var landingChecks=0
         while (!finished) {
@@ -542,6 +550,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 if (plan.first()!=WAIT) {
                     val previous=page
                     page=observe(true)
+                    if (plan.isEmpty()) continue // interrupted by a modal
                     observation=describe(page)
                     if (!sameBinding(plan.first(),previous,page)) {
                         record(plan.first(),ToolOutcome.CHANGED)

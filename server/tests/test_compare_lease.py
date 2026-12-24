@@ -428,6 +428,63 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.vision('rank', 1, context, ranked, 3)['ok'])
         self.assertFalse(self.vision('platform', 1, results, output, 0)['ok'])
 
+    def test_jd_popup_uses_only_facts_and_receipts_then_binds_to_ranked_candidate(self):
+        self.assertEqual(1, self.admit()['popupPlan'])
+        ad = dict(surface='POPUP', candidate=0, facts=['RESULTS', 'AD_LABEL', 'CLOSE_LABEL', 'AD_CLOSE'],
+                  tools=['WAIT', 'DISMISS_AD', 'STOP'], history=[])
+        wait = dict(assessment='REOBSERVE', plan=['WAIT'])
+        self.assertFalse(self.vision('popup', 0, ad, wait, 0)['ok'])
+        source = self.vision('selection', 0, *self.source())['result']
+        self.control('target', 1)
+        self.ark.answer.reset_mock()
+        for changed in (dict(candidate=1), dict(candidate=False), dict(surface='HOME'), dict(query='X201'),
+                        dict(facts=['RESULTS', 'CLOSE_LABEL']), dict(facts=ad['facts']+['MULTIPLE']),
+                        dict(facts=ad['facts']+['CLOSE_ATTEMPTED']), dict(history=[dict(tool='WAIT', outcome='text')]),
+                        dict(tools=['STOP', 'TYPE']), dict(visible=['广告'])):
+            self.assertFalse(self.vision('popup', 1, dict(ad, **changed), wait, 0)['ok'])
+        self.assertFalse(self.vision('popup', 1, ad, wait, 1)['ok'])
+        self.ark.answer.assert_not_called()
+        self.assertEqual(['WAIT'], self.vision('popup', 1, ad, wait, 0)['plan'])
+        close = dict(assessment='RECOVER', plan=['DISMISS_AD'])
+        fresh = dict(ad, tools=['DISMISS_AD', 'STOP'], history=[dict(tool='WAIT', outcome='UNCHANGED')])
+        answer = self.vision('popup', 1, fresh, close, 0)
+        self.assertEqual((3, 2, close['plan']), (answer['calls'], answer['platformCalls'], answer['plan']))
+        req = self.ark.answer.call_args.args[0]
+        self.assertEqual(('compare_popup', [], 5000), (req['role'], req['images'], req['request_budget_ms']))
+        self.assertEqual(dict(fresh, site='jd', turnsLeft=4, callsLeft=9), req['input'])
+        self.assertEqual(fresh['tools'], req['schema']['properties']['plan']['items']['enum'])
+        cards = [dict(id=1, title='X201跑鞋', shop='官方旗舰店')]
+        ranked = dict(items=[dict(id=1, match='near', reason='配色待核', evidence='X201', needsEvidence=True)])
+        self.assertTrue(self.vision('rank', 1, dict(source=source, cards=cards), ranked)['ok'])
+        self.assertFalse(self.vision('popup', 1, fresh, close, 0)['ok'])
+        self.assertFalse(self.vision('popup', 1, dict(fresh, candidate=2), close, 0)['ok'])
+        sku = dict(ad, candidate=1, facts=['PRODUCT', 'SKU_OPTIONS'], tools=['READ_SKU', 'STOP'])
+        read = dict(assessment='VERIFY', plan=['READ_SKU'])
+        self.assertFalse(self.vision('platform', 1, sku, read, 0)['ok'])
+        self.assertEqual(read['plan'], self.vision('popup', 1, sku, read, 0)['plan'])
+        self.assertEqual('panel', self.session.phase)
+        self.assertIsNone(self.session.plan)
+        self.assertFalse(self.session.issued)
+        self.assertFalse(compare_platform.valid_plan(read, ['READ_SKU']))
+
+    def test_popup_rejects_multi_step_and_disallowed_actions_and_shares_platform_limit(self):
+        self.admit()
+        self.vision('selection', 0, *self.source())
+        self.control('target', 1)
+        ctx = dict(surface='POPUP', candidate=0, facts=['SEARCH'], tools=['WAIT', 'STOP'], history=[])
+        for n, (plan, reason) in enumerate([(['WAIT', 'DISMISS_AD'], 'LENGTH'), (['DISMISS_AD'], 'FIRST_UNAVAILABLE'),
+                                            (['SCROLL'], 'UNKNOWN_TOOL'), (['READ_SKU'], 'FIRST_UNAVAILABLE')], 1):
+            reply = self.vision('popup', 1, ctx, dict(assessment='REOBSERVE', plan=plan), 0)
+            self.assertEqual((False, n, reason), (reply['ok'], reply['platformCalls'], reply['planError']))
+            self.assertNotIn('plan', reply)
+        stop = dict(assessment='STOP', plan=['STOP'])
+        corrected = dict(ctx, planError='FIRST_UNAVAILABLE')
+        generic = dict(surface='UNKNOWN', facts=[], tools=['STOP'], history=[], planError='FIRST_UNAVAILABLE')
+        self.assertFalse(self.vision('platform', 1, generic, stop, 0)['ok'])
+        self.assertEqual(['STOP'], self.vision('popup', 1, corrected, stop, 0)['plan'])
+        self.assertEqual('budget', self.vision('popup', 1, ctx, stop, 0)['error'])
+        self.assertEqual('budget', self.vision('platform', 1, generic, stop, 0)['error'])
+
     def test_jd_identity_only_compares_ranked_card_to_current_product(self):
         self.assertEqual(1, self.admit()['identityPlan'])
         context = dict(id=1, visible=['卡骆驰 215014', '深蓝色 40'], sheet=True)

@@ -435,7 +435,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             extra==null && !resumed && p.sheet && picture.localEvidence.isEmpty())
         if (decision.readAgain) {
             run.visit.guard()
-            val fresh=ui.next(target)
+            val fresh=session.resolveJdPopup(ui.next(target))
             if (!sameEvidence(p,fresh) || CandidateBinding.anchors(p)!=CandidateBinding.anchors(fresh))
                 throw CompareHold("规格页已变化，未补读","candidate_window_changed")
             status("正在补读当前商品的规格")

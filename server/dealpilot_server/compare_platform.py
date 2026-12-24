@@ -8,6 +8,10 @@ SURFACES = ('HOME', 'OTHER_TAB', 'DETAIL', 'OLD_RESULTS', 'EDITOR', 'RESULTS', '
 ASSESSMENTS = ('NAVIGATE', 'SEARCH', 'VERIFY', 'REOBSERVE', 'RECOVER', 'COLLECT', 'STOP')
 TOOLS = ('WAIT', 'HOME', 'DISMISS_AD', 'RETURN', 'LEAVE_DETAIL', 'OPEN_SEARCH', 'INSPECT_SEARCH',
          'OPEN_VISUAL', 'FOCUS', 'TYPE', 'SUBMIT', 'IME', 'READ_RESULTS', 'SCROLL', 'RANK', 'STOP')
+POPUP_TOOLS = ('WAIT', 'DISMISS_AD', 'READ_SKU', 'STOP')
+POPUP_FACTS = ('SEARCH', 'RESULTS', 'PRODUCT', 'AD_LABEL', 'AD_CLOSE', 'CLOSE_LABEL',
+               'MULTIPLE', 'SKU_OPTIONS', 'CLOSE_ATTEMPTED')
+POPUP_ASSESSMENTS = ('REOBSERVE', 'RECOVER', 'VERIFY', 'STOP')
 FACTS = ('HOME_SELECTED', 'NAVIGATION', 'ENTRY', 'BACK', 'FIELD', 'EMPTY', 'FOCUSED', 'ECHO_MATCH',
          'SUBMIT_BUTTON', 'IME', 'SUGGESTIONS', 'RESULT_CARDS', 'EMPTY_RESULTS', 'QUERY_MATCH',
          'SEARCH_SENT', 'INPUT_SENT', 'SUBMITTED', 'NEED_HOME', 'VISUAL', 'VISUAL_BOUND', 'VISUAL_UNCERTAIN',
@@ -38,19 +42,69 @@ def _symbols(values, allowed):
             and all(value in allowed for value in values) and len(values) == len(set(values)))
 
 
-def observation(site, query, context, turns_left, calls_left):
-    """Only accepted source data, local state flags and tool receipts reach the model."""
-    if set(context) - {'planError'} != {'surface', 'facts', 'tools', 'history'}:
+def _validate(context, popup=False):
+    fields = {'surface', 'facts', 'tools', 'history'}
+    if popup:
+        fields.add('candidate')
+    if set(context) - {'planError'} != fields:
         raise ValueError('platform fields')
     if 'planError' in context and (not isinstance(context['planError'], str)
                                    or context['planError'] not in CORRECTIONS):
         raise ValueError('platform correction')
     surface, facts, tools, history = (context[k] for k in ('surface', 'facts', 'tools', 'history'))
-    if (surface not in SURFACES or not _symbols(facts, FACTS) or not tools or not _symbols(tools, TOOLS)
+    receipts = TOOLS + ('READ_SKU',) if popup else TOOLS
+    if (surface not in SURFACES or not _symbols(facts, POPUP_FACTS if popup else FACTS)
+            or not tools or not _symbols(tools, POPUP_TOOLS if popup else TOOLS)
             or not isinstance(history, list) or len(history) > 8
             or not all(isinstance(item, dict) and set(item) == {'tool', 'outcome'}
-                       and item['tool'] in TOOLS and item['outcome'] in OUTCOMES for item in history)):
+                       and item['tool'] in receipts and item['outcome'] in OUTCOMES for item in history)):
         raise ValueError('platform observation')
+    return surface, facts, tools, history
+
+
+def popup_observation(context, turns_left, calls_left):
+    """A modal is an interruption. No generic platform plan, images or text on this turn."""
+    surface, facts, tools, history = _validate(context, popup=True)
+    if (surface != 'POPUP' or 'STOP' not in tools
+            or len({'SEARCH', 'RESULTS', 'PRODUCT'}.intersection(facts)) != 1
+            or ('DISMISS_AD' in tools) != ('AD_CLOSE' in facts)
+            or ('READ_SKU' in tools) != ('SKU_OPTIONS' in facts)
+            or 'DISMISS_AD' in tools and (not {'AD_LABEL', 'CLOSE_LABEL'}.issubset(facts)
+                                         or {'MULTIPLE', 'SKU_OPTIONS', 'CLOSE_ATTEMPTED'}.intersection(facts))
+            or 'READ_SKU' in tools and (not context['candidate'] or 'PRODUCT' not in facts
+                                       or {'MULTIPLE', 'AD_LABEL'}.intersection(facts))):
+        raise ValueError('popup observation')
+    data = dict(site='jd', candidate=context['candidate'], surface=surface, facts=list(facts),
+                tools=list(tools), history=[dict(row) for row in history],
+                turnsLeft=turns_left, callsLeft=calls_left)
+    if 'planError' in context:
+        data['planError'] = context['planError']
+    return data, 0
+
+
+def popup_contract(data):
+    prompt = (
+        '你只处理京东当前弹窗。依据 facts、可用 tools 和按时间排列的 history 选择一步，'
+        '只返回 assessment 和仅含一个工具的 plan。SEARCH、RESULTS、PRODUCT 分别表示搜索、列表、商品。'
+        'SKU_OPTIONS 表示候选商品的规格面板，优先 READ_SKU 保留面板交给后续核对，不代表同款或同规格。'
+        '只有明确广告 AD_LABEL 且有已核实的 AD_CLOSE 时才可 DISMISS_AD。CLOSE_LABEL 单独出现不能关闭。'
+        '多层弹窗 MULTIPLE、提示不明或过渡状态可 WAIT 再观察。CHANGED 表示页面已变，须重新判断。'
+        'SENT 只表示发出，VERIFIED 才表示弹窗已消失。CLOSE_ATTEMPTED 表示本窗口已尝试，不能再关闭。'
+        '等待后仍 UNCHANGED 且没有安全操作时 STOP。只选当前 tools 提供的工具，不能点坐标、返回、搜索或操作购物车。'
+        'assessment 可选 REOBSERVE、RECOVER、VERIFY、STOP，停止时两处均为 STOP。')
+    if 'planError' in data:
+        prompt += '前次计划未执行，请按最新观察只选一步。' + (
+            '计划只允许一步。' if data['planError'] == 'LENGTH' else CORRECTIONS[data['planError']])
+    schema = dict(type='object', additionalProperties=False, required=['assessment', 'plan'], properties={
+        'assessment': dict(type='string', enum=list(POPUP_ASSESSMENTS)),
+        'plan': dict(type='array', items=dict(type='string', enum=list(data['tools']))),
+    })
+    return prompt, schema
+
+
+def observation(site, query, context, turns_left, calls_left):
+    """Only accepted source data, local state flags and tool receipts reach the model."""
+    surface, facts, tools, history = _validate(context)
     if site != 'jd' and {'JD_MAIN_OBSERVED', 'JD_SEARCH_UNCERTAIN'}.intersection(facts):
         raise ValueError('platform site')
     visual = 'VISUAL' in facts
@@ -115,15 +169,15 @@ def parse_output(content):
         return None
 
 
-def plan_error(output, offered):
+def plan_error(output, offered, *, popup=False):
     if not isinstance(output, dict) or set(output) != {'assessment', 'plan'} or not isinstance(output['plan'], list):
         return 'FORMAT'
-    if output['assessment'] not in ASSESSMENTS:
+    if output['assessment'] not in (POPUP_ASSESSMENTS if popup else ASSESSMENTS):
         return 'ASSESSMENT'
     plan = output['plan']
-    if not 1 <= len(plan) <= 5:
+    if not 1 <= len(plan) <= (1 if popup else 5):
         return 'LENGTH'
-    if not all(tool in TOOLS for tool in plan):
+    if not all(tool in (POPUP_TOOLS if popup else TOOLS) for tool in plan):
         return 'UNKNOWN_TOOL'
     if len(set(plan)) != len(plan):
         return 'DUPLICATE'

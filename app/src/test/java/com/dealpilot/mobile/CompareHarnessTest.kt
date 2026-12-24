@@ -163,6 +163,20 @@ class CompareHarnessTest {
         assertEquals(0,phone.mixedFrames)
     }
 
+    @Test fun jdPopupInterruptsResultsAndKeepsSkuOpenThroughIdentityAndSpecs() = runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply {
+            planner=true; present=true; marked=true; identityEnabled=true; popups=true
+        }
+        val (run,harness)=phone.harness("off",false)
+        harness.confirm(run)
+        assertEquals("两边购物车已核对",harness.execute())
+        assertTrue(run.popupPlan)
+        assertEquals(listOf("selection","popup","rank","popup","page_identity","panel","cart_match"),phone.calls)
+        for (op in listOf(ReadAction.SUBMIT,ReadAction.DISMISS_AD,ReadAction.DETAIL,ReadAction.PANEL,ReadAction.CART))
+            assertEquals(op.name,1,phone.actions.count { it==op })
+        assertEquals(0,phone.adds+phone.checks)
+    }
+
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var searchLaunches=0
@@ -214,6 +228,7 @@ class CompareHarnessTest {
         var mixedFrames=0
         var transientResult=false
         var identityEnabled=false
+        var popups=false
         var retry=false
         var supplemented=0
         var unknown=false
@@ -263,7 +278,14 @@ class CompareHarnessTest {
                     node("颜色",45,504),node("曜石黑",120,600,270,80,true).put("selected",color),
                     node("尺码",45,780),node("EU42",120,870,200,70,true).put("selected",size),
                     node("数量",45,1430),node("−",600,1430,80,60,true),node(qty.toString(),700,1430,60,60),
-                    node("+",785,1430,80,60,true),node("加入购物车",120,1760,740,120,true))
+                    node("+",785,1430,80,60,true),node("加入购物车",120,1760,740,120,true)).let { sheet ->
+                        if (!popups || store!=dest) sheet else {
+                            val targets=sheet.state.getJSONArray("targets")
+                            for (index in 0 until targets.length()) targets.getJSONObject(index).put("parentRef","dialog")
+                            targets.put(node("",0,300,1000,1700).put("className","SkuDialog").put("ref","dialog"))
+                            ComparePage(sheet.state,frame)
+                        }
+                    }
                 "item" -> if (pendingToolbar>0) {
                     pendingToolbar--
                     screen(store,frame,node("X201运动鞋",60,330),node("加入购物车",240,1750,340,80,true))
@@ -352,7 +374,7 @@ class CompareHarnessTest {
             when (op) {
                 ReadAction.DISMISS_AD -> {
                     assertEquals("关闭广告",old.label(n!!))
-                    if (!stuck) scene="search"
+                    if (!stuck) scene=if (popups) "list" else "search"
                 }
                 ReadAction.CART -> { assertEquals("购物车",n?.optString("text")); scene=if (site==orig) "sourceCart" else "targetCart" }
                 ReadAction.SEARCH -> {
@@ -365,7 +387,7 @@ class CompareHarnessTest {
                     if (unsentTypes>0) { unsentTypes--; return false }
                     if (echo) text=q
                 }
-                ReadAction.SUBMIT,ReadAction.IME -> { assertEquals(text,q); if (!stuck) scene="list" }
+                ReadAction.SUBMIT,ReadAction.IME -> { assertEquals(text,q); if (!stuck) scene=if (popups) "ad" else "list" }
                 ReadAction.DETAIL -> {
                     assertEquals(845,n!!.box().top)
                     scene=if (replay) "item" else "detail"
@@ -422,6 +444,7 @@ class CompareHarnessTest {
             if (planner && name=="start_compare") return JSONObject().put("ok",true)
                 .put("toolPlan",1).put("platformPlan",1).put("platformCalls",0)
                 .put("identityPlan",if (identityEnabled) 1 else 0)
+                .put("popupPlan",if (popups) 1 else 0)
             if (name!="compare_vision") {
                 if (payload.optString("action")=="prepare") {
                     assertTrue(journal.contains(payload.getString("operation")))
@@ -431,6 +454,19 @@ class CompareHarnessTest {
             }
             val stage = payload.getString("stage")
             calls += stage
+            if (popups && stage=="popup") {
+                val o=payload.getJSONObject("context")
+                val sku=scene=="sheet"
+                assertEquals(sku,o.getInt("candidate")>0)
+                assertEquals(0,payload.getJSONArray("crops").length())
+                val tool=if (sku) "READ_SKU" else "DISMISS_AD"
+                assertTrue(o.getJSONArray("tools").toString().contains(tool))
+                if (sku) assertFalse(o.getJSONArray("tools").toString().contains("DISMISS_AD"))
+                return JSONObject().put("protocol",2).put("ok",true).put("task",payload.getString("task"))
+                    .put("revision",payload.getInt("revision")).put("calls",calls.size)
+                    .put("platformCalls",calls.count { it=="popup" })
+                    .put("assessment",if (sku) "VERIFY" else "RECOVER").put("plan",JSONArray(listOf(tool)))
+            }
             if (planner && stage=="platform") {
                 assertEquals("home",scene)
                 assertEquals("HOME",payload.getJSONObject("context").getString("surface"))

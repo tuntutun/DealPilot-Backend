@@ -286,7 +286,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             ?: return null
         if (cart && op !in setOf(ReadAction.HOME,ReadAction.FORWARD,ReadAction.BACKWARD)) return null
         val allowed = when (op) {
-            ReadAction.DISMISS_AD -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty
+            ReadAction.DISMISS_AD -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty &&
+                (pkg!=Store.JD.pkg || ComparePopup.evidence(old)==ComparePopup.evidence(this))
             ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
                 listings().count { it.key == item.key && it.node === live } == 1
             } == true

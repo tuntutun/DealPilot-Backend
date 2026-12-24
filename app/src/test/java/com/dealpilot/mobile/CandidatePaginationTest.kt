@@ -209,6 +209,47 @@ class CandidatePaginationTest {
         }
     }
 
+    @Test fun jdPopupDuringScrollPlanningDiscardsTheEntireOldPlan()=runBlocking {
+        val r=submitted(Store.JD).apply { popupPlan=true }
+        val results=Results(r.selection!!.getString("query"))
+        var covered=false
+        val phone=object:ComparePort by results {
+            override suspend fun searchFrame(store:Store,immediate:Boolean)=if (covered)
+                screen(store,2,node("",50,300,900,1050).put("className","Dialog"),
+                    node("正在加载",80,450).put("parentRef","n0"))
+                else results.page(store)
+        }
+        val stages=mutableListOf<String>()
+        val session=ComparisonSession(r,phone,{ _,req ->
+            val context=req.getJSONObject("context")
+            stages+=req.getString("stage")
+            when (stages.size) {
+                1 -> {
+                    covered=true
+                    r.collectPlan("SCROLL","READ_RESULTS","RANK")
+                }
+                2 -> {
+                    assertEquals("POPUP",context.getString("surface"))
+                    assertEquals(0,context.getInt("candidate"))
+                    assertFalse(context.getJSONArray("tools").toString().contains("DISMISS_AD"))
+                    covered=false
+                    r.collectPlan("WAIT").put("assessment","REOBSERVE")
+                }
+                3 -> {
+                    val feedback=context.getJSONArray("history").objects().last()
+                    assertEquals("WAIT",feedback.getString("tool"))
+                    assertEquals("CHANGED",feedback.getString("outcome"))
+                    r.collectPlan("RANK")
+                }
+                else -> error("unexpected extra turn")
+            }
+        },{},{})
+        PlatformLoop(session).execute()
+        assertEquals(listOf("platform","popup","platform"),stages)
+        assertEquals(2,r.cards.size)
+        assertTrue(results.actions.isEmpty())
+    }
+
     @Test fun platformRefusesAChangedBatchEvenWithTheSameResultCaption()=runBlocking {
         for (site in listOf(Store.JD,Store.TB)) {
             val r=submitted(site)

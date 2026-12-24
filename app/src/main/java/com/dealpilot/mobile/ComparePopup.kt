@@ -16,6 +16,26 @@ internal object ComparePopup {
     }
     fun modal(p:ComparePage)=p.nodes.any { body(p,it) }
 
+    // Labels are used only for a local comparison across the model turn.
+    // The planner receives flags, never text or nodes from an interruption.
+    data class Evidence(val labels:List<String>,val flags:Set<String>,val sku:Boolean)
+    private val restricted=Regex("同意|协议|隐私|授权|登录|验证|开通|付款|支付|下单|结算|确认订单|密码")
+    fun evidence(p:ComparePage):Evidence? {
+        val groups=p.nodes.filter { body(p,it) }
+        if (groups.isEmpty()) return null
+        val nodes=groups.flatMap { listOf(it)+members(p,it) }
+        val labels=nodes.map(p::label).filter { it.isNotBlank() }
+        if (nodes.any { it.optBoolean("editable") } || labels.any { restricted.containsMatchIn(it) })
+            throw CompareHold("请自行处理京东登录、授权或交易提示后继续","jd_popup_protected")
+        val flags=buildSet {
+            add(when { p.resultsHeader -> "RESULTS"; p.detail -> "PRODUCT"; else -> "SEARCH" })
+            if (groups.size>1) add("MULTIPLE")
+            if (labels.any { ad.matches(it) || it in setOf("关闭广告","跳过广告") }) add("AD_LABEL")
+            if (labels.any { it in names }) add("CLOSE_LABEL")
+        }
+        return Evidence(labels,flags,!blocking(p) && "AD_LABEL" !in flags)
+    }
+
     // A native SKU dialog is the requested page. A second dialog above it is not.
     fun blocking(p:ComparePage):Boolean {
         val groups=p.nodes.filter { body(p,it) }
@@ -55,30 +75,4 @@ internal object ComparePopup {
         if (members.any { it!==close && it.optBoolean("clickable") && it.box().overlaps(b) }) return null
         return close.takeIf { p.label(it) in setOf("关闭广告","跳过广告") || members.any { n -> ad.matches(p.label(n)) } }
     }
-}
-
-/** Handle the foreground first. Never wait for the obscured list to settle,
- * press Back or dispatch a second close to a changing popup. */
-internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):ComparePage {
-    if (run.target!=Store.JD || run.replay==null || first.pkg!=Store.JD.pkg || !ComparePopup.blocking(first)) return first
-    fun guard(p:ComparePage) {
-        if (p.identity!=first.identity || p.protected || p.blocked || !p.state.optBoolean("screenReady") ||
-            p.state.optBoolean("protectedShop") || p.isCartSurface() || run.written || run.replay?.locked!=false ||
-            run.replay?.pending?.isNotEmpty()==true || run.current!=Store.JD || run.pause.isNotEmpty() || run.interrupted ||
-            run.step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT,CompareStep.NEXT,CompareStep.PANEL))
-            throw CompareHold("请核对京东当前窗口或验证提示后继续","jd_popup_changed")
-    }
-    guard(first)
-    val close=first.find(ReadAction.DISMISS_AD)
-    val sent=if (close!=null && run.dismissedAds.size<2 && run.dismissedAds.add(first.window)) {
-        status("正在关闭京东广告")
-        ui.act(Store.JD,first,ReadAction.DISMISS_AD,close)
-    } else false
-    log("jd_popup window=${first.window} close=${close!=null} sent=$sent")
-    repeat(if (sent) 3 else 1) {
-        val fresh=ui.next(Store.JD)
-        guard(fresh)
-        if (!ComparePopup.blocking(fresh)) return fresh
-    }
-    throw CompareHold("京东弹窗仍在，请处理弹窗后继续","jd_popup_pending")
 }

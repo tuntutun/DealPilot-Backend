@@ -25,6 +25,12 @@ class CandidateVisitTest {
         var reads=0
         var rebindFailures=0
         var popup:ComparePage?=null
+        val popupTurns=mutableListOf<JSONObject>()
+        private val choices=ArrayDeque<String>()
+        fun planPopup(vararg tools:String) {
+            task.popupPlan=true
+            choices.addAll(tools)
+        }
         var closeWorks=true
         var onCapture:()->Unit={}
         var onFresh:()->Unit={}
@@ -97,7 +103,21 @@ class CandidateVisitTest {
         // Recreate the platform agent after each pause. Only the run survives.
         suspend fun nextStep() {
             task.pause=""
-            val session=ComparisonSession(task,this,{ _,_ -> error("unexpected RPC") },{},{ events+=it })
+            val session=ComparisonSession(task,this,{ fn,request ->
+                assertEquals("compare_vision",fn)
+                assertEquals("popup",request.getString("stage"))
+                assertEquals(0,request.getJSONArray("crops").length())
+                val context=request.getJSONObject("context")
+                assertEquals(7,context.getInt("candidate"))
+                assertEquals("POPUP",context.getString("surface"))
+                popupTurns+=context
+                val choice=choices.removeFirst()
+                JSONObject().put("protocol",2).put("ok",true).put("task",task.id)
+                    .put("revision",task.revision).put("calls",task.calls+1)
+                    .put("platformCalls",task.platformMemory.turns)
+                    .put("assessment",if (choice=="STOP") "STOP" else "RECOVER")
+                    .put("plan",JSONArray(choice.split(",")))
+            },{},{ events+=it })
             val agent=if (site==Store.JD) JdReproductionAgent(session) else TaobaoReproductionAgent(session)
             assertNull(agent.executeStep())
         }
@@ -351,25 +371,85 @@ class CandidateVisitTest {
         }
     }
 
-    @Test fun jdResultPopupGetsOneVerifiedCloseAndUnsentCardCanRebind()=runBlocking {
-        fun modal(label:String)=screen(Store.JD,1,node("综合",30,100),
+    private fun modal(label:String,x:Int=780)=screen(Store.JD,1,node("综合",30,100),
             node("",50,300,900,1050).put("className","Dialog"),
             node(label,125,450,420,70).put("parentRef","n1"),
-            node("关闭",780,350,60,60,true).put("parentRef","n1"))
-        val phone=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal("广告"); rebindFailures=2 }
+            node("关闭",x,350,60,60,true).put("parentRef","n1"))
+
+    @Test fun jdResultPopupGetsOneVerifiedCloseAndUnsentCardCanRebind()=runBlocking {
+        val phone=Phone(Store.JD,ReadAction.DETAIL).apply {
+            popup=modal("广告"); rebindFailures=2; planPopup("WAIT","DISMISS_AD")
+        }
         phone.interrupted()
         assertEquals(listOf(ReadAction.DISMISS_AD,ReadAction.DETAIL),phone.actions)
-        val stuck=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal("广告"); closeWorks=false }
+        val retry=phone.popupTurns.last()
+        assertFalse(retry.getJSONArray("tools").toString().contains("WAIT"))
+        assertEquals("UNCHANGED",retry.getJSONArray("history").getJSONObject(0).getString("outcome"))
+        val stuck=Phone(Store.JD,ReadAction.DETAIL).apply {
+            popup=modal("广告"); closeWorks=false; planPopup("DISMISS_AD","STOP","STOP")
+        }
         repeat(2) { assertEquals("jd_popup_pending",stuck.resumeAndHold().observation) }
+        for (ctx in stuck.popupTurns.drop(1)) {
+            assertFalse(ctx.getJSONArray("tools").toString().contains("DISMISS_AD"))
+            assertTrue(ctx.getJSONArray("history").toString().contains("UNCHANGED"))
+        }
         assertEquals(listOf(ReadAction.DISMISS_AD),stuck.actions)
-        for (label in listOf("授权","隐私协议","未知提示","支付","确认订单")) {
-            val protected=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal(label) }
+        for (label in listOf("授权","隐私协议","支付","确认订单")) {
+            val protected=Phone(Store.JD,ReadAction.DETAIL).apply { popup=modal(label); planPopup() }
             protected.resumeAndHold()
+            assertTrue(protected.popupTurns.isEmpty())
             assertTrue(protected.actions.isEmpty())
         }
         val changing=Phone(Store.JD,ReadAction.DETAIL).apply { rebindFailures=6 }
         assertEquals("jd_results_unstable",changing.resumeAndHold().observation)
         assertTrue(changing.actions.isEmpty())
+    }
+
+    @Test fun popupCannotForceAnUnplannedTapOrReuseAStaleClose()=runBlocking {
+        for (choice in listOf("STOP","DISMISS_AD,WAIT","TYPE","READ_SKU","legacy")) {
+            val phone=Phone(Store.JD,ReadAction.DETAIL).apply {
+                popup=modal("广告")
+                if (choice!="legacy") planPopup(choice)
+            }
+            phone.resumeAndHold()
+            assertTrue(choice,phone.actions.isEmpty())
+        }
+        val gone=Phone(Store.JD,ReadAction.DETAIL).apply {
+            popup=modal("广告"); planPopup("DISMISS_AD"); onFresh={ popup=null }
+        }
+        gone.interrupted()
+        assertEquals(listOf(ReadAction.DETAIL),gone.actions)
+        for (replacement in listOf(modal("广告",500),modal("未知提示"),modal("新人福利"))) {
+            val phone=Phone(Store.JD,ReadAction.DETAIL).apply {
+                popup=modal("广告"); planPopup("DISMISS_AD","STOP"); onFresh={ popup=replacement }
+            }
+            assertEquals("jd_popup_pending",phone.resumeAndHold().observation)
+            assertEquals(2,phone.popupTurns.size)
+            assertTrue(phone.popupTurns.last().getJSONArray("history").toString().contains("CHANGED"))
+            assertTrue(phone.actions.isEmpty())
+        }
+    }
+
+    @Test fun popupStopsOnWindowChangeTakeoverOrBudgetWithoutTapping()=runBlocking {
+        for (change in listOf("window","pause","revision","budget","unknown")) {
+            val phone=Phone(Store.JD,ReadAction.DETAIL).apply {
+                popup=modal(if (change=="unknown") "未知提示" else "广告")
+                planPopup("DISMISS_AD")
+                if (change=="budget") task.platformMemory.turns=5
+                onFresh={
+                    when (change) {
+                        "window" -> popup=ComparePage(popup!!.state.put("windowId",2),2)
+                        "revision" -> task.revision++
+                        "pause" -> task.interrupted=true
+                        else -> Unit
+                    }
+                }
+            }
+            phone.resumeAndHold()
+            assertTrue(change,phone.actions.isEmpty())
+            if (change=="budget") assertTrue(phone.popupTurns.isEmpty())
+            if (change=="unknown") assertFalse(phone.popupTurns.single().toString().contains("未知提示"))
+        }
     }
 
     @Test fun priceRefreshRequiresOneUniqueSameShopAndItem() {
