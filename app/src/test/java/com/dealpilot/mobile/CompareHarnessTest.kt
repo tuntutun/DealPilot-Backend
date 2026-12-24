@@ -102,6 +102,36 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun twoRejectionsAcrossPausesReachThePlannerBeforeAnotherAttempt()=runBlocking {
+        for ((from,to) in listOf(Store.JD to Store.TB,Store.TB to Store.JD)) {
+            val phone=Replay(from,to).apply { planner=true; marked=true; present=true }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            repeat(2) { index ->
+                phone.rejectEntry=true
+                phone.pauseAfterRejection=true
+                try { harness.execute(); fail("expected pause") }
+                catch (e:CompareHold) { assertEquals("scroll",e.observation) }
+                assertEquals(index+1,phone.rejectedEntries)
+                assertFalse(run.searchState.entrySent)
+                assertTrue(phone.actions.isEmpty())
+                assertEquals(0,run.platformMemory.turns)
+                run.revision++
+            }
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(1,run.platformMemory.turns)
+            val history=requireNotNull(phone.plannerHistory)
+            assertEquals(2,history.length())
+            for (i in 0..1) {
+                assertEquals("OPEN_SEARCH",history.getJSONObject(i).getString("tool"))
+                assertEquals("REJECTED",history.getJSONObject(i).getString("outcome"))
+            }
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(1,phone.actions.count { it==ReadAction.SEARCH })
+            assertEquals(1,phone.actions.count { it==ReadAction.SUBMIT })
+        }
+    }
+
     @Test fun exhaustedPlannerNeverTypesIntoRestoredEditorsOrRepeatsUnconfirmedActions()=runBlocking {
         for (failure in listOf("editor","echo","submit","budget")) {
             val phone=Replay(Store.JD,Store.TB).apply {
@@ -184,6 +214,7 @@ class CompareHarnessTest {
         var otherTabFrames=0
         var rejectEntry=false
         var rejectedEntries=0
+        var plannerHistory:JSONArray?=null
         var pauseAfterRejection=false
         override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
             if (rejectEntry) {
@@ -205,7 +236,7 @@ class CompareHarnessTest {
                     node("购物车",570,1820,160,100,true),node("我的",800,1820,160,100,true).put("selected",true))
                     .also { assertNotNull(it.find(ReadAction.HOME)) }
             }
-            if (pauseAfterRejection && rejectedEntries>0) {
+            if (pauseAfterRejection && rejectedEntries>0 && !rejectEntry) {
                 pauseAfterRejection=false
                 throw CompareHold("滚动","scroll")
             }
@@ -473,6 +504,7 @@ class CompareHarnessTest {
                     .put("assessment",if (sku) "VERIFY" else "RECOVER").put("plan",JSONArray(listOf(tool)))
             }
             if (planner && stage=="platform") {
+                plannerHistory=payload.getJSONObject("context").getJSONArray("history")
                 assertEquals("home",scene)
                 assertEquals("HOME",payload.getJSONObject("context").getString("surface"))
                 assertEquals(0,payload.getJSONArray("crops").length())

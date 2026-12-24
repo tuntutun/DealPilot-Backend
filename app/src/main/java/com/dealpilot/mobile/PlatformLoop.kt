@@ -24,7 +24,6 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private var confirmedBar:JSONObject?=null
     private var batch:Pair<ComparePage,List<Listing>>?=null
     private var finished=false
-    private val rejections=mutableMapOf<PlatformTool,Int>()
 
     private fun guard() {
         if (run.revision!=revision || run.step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT) ||
@@ -515,7 +514,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             }
             val local=if (plan.isEmpty()) workflow(observation)?.takeIf {
                 // One fresh binding after a definite pre-dispatch rejection.
-                (rejections[it] ?: 0)<2
+                (memory.rejections[it] ?: 0)<2
             } else null
             if (local!=null) {
                 guard()
@@ -600,7 +599,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                         record(tool,ToolOutcome.REJECTED)
                         // A failed model action goes back to the planner with
                         // its receipt. Never start a second, local retry chain.
-                        rejections[tool]=if (local==null) 2 else (rejections[tool] ?: 0)+1
+                        memory.rejections[tool]=if (local==null) 2 else (memory.rejections[tool] ?: 0)+1
                         plan.clear()
                         page=observe(false)
                         continue
