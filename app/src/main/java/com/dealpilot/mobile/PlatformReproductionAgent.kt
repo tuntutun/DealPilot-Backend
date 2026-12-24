@@ -111,7 +111,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 run.step = CompareStep.PANEL
             }
             CompareStep.PANEL -> {
-                status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
+                if (target==Store.JD && run.replay!=null) {
+                    val goal=(listOf(product.item)+product.specs+"${product.qty}${product.unit}")
+                        .filter { it.isNotBlank() }.distinct().joinToString(" ")
+                    status("京东第 ${run.index+1} 件 · 正在核对规格\n目标 $goal")
+                } else status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
                 run.visit.guard()
                 panel()
                 run.step = if (run.replay!=null) CompareStep.INVENTORY else CompareStep.TARGET_CART
@@ -384,6 +388,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 throw CompareNext("店铺待确认，仅供参考，未加购或勾选")
             }
             replay.plan=item
+            log("panel_result id=${run.candidate?.optInt("id")} match=${item.optString("match")} "+
+                "needsEvidence=${item.optBoolean("needsEvidence")} specs=${expected.specs.size} options=${labels.size}")
             replay.labels=labels.ifEmpty { expected.specs }
             replay.window=p.window
             return

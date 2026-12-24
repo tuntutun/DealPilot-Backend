@@ -219,6 +219,22 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         return !child.optBoolean("clickable") && n.box().contains(child.box()) && accept(label(child))
     }
 
+    // JD can expose a blank cart button with two children (count + label).
+    // The count is not a second action. Require a genuine detail footer, and
+    // never treat an add/purchase button, nested control or login as navigation.
+    private fun jdCartWithBadge(n:JSONObject):Boolean {
+        if (pkg!=Store.JD.pkg || n.optString("text").isNotBlank() || !detail || protected || blocked ||
+            resultsHeader || state.optBoolean("truncated") || ComparePopup.modal(this)) return false
+        val box=n.box()
+        if (box.top<height*.83 || box.right>width*.50 || box.width>width*.20 || box.height>height*.12) return false
+        val children=nodes.filter { parent(it)===n }
+        if (children.size!=2 || children.any { child -> child.optBoolean("clickable") || child.optBoolean("editable") ||
+                !child.isNull("checked") || !box.contains(child.box()) || nodes.any { parent(it)===child } }) return false
+        val name=children.singleOrNull { label(it)=="购物车" } ?: return false
+        val count=children.single { it!==name }
+        return count.box().bottom<=name.box().top && count.optString("text").trim().matches(Regex("""[0-9]{1,4}\+?"""))
+    }
+
     fun find(op: ReadAction): JSONObject? = when (op) {
         ReadAction.DISMISS_AD -> ComparePopup.close(this)
         ReadAction.FORWARD, ReadAction.BACKWARD -> scrollNode(op == ReadAction.FORWARD)
@@ -246,8 +262,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             val r = n.box()
             clickable(n) && !unsafe.containsMatchIn(name) && when (op) {
                 ReadAction.MORE,ReadAction.LESS -> stepButton(n,op==ReadAction.MORE)
-                ReadAction.CART -> !cart && !sheet && containedLabel(n) { GuidedSurface.namedCartControl(it) } &&
-                    (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38
+                ReadAction.CART -> !cart && !sheet && (r.top > height*.69 || r.bottom < height*.23) && r.width < width*.38 &&
+                    (containedLabel(n) { GuidedSurface.namedCartControl(it) } || jdCartWithBadge(n))
                 ReadAction.PANEL -> detail && !sheet && !cart && Regex("^(?:选规格|选择规格|已选|选择颜色|选择尺码|规格)(?:[:： ，,].*)?$").matches(name)
                 else -> false
             }

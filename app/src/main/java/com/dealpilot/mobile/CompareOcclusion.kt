@@ -40,6 +40,39 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
         throw CompareObstruction(layer,box,field,pane.right)
     }
 
+    // Only an independent, small system shortcut on an edge of the display.
+    // Never exempt the keyboard, another app, DP itself or an unknown window.
+    private fun shortcut(layer: CompareLayer): Boolean {
+        val b=layer.box
+        return layer.source==CoverSource.SYSTEM && layer.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM &&
+            b.width in 1..pane.width/6 && b.height in 1..pane.height/8 &&
+            (b.left<=pane.left+pane.width/40 || b.right>=pane.right-pane.width/40)
+    }
+
+    // An Android window buffer never includes this shortcut. Screen captures
+    // and the physical checks immediately before an action keep their own masks.
+    fun stableForShot(after:CompareMask, jdWindow:Boolean):Boolean {
+        if (pane!=after.pane) return false
+        if (!jdWindow) return layers.toSet()==after.layers.toSet()
+        return layers.filterNot(::shortcut).toSet()==after.layers.filterNot(::shortcut).toSet()
+    }
+
+    // A result opens via ACTION_CLICK on the verified card, never a gesture.
+    // Require the middle and at least 90% of the whole card to be unobstructed.
+    fun requireJdCard(box:Box,field:String) {
+        val overlap=layers.filter { it.box.overlaps(box) }
+        if (overlap.isEmpty()) return
+        val edge=overlap.singleOrNull()?.takeIf(::shortcut)?.box
+        if (edge!=null && box.width>=pane.width/3 && box.height>=pane.height/10) {
+            val middle=Box(box.left+box.width/4,box.top+box.height/4,
+                box.right-box.width/4,box.bottom-box.height/4)
+            val w=minOf(box.right,edge.right)-maxOf(box.left,edge.left)
+            val h=minOf(box.bottom,edge.bottom)-maxOf(box.top,edge.top)
+            if (!edge.overlaps(middle) && w.toLong()*h*10<=box.width.toLong()*box.height) return
+        }
+        requireVisible(box,field)
+    }
+
     // A window covering most of the app cannot be safely separated. Small edge shortcuts
     // are masked first, then checked against the actual fields, including the check column.
     fun requireIsolated() {

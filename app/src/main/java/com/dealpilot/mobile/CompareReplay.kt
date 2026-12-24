@@ -105,13 +105,36 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             p=ui.waitPage(site) { !it.sheet }
         }
         if (isCart(p)) return
+        if (site==Store.JD) {
+            val origin=p.identity
+            // The first frame after closing a sheet often lacks its toolbar.
+            // Observe again only before dispatch, never repeat a sent click.
+            for (attempt in 1..3) {
+                if (isCart(p)) return
+                if (p.identity!=origin || p.pkg!=site.pkg || p.sheet || p.protected || p.blocked ||
+                    ComparePopup.modal(p) || !p.state.optBoolean("screenReady")) break
+                val node=p.find(ReadAction.CART)
+                log("jd_cart_entry read=$attempt available=${node!=null} window=${p.window}")
+                if (node!=null) {
+                    if (!ui.act(site,p,ReadAction.CART,node)) break
+                    ui.waitPage(site,::isCart)
+                    return
+                }
+                if (attempt<3) p=ui.next(site)
+            }
+            throw CompareHold("未能自动打开京东购物车，请打开后继续","jd_cart_entry")
+        }
         if (!ui.act(site,p,ReadAction.CART)) throw CompareHold("请打开${site.title}购物车后继续")
         ui.waitPage(site,::isCart)
     }
 
     suspend fun inspect() {
         val after = r.step==CompareStep.RECONCILE
-        status(if (after) "回到${site.title}购物车核对商品和件数" else "正在查${site.title}购物车，已有的商品不重复加")
+        status(when {
+            after -> "回到${site.title}购物车核对商品和件数"
+            site==Store.JD && replay.plan?.optBoolean("needsEvidence")==true -> "规格待核实，正在查京东购物车，不加购、不勾选"
+            else -> "正在查${site.title}购物车，已有的商品不重复加"
+        })
         if (replay.outcome.isNotEmpty()) {
             val observed=replay.outcome=="observed"
             receipt(replay.outcome)
@@ -250,12 +273,65 @@ internal fun CartTarget.owns(row: SkuRow) = shop.keyText().isNotEmpty() &&
     row.title.keyText().contains(item.keyText()) &&
     !CompareResult.conflicts(specs,listOf(row.sku))
 
-internal data class CartSlice(val rows: List<CartMark>, val selected: Int?, val count: Int?, val empty: Boolean)
+internal data class CartSlice(val rows: List<CartMark>, val selected: Int?, val count: Int?, val empty: Boolean,
+                              val itemHint:Boolean=false)
 
-internal class CartScan(private val target: CartTarget) {
+/** Stop on a plausible item even when the cart omitted an arrow, truncated
+ * the title or put the model in the SKU line. Keep only a bit, never OCR text. */
+internal class JdCartHint(target:CartTarget) {
+    private val codes=(listOf(target.item)+target.specs).flatMap(CandidateBinding::modelHints).toSet()
+    private val key=target.item.keyText()
+    private fun matches(s:String):Boolean = if (codes.isNotEmpty())
+        CandidateBinding.modelHints(s).any { it in codes }
+    else key.length>=4 && s.keyText().contains(key)
+
+    fun visible(slice:CartSlice,cells:List<Cell>,w:Int,h:Int):Boolean {
+        if (slice.rows.any { matches(it.row.title) || matches(it.row.sku) }) return true
+        val end=minOf(h*85/100,CandidateBinding.productEnd(cells,h))
+        return cells.any { it.checked==null && it.y in h/9 until end && it.x>w/4 &&
+            it.rect.height in 1..h/12 && it.text.length in 4..160 &&
+            !ComparePage.shopName.matches(it.label) && matches(it.text) }
+    }
+}
+
+internal class CartScan(private val target: CartTarget, private val jd:Boolean=false) {
     private val seen=mutableSetOf<List<String>>()
     private var expected: Int?=null
     private var incomplete=false
+
+    /** Only a null return permits scrolling. A possible match always stays
+     * on this screen, even if the second observation loses the hint. */
+    suspend fun inspect(snapshot:CartSlice, screen:Int, trace:(String)->Unit,
+                        reread:suspend ()->CartSlice):Inventory? {
+        val result=accept(snapshot)
+        val decision=when {
+            result==null -> "continue"
+            result.mark!=null -> "found"
+            result.absent -> "absent"
+            snapshot.itemHint -> "possible"
+            snapshot.rows.isEmpty() -> "unreadable"
+            else -> "unresolved"
+        }
+        trace("inventory screen=$screen rows=${snapshot.rows.size} hint=${snapshot.itemHint} decision=$decision")
+        if (result==null) return null
+        val second=reread()
+        if (jd && result.mark==null && !result.absent) {
+            val resolved=accept(second)
+            if (resolved?.mark!=null && second==reread()) {
+                trace("inventory resolved screen=$screen")
+                return resolved
+            }
+            throw CompareHold(when {
+                snapshot.itemHint || second.itemHint -> "找到疑似同款，已停止翻页。请让店名、商品规格和件数完整显示后继续"
+                snapshot.rows.isEmpty() -> "未看清京东购物车商品，已停止翻页，请等页面加载后继续"
+                else -> "未确认新的商品行，已停止翻页，请核对当前购物车"
+            },"jd_inventory_$decision")
+        }
+        if (snapshot!=second) throw CompareHold("购物车正在变化，请等加载完成后继续")
+        trace("inventory rows=${snapshot.rows.size} selected=${result.selected} absent=${result.absent}")
+        return result
+    }
+
     fun accept(slice: CartSlice): Inventory? {
         if (slice.empty) return Inventory(null,0,seen.isEmpty() && !incomplete && expected==null)
         if (expected!=null && slice.count!=null && slice.count!=expected)
@@ -265,6 +341,11 @@ internal class CartScan(private val target: CartTarget) {
         val found=possible.singleOrNull()
         if (found!=null && (found.checked || target.matches(listOf(found.row.title,found.row.sku))))
             return Inventory(found,slice.selected)
+        // Neither a partial match nor a failed row extraction permits a scroll
+        // or proof of absence. The caller takes one more look on this screen.
+        if (jd && (slice.itemHint || possible.isNotEmpty() || slice.rows.isEmpty()))
+            return Inventory(null,slice.selected)
+        val previousSize=seen.size
         for (mark in slice.rows) {
             val row=mark.row
             if (row.shop.isBlank() || row.shop.storeKey()==target.shop.storeKey() ||
@@ -275,6 +356,7 @@ internal class CartScan(private val target: CartTarget) {
         // A first screen without the item is never proof. Match a platform-declared total.
         if (expected!=null && expected==seen.size && seen.isNotEmpty() && !incomplete)
             return Inventory(null,slice.selected,true)
+        if (jd && seen.size==previousSize) return Inventory(null,slice.selected)
         return null
     }
 }

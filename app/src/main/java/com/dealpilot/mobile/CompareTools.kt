@@ -489,12 +489,13 @@ internal class CompareTools(
                 ReadAction.RETURN_RESULTS -> "搜索页返回按钮"
                 ReadAction.OPTION,ReadAction.PANEL -> "规格选项"
                 ReadAction.CART -> "购物车入口"
+                ReadAction.DETAIL -> "候选商品卡"
                 ReadAction.MORE,ReadAction.LESS -> "件数按钮"
                 else -> "当前操作位置"
             }
             if (op in setOf(ReadAction.HOME,ReadAction.SEARCH,ReadAction.SUBMIT))
                 trace("$op check frame=${current.page.frame} window=${old.window} point=${area.x},${area.y} gesture=${hit.gesture}")
-            service.compareTarget(site,old.window,area,field)
+            service.compareTarget(site,old.window,area,field,op)
             if (service.compareCovered(current.page.state,area)) return false
             val view = current.views[fresh.getString("ref")] ?: return false
             if (!view.refresh() || !view.isVisibleToUser || view.isPassword || view.packageName?.toString() != site.pkg ||
@@ -542,7 +543,7 @@ internal class CompareTools(
             check()
             if (op==ReadAction.TYPE && (!view.isEditable || !view.isShowingHintText &&
                     view.text?.isNotBlank()==true && view.text?.toString()!=fresh.optString("value"))) return false
-            service.compareTarget(site,old.window,area,field)
+            service.compareTarget(site,old.window,area,field,op)
             if (event==AccessibilityEvent.TYPE_VIEW_SCROLLED)
                 motion=CompareScroll(SystemClock.uptimeMillis(),op==ReadAction.FORWARD)
             expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
@@ -689,13 +690,15 @@ internal class CompareTools(
     override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate> {
         return capture(site,p,false,cards=cards) { image, _, mask ->
             cards.map {
-                mask.requireVisible(it.node.box(),"候选商品")
+                if (site==Store.JD) mask.requireJdCard(it.node.box(),"候选商品")
+                else mask.requireVisible(it.node.box(),"候选商品")
                 Candidate(it,CompareImages.crop(image,it.node.box(),p.cells))
             }
         }
     }
 
-    private suspend fun slice(site: Store, p: ComparePage, frames:CartReadSequence?=null): CartSlice {
+    private suspend fun slice(site: Store, p: ComparePage, frames:CartReadSequence?=null,
+                              hint:JdCartHint?=null): CartSlice {
         if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate") || p.sheet)
             throw CompareHold("请回到"+site.title+"购物车")
         return capture(site,p,true,frames) { image,lines,mask ->
@@ -713,24 +716,25 @@ internal class CompareTools(
                 mask.requireVisible(mark.box,"商品勾选框")
                 mask.row(mark.row,p.width,p.height)
             }
-            found
+            if (hint!=null && !found.empty && hint.visible(found,cells,p.width,p.height))
+                found.copy(itemHint=true) else found
         }
     }
 
     override suspend fun inventory(site: Store, target: CartTarget): Inventory {
-        val scan=CartScan(target)
+        val hint=if (site==Store.JD) JdCartHint(target) else null
+        val scan=CartScan(target,jd=hint!=null)
         for (i in 0..11) {
             val frames=CartReadSequence(site)
             val p=cartObservation(site,"inventory")
-            val snapshot=slice(site,p,frames)
-            val result=scan.accept(snapshot)
-            if (result!=null) {
+            val snapshot=slice(site,p,frames,hint)
+            val result=scan.inspect(snapshot,i+1,trace) {
                 val next=frames.take() ?: cartObservation(site,"inventory")
-                if (next.identity!=p.identity || snapshot!=slice(site,next,frames))
+                if (next.identity!=p.identity)
                     throw CompareHold("购物车正在变化，请等加载完成后继续")
-                trace("inventory rows="+snapshot.rows.size+" selected="+result.selected+" absent="+result.absent)
-                return result
+                slice(site,next,frames,hint)
             }
+            if (result!=null) return result
             if (i==11 || p.scrollNode(true)==null || !act(site,p,ReadAction.FORWARD)) break
         }
         return Inventory(null,null)

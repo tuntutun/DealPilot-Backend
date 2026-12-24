@@ -23,6 +23,9 @@ internal object CandidateBinding {
         it.first() in 'a'..'z' && it.count(Char::isDigit)>=3
     }.toSet()
 
+    // A hint can stop a scroll. It cannot establish the identity of a cart row.
+    fun modelHints(text:String)=models(normalize(text))
+
     // Only normalize listing decorations for read-only comparisons. Payment and
     // cart operations must still prove the merchant from the actual live store.
     fun shopKey(raw:String):String {
