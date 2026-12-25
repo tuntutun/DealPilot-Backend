@@ -108,9 +108,26 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     private var pickerBudget=0
     private var pickerReads=0
     val stockRecheck get()=pickerBudget>0
-    val callLimit get() = 11 + pickerReads
+    var cartFlow=false
+        private set
+    val callLimit get() = 11 + pickerReads + if (cartFlow) 5 else 0
+    // One panel audit, one submit audit, a row fallback, the selected-row
+    // observation and the final cart comparison. Earlier turns cannot spend these.
+    fun stageLimit(stage:String):Int {
+        if (!cartFlow) return callLimit
+        return callLimit - when (stage) {
+            "cart_match" -> 0
+            "cart_locate" -> if (clock.onTarget) 1 else 5
+            "cart_row" -> 2
+            "preadd" -> 3
+            "panel" -> 4
+            "sku_view" -> if (pickerReads<pickerBudget) 4 else 5
+            else -> 5
+        }
+    }
     val canReadPicker get():Boolean {
         if (pickerBudget==0) return calls<callLimit
+        if (cartFlow) return calls<stageLimit("sku_view")
         // Reserve the panel, pre-add audit (if enabled) and target cart match.
         val reserve=if (replay?.add in setOf("near","same") && replay?.priceVerified==true) 3 else 2
         val cost=if (pickerReads<pickerBudget) 0 else 1
@@ -130,6 +147,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         detailPicker=skuVision && reply.optInt("detailPicker")==1
         visualPicker=detailPicker && reply.optInt("visualPicker")==1
         pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==PICKER_READ_BUDGET) PICKER_READ_BUDGET else 0
+        cartFlow=pickerBudget>0 && reply.optInt("cartFlow")==1
         pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
@@ -199,6 +217,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         replay?.apply {
             cartArrival.reset()
             visual=null; plan=null; proof=null; viaPicker=false; plainPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
+            inPlace=false
+            targetFocus=null
             labels=emptyList(); note="未加购"
         }
         lastSkip = "第${index+1}件，$reason"

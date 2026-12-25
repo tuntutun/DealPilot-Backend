@@ -45,6 +45,15 @@ internal class SearchProgress {
     }
     var requireHome=false
     var entrySent=false
+    private var entryOrigin:Pair<Int,Long>?=null
+    fun rememberEntry(window:Int,at:Long) { entryOrigin=window to at }
+    fun departedHomeRefresh(window:Int,at:Long,now:Long):Boolean {
+        val (old,sent)=entryOrigin ?: return false
+        if (!entrySent || types>0 || submitted || readBack || old!=window || now-sent !in 0..900L ||
+            at !in sent..now || now-at>300L) return false
+        entryOrigin=null
+        return true
+    }
     val arrival=SearchHomeArrival()
     var types=0
     var submitted=false

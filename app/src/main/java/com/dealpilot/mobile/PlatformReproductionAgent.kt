@@ -21,6 +21,7 @@ internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int):Li
  * same cart evidence rules, write receipts and verification boundary. */
 internal sealed class PlatformReproductionAgent(session:ComparisonSession):ComparisonAgent(session) {
     private val engine=ReplayEngine(run,ui,request,status,log)
+    private var pickerOrigin:ComparePage?=null
     protected val product get()=requireNotNull(run.brief)
     protected abstract fun canInspectDetail(p:ComparePage):Boolean
 
@@ -120,7 +121,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     status("第 ${run.index+1} 件 · 核对款式、规格和 ${run.qty}${run.unit}")
                 run.visit.guard()
                 panel()
-                run.step = if (run.replay!=null) CompareStep.INVENTORY else CompareStep.TARGET_CART
+                run.step = afterPanel()
             }
             CompareStep.INVENTORY, CompareStep.RECONCILE -> engine.inspect()
             CompareStep.RESTORE -> try {
@@ -138,7 +139,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 status("可选规格发生联动，正在重新核对已选项")
                 log("panel_replan reason=options_changed")
                 panel(Bound(page,readCandidate(page,true,true),true))
-                run.step=if (before==replay.target(run.qty) && replay.verified)
+                run.step=if (run.cartFlow) afterPanel() else if (before==replay.target(run.qty) && replay.verified)
                     CompareStep.RESTORE else CompareStep.INVENTORY
             }
             CompareStep.TARGET_CART -> {
@@ -160,6 +161,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 if (current.window==replay.window && ui.readPicker(target,current)?.panel==true) ui.back(target)
             }
             log("candidate_result id="+run.candidate?.optInt("id")+" result=skip")
+            pickerOrigin=null
             run.skip(e.hint)
             log("skip "+run.lastSkip)
             status(run.lastSkip)
@@ -458,6 +460,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             status(if (picker) "正在点「加入购物车」并核对是否弹出规格窗" else "正在展开商品规格")
             if (!ui.dispatchVisit(target,fresh,ReadAction.PANEL,button) {
                 replay.viaPicker=picker
+                if (run.cartFlow) pickerOrigin=fresh
                 replay.plainPicker=picker && probe.reason=="plain"
                 if (replay.plainPicker) replay.pickerSent()
                 replay.pickerRequirement=if (picker) fresh.skuPrompt?.text else null
@@ -591,14 +594,39 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         val moves=progress?.moves ?: mutableListOf()
         var window=progress?.window
         var stockCheck:PickerFrame?=null
+        var stockShift=false
+        var windowRetry=false
         var readAgain=false
         val goal=product.specs.joinToString(" ")
+        suspend fun <T> readStable(read:suspend ()->T):T {
+            try {
+                return read()
+            } catch (e:CompareHold) {
+                if (!run.cartFlow || windowRetry || e.restart || e.observation !in
+                    setOf("window_switch","window_moving","frame_changed") || replay.locked || run.written ||
+                    run.revision!=revision || run.interrupted || run.pause.isNotBlank()) throw e
+                windowRetry=true
+                log("sku_window issue="+e.observation+" reobserve=true")
+                delay(320)
+                return read()
+            }
+        }
         repeat(6) { index ->
-            val page=ui.next(target)
+            val page=readStable { ui.next(target) }
             run.visit.verifyLanding(page)
             if (SkuEntry.directResult(page) && replay.pickerPending) engine.inspectPickerOutcome()
-            if (window!=null && page.window!=window) throw CompareHold("规格窗口已切换，停止选择")
-            val frame=ui.readPicker(target,page)
+            if (window!=null && page.window!=window) {
+                // A transient animation or system overlay may briefly replace the
+                // root. Wait for our original window, never tap the replacement.
+                if (run.cartFlow && !windowRetry && !page.protected && !page.blocked) {
+                    windowRetry=true
+                    log("sku_window transient=true reobserve=true")
+                    delay(320)
+                    return@repeat
+                }
+                throw CompareHold("请回到当前商品的规格窗后继续","picker_changed")
+            }
+            val frame=readStable { ui.readPicker(target,page) }
             if (frame==null) {
                 if (window!=null) throw CompareHold("请回到当前规格窗，未重复加购","picker_changed")
                 if (index==0) return@repeat
@@ -626,6 +654,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             val action=result?.optString("action") ?: "REOBSERVE"
             log("sku_view $tag turn="+(index+1)+" action=$action options="+frame.options.size+
                 " panel="+frame.panel+" unavailable="+frame.unavailable)
+            if (action=="MISSING")
+                throw CompareExit("来源商品缺少"+requireNotNull(result).getString("missingSpec")+"，请在"+source.title+"确认该项后重比，未加购")
             if (action=="OTHER" || action=="REOBSERVE" || !frame.panel) {
                 if (SkuEntry.opened(page) && window==null && action!="OTHER") return false
                 if (!readAgain && action!="OTHER") {
@@ -651,12 +681,21 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 log("sku_stock $tag conflict=$action reobserve=true")
                 return@repeat
             }
+            // A disappearing badge may change the OCR option count between
+            // two OUT decisions. Require two consecutive stable observations.
+            if (run.cartFlow && conflict && action=="OUT" && prior!=null && !stockShift &&
+                prior.samePanel(frame) && !prior.sameView(frame) && run.canReadPicker) {
+                stockShift=true
+                stockCheck=frame
+                log("sku_stock options_changed=true reobserve=true")
+                return@repeat
+            }
             if (conflict && (action!="OUT" || prior?.sameView(frame)!=true))
                 throw CompareHold("目标规格库存提示仍有冲突，请核对本件后继续","stock_unresolved")
             stockCheck=null
             when (action) {
                 "OUT" -> {
-                    val current=ui.readPicker(target,ui.next(target))
+                    val current=readStable { ui.readPicker(target,ui.next(target)) }
                     if (current==null || !frame.sameView(current)) throw CompareHold("库存变化，正在等待重新核对")
                     status("$goal · 当前无货，继续看下一件")
                     ui.back(target)
@@ -666,7 +705,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     val chosen=frame.option(requireNotNull(result).optInt("option"))?.label
                     replay.visual=PickerRoute(detail,moves.toList(),frame.copy(modelSelection=chosen))
                     replay.window=page.window
-                    status("已选规格，正在复核 $goal")
+                    status("正在复核当前选中项和目标规格 $goal")
+                    log("sku_ready $tag picks="+moves.count { it.label!=null }+" selected="+frame.evidence().size)
                     log("sku_opened $tag picker=true visual=true window="+page.window)
                     return true
                 }
@@ -684,12 +724,32 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                         return@repeat
                     }
                     moves+=move
+                    if (label!=null) log("sku_pick $tag sent=true option="+result?.optInt("option"))
                     delay(680)
                 }
                 else -> throw CompareHold("规格判断无效，未点击")
             }
         }
         throw CompareHold("本次未选齐 $goal，已停止继续滚动")
+    }
+
+    private fun afterPanel():CompareStep {
+        val replay=run.replay ?: return CompareStep.TARGET_CART
+        if (!run.cartFlow) return CompareStep.INVENTORY
+        if (replay.locked || run.written || replay.pickerPending || replay.pending.isNotBlank())
+            throw CompareHold("加购结果待核，未再次提交")
+        replay.inPlace=replay.canAdd
+        log("panel_route inPlace="+replay.inPlace+" verified="+replay.verified+" scope="+replay.add)
+        if (!replay.inPlace) {
+            if (replay.plan?.optBoolean("needsEvidence")==true && replay.add!="off")
+                throw CompareHold("还有规格未核实，未加购。"+replay.plan!!.optString("reason"),"panel_unresolved")
+            return CompareStep.INVENTORY
+        }
+        if (pickerOrigin!=null && run.visit.sentRevision==run.revision)
+            replay.proof=pickerOrigin?.takeIf { it.window==replay.window }?.detailProof(replay.target(run.qty))
+        pickerOrigin=null
+        if (replay.viaPicker) replay.pickerWindow=replay.window
+        return CompareStep.RESTORE
     }
 
     private suspend fun planVisual(route:PickerRoute,retry:Boolean=true) {
@@ -706,12 +766,14 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             turn("panel",context,listOf(product.reference,ui.encode(frame.crop)),false)
         }
         val refreshed=ui.readPicker(target,ui.next(target))
-        if (refreshed==null || !frame.sameView(refreshed)) throw CompareHold("已选规格变化，未确认加购")
-        if (decision==null || decision.readAgain) {
-            if (!retry || run.calls>=run.callLimit) throw CompareHold("本件规格仍未核清，请核对后继续","panel_unresolved")
-            val latest=PickerRoute(route.detail,route.moves,refreshed.copy(modelSelection=frame.modelSelection))
+        if (refreshed==null || !frame.samePanel(refreshed)) throw CompareHold("已选规格变化，未确认加购")
+        val changed=!frame.sameView(refreshed)
+        if (changed && !run.cartFlow) throw CompareHold("已选规格变化，未确认加购")
+        if (changed || decision==null || decision.readAgain) {
+            if (!retry || run.calls>=run.stageLimit("panel")) throw CompareHold("本件规格仍未核清，请核对后继续","panel_unresolved")
+            val latest=PickerRoute(route.detail,route.moves,refreshed.copy(modelSelection=frame.modelSelection.takeUnless { changed }))
             replay.visual=latest
-            log("panel_recheck visual=true reason="+if (decision==null) "scroll" else "incomplete")
+            log("panel_recheck visual=true reason="+if (changed || decision==null) "scroll" else "incomplete")
             return planVisual(latest,false)
         }
         val item=decision.result
@@ -721,9 +783,9 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         if (listing.shop.isBlank() || CandidateBinding.shopKey(item.optString("shop"))!=CandidateBinding.shopKey(listing.shop) ||
             item.optString("item").keyText().length<2 || item.specs().isEmpty()) throw CompareHold("商品、店铺或规格未核对，请核对本件后继续","panel_unresolved")
         replay.plan=item
-        replay.labels=route.labels.ifEmpty { item.specs() }
+        replay.labels=if (run.cartFlow) item.specs() else route.labels.ifEmpty { item.specs() }
         log("panel_result visual=true match="+item.optString("match")+" options="+route.labels.size)
-        status("已核对 "+item.specs().joinToString(" ")+"，正在查购物车")
+        status("正在核对 "+item.specs().joinToString(" "))
     }
 
     private suspend fun panel(extra:Bound?=null) {

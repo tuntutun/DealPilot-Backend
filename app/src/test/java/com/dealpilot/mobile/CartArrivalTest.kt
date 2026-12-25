@@ -11,6 +11,22 @@ class CartArrivalTest {
     private fun activity(site:Store)=if (site==Store.JD) "com.jd.lib.cart.ShoppingCartNewActivity"
         else "com.taobao.android.trade.cart.CartActivity"
 
+    @Test fun onlyOneEarlyDetachedCallbackCanWaitForTheCart() {
+        for (site in stores) {
+            val arrival=CartArrival()
+            val icon=Box(50,1750,150,1850)
+            assertFalse(arrival.deferDetached(site,7,null,1113,1113))
+            arrival.sent(site,7,1000)
+            assertFalse(arrival.deferDetached(site,7,icon,1113,1113))
+            assertFalse(arrival.deferDetached(site,8,null,1113,1113))
+            assertTrue(arrival.deferDetached(site,7,null,1113,1113))
+            assertFalse(arrival.deferDetached(site,7,null,1120,1120))
+            arrival.destination(site,8,activity(site),1150)
+            assertTrue(arrival.callback(site,7,icon,Box(44,1700,160,1860),1155,1160))
+            assertFalse(arrival.callback(site,7,icon,Box(0,1700,990,1900),1155,1160))
+        }
+    }
+
     @Test fun onlyAnAcceptedCartTapCanAcknowledgeItsSmallerChildOrDetachedSource() {
         for (site in stores) {
             val arrival=CartArrival()

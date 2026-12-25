@@ -296,9 +296,16 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (rings.any { it.checked==true } || rings.singleOrNull { it.checked==false &&
                     it.x in box.left..box.right && it.y in box.top..box.bottom &&
                     kotlin.math.abs(box.x-it.x)<p.width/80 && kotlin.math.abs(box.y-it.y)<p.width/80 }==null) return false
-            val a=row.arrow
-            val region=Box(a.left-p.width/30,a.top-p.height/180,a.right,a.bottom+p.height/180)
-            if (CartSpecArrow.find(p.width,p.height,region,image::getPixel)!=a) return false
+            if (mark.focus!=null) {
+                if (!row.summaryOnly || mark.focus.window!=p.window || mark.focus.site!=site ||
+                    row.titleBox==null || mark.visualStamp==null) return false
+                shot.mask.row(row,p.width,p.height)
+                if (mark.focus.stamp(row,image::getPixel)!=mark.visualStamp) return false
+            } else {
+                val a=row.arrow
+                val region=Box(a.left-p.width/30,a.top-p.height/180,a.right,a.bottom+p.height/180)
+                if (CartSpecArrow.find(p.width,p.height,region,image::getPixel)!=a) return false
+            }
         } finally { image.recycle() }
         val last=comparePage(site).page
         if (!safe(last) || last.selected!=p.selected) return false

@@ -31,7 +31,7 @@ internal data class ExpectedEvent(val site: Store, val type: Int, val until: Lon
                 !touching && kind==AccessibilityEvent.TYPE_VIEW_CLICKED &&
                     cart?.callback(site,windowId,box,region,eventAt,received)==true) &&
             (value == null || value == text) &&
-            (scroll==null || scroll.accept(eventAt,received,dx,dy))
+            (scroll==null || scroll.accept(eventAt,received,dx,dy,touching))
 }
 
 internal data class JdSearchRead(val page:ComparePage,val main:Boolean,val visual:SearchVisual?=null,
@@ -389,7 +389,7 @@ internal class CompareTools(
             service.compareTarget(site,p.window,target,if (submit) "加入购物车" else "选择规格")
             val now=SystemClock.elapsedRealtime()
             if (swipe) {
-                val motion=CompareScroll(SystemClock.uptimeMillis(),true)
+                val motion=CompareScroll(SystemClock.uptimeMillis(),true,target.height)
                 val sent=service.scrollPicker(target,check) {
                     expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_SCROLLED,now+1100,
                         window=p.window,scroll=motion))
@@ -1043,7 +1043,8 @@ internal class CompareTools(
         val p=page(site)
         if (mark.checked || !target.owns(mark.row) ||
             !target.matches(listOf(mark.row.title,mark.row.sku))) return false
-        val read=CartScan(target).accept(slice(site,p)) ?: return false
+        val read=if (mark.focus!=null) bindTarget(site,target,mark.focus) ?: return false
+            else CartScan(target).accept(slice(site,p)) ?: return false
         if (read.selected!=0 || read.mark!=mark) return false
         beforeInteraction()
         hide(true)
@@ -1083,7 +1084,10 @@ internal class CompareTools(
         } finally { part.recycle() }
     }
 
-    override suspend fun cartScene(site:Store,entry:ComparePage):CartScene {
+    override suspend fun cartScene(site:Store,entry:ComparePage)=scene(site,entry,false)
+    override suspend fun targetScene(site:Store)=scene(site,cartObservation(site,"inventory"),true)
+
+    private suspend fun scene(site:Store,entry:ComparePage,inventory:Boolean):CartScene {
         if (!entry.isCartSurface() || entry.protected || entry.blocked || ComparePopup.blocking(entry))
             throw CompareHold("请在购物车露出勾选商品","cart_scene_unavailable")
         return capture(site,entry,true,CartReadSequence(site),cartRow=true) { image,lines,mask ->
@@ -1092,9 +1096,27 @@ internal class CompareTools(
                 throw CompareHold("请先收起购物车的规格弹层")
             requireCartPixels(entry,lines+mask.visible(entry.cells))
             val cells=CompareImages.cart(image,lines,entry,mask)
-            CartScene.prepare(site,entry.window,entry.width,entry.height,cells,
+            CartScene.prepare(site,entry.window,entry.width,entry.height,cells,inventory,
                 { CartSpecArrow.find(entry.width,entry.height,it.rect,image::getPixel) },
                 { area -> CompareImages.crop(image,area,words,limit=1152) })
+        }
+    }
+
+    override suspend fun bindTarget(site:Store,target:CartTarget,focus:CartRowFocus):Inventory? {
+        val p=cartObservation(site,"inventory")
+        if (focus.site!=site || p.window!=focus.window || !p.isCartSurface() || p.sheet || p.protected ||
+            p.blocked || ComparePopup.blocking(p)) return null
+        return capture(site,p,true,CartReadSequence(site),cartRow=true) { image,lines,mask ->
+            val words=lines+mask.visible(p.cells)
+            requireCartPixels(p,words)
+            if (CartSku.panel(words,p.width,p.height)!=null) return@capture null
+            val cells=CompareImages.cart(image,lines,p,mask,bridge::imageText)
+            val read=focus.bind(p.width,p.height,cells,target) ?: return@capture null
+            val mark=read.mark ?: return@capture null
+            mask.footer(cells,p.width,p.height,false)
+            mask.requireVisible(mark.box,"商品勾选框")
+            mask.row(mark.row,p.width,p.height)
+            read.copy(mark=mark.copy(visualStamp=focus.stamp(mark.row,image::getPixel)))
         }
     }
 

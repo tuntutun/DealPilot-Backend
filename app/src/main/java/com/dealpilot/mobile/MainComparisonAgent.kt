@@ -28,7 +28,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     .put("enabled",true).put("installed",true)
                     .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
                 if (permission!=null) start.put("observeCart",true).put("add",permission.add).put("check",permission.check)
-                    .put("reviewed",permission.reviewed).put("pickerReadBudget",PICKER_READ_BUDGET)
+                    .put("reviewed",permission.reviewed).put("pickerReadBudget",PICKER_READ_BUDGET).put("cartFlow",1)
                 run.capabilities(request("start_compare",start))
                 run.accepted = true
                 if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
@@ -37,20 +37,30 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 log("agent source site="+source.code)
             }
             CompareStep.CART_SOURCE -> {
-                val evidence = cartSelection(source)
+                var evidence = cartSelection(source)
                 val row = evidence.row
-                run.reference = ui.encode(evidence.rowPhoto)
-                val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
                 suspend fun identify():JSONObject {
+                    run.reference = ui.encode(evidence.rowPhoto)
+                    val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
                     status("正在核对"+source.title+"商品和已选规格 · 底部结算"+row.qty+"件")
                     return turn("selection",cartContext(evidence),images,false).result
                 }
                 var selected=identify()
                 if (selected.optBoolean("retrySelection") && run.replay!=null) {
-                    // An invalid answer or a legacy server may request one retry.
-                    // Reuse this exact pair of crops without another UI operation.
                     log("selection retry issue="+selected.optString("issue")+" field="+selected.optString("field"))
+                    if (run.cartFlow && selected.has("missingSpec")) {
+                        status("正在补读来源商品的"+selected.getString("missingSpec"))
+                        // Reacquire the same checked row. A newly visible arrow lets
+                        // cartSelection read the actual options instead of the summary.
+                        val fresh=cartSelection(source)
+                        if (!row.sameProduct(fresh.row))
+                            throw CompareHold("补读时勾选的商品、规格或件数已变，请重新核对","row_changed",true)
+                        evidence=fresh
+                        log("selection supplement summaryOnly="+fresh.row.summaryOnly)
+                    }
                     selected=identify()
+                    if (selected.has("missingSpec"))
+                        throw CompareHold("请在"+source.title+"购物车露出已选的"+selected.getString("missingSpec")+"后继续","source_missing",true)
                     if (selected.optBoolean("retrySelection")) throw CompareExit("再次识别仍无法确认商品，请核实原购物车")
                 }
                 verifySelection(selected,evidence)
@@ -67,7 +77,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     " queryChars="+selected.optString("query").length)
                 run.rowStamp = stamp
                 run.selection = selected
-                run.cartRow = row
+                run.cartRow = evidence.row
                 log("saved source specs="+selected.specs().size+" qty="+row.qty)
                 run.step = CompareStep.CART_SOURCE_TOTAL
             }

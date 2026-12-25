@@ -311,6 +311,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
 
     private fun accepted(p:ComparePage) {
         state.entrySent=true
+        if (run.cartFlow) run.visit.uptime?.invoke()?.let { state.rememberEntry(p.window,it) }
         state.requireHome=false
         state.arrival.taobao.cancel()
         session.log("home_search dispatched window="+p.window)
