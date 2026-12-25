@@ -29,6 +29,15 @@ internal fun SearchProgress.refreshDuringEntry(step: CompareStep, eventSite: Sto
     return eventSite==source || eventSite==Store.JD && deltaY==0
 }
 
+/** Rotating grey suggested words replace the text of a read-only label. A person
+ * can only type into an editable field, so this is a page refresh, not input.
+ * Without the node, fall back to the event class and treat any editor as input. */
+internal fun passiveTextRefresh(editable:Boolean?, className:String?):Boolean {
+    if (editable!=null) return !editable
+    val cls=className.orEmpty()
+    return cls.isNotEmpty() && !cls.contains("EditText") && !cls.contains("AutoCompleteTextView")
+}
+
 /** No movement in either axis while the search view rebinds is not evidence of a drag. */
 internal fun passiveSearchRefresh(step:CompareStep, site:Store?, dx:Int, dy:Int) =
     site==Store.JD && dx==0 && dy==0 && (step==CompareStep.SEARCH || step==CompareStep.COLLECT)
