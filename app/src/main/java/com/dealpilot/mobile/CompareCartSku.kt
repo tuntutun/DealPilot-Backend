@@ -254,12 +254,23 @@ internal object CartSku {
     }
 
     // Cart edit sheets can leave the underlying cart visible in the same Android window.
-    fun panel(words: List<Cell>, w: Int, h: Int): Box? {
-        val header = Regex("^(外观|机身颜色|颜色分类|颜色|尺码|鞋码|尺寸|型号|套餐|套餐类型|网络类型|购买方式|版本|版本选择|存储版本|规格|规格分类|款式|包装|容量|内存|存储容量|内存容量|选择规格|已选|选择颜色|选择版本|商品规格|修改规格|更换规格|已选择|口味|口味分类|香型|净含量|包装规格|组合|分类|款式分类|适用机型|版型|重量|系列|尺寸大小|种类|色号|材质|大小|品类|包装方式|包装形式|选择款式|选择尺码)([（(：: ，,].*)?$")
+    val specHeader = Regex("^(外观|机身颜色|颜色分类|颜色|尺码|鞋码|尺寸|型号|套餐|套餐类型|网络类型|购买方式|版本|版本选择|存储版本|规格|规格分类|款式|包装|容量|内存|存储容量|内存容量|选择规格|已选|选择颜色|选择版本|商品规格|修改规格|更换规格|已选择|口味|口味分类|香型|净含量|包装规格|组合|分类|款式分类|适用机型|版型|重量|系列|尺寸大小|种类|色号|材质|大小|品类|包装方式|包装形式|选择款式|选择尺码)([（(：: ，,].*)?$")
+    private val editorActions=setOf("确定","确认","完成","确认修改","修改","确定修改","保存","确认更换",
+        "确认选择","确定选择","保存修改","确认规格","确定更换")
+
+    fun panel(words: List<Cell>, w: Int, h: Int, previous:Box?=null): Box? {
         val visible = words.filter { it.y in h/7..h*91/100 && it.rect.height<h*.08 }
-        val first = visible.filter { header.matches(it.label.trim()) }.minByOrNull { it.y } ?: return null
+        if (previous!=null) {
+            // A heading can scroll off the top. Only reuse the established bounds
+            // while the same cart editor footer remains in the same place.
+            val footer=words.any { abs(it.rect.top-previous.bottom)<=h/60 &&
+                it.label in editorActions }
+            return previous.takeIf { footer && words.none { it.y>=previous.top &&
+                it.label in setOf("立即购买","加入购物车","去结算") } }
+        }
+        val first = visible.filter { specHeader.matches(it.label.trim()) }.minByOrNull { it.y } ?: return null
         val end = words.filter { it.y>first.y && it.y>h*.62 &&
-            Regex("^(确定|确认|完成|确认修改|修改|确定修改|保存|确认更换|确认选择|确定选择|保存修改|确认规格|确定更换)$").matches(it.label) }.minOfOrNull { it.rect.top }
+            it.label in editorActions }.minOfOrNull { it.rect.top }
             ?: return null
         if (end-first.y<h*.06 || words.any { it.y>first.y && it.label in setOf("立即购买","加入购物车","去结算") }) return null
         val top = maxOf(h/10,first.rect.top-h/20,end-h*67/100)

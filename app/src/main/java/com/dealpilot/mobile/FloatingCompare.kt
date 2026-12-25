@@ -713,7 +713,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 r.searchState.arrival.begin(now)
                 if (r.target==Store.TB && r.platformPlan) r.searchState.arrival.taobao.begin(now)
             }
-        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,homeRefresh=r.searchState.arrival.taobao,cartArrival=r.replay?.cartArrival,
+        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,
+            activePicker={ r.visit.picker?.window.takeIf { r.panelScan } },homeRefresh=r.searchState.arrival.taobao,cartArrival=r.replay?.cartArrival,
             awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message

@@ -6,28 +6,34 @@ import kotlin.math.abs
 internal data class PickerFrame(
     val page:ComparePage, val crop:ByteArray, val words:List<String>, val options:List<Cell>,
     val footer:Cell?, val sku:String?, val unavailable:Boolean, val panel:Boolean,
-    val highlights:List<Int>, val modelSelection:String?=null
+    val highlights:List<Int>, val modelSelection:String?=null,
+    val viewport:PanelView=PanelView(page,VisualPicker.body(page),options,sku),
+    val earlierSelections:List<String> = emptyList()
 ) {
     fun option(id:Int)=options.getOrNull(id-1)
     fun samePanel(next:PickerFrame)=panel && next.panel && page.identity==next.page.identity &&
         sku==next.sku && unavailable==next.unavailable && footer?.label==next.footer?.label
     val selected get()=highlights.map { options[it].label }.sorted()
-    fun evidence()=(selected+listOfNotNull(modelSelection)).distinct()
+    fun evidence()=(earlierSelections+selected+listOfNotNull(modelSelection)).distinct()
     fun sameView(next:PickerFrame)=samePanel(next) && selected==next.selected &&
         options.map { it.label }.sorted()==next.options.map { it.label }.sorted()
     fun sameButton(next:PickerFrame):Boolean {
         val a=footer ?: return false
         val b=next.footer ?: return false
-        return !unavailable && evidence().isNotEmpty() && sameView(next) && a.rect.overlaps(b.rect) && SkuEntry.isAdd(a.label) &&
-            options.isNotEmpty() && abs(a.x-b.x)<page.width/40 && abs(a.y-b.y)<page.height/60
+        return !unavailable && evidence().isNotEmpty() && sameView(next) &&
+            (earlierSelections.isEmpty() || viewport.samePlace(next.viewport)) &&
+            a.rect.overlaps(b.rect) && SkuEntry.isAdd(a.label) &&
+            (options.isNotEmpty() || earlierSelections.isNotEmpty()) && abs(a.x-b.x)<page.width/40 && abs(a.y-b.y)<page.height/60
     }
 }
 
-internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false)
+internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null)
 // Retain progress only after the model and the live window have confirmed
 // the same sheet. Resumption always takes a new screenshot before acting.
 internal class PickerSession(val detail:ComparePage,val window:Int,val moves:MutableList<PickerMove>)
-internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val chosen:PickerFrame) {
+internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val chosen:PickerFrame,
+                           val pages:List<PickerFrame> = emptyList(),val revision:Int=-1) {
+    fun photos(live:PickerFrame)=pages.dropLast(1).map { it.crop }+live.crop
     val labels=moves.mapNotNull { it.label }.distinct()
 }
 
@@ -41,14 +47,16 @@ internal object VisualPicker {
         !privateText.containsMatchIn(s)
     fun readable(p:ComparePage)=p.state.optBoolean("screenReady") && !p.isCartSurface() && !p.resultsHeader &&
         !p.protected && !p.blocked && !p.state.optBoolean("protectedShop") && !SkuEntry.directResult(p)
+    fun body(p:ComparePage)=Box(0,p.height/4,p.width,p.height*86/100)
     fun area(p:ComparePage)=Box(0,p.height/10,p.width,p.height*96/100)
-    fun frame(p:ComparePage,lines:List<Cell>,image:ByteArray,pixel:(Int,Int)->Int):PickerFrame {
+    fun frame(p:ComparePage,lines:List<Cell>,image:ByteArray,continuing:Boolean=false,pixel:(Int,Int)->Int):PickerFrame {
         val bounds=area(p)
         val rows=lines.filter { bounds.contains(it.rect) && it.rect.width>0 && it.rect.height>0 }.sortedBy { it.y }
         val h=p.height
         val w=p.width
         val footer=rows.singleOrNull { it.y>h*.81 && SkuEntry.isAdd(it.label) }
-        val headings=rows.filter { ComparePage.heading.matches(it.label.replace(" ","")) && it.y<h*.88 }
+        val headings=rows.filter { (ComparePage.heading.matches(it.label.replace(" ","")) ||
+            CartSku.specHeader.matches(it.label)) && it.y<h*.88 }
         val sku=rows.firstNotNullOfOrNull { serial.find(it.label)?.groupValues?.get(1) }
         val stop=rows.any { it.label.contains("加入购物车成功") || it.label.contains("已加入购物车") ||
             it.label in setOf("去结算","支付","确认购买","提交订单","去支付","同意并继续") }
@@ -60,13 +68,13 @@ internal object VisualPicker {
                 c.y>h*.865 && stockAction.matches(text)
         }
         val panel=readable(p) && !stop && (SkuEntry.opened(p) ||
-            (headings.isNotEmpty() || sku!=null) && (footer!=null || unavailable ||
+            (headings.isNotEmpty() || sku!=null || continuing) && (footer!=null || unavailable ||
                 rows.any { it.y>h*.81 && it.label in setOf("确定","确认") }) &&
                 rows.none { it.y>h*.81 && GuidedSurface.namedCartControl(it.label) })
         val choices=rows.filter { c ->
             c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
-                headings.any { it.y<c.rect.top } && c !in headings && c.label.length in 1..48 &&
-                safe(c.label) && !excluded.containsMatchIn(c.label) && !stockAction.matches(c.label) &&
+                (headings.any { it.y<c.rect.top } || continuing && headings.isEmpty() && c.rect.top>h*.32) && c !in headings && c.label.length in 1..48 &&
+                safe(c.label) && !c.label.startsWith("展开") && !c.label.startsWith("查看") && !excluded.containsMatchIn(c.label) && !stockAction.matches(c.label) &&
                 c.label.any(Char::isLetterOrDigit) && rows.none { it!==c && it.rect.overlaps(c.rect) &&
                     (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label)) }
         }.take(60)
@@ -82,7 +90,8 @@ internal object VisualPicker {
             i.takeIf { accent>10 || p.chosen(c.label) }
         }
         return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
-            choices,footer,sku,unavailable,panel,highlights)
+            choices,footer,sku,unavailable,panel,highlights,
+            viewport=PanelView(p,body(p),rows,sku,pixel))
     }
     fun rebound(old:PickerFrame,fresh:PickerFrame,label:String):Cell? {
         if (!old.samePanel(fresh)) return null

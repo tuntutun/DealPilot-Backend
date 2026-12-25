@@ -1,5 +1,6 @@
 """Single-device comparison lease with single-use cart operation permits. Images are product crops or masked search headers."""
 import base64
+import hashlib
 import json
 import os
 import re
@@ -18,6 +19,8 @@ from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
 
 BASE_CALLS = 11
 PICKER_READ_BUDGET = 4
+SCAN_READ_BUDGET = 18
+MAX_PANEL_PAGES = 10
 
 
 # Keep the title supplement to product text. Do not forward UI controls, account
@@ -104,6 +107,7 @@ class CompareSession:
         self.pending = None
         self.revision = 0
         self.count = self.platform_calls = 0
+        self.panel_ready = None
         self.picker_budget = self.picker_reads = 0
         self.cart_flow = 0
         self.plan_correction = None
@@ -250,6 +254,11 @@ class CompareSession:
         if (type(picker_budget) is not int or picker_budget not in (0, PICKER_READ_BUDGET)
                 or picker_budget and (mode != 'cartReplay' or not instance)):
             return denied('scope')
+        scan = req.get('panelScan', 0)
+        if type(scan) is not int or scan not in (0, 1) or scan and not flow:
+            return denied('scope')
+        if scan:
+            picker_budget = SCAN_READ_BUDGET
         if mode == 'cartReplay':
             if req.get('add') not in ('off', 'same', 'near') or type(req.get('check')) is not bool:
                 return denied('scope')
@@ -275,6 +284,7 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
+        self.panel_ready = None
         self.picker_budget, self.picker_reads = picker_budget, 0
         self.cart_flow = flow
         self.plan_correction = self.panel_correction = None
@@ -318,6 +328,8 @@ class CompareSession:
         result = dict(pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads) if self.picker_budget else {}
         if self.cart_flow:
             result.update(cartFlow=self.cart_flow)
+        if self.picker_budget == SCAN_READ_BUDGET:
+            result.update(panelScan=1)
         return result
 
     def _receipt(self):
@@ -556,6 +568,17 @@ class CompareSession:
             stage, data = req['stage'], req['context']
             if not isinstance(stage, str) or self.count >= self.stage_limit(stage):
                 return denied('budget')
+            scan = self.picker_budget == SCAN_READ_BUDGET
+            pages = 0
+            if isinstance(data, dict) and 'panelPages' in data:
+                pages = data['panelPages']
+                if (not scan or type(pages) is not int or not 1 <= pages <= MAX_PANEL_PAGES
+                        or stage not in ('selection', 'cart_match', 'sku_view', 'panel', 'preadd')
+                        or data.get('rowOnly') is True):
+                    return denied('scope')
+            if scan and stage in ('selection', 'cart_match', 'sku_view', 'panel', 'preadd') and not pages:
+                if stage not in ('selection', 'cart_match') or not isinstance(data, dict) or data.get('rowOnly') is not True:
+                    return denied('images')
             observe = stage in ('cart_locate', 'cart_row', 'sku_entry', 'sku_view')
             vision = req.get('cartVision') == 1 and self.replay and bool(self.instance)
             if observe:
@@ -585,7 +608,11 @@ class CompareSession:
                         allow_plain = self.add == 'near' or (
                             self.add == 'same' and self.ranked[number]['match'] == 'same')
                         if stage == 'sku_view':
-                            if self.plan or not self.source_selection:
+                            # A pause invalidates the prior sweep. Only resume reading
+                            # that same open candidate, without another entry tap.
+                            rescan = (scan and self.chosen == number and self.panel_ready
+                                      and self.panel_ready[0] != self.revision)
+                            if (self.plan and not rescan) or not self.source_selection:
                                 return denied('order')
                             if any(not isinstance(data.get(k), list) or any(
                                     not isinstance(s, str) or _UNSAFE_TITLE.search(s) for s in data[k])
@@ -595,7 +622,7 @@ class CompareSession:
                                 data, self.listings[number], store, self.source_selection)
                         else:
                             data, prompt, schema = compare_observe.entry(
-                                data, self.listings[number], store, allow_plain=allow_plain)
+                                data, self.listings[number], store, allow_plain=allow_plain, add_only=scan)
                 except (ValueError, TypeError, KeyError):
                     return denied('scope')
             identity = stage == 'page_identity'
@@ -694,7 +721,7 @@ class CompareSession:
                         return denied('selection')
                     data = dict(data, observeCart=True, secondLook=self.retry_row is not None)
                     # Older clients can send a wider cart-row crop on retry.
-                    if not row_only and not has_detail and self.retry_row is not None and len(req['crops']) == 3:
+                    if not scan and not row_only and not has_detail and self.retry_row is not None and len(req['crops']) == 3:
                         count = 3
             elif data.get('mode') == 'cartSku':
                 return denied('selection')
@@ -725,8 +752,25 @@ class CompareSession:
                         data.get('candidate') != self.chosen or data.get('qty') != self.source_selection['qty']):
                     return denied('scope')
                 count = 2
+            if pages:
+                count += pages - 1
             if not isinstance(req['crops'], list) or len(req['crops']) != count:
                 return denied('images')
+            if scan and stage in ('sku_entry', 'sku_view', 'page_identity'):
+                if stage == 'sku_view' and self.plan:
+                    self.plan = self.chosen = self.checked_cart = self.audit = None
+                self.panel_ready = None
+            if pages and stage in ('sku_view', 'panel', 'preadd'):
+                # The last viewport is refreshed before approval. Earlier screenshots
+                # must belong to the same completed pass, candidate and revision.
+                prefix = req['crops'][0 if stage == 'sku_view' else 1:-1]
+                if any(not isinstance(raw, str) or len(raw) > 1600000 for raw in prefix):
+                    return denied('images')
+                number = data['id'] if stage == 'sku_view' else (
+                    data['candidate']['id'] if stage == 'panel' else data['candidate'])
+                proof = (self.revision, number, pages, tuple(hashlib.sha256(raw.encode()).digest() for raw in prefix))
+                if stage != 'sku_view' and self.panel_ready != proof:
+                    return denied('order')
             mapped = bool(self.instance and self.replay)
             if planning:
                 turn = (stage, data['candidate']['id'] if stage == 'panel' else 0)
@@ -767,6 +811,8 @@ class CompareSession:
                 if data.get('optionsChanged') is True:
                     prompt += (' 选项发生联动，请按当前控件重新对照原规格，包含已经选对及仍需选择的编号。'
                                '无法核实或所需规格不可用则明确说明，不能改选替代品。')
+            if pages:
+                prompt = compare_observe.panel_pages(prompt, stage, pages)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -861,6 +907,8 @@ class CompareSession:
                                 allow_plain=stage == 'sku_entry' and allow_plain)
                         except (KeyError, TypeError, ValueError):
                             return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
+                        if scan and stage == 'sku_view' and data['atBottom'] and value['action'] == 'READY':
+                            self.panel_ready = proof
                         return dict(receipt, result=value)
                     result, issue, output = None, 'provider', None
                     try:

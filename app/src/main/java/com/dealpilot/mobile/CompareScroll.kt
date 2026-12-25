@@ -22,7 +22,7 @@ internal class CompareScroll(private val start:Long, private val forward:Boolean
             // A picker gesture takes 450 ms. A WebView can emit its
             // first displacement after it ends. Bound this by the actual swipe.
             if (pickerTravel>0) {
-                if (received-eventAt>300 || tail+dy.toLong()>pickerTravel/2 || dy<0) return false
+                if (received-eventAt>300 || tail+kotlin.math.abs(dy.toLong())>pickerTravel/2) return false
             } else if (!tiny || dy==0 || tail+kotlin.math.abs(dy)>10) return false
             tail+=kotlin.math.abs(dy)
         }

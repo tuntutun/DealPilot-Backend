@@ -324,11 +324,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         return accepted
     }
 
-    internal suspend fun scrollPicker(track:Box,guard:()->Unit,onDispatch:()->Unit):Boolean {
+    internal suspend fun scrollPicker(track:Box,forward:Boolean,guard:()->Unit,onDispatch:()->Unit):Boolean {
         require(track.width==2 && track.height>0)
         guard()
-        val path=Path().apply { moveTo(track.x.toFloat(),track.bottom.toFloat())
-            lineTo(track.x.toFloat(),track.top.toFloat()) }
+        val path=Path().apply {
+            moveTo(track.x.toFloat(),(if (forward) track.bottom else track.top).toFloat())
+            lineTo(track.x.toFloat(),(if (forward) track.top else track.bottom).toFloat())
+        }
         return withTimeout(2000) { suspendCancellableCoroutine { continuation ->
             val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
             val sent=dispatchGesture(gesture,object: GestureResultCallback() {

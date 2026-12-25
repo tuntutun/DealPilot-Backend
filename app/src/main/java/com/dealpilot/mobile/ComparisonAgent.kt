@@ -151,9 +151,13 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         .put("rowSpec",evidence.row.sku).put("selected",JSONArray(evidence.selected))
         .put("visible",JSONArray(evidence.visible)).put("titleEvidence",JSONArray(evidence.titles))
         .apply {
+            if (evidence.panelPhotos.isNotEmpty()) put("panelPages",evidence.panelPhotos.size)
             if (evidence.row.summaryOnly) put("rowOnly",true)
             if (evidence.detailTitles.isNotEmpty()) put("detailTitles",JSONArray(evidence.detailTitles))
         }
+
+    protected fun panelImages(evidence:CartEvidence)=
+        evidence.panelPhotos.ifEmpty { listOf(evidence.sheetPhoto) }.map(ui::encode)
 
     protected fun detailImages(evidence:CartEvidence):List<String> =
         evidence.detailPhoto?.takeIf { evidence.detailTitles.isNotEmpty() }?.let { listOf(ui.encode(it)) }.orEmpty()

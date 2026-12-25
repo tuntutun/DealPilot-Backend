@@ -1139,8 +1139,9 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual(item, self.vision('selection', 0, row, item)['result'])
         self.assertNotIn('nextAction', self.ark.answer.call_args.args[0]['schema']['properties'])
 
-    def style_candidate(self, source='tb', target='jd', add='near', confirmed=True, flow=0):
-        self.assertTrue(self.admit(source=source, target=target, add=add, pickerReadBudget=4, cartFlow=flow)['ok'])
+    def style_candidate(self, source='tb', target='jd', add='near', confirmed=True, flow=0, scan=0):
+        self.assertTrue(self.admit(source=source, target=target, add=add, pickerReadBudget=4, cartFlow=flow,
+                                   panelScan=scan)['ok'])
         self.token.update(cartVision=1)
         row = dict(mode='cartSku', qty=1, title='经典暖绒洞洞鞋', shop='鞋店', rowSpec='黑色 43')
         product = dict(name=row['title'], item=row['title'], shop=row['shop'], specs=['黑色', '43'],
@@ -1148,7 +1149,9 @@ class LeaseTest(unittest.TestCase):
                        origin='selected', query=row['title'], styleConfirmed=confirmed)
         if flow:
             product.update(missingSpec='')
-        selection = self.vision('selection', 0, row, product)['result']
+        if scan:
+            row.update(panelPages=2)
+        selection = self.vision('selection', 0, row, product, 3 if scan else 2)['result']
         self.assertIn('styleConfirmed', self.ark.answer.call_args.args[0]['schema']['required'])
         self.assertFalse(selection['modelKnown'])
         self.assertIs(confirmed, selection.get('styleConfirmed', False))
@@ -1162,6 +1165,47 @@ class LeaseTest(unittest.TestCase):
                        dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='色卡对应'),
                                    dict(source='43', target='EU43', verdict='equal', evidence='同尺码表')])
         return context, mapping
+
+    def test_scan_binds_completed_pages_to_both_plan_and_final_audit(self):
+        self.assertFalse(self.admit(panelScan=1, pickerReadBudget=4)['ok'])
+        self.assertFalse(self.admit(panelScan=True, cartFlow=1, pickerReadBudget=4)['ok'])
+        ctx, mapping = self.style_candidate(flow=1, scan=1)
+        self.assertEqual(18, self.status()['pickerReadBudget'])
+        self.assertEqual(1, self.status()['panelScan'])
+        entry = dict(id=1, choices=['OPEN_ADD_PICKER', 'SKIP'], sheet=False, inline=False,
+                     entry='plain', attempt=1, visible=[], toolbar=False, sought=False, detailPicker=True)
+        match = dict(action='OPEN_ADD_PICKER', verdict='MATCH')
+        for wrong in ('FIND_SPEC', 'OPEN_SPEC', 'INSPECT'):
+            self.assertFalse(self.vision('sku_entry', 1, dict(entry, choices=entry['choices']+[wrong]), match, 2)['ok'])
+        self.assertEqual(match, self.vision('sku_entry', 1, entry, match, 2)['result'])
+        picker = dict(id=1, visible=[], options=['EU43'], picked=[], panelPages=2, atBottom=False)
+        ready = dict(action='READY', option=1, missingSpec='')
+        for bad in (dict(panelPages=True), dict(panelPages=11), dict(atBottom=1), dict(panelPages=1)):
+            self.assertFalse(self.vision('sku_view', 1, dict(picker, **bad), ready, 2)['ok'])
+        self.assertTrue(self.vision('sku_view', 1, picker, ready, 2)['ok'])
+        ctx.update(panelPages=2)
+        result = dict(mapping, optionIds=[1], equivalent=True, item=ctx['title'], shop=ctx['shop'])
+        self.assertFalse(self.vision('panel', 1, ctx, result, 3)['ok'])
+        self.assertTrue(self.vision('sku_view', 1, dict(picker, atBottom=True), ready, 2)['ok'])
+        self.assertIn('第1至2图', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertFalse(self.vision('panel', 1, dict(ctx, panelPages=1), result, 2)['ok'])
+        plan = self.vision('panel', 1, ctx, result, 3)['result']
+        data = dict(source=ctx['source'], plan=plan, qty=1, selected=plan['specs'], candidate=1, panelPages=2)
+        audit = dict(mapping, qty=1, confirmed=True, missingSpec='', alreadyInCart=False)
+        self.assertFalse(self.vision('preadd', 1, data, audit, 2)['ok'])
+        self.assertFalse(self.vision('preadd', 1, dict(data, panelPages=1), audit, 2)['ok'])
+        self.assertFalse(self.session.call('compare_vision', dict(self.token, stage='preadd', revision=1,
+                         context=data, crops=[self.image, self.image+'AAAA', self.image]))['ok'])
+        reply = self.vision('preadd', 1, data, audit, 3)
+        self.assertTrue(reply['result']['confirmed'])
+        self.assertIn('第2至3图', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertTrue(self.control('resume', 3)['ok'])
+        self.assertFalse(self.vision('preadd', 3, data, audit, 3)['ok'])
+        self.assertTrue(self.vision('sku_view', 3, picker, ready, 2)['ok'])
+        self.assertFalse(self.vision('panel', 3, ctx, result, 3)['ok'])
+        self.assertTrue(self.vision('sku_view', 3, dict(picker, atBottom=True), ready, 2)['ok'])
+        self.assertTrue(self.vision('panel', 3, ctx, result, 3)['ok'])
 
     def test_cart_flow_missing_size_requires_fresh_evidence_for_the_same_row(self):
         self.assertFalse(self.admit(cartFlow=1)['ok'])

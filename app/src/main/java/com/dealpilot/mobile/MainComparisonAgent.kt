@@ -28,7 +28,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     .put("enabled",true).put("installed",true)
                     .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
                 if (permission!=null) start.put("observeCart",true).put("add",permission.add).put("check",permission.check)
-                    .put("reviewed",permission.reviewed).put("pickerReadBudget",PICKER_READ_BUDGET).put("cartFlow",1)
+                    .put("reviewed",permission.reviewed).put("pickerReadBudget",PICKER_READ_BUDGET).put("cartFlow",1).put("panelScan",1)
                 run.capabilities(request("start_compare",start))
                 run.accepted = true
                 if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
@@ -41,7 +41,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 val row = evidence.row
                 suspend fun identify():JSONObject {
                     run.reference = ui.encode(evidence.rowPhoto)
-                    val images=listOf(run.reference,ui.encode(evidence.sheetPhoto))
+                    val images=listOf(run.reference)+panelImages(evidence)
                     status("正在核对"+source.title+"商品和已选规格 · 底部结算"+row.qty+"件")
                     return turn("selection",cartContext(evidence),images,false).result
                 }
