@@ -4,6 +4,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal const val PICKER_READ_BUDGET = 4
+internal const val SCAN_READ_BUDGET = 18
 
 /** A verified style can identify an item without inventing a model number. */
 internal fun JSONObject.hasSourceIdentity():Boolean {
@@ -107,6 +108,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var secondOpinion:ReviewOpinion?=null
     private var pickerBudget=0
     private var pickerReads=0
+    val panelScan get() = cartFlow && pickerBudget==SCAN_READ_BUDGET
     val stockRecheck get()=pickerBudget>0
     var cartFlow=false
         private set
@@ -146,8 +148,10 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         skuVision=cartVision && reply.optInt("skuVision")==1
         detailPicker=skuVision && reply.optInt("detailPicker")==1
         visualPicker=detailPicker && reply.optInt("visualPicker")==1
-        pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==PICKER_READ_BUDGET) PICKER_READ_BUDGET else 0
+        val budget=if (reply.optInt("panelScan")==1) SCAN_READ_BUDGET else PICKER_READ_BUDGET
+        pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==budget) budget else 0
         cartFlow=pickerBudget>0 && reply.optInt("cartFlow")==1
+        cartRead.scanPanels=panelScan
         pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
@@ -212,6 +216,21 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
             } else ""
     }.orEmpty()
     fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision).put("instance",instance)
+    fun refreshInterruptedPanel() {
+        val current=replay ?: return
+        val route=current.visual ?: return
+        if (!panelScan || route.revision==revision || step !in setOf(CompareStep.PANEL,CompareStep.RESTORE) ||
+            current.locked || written || current.pending.isNotEmpty() || current.pickerPending ||
+            visit.picker==null || !visit.panelSent) return
+        current.visual=null
+        current.plan=null
+        current.labels=emptyList()
+        current.inPlace=false
+        current.pickerWindow=null
+        current.proof=null
+        step=CompareStep.NEXT
+    }
+
     fun skip(reason: String) {
         check(canSkip)
         replay?.apply {

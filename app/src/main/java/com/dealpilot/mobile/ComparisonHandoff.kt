@@ -220,6 +220,19 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         requireSite(site)
         port.back(site)
     }
+    override suspend fun tapDetailAdd(site:Store,old:ComparePage,label:Cell,accepted:()->Unit):Boolean {
+        requireSite(site)
+        val v=run.visit
+        if (!run.panelScan || !run.allowPlainPicker || !v.detailSent || v.panelSent || run.candidate==null ||
+            site!=run.target || run.step!=CompareStep.NEXT || run.written || run.replay?.locked!=false ||
+            run.replay?.pickerPending!=false || !run.replay?.pending.isNullOrEmpty() ||
+            !SkuEntry.isAdd(label.label) || SkuEntry.probe(old).reason!="missing") return false
+        return port.tapDetailAdd(site,old,label) {
+            v.accepted(ReadAction.PANEL,site,old.window,run.revision)
+            accepted()
+        }
+    }
+
     override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
         requireSite(site)
         if (site!=run.target || !run.visualPicker || !run.visit.panelSent) return null

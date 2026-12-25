@@ -342,6 +342,8 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     private suspend fun restoreVisual(route:PickerRoute) {
         if (!replay.canAdd || !replay.viaPicker || replay.locked)
             throw CompareExit("规格或授权未确认，未加购")
+        if (r.panelScan && (!replay.inPlace || route.pages.isEmpty() || route.revision!=r.revision))
+            PanelView.incomplete()
         val first=ui.next(site)
         if (SkuEntry.directResult(first) && replay.pickerPending) inspectPickerOutcome()
         var frame=ui.readPicker(site,first)
@@ -385,7 +387,8 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             (observed.sku!=null || replay.inPlace && observed.sameView(route.chosen)) && observed.sku==route.chosen.sku &&
                 observed.options.singleOrNull { it.label==name }!=null
         }
-        val fresh=observed.copy(modelSelection=label)
+        if (r.panelScan && !route.chosen.viewport.samePlace(observed.viewport)) PanelView.incomplete()
+        val fresh=observed.copy(modelSelection=label,earlierSelections=route.chosen.earlierSelections)
         if (fresh.unavailable) throw CompareHold("目标规格库存提示变化，未加购，请核对本件后继续","stock_unresolved")
         if (route.chosen.sku!=null && fresh.sku!=route.chosen.sku)
             throw CompareHold("商品编号与选定的规格不一致，未加购")
@@ -394,7 +397,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             if (native!=null) return audit(native,ProductRead(fresh.crop,fresh.words))
         }
         val button=fresh.footer ?: throw CompareHold("没有看到明确的加入购物车按钮")
-        if (fresh.evidence().isEmpty() || fresh.options.isEmpty() || !SkuEntry.isAdd(button.label)) throw CompareHold("未确认规格和加购按钮")
+        if (fresh.evidence().isEmpty() || fresh.options.isEmpty() && fresh.earlierSelections.isEmpty() || !SkuEntry.isAdd(button.label)) throw CompareHold("未确认规格和加购按钮")
         val sheet=ReplaySheet(fresh.page.window,wanted.shop,wanted.item,replay.labels,
             fresh.evidence(),r.qty,button.rect,replay.proof,true,fresh)
         audit(sheet,ProductRead(fresh.crop,fresh.words))
@@ -497,8 +500,14 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         val context=JSONObject().put("source",r.selection).put("plan",replay.plan).put("qty",sheet.qty)
             .put("candidate",r.candidate!!.getInt("id")).put("selected",JSONArray(sheet.selected))
             .put("visible",JSONArray(product.words))
+        val prior=if (r.panelScan) {
+            val route=replay.visual ?: PanelView.incomplete()
+            if (route.pages.isEmpty() || route.revision!=r.revision || !replay.inPlace) PanelView.incomplete()
+            context.put("panelPages",route.pages.size)
+            route.pages.dropLast(1).map { ui.encode(it.crop) }
+        } else emptyList()
         val answer=request("compare_vision",r.token().put("stage","preadd").put("context",context)
-            .put("crops",JSONArray(listOf(r.reference,ui.encode(product.crop)))))
+            .put("crops",JSONArray(listOf(r.reference)+prior+ui.encode(product.crop))))
         r.calls=answer.getInt("calls")
         val audit=answer.getString("requestId")
         log("model preadd $audit calls=${r.calls}")

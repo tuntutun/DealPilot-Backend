@@ -119,6 +119,29 @@ internal object SkuEntry {
             CandidateBinding.sameEntryProduct(old,p)
     }
 
+    // Only the add label itself is eligible. Never guess from colour, screen
+    // percentages, a neighbouring Buy button, or a disabled accessible button.
+    fun toolbarAdd(p:ComparePage,lines:List<Cell>):Cell? {
+        if (probe(p).reason!="missing" || p.explicitSheet || p.sheet && !p.inlineSpecs) return null
+        val footer=lines.filter { it.rect.top>=p.height*.75 && it.rect.bottom<=p.height*.985 }
+        val add=footer.singleOrNull { isAdd(it.label) } ?: return null
+        val r=add.rect
+        if (r.width !in p.width/10..p.width*2/3 || r.height !in p.height/100..p.height/11 ||
+            r.left<0 || r.right>p.width || (footer+p.cells).none { it.y>p.height*.75 &&
+                GuidedSurface.namedCartControl(it.label) && it.x<add.x }) return null
+        if (footer.any { it!==add && it.rect.overlaps(r) && !isAdd(it.label) } ||
+            p.nodes.any { n -> n.box().overlaps(r) && (n.optBoolean("editable") || !n.isNull("checked") ||
+                n.optBoolean("clickable") && !n.optBoolean("enabled") ||
+                !isAdd(p.label(n)) && ComparePage.unsafe.containsMatchIn(p.label(n))) }) return null
+        return add
+    }
+
+    fun addChoices(available:Boolean,again:Boolean)=buildList {
+        if (available) add("OPEN_ADD_PICKER")
+        if (!again) add("REOBSERVE")
+        add("SKIP")
+    }
+
     fun canSeek(p:ComparePage)=ready(p) && (!p.sheet || p.inlineSpecs && p.qty==0) && !p.explicitSheet &&
         p.find(ReadAction.PANEL)==null && probe(p).reason in setOf("plain","missing") &&
         p.scrollNode(true)!=null

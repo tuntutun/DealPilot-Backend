@@ -6,7 +6,8 @@ internal enum class CartVisit { TITLE, OPTIONS }
 internal data class CartFrame(val page:ComparePage, val row:SkuRow, val prior:SkuRow,
                               val photo:ByteArray, val titles:List<String>)
 internal data class TitleRead(val titles:List<String>, val photo:ByteArray)
-internal data class OptionsRead(val selected:List<String>, val visible:List<String>, val photo:ByteArray)
+internal data class OptionsRead(val selected:List<String>, val visible:List<String>, val photo:ByteArray,
+                                val viewport:PanelView?=null, val pages:List<ByteArray> = emptyList())
 internal data class CartVisitRead(val page:ComparePage, val title:TitleRead?=null, val options:OptionsRead?=null)
 
 internal interface CartReadPort {
@@ -21,8 +22,14 @@ internal interface CartReadPort {
 internal class CartReadFlow(private val target:Store?=null) {
     private class Visit(val site:Store, val frame:CartFrame, val kind:CartVisit, val title:TitleRead?) {
         var returning:CartVisitRead?=null
+        var bounds:Box?=null
     }
     private var visit:Visit?=null
+    var scanPanels=false
+    fun scanArea(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds
+    fun rememberArea(site:Store,area:Box) {
+        visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds=area
+    }
     var focus:CartFocus?=null
     fun focused(site:Store)=focus?.takeIf { it.site==site }
     fun needsTitle(site:Store,row:SkuRow) = site==target && focused(site)==null && CartTitle.incomplete(row.title)
@@ -89,7 +96,7 @@ internal class CartReadFlow(private val target:Store?=null) {
         returned()
         if (options==null) throw CompareHold("没能确认已选规格，请回到原商品重读","sheet_unconfirmed",true)
         return CartEvidence(frame.row,frame.photo,options.photo,options.selected,options.visible,frame.titles,
-            title?.photo,title?.titles.orEmpty())
+            title?.photo,title?.titles.orEmpty(),options.pages)
     }
 }
 
