@@ -251,6 +251,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
             trace(r,"search manual_click recheck window="+e.windowId)
             return
         }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && site==r.current &&
+            passiveTextRefresh(e.source?.isEditable,e.className?.toString())) {
+            trace(r,"passive_text recheck window="+e.windowId+" class="+e.className)
+            r.changes.signal()
+            return
+        }
         val received=SystemClock.uptimeMillis()
         val region = if (expected?.type!=e.eventType) null else e.source?.let { node ->
             val b = Rect().also { node.getBoundsInScreen(it) }
