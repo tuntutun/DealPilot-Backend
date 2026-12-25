@@ -183,13 +183,34 @@ class CompareWindowReadTest {
         }
     }
 
-    @Test fun onlyStationaryJdSearchRefreshCanBeIgnored() {
+    @Test fun onlyStationarySearchRefreshCanBeIgnoredOnEitherPlatform() {
         for (step in CompareStep.entries) {
             assertEquals(step in setOf(CompareStep.SEARCH,CompareStep.COLLECT),passiveSearchRefresh(step,Store.JD,0,0))
             assertFalse(passiveSearchRefresh(step,Store.JD,4,0))
             assertFalse(passiveSearchRefresh(step,Store.JD,0,-2))
-            assertFalse(passiveSearchRefresh(step,Store.TB,0,0))
+            for (site in listOf(Store.TB,Store.TM)) {
+                assertEquals(step in setOf(CompareStep.SEARCH,CompareStep.COLLECT),passiveSearchRefresh(step,site,0,0))
+                assertFalse(passiveSearchRefresh(step,site,1,0))
+                assertFalse(passiveSearchRefresh(step,site,0,1))
+            }
+            assertFalse(passiveSearchRefresh(step,null,0,0))
         }
+    }
+
+    @Test fun refreshAfterEntryAndSubmitRequiresCurrentWindowAndNoUserAction() {
+        val progress=SearchProgress().apply { requireHome=true }
+        fun refresh(input:Boolean=false,sameWindow:Boolean=true)=
+            progress.stationaryRefresh(CompareStep.SEARCH,Store.TB,0,0,input) { sameWindow }
+        assertFalse(refresh()) // home still uses its bounded settle policy
+        progress.requireHome=false
+        progress.entrySent=true
+        assertTrue(refresh())
+        progress.types=1
+        progress.readBack=true
+        progress.submitted=true
+        assertTrue(refresh())
+        assertFalse(refresh(input=true))
+        assertFalse(refresh(sameWindow=false))
     }
 
     @Test fun useOnlyAnUnobscuredGapWithinTheSameSearchBar() {

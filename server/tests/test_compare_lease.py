@@ -181,6 +181,19 @@ class LeaseTest(unittest.TestCase):
         self.assertIn('商品可以没有型号', request['instructions'])
         self.assertTrue(self.control('target', 1)['ok'])
 
+    def test_model_less_query_does_not_repeat_compound_specs_or_change_the_selection(self):
+        self.admit()
+        row, product = self.source()
+        base = '卡骆驰 经典羊茸 厚绒保暖 加绒洞洞鞋 黑色 42-43'
+        specs = ['颜色：001-黑色/经典羊茸/厚绒保暖', '尺码：42-43']
+        product.update(name='卡骆驰加绒洞洞鞋', item='加绒洞洞鞋', modelKnown=False,
+                       query=base, specs=specs)
+        row.update(title=product['name'], rowSpec=' '.join(specs))
+        reply = self.vision('selection', 0, row, product)
+        self.assertEqual(base + ' 001-黑色', reply['result']['query'])
+        self.assertEqual(specs, reply['result']['specs'])
+        self.assertEqual(reply['result'], self.session.source_selection)
+
     def test_earlier_phone_confirm_is_not_overridden_by_unknown_model(self):
         self.admit()
         self.token.update(toolPlan=1, allowRead=True)
@@ -501,6 +514,30 @@ class LeaseTest(unittest.TestCase):
         self.ark.answer.side_effect = inspect
         self.assertEqual(output['plan'], self.vision('platform', 1, home, output, 1)['plan'])
         self.assertFalse(Path(self.ark.answer.call_args.args[0]['images'][0]).exists())
+
+    def test_editor_and_result_recovery_use_one_restricted_search_image(self):
+        self.platform_home()
+        out = io.BytesIO()
+        Image.new('RGB', (640, 112)).save(out, format='JPEG')
+        self.image = base64.b64encode(out.getvalue()).decode()
+        for surface, facts, tool in (
+            ('EDITOR', ['SEARCH_SENT', 'FIELD', 'EMPTY'], 'TYPE'),
+            ('RESULTS', ['SUBMITTED', 'RESULT_CARDS'], 'READ_RESULTS'),
+        ):
+            ctx = dict(surface=surface, facts=facts + ['SEARCH_HEADER'], tools=['WAIT', 'STOP', tool], history=[])
+            output = dict(assessment='VERIFY', plan=[tool])
+            for invalid in [dict(ctx, surface='HOME'), dict(ctx, tools=['OPEN_VISUAL']),
+                            dict(ctx, facts=['SEARCH_HEADER']), dict(ctx, tools=ctx['tools'] + ['HOME'])]:
+                self.assertFalse(self.vision('platform', 1, invalid, output, 1)['ok'])
+            self.assertFalse(self.vision('platform', 1, ctx, output, 0)['ok'])
+            self.assertFalse(self.vision('platform', 1, ctx, output, 2)['ok'])
+            reply = self.vision('platform', 1, ctx, output, 1)
+            self.assertEqual([tool], reply['plan'])
+            request = self.ark.answer.call_args.args[0]
+            self.assertEqual(1, len(request['images']))
+            self.assertEqual(ctx['tools'], request['schema']['properties']['plan']['items']['enum'])
+            self.assertIn('搜索栏', request['instructions'])
+            self.assertEqual('LENGTH', self.vision('platform', 1, ctx, dict(output, plan=[tool, 'WAIT']), 1)['planError'])
 
     def test_platform_turn_after_more_only_before_candidates_are_issued(self):
         self.platform_home()

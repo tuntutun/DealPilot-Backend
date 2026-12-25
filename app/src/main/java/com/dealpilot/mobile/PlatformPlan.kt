@@ -17,6 +17,9 @@ internal enum class ToolOutcome {
 
 /** Per-run receipts survive a pause. Plans, screenshots and node handles do not. */
 internal class PlatformMemory {
+    // Remember acceptance, not a plan or a node. SourceProduct is immutable and task-specific.
+    var submission:SourceProduct?=null
+    var headerMisses=0
     var turns=0
     var screens=0
     var scrolls=0
@@ -78,6 +81,8 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         if (exhausted) throw CompareExit("本轮搜索已达识别上限，已停止，请重新比价")
         val images=JSONArray()
         if (visual!=null) images.put(session.ui.encode(visual.crop))
+        val header="SEARCH_HEADER" in observation.facts
+        if (header) check(visual!=null && !visual.canOpen && observation.surface in setOf("EDITOR","RESULTS"))
         val before=run.calls
         val revision=run.revision
         val step=run.step
@@ -120,7 +125,7 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         if (assessment !in setOf("NAVIGATE","SEARCH","VERIFY","REOBSERVE","RECOVER","COLLECT","STOP")) reject()
         if (popup && assessment !in setOf("VERIFY","REOBSERVE","RECOVER","STOP")) reject()
         val list=answer.optJSONArray("plan") ?: reject()
-        if (list.length() !in 1..5 || popup && list.length()!=1) reject()
+        if (list.length() !in 1..5 || (popup || header) && list.length()!=1) reject()
         val plan=(0 until list.length()).map { index ->
             PlatformTool.entries.singleOrNull { it.name==list.opt(index) } ?: reject()
         }

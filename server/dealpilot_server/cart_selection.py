@@ -17,6 +17,7 @@ def contract(prompt, schema, *, assess_style=False):
         '也要返回结果，modelKnown=false，item 填核心品名，query 使用有依据的商品名和关键规格。'
         '仅因缺少型号不要请求详情。不同品类的规格维度和写法可以不同，按当前商品实际已选项填写。'
         'selected 为空时仍须看第二张图的选中框或已选摘要，不能使用默认值。'
+        'query 精简成品牌、系列或型号、核心品名和必要的区分词，不要拼接整行规格、重复属性或属性标题。'
         'specs 至多8项，每项及其他文本至多120字，query 至多60字，unit 至多4字，理由简短。')
     if assess_style:
         props['styleConfirmed'] = {'type': 'boolean'}
@@ -63,6 +64,22 @@ def source_result(output):
                 query=output['query'] if output['query'].strip() else name)
 
 
+def _compact_query(base, expanded):
+    """Compact only the validated suffix added by the kernel. Keep SKUs and ranges intact."""
+    if not base or not expanded.startswith(base + ' '):
+        return expanded
+    words = [base]
+    for part in re.split(r'[\s/／、，,；;]+', expanded[len(base):]):
+        part = re.sub(r'^(?:颜色分类|颜色|尺码|规格|尺寸|款式|型号|容量)[:：]', '', part)
+        if not part:
+            continue
+        # A size/model fragment inside another code is a distinct term (42 vs 142).
+        boundary = r'(?<![a-z0-9.+-])' + re.escape(part.casefold()) + r'(?![a-z0-9.+-])'
+        if not re.search(boundary, ' '.join(words).casefold()):
+            words.append(part)
+    return ' '.join(words)
+
+
 def validate_selection(output, context, action, *, assess_style=False):
     """Accept a verified selection without requiring a model number."""
     from dealpilot_algorithm.floating_compare import CartReadError, validate
@@ -74,6 +91,7 @@ def validate_selection(output, context, action, *, assess_style=False):
         if type(style) is not bool:
             raise ValueError('invalid style')
     output = source_result(output)
+    base = output.get('query') if isinstance(output, dict) else None
     # A truncated identifier may be reduced to a brand by the kernel. Never
     # carry a style verdict across that fallback.
     original = (output.get('name'), output.get('item')) if isinstance(output, dict) else None
@@ -89,6 +107,8 @@ def validate_selection(output, context, action, *, assess_style=False):
         # Apply that rule locally, without changing the model's observation
         # count, making another request, or skipping any evidence checks.
         result = validate('selection', output, dict(context, secondLook=True))
+    if not result['modelKnown'] and base and original == (result['name'], result['item']):
+        result['query'] = _compact_query(base.strip(), result['query'])
     if (style and not result['modelKnown'] and result['reason'].strip()
             and original == (result['name'], result['item']) and not re.search(r'…|\.\.', result['item'])):
         result['styleConfirmed'] = True

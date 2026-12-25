@@ -17,7 +17,9 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private val memory=run.platformMemory
     private var planner=PlatformPlanner(session)
     private val plan=ArrayDeque<PlatformTool>()
-    private var submittedHere=false
+    // Fresh submit-to-results continuity is local. A resumed loop must verify the title again.
+    private var justSubmitted=false
+    private var resultWindow:Int?=null
     private var inspectedHome:Int?=null
     private var inspected:ComparePage?=null
     private var visual:SearchVisual?=null
@@ -220,15 +222,28 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             }
             return o
         }
-        val empty=p.cells.any { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") }
+        val empty=p.emptySearchResults
         val cards=p.listings()
         if (!p.suggestions && (empty || cards.isNotEmpty())) {
             o.surface="RESULTS"
             val match=p.resultQueryMatches(query)
-            if (!state.submitted || match==false || match==null && !submittedHere)
-                throw CompareHold("未确认本次搜索结果，未继续操作","query_unbound")
-            if (match==true) o.facts.add("QUERY_MATCH")
+            if (!state.submitted || memory.submission!==source)
+                throw CompareHold("没有本次搜索的提交记录，请核对搜索页","query_unsent")
+            if (match==false) {
+                session.log("search result=conflict window="+p.window)
+                throw CompareExit("当前搜索词与本次商品不符，已停止，未再次提交")
+            }
             if (empty) o.facts.add("EMPTY_RESULTS") else o.facts.add("RESULT_CARDS")
+            if (match==true || justSubmitted) {
+                resultWindow=p.window
+                justSubmitted=false
+            }
+            if (match==true) o.facts.add("QUERY_MATCH")
+            if (resultWindow!=p.window) {
+                o.facts.add("SEARCH_HEADER")
+                o.add(READ_RESULTS)
+                return o
+            }
             if (batch==null || memory.awaitingBatch) o.add(READ_RESULTS)
             else {
                 if (run.cards.isNotEmpty()) o.add(RANK)
@@ -260,6 +275,26 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             }
         }
         return o
+    }
+
+    private suspend fun recoveryHeader(o:PlatformObservation):SearchVisual? {
+        val bytes=try {
+            ui.searchHeader(target,o.page,o.surface=="RESULTS",query)
+        } catch (changed:CompareHold) {
+            if (changed.observation!="search_header_changed") throw changed
+            session.log("search_header discarded=changed")
+            null
+        }
+        guard()
+        session.log("search_header surface="+o.surface+" available="+(bytes!=null)+" window="+o.page.window)
+        if (bytes==null) {
+            // One fresh observation before asking for help. Resuming cannot renew the retry.
+            if (++memory.headerMisses==1) return null
+            if (memory.headerMisses>2) throw CompareExit("仍无法读取搜索栏，已停止，未重复搜索")
+            throw CompareHold("请让本次搜索栏完整显示后继续，已保留当前进度","header_unreadable")
+        }
+        o.facts.add("SEARCH_HEADER")
+        return SearchVisual(bytes,false)
     }
 
     private fun stop(p:ComparePage,why:String):Nothing {
@@ -359,11 +394,13 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             }
             SUBMIT,IME -> {
                 session.status("已确认搜索词，正在提交")
-                state.submitted=true
-                val sent=try { ui.act(target,p,if (tool==SUBMIT) ReadAction.SUBMIT else ReadAction.IME,q=query) }
-                    catch (e:CompareHold) { state.submitted=false; throw e }
-                if (!sent) state.submitted=false else submittedHere=true
-                sent
+                val action=if (tool==SUBMIT) ReadAction.SUBMIT else ReadAction.IME
+                ui.submitSearch(target,p,action,query) {
+                    state.submitted=true
+                    memory.submission=source
+                    justSubmitted=true
+                    session.log("search submit_accepted tool=$tool window="+p.window)
+                }
             }
             SCROLL -> {
                 val (before,items)=batch ?: return false
@@ -386,9 +423,10 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             if (target==Store.JD && attempt>1 && current.identity==p.identity &&
                 current.resultQueryMatches(query)!=false && !current.isCartSurface() && !current.detail &&
                 !current.suggestions && !ComparePopup.modal(current) && current.globalSearch &&
-                current.listings().isEmpty() && current.cells.none { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") })
+                current.listings().isEmpty() && !current.emptySearchResults)
                 throw CompareHold("京东搜索结果仍在加载，请确认后继续","result_moving")
-            if (READ_RESULTS !in describe(current).tools || current.identity!=p.identity)
+            val checked=describe(current)
+            if (READ_RESULTS !in checked.tools || "SEARCH_HEADER" in checked.facts || current.identity!=p.identity)
                 throw CompareHold("本次搜索列表已变化","result_changed")
             current to session.readBatch(current,memory.screens+1)
         }
@@ -414,8 +452,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         HOME,RETURN,LEAVE_DETAIL -> lookup(p)!=null || SearchBinding.home(p)
         FOCUS -> p.searchField?.optBoolean("focused")==true
         TYPE -> p.searchField?.let { !it.optBoolean("hintShown") && it.optString("value")==query }==true
-        SUBMIT,IME -> !p.suggestions && (p.listings().isNotEmpty() ||
-            p.cells.any { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") })
+        SUBMIT,IME -> !p.suggestions && p.resultQueryMatches(query)!=false && (p.listings().isNotEmpty() || p.emptySearchResults)
         SCROLL -> p.listings().any { it.key !in run.cards && it.node.box().bottom<=p.height*.96 }
         DISMISS_AD -> !ComparePopup.modal(p)
         else -> false
@@ -459,6 +496,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         }
         val old=before.find(op) ?: return false
         val fresh=after.find(op) ?: return false
+        if (op==ReadAction.TYPE || op==ReadAction.FOCUS) return SearchInputGuard.sameField(old,fresh)
         return BoundButton.same(old,fresh) && (op!=ReadAction.SEARCH || target!=Store.JD ||
             JdHomeSearch.stillHome(before,after))
     }
@@ -467,6 +505,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
      * and feedback as a planned step. No node, plan or image survives resume. */
     private fun workflow(o:PlatformObservation):PlatformTool? {
         val tools=o.tools
+        if ("SEARCH_HEADER" in o.facts) return null
         if (READ_RESULTS in tools && state.submitted) return READ_RESULTS
         if (run.step!=CompareStep.SEARCH) return null
         if (state.launchSent && state.requireHome && !state.entrySent) {
@@ -542,7 +581,13 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     if (RANK in observation.tools) return
                     stop(page,"plan_limit")
                 }
-                val shot=visual?.takeIf { "VISUAL" in observation.facts }
+                if (state.submitted && observation.surface=="UNKNOWN") stop(page,"awaiting_results")
+                val header=observation.surface=="EDITOR" || "SEARCH_HEADER" in observation.facts
+                val shot=if (header) recoveryHeader(observation) else visual?.takeIf { "VISUAL" in observation.facts }
+                if (header && shot==null) {
+                    page=observe(false)
+                    continue
+                }
                 logEntry(page,observation)
                 val proposal=planner.plan(observation,shot)
                 guard()
@@ -552,6 +597,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     continue
                 }
                 plan.addAll(proposal)
+                if (plan.first()==STOP && header)
+                    throw CompareExit("搜索栏与本次任务未能核对，已停止，未重复搜索")
                 if (plan.first()==STOP) stop(page,"plan_stop")
                 // Rebind the first action after a model call too. A stale
                 // observation never authorizes a tap in another window.
@@ -560,11 +607,17 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     page=observe(true)
                     if (plan.isEmpty()) continue // interrupted by a modal
                     observation=describe(page)
-                    if (!sameBinding(plan.first(),previous,page)) {
+                    val verifying=header && plan.first()==READ_RESULTS
+                    if (!sameBinding(plan.first(),previous,page) ||
+                        header && !SearchHeader.same(previous,page,verifying,query)) {
                         record(plan.first(),ToolOutcome.CHANGED)
                         plan.clear()
                         discardInspection()
                         continue
+                    }
+                    if (verifying && observation.surface=="RESULTS" && READ_RESULTS in observation.tools) {
+                        resultWindow=page.window
+                        session.log("search result=header_verified window="+page.window)
                     }
                 }
             }

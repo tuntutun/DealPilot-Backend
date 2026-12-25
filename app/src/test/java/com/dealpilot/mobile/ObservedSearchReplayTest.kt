@@ -59,6 +59,14 @@ class ObservedSearchReplayTest {
             return probe?.invoke(page,window)
         }
         override fun encode(bytes:ByteArray)="masked_header"
+        override suspend fun searchHeader(site:Store,p:ComparePage,results:Boolean,q:String):ByteArray {
+            assertFalse(results)
+            assertEquals(query,q)
+            val mask=CompareMask(Box(0,0,p.width,p.height),emptyList())
+            val areas=SearchHeader.areas(p,false,emptyList(),mask)
+            assertTrue(requireNotNull(p.searchField).box() in areas)
+            return byteArrayOf(2)
+        }
         override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual {
             assertTrue(SearchVision.available(site,p))
             return SearchVisual(byteArrayOf(1),visionReady)
@@ -426,7 +434,7 @@ class ObservedSearchReplayTest {
             agent(r,phone) { turn,payload ->
                 assertFalse(payload.toString().contains(QUERY))
                 val context=payload.getJSONObject("context")
-                assertEquals(0,payload.getJSONArray("crops").length())
+                assertEquals(if (turn==0) 0 else 1,payload.getJSONArray("crops").length())
                 if (turn==0) {
                     assertEquals("HOME",context.getString("surface"))
                     "OPEN_SEARCH TYPE SUBMIT READ_RESULTS RANK"
@@ -437,7 +445,8 @@ class ObservedSearchReplayTest {
                     assertEquals("TYPE",history.last().getString("tool"))
                     assertEquals("REJECTED",history.last().getString("outcome"))
                     assertFalse(phone.actions.contains(SUBMIT))
-                    "TYPE SUBMIT READ_RESULTS RANK"
+                    assertEquals("masked_header",payload.getJSONArray("crops").getString(0))
+                    "TYPE"
                 }
             }.executeStep()
             assertEquals(CompareStep.RANK,r.step)
@@ -485,11 +494,12 @@ class ObservedSearchReplayTest {
                 assertFalse(tools.contains("SUBMIT"))
                 assertFalse(tools.contains("TYPE"))
                 assertTrue(context.getJSONArray("history").toString().contains("MISMATCH"))
+                assertEquals("masked_header",payload.getJSONArray("crops").getString(0))
                 "STOP"
             }
         }
         try { agent.executeStep(); fail("truncated query") }
-        catch (e:CompareHold) { assertEquals("plan_stop",e.observation) }
+        catch (e:CompareExit) { assertTrue(e.hint.contains("搜索栏")) }
         assertEquals(listOf(SEARCH,TYPE),phone.actions)
         assertEquals(2,r.calls)
     }

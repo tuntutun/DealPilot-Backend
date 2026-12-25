@@ -125,17 +125,19 @@ internal object SearchVision {
 
     /** Whitelist the exact recognized label rectangles, keeping their relative
      * positions. No other pixels (header, hot words, profile, feed) are copied. */
-    fun crop(bitmap:Bitmap,b:VisualBinding):ByteArray {
+    fun crop(bitmap:Bitmap,b:VisualBinding):ByteArray =
+        maskedHeader(bitmap,b.region,listOfNotNull(b.hint,b.submit))
+
+    fun maskedHeader(bitmap:Bitmap,region:Box,visible:List<Box>):ByteArray {
         val image=createBitmap(640,112)
         try {
             val canvas=Canvas(image)
             canvas.drawColor(Color.WHITE)
-            val region=b.region
             val scale=min(640f/region.width,112f/region.height)
             canvas.translate((640-region.width*scale)/2,(112-region.height*scale)/2)
             canvas.scale(scale,scale)
             canvas.translate(-region.left.toFloat(),-region.top.toFloat())
-            for (label in listOfNotNull(b.hint,b.submit)) {
+            for (label in visible) {
                 val box=Rect(label.left,label.top,label.right,label.bottom)
                 canvas.drawBitmap(bitmap,box,box,null)
             }

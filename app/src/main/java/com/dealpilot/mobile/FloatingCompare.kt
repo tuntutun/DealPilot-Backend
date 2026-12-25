@@ -223,10 +223,19 @@ internal class FloatingCompare(private val service: MobileService, private val p
             trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy="+e.scrollDeltaY)
             return
         }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==r.target &&
+            site==r.current && phone.compareSafety.current(r)==null &&
+            r.searchState.stationaryRefresh(r.step,site,e.scrollDeltaX,e.scrollDeltaY,
+                e.action!=0 || window.touching()) { phone.compareForegroundWindow(r.current,e.windowId) }) {
+            trace(r,"search_refresh recheck window="+e.windowId+" submitted="+r.searchState.submitted)
+            r.changes.signal()
+            return
+        }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==Store.JD &&
-            (r.searchState.refreshDuringEntry(r.step,site,r.source,e.scrollDeltaY) && e.scrollDeltaX==0 ||
-                passiveSearchRefresh(r.step,site,e.scrollDeltaX,e.scrollDeltaY)) &&
-            (site==r.current || phone.compareStore()==r.current)) {
+            e.action==0 && !window.touching() && e.scrollDeltaX==0 &&
+            r.searchState.refreshDuringEntry(r.step,site,r.source,e.scrollDeltaY) &&
+            (site==r.source && phone.compareStore()==r.current || site==r.current && r.step==CompareStep.OPEN &&
+                phone.compareForegroundWindow(r.current,e.windowId))) {
             trace(r,"refresh scroll window="+e.windowId+" dy="+e.scrollDeltaY)
             r.changes.signal()
             return

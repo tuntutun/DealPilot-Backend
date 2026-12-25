@@ -282,6 +282,23 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             throw CompareHold("搜索状态已变化，未使用截图定位","visual_stale")
     }
 
+    override suspend fun searchHeader(site:Store,p:ComparePage,results:Boolean,q:String):ByteArray? {
+        requireSite(site)
+        val state=run.searchState
+        if (site!=run.target || p.pkg!=site.pkg || !run.platformPlan || state.requireHome ||
+            run.step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT) || results!=state.submitted ||
+            q!=run.brief?.evidence()?.optString("query") || run.written || run.replay?.locked!=false ||
+            !run.replay?.pending.isNullOrEmpty()) throw CompareHold("搜索状态已变化","visual_stale")
+        return port.searchHeader(site,p,results,q)
+    }
+
+    override suspend fun submitSearch(site:Store,page:ComparePage,op:ReadAction,q:String,accepted:()->Unit):Boolean {
+        requireSite(site)
+        check(site==run.target && run.step==CompareStep.SEARCH && run.searchState.readBack &&
+            op in setOf(ReadAction.SUBMIT,ReadAction.IME) && q==run.brief?.evidence()?.optString("query"))
+        return port.submitSearch(site,page,op,q,accepted)
+    }
+
     override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual? {
         requireVisualSearch(site,p)
         return port.inspectSearch(site,p)

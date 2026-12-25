@@ -1,6 +1,6 @@
 # 京东与淘宝的搜索、选规格和加购检查
 
-适用 0.6.32-server 从购物车发起的双向比价。手机与服务端通过 `detailPicker` 协商普通加购入口，通过 `visualPicker` 启用截图选规格。服务端未提供后者时沿用原生控件路径。
+适用 0.6.33-server 从购物车发起的双向比价。手机与服务端通过 `detailPicker` 协商普通加购入口，通过 `visualPicker` 启用截图选规格。服务端未提供后者时沿用原生控件路径。
 
 ## 点加购后怎么看进度
 
@@ -40,6 +40,14 @@
 
 启动、恢复任务或成功点击淘宝首页标签时开始计时。首次读到首页前，1.5 秒内可暂存小幅刷新。首页已确认后，非零刷新限开始计时后 2.5 秒，零位移限 4.5 秒。同一组最多 3 条、跨度不超过 400 毫秒，已知屏高时单次位移不超过屏高的 1/50，累计不超过 1/30。不会因持续刷新无限延长。
 
+### 如何核对搜索进度
+
+- **填词前**，手机重新找同一应用、窗口和全站搜索页里的唯一可写框。推荐词和返回图标刷新不影响填词。框内文案只有在 Android 明确标为提示词时才允许轮换。发现实际输入变化、其他输入框、店内搜索、遮挡或弹窗会停止该次派发。日志中的 `blocked=rebind` 附带原因。
+- **搜索页刷新**，京东和淘宝都在前台目标窗口收到无输入、双轴零位移事件时唤醒重读。淘宝首页仍按上表第 3 项处理。非零滚动继续核对是否由本次工具发起。
+- **提交后**，Android 接受搜索按钮或键盘动作时立刻记录 `search submit_accepted`。用户暂停后只保留该任务已确认商品和提交进度，丢弃旧计划、控件和截图。恢复时先核对顶部搜索词。完整匹配直接继续，明确冲突停止。标题缺失或只有带省略号的匹配前缀时，重新看当前搜索栏。
+- **截图恢复**，填词连续被拒、回显不一致或恢复时需要核对标题，手机提供一张 640 × 112 搜索栏局部图。模型仅可从当轮工具中选一步。结果页只能等待、停止或读结果。模型无法指定搜索词或坐标。手机收到动作后再读当前窗口和控件。局部图不可用时先重读一次，仍不可用才提示用户，继续后仍不可读就结束。日志可核对 `search_header`、`images=1` 和 `header_verified`。
+- **搜索词**，无型号商品只对自动追加的规格片段做去重，保留款号、尺码范围和原始已选规格。候选排序与加购核对仍使用完整商品资料。
+
 ## 二、第一次点「加入购物车」展开规格
 
 | 编号 | 条件及影响 | 本版处理 |
@@ -69,6 +77,7 @@
 
 ## 代码与测试
 
+- [双向搜索与恢复](../app/src/main/java/com/dealpilot/mobile/PlatformLoop.kt)、[搜索栏截图](../app/src/main/java/com/dealpilot/mobile/SearchHeader.kt)、[搜索模型可选动作](../server/dealpilot_server/compare_platform.py)
 - [双向入口和动作选择](../app/src/main/java/com/dealpilot/mobile/PlatformReproductionAgent.kt)、[加购入口证据](../app/src/main/java/com/dealpilot/mobile/SkuEntry.kt)、[模型可选动作](../server/dealpilot_server/compare_observe.py)
 - [淘宝首页刷新](../app/src/main/java/com/dealpilot/mobile/TaobaoHomeRefresh.kt)、[搜索框检查](../app/src/main/java/com/dealpilot/mobile/SearchEntryGuard.kt)、[手机端实际派发](../app/src/main/java/com/dealpilot/mobile/CompareTools.kt)
 - [查重与实际加购](../app/src/main/java/com/dealpilot/mobile/CompareReplay.kt)、[服务端授权](../server/dealpilot_server/floating_compare.py)
