@@ -11,6 +11,16 @@ internal interface ReplayJournal {
 
 internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "") {
     var viaPicker=false
+    var plainPicker=false
+    var pickerPending=false
+    fun pickerSent() {
+        pickerPending=true
+        note="已点加购入口，结果待核"
+    }
+    fun sheetSeen() {
+        if (pickerPending) note="已展开规格，尚未确认加购"
+        pickerPending=false
+    }
     var pickerRequirement:String?=null
     var pickerWindow:Int?=null
     var replanOptions=false
@@ -48,7 +58,7 @@ internal data class ReplaySheet(val window: Int, val shop: String, val item: Str
                                 val selected: List<String>, val qty: Int, val add: Box, val proof: DetailProof?,
                                 val fromPicker:Boolean=false)
 
-/** Navigation cannot dispatch a write. Only these operations have a single-use permit. */
+/** Final confirmation and check operations use a single-use permit. */
 internal interface ReplayPort {
     suspend fun inventory(site: Store, target: CartTarget): Inventory = error("inventory")
     suspend fun addOne(site: Store, target: CartTarget, sheet: ReplaySheet): Boolean = error("add")
@@ -140,6 +150,41 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         }
         if (!ui.act(site,p,ReadAction.CART)) throw CompareHold("请打开${site.title}购物车后继续")
         ui.waitPage(site,::isCart)
+    }
+
+    // A plain toolbar tap can add a default SKU. Never synthesize an approved
+    // panel plan from that outcome, even if the expected item is in the cart.
+    suspend fun inspectPickerOutcome():Nothing {
+        check(replay.pickerPending)
+        replay.locked=true
+        r.written=true
+        r.step=CompareStep.RECONCILE
+        r.visit.cancelLanding()
+        replay.note="已点加购入口，未确认规格，不再加购"
+        status("未看到规格窗，正在查"+site.title+"购物车，不会再点加购")
+        log("picker_outcome cart_only")
+        cart()
+        val source=requireNotNull(r.brief)
+        val listing=r.cards.values.elementAt(requireNotNull(r.candidate).getInt("id")-1).listing
+        val target=replay.plan?.let { wanted } ?: CartTarget(listing.shop,listing.title,source.specs,r.qty)
+        val found=target.shop.isNotBlank() && target.item.isNotBlank() && target.specs.isNotEmpty() &&
+            ui.inventory(site,target).mark!=null
+        log("picker_outcome found=$found")
+        replay.note=if (found) "购物车已有匹配商品，未重复加购" else "未确认入车结果，请核对购物车"
+        throw CompareExit(replay.note)
+    }
+
+    suspend fun pickerLanding():ComparePage {
+        val p=try {
+            ui.waitPage(site) {
+                SkuEntry.directResult(it) || SkuEntry.opened(it) || ComparePopup.blocking(it)
+            }
+        } catch (e:CompareHold) {
+            if (e.observation=="wait_timeout" && replay.pickerPending) inspectPickerOutcome()
+            throw e
+        }
+        if (SkuEntry.directResult(p) && replay.pickerPending) inspectPickerOutcome()
+        return p
     }
 
     suspend fun inspect() {
@@ -244,10 +289,15 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
                 if (fresh?.text!=requirement) throw CompareHold("原选规格提示已变化，未点击","picker_changed")
                 p=p.withPrompt(fresh)
             }
+            p=p.forPicker(replay.plainPicker && r.allowPlainPicker)
             val picker=SkuEntry.picker(p) ?: throw CompareHold("加购入口已变化，未重新打开","picker_changed")
-            status("正在重新展开"+site.title+"规格，尚未加购")
+            if (p.allowPlainPicker && !replay.canAdd)
+                throw CompareExit("当前款式不在加购授权内，未再次点击")
+            status("正在重新展开"+site.title+"规格")
             if (!ui.act(site,p,ReadAction.PANEL,picker)) throw CompareHold("规格入口已变化，未点击")
-            p=ui.waitPage(site,SkuEntry::opened)
+            p=if (replay.pickerPending) pickerLanding() else ui.waitPage(site,SkuEntry::opened)
+            if (!SkuEntry.opened(p)) throw CompareHold("规格窗尚未确认，未重复点击","picker_pending")
+            replay.sheetSeen()
             replay.pickerWindow=p.window
             log("picker restored window="+p.window)
         } else if (!p.sheet) {

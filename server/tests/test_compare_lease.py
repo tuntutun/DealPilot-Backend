@@ -822,11 +822,12 @@ class LeaseTest(unittest.TestCase):
         self.assertIn('摘要近照', prompt)
         self.assertNotIn('点开灰色规格箭头后的面板', prompt)
 
-    def visual_candidate(self):
+    def visual_candidate(self, priced=False):
         self.admit()
         self.token.update(cartVision=1)
         item = self.vision('selection', 0, *self.source())['result']
-        self.assertTrue(self.control('target', 1)['ok'])
+        quote = dict(step='OPEN', seq=1, firstCents=5000, firstAt=1) if priced else {}
+        self.assertTrue(self.control('target', 1, checkpoint=quote)['ok'])
         card = dict(title='X201 跑鞋', shop='运动旗舰店')
         pick = dict(id=1, match='near', needsEvidence=True, evidence='X201', reason='待核')
         rank = self.vision('rank', 1, dict(source=item, cards=[dict(id=1, **card)]), dict(items=[pick]))
@@ -907,6 +908,36 @@ class LeaseTest(unittest.TestCase):
         self.assertIsNone(self.session.plan)
         self.assertIsNone(self.session.audit)
         self.assertFalse(self.session.issued)
+
+    def test_plain_detail_picker_requires_scoped_rank_and_matched_product(self):
+        self.visual_candidate(priced=True)
+        self.assertEqual(1, self.session._admission()['detailPicker'])
+        pick = dict(action='OPEN_ADD_PICKER', verdict='MATCH')
+        ctx = dict(id=1, inline=False, sheet=False, visible=['运动鞋'], attempt=1,
+                   choices=['OPEN_ADD_PICKER', 'SKIP'], entry='plain', sought=False,
+                   toolbar=False, detailPicker=True)
+        self.assertEqual(pick, self.vision('sku_entry', 1, ctx, pick)['result'])
+        self.assertIn('无需证明', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertEqual('REOBSERVE', self.vision('sku_entry', 1, ctx, dict(pick, verdict='UNKNOWN'))['result']['action'])
+        for bad in (dict(ctx, sheet=True), dict(ctx, entry='missing'), dict(ctx, detailPicker=1)):
+            self.assertFalse(self.vision('sku_entry', 1, bad, pick)['ok'])
+        for scope in ('off', 'same'):
+            self.session.add = scope
+            self.assertFalse(self.vision('sku_entry', 1, ctx, pick)['ok'])
+        self.assertFalse(self.session.issued)
+        self.assertIsNone(self.session.audit)
+
+    def test_unexecuted_seek_is_still_offered_after_a_discarded_read(self):
+        self.visual_candidate()
+        ctx = dict(id=1, inline=False, sheet=False, visible=[], attempt=2, detailPicker=True,
+                   choices=['FIND_SPEC', 'SKIP'], entry='missing', sought=False, toolbar=False)
+        find = dict(action='FIND_SPEC', verdict='MATCH')
+        self.assertEqual(find, self.vision('sku_entry', 1, ctx, find)['result'])
+        for bad in (dict(ctx, sought=True), dict(ctx, attempt=3)):
+            self.assertFalse(self.vision('sku_entry', 1, bad, find)['ok'])
+        last = dict(ctx, attempt=3, sought=True, choices=['OPEN_SPEC', 'SKIP'])
+        open_spec = dict(action='OPEN_SPEC', verdict='MATCH')
+        self.assertEqual(open_spec, self.vision('sku_entry', 1, last, open_spec)['result'])
 
     def test_bad_panel_ids_offer_one_scoped_correction_then_stop(self):
         ctx = self.visual_candidate()

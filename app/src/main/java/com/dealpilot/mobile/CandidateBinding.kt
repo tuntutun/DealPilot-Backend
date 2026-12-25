@@ -66,6 +66,17 @@ internal object CandidateBinding {
             .map { price.replace(it.label.trim(),"").trim() }.filter(String::isNotEmpty).sorted()
     }
 
+    // Normalize standalone live counters only. Keep titles, model numbers, merchant
+    // and variant text even when present alongside a price or sales count.
+    private val liveCounter=Regex("""(?:距(?:结束|开抢|活动结束)还?剩?|倒计时|剩余|还剩)?\s*\d{1,3}[:：]\d\d(?:[:：]\d\d)?(?:[.]\d+)?|(?:倒计时|剩余|还剩)\s*\d+\s*秒?|(?:已售|月销|销量|已抢|已拼)\s*[\d.]+[万千亿]?\+?[件笔单]?|[\d.]+[万千亿]?\+?人(?:付款|已购|购买|在看|收藏|加购)""")
+    fun sameEntryProduct(before:ComparePage,after:ComparePage):Boolean {
+        val a=productLabels(before)
+        val b=productLabels(after)
+        if (a==b) return true
+        val stable=a.filterNot(liveCounter::matches)
+        return stable.isNotEmpty() && stable==b.filterNot(liveCounter::matches)
+    }
+
     fun inspect(wanted:Listing,p:ComparePage,ocr:List<Cell> = emptyList()):Evidence {
         if (!p.detail || p.isCartSurface() || p.blocked || p.protected || p.resultsHeader ||
             !p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") ||

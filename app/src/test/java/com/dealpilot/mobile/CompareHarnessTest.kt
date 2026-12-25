@@ -291,6 +291,13 @@ class CompareHarnessTest {
         var cartVision=false
         var picker=false
         var skuVision=false
+        var detailPicker=false
+        var ordinary=false
+        var directOnTap=0
+        var missLanding=false
+        var interruptLanding=false
+        var refreshFirst=false
+        val observedAttempts=mutableListOf<Int>()
         var visualPicker=false
         var changePrompt=false
         var needScroll=false
@@ -334,8 +341,11 @@ class CompareHarnessTest {
                             ComparePage(sheet.state,frame)
                         }
                     }
-                "item" -> if (visualPicker || needScroll && seekCount==0) {
+                "item" -> if (ordinary || visualPicker || needScroll && seekCount==0) {
                     screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
+                        node(if (ordinary) "下单立减" else "",70,510),
+                        node(if (ordinary) "倒计时 $frame" else "",70,615),
+                        node(if (refreshFirst && observedAttempts.isNotEmpty()) "新标签" else "",60,690),
                         node("",0,110,1000,1540).put("verticalScroll",true).put("scrollForward",true),
                         node("加入购物车",240,1750,340,80,true),node("购物车",60,1750,120,80,true),
                         node("立即购买",600,1750,370,80,true))
@@ -387,7 +397,15 @@ class CompareHarnessTest {
             }
         }
         override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean) =
-            page(store).also { assertTrue(scene,ready(it)) }
+            page(store).also {
+                if (interruptLanding && scene=="targetCart" && pickerReceipts.isNotEmpty()) {
+                    interruptLanding=false
+                    throw CompareHold("paused")
+                }
+                if (missLanding && scene=="item" && pickerReceipts.isNotEmpty() && !ready(it))
+                    throw CompareHold("timeout","wait_timeout")
+                assertTrue(scene,ready(it))
+            }
         override suspend fun launch(store: Store) {
             assertEquals(dest,store)
             scene=if (standard) "targetCart" else "search"
@@ -462,7 +480,10 @@ class CompareHarnessTest {
                         assertTrue(permissions.isEmpty())
                         pickerReceipts+=scene
                     }
-                    scene="sheet"
+                    if (directOnTap==pickerReceipts.size && picker) {
+                        present=true
+                        scene="targetCart"
+                    } else if (!missLanding) scene="sheet"
                 }
                 ReadAction.OPTION -> when (old.label(n!!)) {
                     "曜石黑" -> color=true
@@ -533,6 +554,7 @@ class CompareHarnessTest {
                 .put("identityPlan",if (identityEnabled) 1 else 0)
                 .put("cartVision",if (cartVision) 1 else 0)
                 .put("skuVision",if (skuVision) 1 else 0)
+                .put("detailPicker",if (detailPicker) 1 else 0)
                 .put("popupPlan",if (popups) 1 else 0)
             if (name!="compare_vision") {
                 if (payload.optString("action")=="prepare") {
@@ -606,6 +628,7 @@ class CompareHarnessTest {
                         assertTrue(ctx.getBoolean("toolbar"))
                         assertEquals(seekCount>0,ctx.getBoolean("sought"))
                         val entry=when {
+                            ordinary -> "plain"
                             visualPicker -> "visual"
                             picker && (!needScroll || seekCount>0) -> "choice"
                             else -> "plain"
@@ -613,6 +636,10 @@ class CompareHarnessTest {
                         assertEquals(entry,ctx.getString("entry"))
                         if (visualPicker) assertTrue(ctx.getJSONArray("visible").toString().contains("请选择尺码"))
                     } else assertFalse(ctx.has("entry"))
+                    if (detailPicker) {
+                        assertTrue(ctx.getBoolean("detailPicker"))
+                        observedAttempts+=ctx.getInt("attempt")
+                    }
                     val action=if (needScroll && seekCount==0) "FIND_SPEC" else if (picker) "OPEN_ADD_PICKER" else "OPEN_SPEC"
                     assertTrue(payload.getJSONObject("context").getJSONArray("choices").toString().contains(action))
                     JSONObject().put("action",action).put("verdict","MATCH")
@@ -880,6 +907,85 @@ class CompareHarnessTest {
             assertEquals("cart_match",phone.calls.last())
             assertTrue(phone.calls.size<=11)
             assertTrue(phone.journal.isEmpty())
+        }
+    }
+
+    @Test fun plainToolbarOpensOnBothStoresBeforeSkuAuditEvenWithPromoAndClock() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            for (unknownSource in listOf(false,true)) {
+                val phone=Replay(from,to).apply {
+                    planner=true; cartVision=true; skuVision=true; detailPicker=true
+                    picker=true; ordinary=true; unknown=unknownSource
+                }
+                val (run,h)=phone.harness(add="near")
+                h.confirm(run)
+                if (unknownSource) {
+                    try { h.execute(); fail("unknown source") }
+                    catch (e:CompareHold) { assertTrue(e.hint.contains("原型号未确认")) }
+                } else assertEquals("两边购物车已核对",h.execute())
+                assertEquals(listOf(1),phone.observedAttempts)
+                assertEquals(if (unknownSource) 1 else 2,phone.pickerReceipts.size)
+                assertEquals(if (unknownSource) 0 else 1,phone.adds)
+                assertEquals(if (unknownSource) 0 else 1,phone.checks)
+                assertFalse(run.replay!!.pickerPending)
+                assertTrue("panel" in phone.calls)
+                assertTrue(phone.journal.isEmpty())
+            }
+        }
+    }
+
+    @Test fun bothStoresOnlyReadTheCartAfterUnexpectedDirectAddOrTimeout() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            for (tap in 0..2) {
+                val phone=Replay(from,to).apply {
+                    planner=true; cartVision=true; skuVision=true; detailPicker=true
+                    picker=true; ordinary=true; directOnTap=tap; missLanding=tap==0
+                }
+                val (run,h)=phone.harness()
+                h.confirm(run)
+                try { h.execute(); fail("must reconcile") }
+                catch (e:CompareExit) { assertTrue(e.hint.contains("购物车")) }
+                assertEquals(tap.coerceAtLeast(1),phone.pickerReceipts.size)
+                assertEquals(tap.coerceAtLeast(1),phone.inventoryReads)
+                assertFalse(run.canSkip)
+                assertTrue(run.written)
+                assertTrue(phone.permissions.isEmpty())
+                assertFalse("preadd" in phone.calls)
+                assertEquals(0,phone.checks+phone.adds)
+            }
+        }
+    }
+
+    @Test fun interruptedOrdinaryTapCannotSkipOrReopenTheCandidate() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=Replay(from,to).apply {
+                planner=true; cartVision=true; skuVision=true; detailPicker=true
+                picker=true; ordinary=true; directOnTap=1; interruptLanding=true
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            try { h.execute(); fail("pause") } catch (e:CompareHold) { assertEquals("paused",e.hint) }
+            assertFalse(run.canSkip)
+            assertTrue(run.checkpoint().getBoolean("visitPending"))
+            try { h.execute(); fail("cart only") } catch (e:CompareExit) { assertTrue(e.hint.contains("购物车")) }
+            assertEquals(1,phone.pickerReceipts.size)
+            assertEquals(1,phone.inventoryReads)
+            assertEquals(0,phone.checks+phone.adds)
+        }
+    }
+
+    @Test fun discardedDecisionStillAllowsOneSeekAndAReadOfTheNewPage() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=Replay(from,to).apply {
+                planner=true; cartVision=true; skuVision=true; detailPicker=true
+                needScroll=true; refreshFirst=true
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(listOf(1,2,3),phone.observedAttempts)
+            assertEquals(1,phone.seekCount)
+            assertEquals(1,phone.adds)
         }
     }
 

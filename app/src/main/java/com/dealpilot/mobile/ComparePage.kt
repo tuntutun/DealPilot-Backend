@@ -18,9 +18,12 @@ internal data class Listing(val shop: String, val title: String, val node: JSONO
 }
 
 internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFrame:Boolean=false,
-                           val confirmedHome:Boolean=false, val skuPrompt:SkuEntry.Prompt?=null) {
+                           val confirmedHome:Boolean=false, val skuPrompt:SkuEntry.Prompt?=null,
+                           val allowPlainPicker:Boolean=false) {
+    fun forPicker(allow:Boolean) = if (allow==allowPlainPicker) this
+        else ComparePage(state,frame,jdMainFrame,confirmedHome,null,allow)
     fun withPrompt(value:SkuEntry.Prompt?) =
-        if (skuPrompt==value) this else ComparePage(state,frame,jdMainFrame,confirmedHome,value)
+        if (skuPrompt==value) this else ComparePage(state,frame,jdMainFrame,confirmedHome,value,allowPlainPicker)
     val width = state.getInt("width")
     val height = state.getInt("height")
     val window = state.getInt("windowId")
@@ -330,10 +333,11 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             } == true
             ReadAction.PANEL -> if (SkuEntry.addControl(old,n) || SkuEntry.addControl(this,live))
                 SkuEntry.samePicker(old,this,n,live)
-                else find(op)===live && old.find(op)===n && SkuEntry.caption(old,n)==SkuEntry.caption(this,live)
+                else find(op)===live && old.find(op)===n && SkuEntry.caption(old,n)==SkuEntry.caption(this,live) &&
+                    CandidateBinding.sameEntryProduct(old,this)
             ReadAction.FORWARD -> find(op)===live && old.find(op)===n && (!old.detail ||
                 SkuEntry.canSeek(old) && SkuEntry.canSeek(this) && old.selected==selected && old.qty==qty &&
-                CandidateBinding.productLabels(old)==CandidateBinding.productLabels(this))
+                CandidateBinding.sameEntryProduct(old,this))
             ReadAction.MORE,ReadAction.LESS -> old.qty==qty && old.selected==selected &&
                 old.find(op)===n && find(op)===live
             ReadAction.OPTION -> old.options().any { it === n } && options().any { it === live } &&

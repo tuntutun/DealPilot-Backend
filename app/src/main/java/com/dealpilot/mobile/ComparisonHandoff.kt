@@ -100,10 +100,14 @@ internal class CandidateVisit {
         }
     }
 
-    fun passive(site:Store,window:Int,eventAt:Long,now:Long):Boolean {
+    fun passive(site:Store,window:Int,eventAt:Long,now:Long,passiveInput:Boolean):Boolean {
         val t=landing ?: return false
+        // Some detail activities report their first zero-distance layout after
+        // the tap animation. Only grant this grace on the confirmed destination.
+        val firstLayout=passiveInput && t.destination && t.op==ReadAction.DETAIL && t.refreshAt==null &&
+            now-t.start in 0L..1500L && now-eventAt in 0L..300L
         if (t.stale || t.left==0 || site!=t.site || window!=t.window ||
-            eventAt !in t.last..now || !t.allows(now)) {
+            eventAt !in t.last..now || !t.allows(now) && !firstLayout) {
             cancelLanding()
             return false
         }
@@ -156,7 +160,7 @@ internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy
         return false
     }
     if (allowShift && visit.layoutShift(window,dy,eventAt,now)) return true
-    if (dy==0) return visit.passive(target,window,eventAt,now)
+    if (dy==0) return visit.passive(target,window,eventAt,now,allowShift)
     visit.cancelLanding()
     return false
 }
@@ -225,6 +229,12 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         if (op==ReadAction.PANEL && n!=null && ComparePage.unsafe.containsMatchIn(SkuEntry.caption(old,n)) &&
             (!run.cartVision || site!=run.target || run.step!=CompareStep.RESTORE || run.replay?.viaPicker!=true ||
                 run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==n)) return false
+        if (op==ReadAction.PANEL && n!=null && old.allowPlainPicker && SkuEntry.addControl(old,n)) {
+            val replay=run.replay ?: return false
+            if (!run.allowPlainPicker || !replay.plainPicker || replay.pickerPending ||
+                run.step!=CompareStep.RESTORE || !replay.canAdd || SkuEntry.picker(old)!==n) return false
+            return port.dispatchVisit(site,old,op,n) { replay.pickerSent() }
+        }
         return port.act(site,old,op,n,q)
     }
     override suspend fun navigate(site:Store,p:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
@@ -283,6 +293,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             }) throw CompareHold("候选已打开或不再有效，请核对当前页面","visit_sent")
         if (op==ReadAction.PANEL && ComparePage.unsafe.containsMatchIn(SkuEntry.caption(old,node)) &&
             (!run.cartVision || run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==node)) return false
+        if (op==ReadAction.PANEL && old.allowPlainPicker && !run.allowPlainPicker) return false
         return port.dispatchVisit(site,old,op,node) {
             v.accepted(op,site,old.window,run.revision)
             accepted()

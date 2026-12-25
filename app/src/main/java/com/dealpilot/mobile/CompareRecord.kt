@@ -60,7 +60,7 @@ internal fun CompareRun.event(kind:String, title:String, note:String="", at:Long
 // Persist only whether reopening it could repeat a dispatch. A live run can
 // still inspect the existing landing, or clear the visit by skipping it.
 internal fun CompareRun.dispatchedVisitPending():Boolean =
-    !written && (visit.blocked || ((step==CompareStep.NEXT || step==CompareStep.PANEL) &&
+    !written && (replay?.pickerPending==true || visit.blocked || ((step==CompareStep.NEXT || step==CompareStep.PANEL) &&
         (visit.detailSent || visit.panelSent) && panel==null && replay?.plan==null))
 
 internal fun CompareRun.checkpoint(): JSONObject {
