@@ -764,6 +764,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 },{ detail ->
                     trace(r,detail)
                     when {
+                        detail.startsWith("candidate_dispatch ") && r.replay?.pickerPending==true ->
+                            CompareHistory.save(service,r)
                         detail=="accepted" -> r.event("start",r.source.title+" → "+r.target.title)
                         detail.startsWith("quote ") -> r.event("price",r.current.title+"已核价",detail.split(" ").getOrNull(2)
                             ?.toLongOrNull()?.let { "¥"+CompareResult.money(it) }.orEmpty())
@@ -774,6 +776,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         val stage=when (detail.split(" ").getOrNull(1)) {
                             "selection" -> "读取已选规格"
                             "rank" -> "对照候选商品"
+                            "sku_entry" -> "核对商品与规格入口"
                             "page_identity" -> "核对京东搜索卡和当前商品"
                             "panel" -> "核对候选规格"
                             "preadd" -> "加购前复核"
@@ -1268,7 +1271,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         .joinToString(" ")+"，将重新核对购物车。\n"
                 }.orEmpty()
                 val heading=if (from!=null && to!=null) from.title+" → "+to.title else "请先打开购物车"
-                val effect=if (add=="off") "需要加购时请你操作。" else "允许加到"+(to?.title ?: "目标平台")+"，结束后保留。"
+                val effect=if (add=="off") "需要加购时请你操作。" else
+                    "允许点"+(to?.title ?: "目标平台")+"的加购按钮选规格，部分商品会直接入车，结束后保留。"
                 heading+"\n"+tip.ifBlank { old+effect+"不会改原购物车、领券或下单。" }
             }
             else -> {

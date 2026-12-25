@@ -77,7 +77,8 @@ internal interface ComparePort : ReplayPort {
     fun pair(images: List<ByteArray>, first: Int): String = CompareImages.numbered(images,first)
 }
 
-/** Only the dedicated replay methods may dispatch a permitted add or single-row check. */
+/** Final SKU confirmation and single-row checks use dedicated replay methods.
+ * An authorized ordinary picker tap may itself add and must be reconciled. */
 internal class CompareTools(
     private val service: PhoneAccessibilityService,
     private val check: () -> Unit,
@@ -203,7 +204,7 @@ internal class CompareTools(
             }
         }
         trace("wait timeout ms="+(SystemClock.elapsedRealtime()-start))
-        throw CompareHold("请打开"+store.title+"的对应页面再继续")
+        throw CompareHold("请打开"+store.title+"的对应页面再继续","wait_timeout")
     }
 
     override suspend fun launch(store: Store) = launch(store,searchHome=false)
@@ -457,7 +458,7 @@ internal class CompareTools(
         val verified=if (op==ReadAction.PANEL && old.skuPrompt!=null && SkuEntry.addControl(old,n)) {
             val current=page(site)
             if (current.identity!=old.identity || current.selected!=old.selected || current.qty!=old.qty ||
-                CandidateBinding.productLabels(current)!=CandidateBinding.productLabels(old)) return false
+                !CandidateBinding.sameEntryProduct(current,old)) return false
             val proof=entryProduct(site,current).prompt
             if (proof!=old.skuPrompt) {
                 trace("sku_picker blocked=prompt_changed")

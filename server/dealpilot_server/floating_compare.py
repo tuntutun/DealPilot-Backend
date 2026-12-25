@@ -275,7 +275,7 @@ class CompareSession:
     def _admission(self):
         receipt = self._receipt()
         if self.instance and self.replay:
-            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1, cartVision=1, skuVision=1,
+            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1, cartVision=1, skuVision=1, detailPicker=1,
                            platformPlan=1, platformCalls=self.platform_calls, identityPlan=int(self.destination == 'jd'),
                            popupPlan=int(self.destination == 'jd'))
         return receipt
@@ -360,7 +360,7 @@ class CompareSession:
         self._save()
         return dict(self._status(instance=self.instance), toolPlan=int(self.replay),
                     navigationPlan=int(self.replay), reviewPlan=int(self.replay), cartVision=int(self.replay),
-                    skuVision=int(self.replay),
+                    skuVision=int(self.replay), detailPicker=int(self.replay),
                     platformPlan=int(self.replay), platformCalls=self.platform_calls,
                     identityPlan=int(self.replay and self.destination == 'jd'),
                     popupPlan=int(self.replay and self.destination == 'jd'))
@@ -535,7 +535,10 @@ class CompareSession:
                         if (not isinstance(lines, list) or len(lines) > 32 or any(
                                 not isinstance(s, str) or not 1 <= len(s) <= 120 or _UNSAFE_TITLE.search(s) for s in lines)):
                             return denied('scope')
-                        data, prompt, schema = compare_observe.entry(data, self.listings[number], store)
+                        allow_plain = self.add == 'near' or (
+                            self.add == 'same' and self.ranked[number]['match'] == 'same')
+                        data, prompt, schema = compare_observe.entry(
+                            data, self.listings[number], store, allow_plain=allow_plain)
                 except (ValueError, TypeError, KeyError):
                     return denied('scope')
             identity = stage == 'page_identity'

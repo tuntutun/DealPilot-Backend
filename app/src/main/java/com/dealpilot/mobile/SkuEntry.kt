@@ -2,9 +2,8 @@ package com.dealpilot.mobile
 
 import org.json.JSONObject
 
-/** A chooser and a commit can have the same text. Only expose a picker when
- * the live accessibility action announces expansion, or the page explicitly
- * requires a choice before adding. Never infer this from the label alone. */
+/** Both platforms can expose the same button for a picker and a direct add.
+ * Ordinary buttons require the current task's scope and a checked landing. */
 internal object SkuEntry {
     private val add=setOf("加入购物车","加购物车","加入购物袋","添加到购物车")
     private const val attribute="(?:商品规格|规格|尺码|鞋码|颜色分类|机身颜色|颜色|型号|款式|尺寸|版本|容量|内存|存储|套餐|包装|分类)"
@@ -43,11 +42,20 @@ internal object SkuEntry {
         }
     }
 
-    private val forbidden=Regex("已加入购物车|加购成功|确认订单|结算|支付|下单|确认购买|立即付款|开通|签约|商品已售罄|商品已下架")
-    private fun ready(p:ComparePage) = p.detail && !p.isCartSurface() && !p.resultsHeader &&
-        !p.protected && !p.blocked && p.state.optBoolean("screenReady") && !p.state.optBoolean("protectedShop") &&
-        !p.state.optBoolean("truncated") && !ComparePopup.blocking(p) &&
-        p.cells.none { forbidden.containsMatchIn(it.label) }
+    private val completed=Regex("^(?:商品)?(?:已(?:成功)?加入购物车|加入购物车成功|加购成功|已成功加购)(?:[！!。，, ].*)?$")
+    private val transaction=Regex("^(?:确认订单|提交订单|(?:去|立即)?结算(?:[（(][0-9]+[）)])?|(?:去|立即|确认)?支付|(?:立即|确认|提交)?下单|确认购买|立即付款|(?:立即|确认)?开通|(?:立即|确认)?签约|(?:商品)?已售罄|(?:商品)?已下架)$")
+    fun directResult(p:ComparePage)=p.isCartSurface() || p.cells.any { completed.matches(it.label) }
+    private fun forbidden(label:String)=completed.matches(label) || transaction.matches(label)
+    fun blockedBy(p:ComparePage):String? = when {
+        !p.detail || p.isCartSurface() || p.resultsHeader -> "page"
+        p.protected || p.blocked || p.state.optBoolean("protectedShop") -> "protected"
+        !p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") -> "incomplete"
+        ComparePopup.blocking(p) -> "popup"
+        p.cells.any { completed.matches(it.label) } -> "already_added"
+        p.cells.any { transaction.matches(it.label) } -> "transaction_or_unavailable"
+        else -> null
+    }
+    private fun ready(p:ComparePage)=blockedBy(p)==null
 
     // A prompt is tied to one labelled toolbar and one visible product, never
     // a free-form instruction or a click coordinate supplied by the model.
@@ -62,7 +70,7 @@ internal object SkuEntry {
         if (candidate.reason!="plain" || !toolbar(p) || p.sheet || p.inlineSpecs) return null
         val box=candidate.button?.box() ?: return null
         val bottom=minOf(box.top,CandidateBinding.productEnd(p.cells+lines,p.height))
-        if (lines.any { forbidden.containsMatchIn(it.label) || it.label.startsWith("已选") ||
+        if (lines.any { forbidden(it.label) || it.label.startsWith("已选") ||
                 it.label.contains("购买数量") || it.label.contains("已选择") } ||
             lines.count { box.contains(it.rect) && isAdd(it.label) }!=1) return null
         val row=lines.singleOrNull { it.rect.top>=p.height/5 && it.rect.bottom<bottom &&
@@ -98,26 +106,28 @@ internal object SkuEntry {
         return Probe(reason,button)
     }
 
-    fun picker(p:ComparePage)=probe(p).picker
+    fun picker(p:ComparePage)=probe(p).let {
+        if (it.reason=="plain" && p.allowPlainPicker) it.button else it.picker
+    }
 
     fun samePicker(old:ComparePage,p:ComparePage,node:JSONObject,live:JSONObject):Boolean {
         val a=probe(old)
         val b=probe(p)
-        return a.picker===node && b.picker===live && a.reason==b.reason && old.skuPrompt==p.skuPrompt &&
+        return picker(old)===node && b.button===live && a.reason==b.reason && old.skuPrompt==p.skuPrompt &&
             caption(old,node)==caption(p,live) && old.selected==p.selected && old.qty==p.qty &&
             listOf("skuPopup","skuExpand","skuChoice").all { node.optBoolean(it)==live.optBoolean(it) } &&
-            CandidateBinding.productLabels(old)==CandidateBinding.productLabels(p)
+            CandidateBinding.sameEntryProduct(old,p)
     }
 
     fun canSeek(p:ComparePage)=ready(p) && (!p.sheet || p.inlineSpecs && p.qty==0) && !p.explicitSheet &&
         p.find(ReadAction.PANEL)==null && probe(p).reason in setOf("plain","missing") &&
         p.scrollNode(true)!=null
 
-    fun choices(p:ComparePage,sent:Boolean,again:Boolean,seek:Boolean=false):List<String> = buildList {
+    fun choices(p:ComparePage,sent:Boolean,again:Boolean,seek:Boolean=false,canRetrySeek:Boolean=false):List<String> = buildList {
         if (!sent && ready(p)) {
             if (picker(p)!=null) add("OPEN_ADD_PICKER")
             if (p.find(ReadAction.PANEL)!=null) add("OPEN_SPEC")
-            if (seek && !again && canSeek(p)) add("FIND_SPEC")
+            if (seek && (!again || canRetrySeek) && canSeek(p)) add("FIND_SPEC")
         }
         if (ready(p) && p.sheet && (!sent || !p.inlineSpecs)) add("INSPECT")
         if (!again) add("REOBSERVE")

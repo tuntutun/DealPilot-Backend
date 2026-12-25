@@ -70,6 +70,13 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         return true
     }
 
+    var detailPicker=false
+        private set
+    val allowPlainPicker get() = detailPicker && replay?.priceVerified==true && when (replay?.add) {
+        "near" -> true
+        "same" -> candidate?.optString("match")=="same"
+        else -> false
+    }
     var skuVision=false
         private set
     var cartVision=false
@@ -88,6 +95,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         toolPlan=reply.optInt("toolPlan")==1 && replay!=null
         cartVision=toolPlan && reply.optInt("cartVision")==1
         skuVision=cartVision && reply.optInt("skuVision")==1
+        detailPicker=skuVision && reply.optInt("detailPicker")==1
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
@@ -106,7 +114,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     val searchState = SearchProgress()
     val cartRead = CartReadFlow(target)
     val changes = ObservationPulse()
-    val canSkip get() = candidate!=null && replay?.locked!=true
+    val canSkip get() = candidate!=null && replay?.locked!=true && replay?.pickerPending!=true
     var cartRow: SkuRow? = null
     val instance = UUID.randomUUID().toString().replace("-","")
     var accepted = false
@@ -142,13 +150,17 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     val unit get() = selection?.optString("unit")?.ifBlank { "件" } ?: "件"
     val itemText get() = selection?.let {
         listOf(it.getString("name"),it.specs().joinToString(" "),qty.toString()+unit).joinToString(" ") +
-            if (!it.getBoolean("modelKnown")) "\n按商品名和已选规格搜索，不自动加购或勾选" else ""
+            if (!it.getBoolean("modelKnown")) {
+                if (detailPicker && replay?.add in setOf("near","same") && replay?.priceVerified==true)
+                    "\n型号待核，可点加购选规格，可能直接入车。不确认加购或勾选"
+                else "\n按商品名和已选规格搜索，不自动加购或勾选"
+            } else ""
     }.orEmpty()
     fun token() = JSONObject().put("protocol",2).put("task",id).put("revision",revision).put("instance",instance)
     fun skip(reason: String) {
         check(canSkip)
         replay?.apply {
-            plan=null; proof=null; viaPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
+            plan=null; proof=null; viaPicker=false; plainPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
             labels=emptyList(); note="未加购"
         }
         lastSkip = "第${index+1}件，$reason"

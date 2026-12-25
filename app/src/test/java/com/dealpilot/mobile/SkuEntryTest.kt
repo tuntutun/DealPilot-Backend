@@ -25,6 +25,48 @@ class SkuEntryTest {
         }
     }
 
+    @Test fun ordinaryEntryIgnoresPromotionAndCountdownButNotNewItemOrTransaction() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            fun page(tick:String="倒计时 12",title:String="X201跑鞋",label:String="下单立减")=
+                screen(site,1,node(title,30,340),node("自营旗舰店",40,510),
+                    node(tick,40,640),node(label,40,760),
+                    node("加入购物车",240,1750,340,95,true),node("购物车",20,1750,100,90,true),
+                    node("立即购买",600,1750,360,95,true))
+            val original=page()
+            assertNull(SkuEntry.picker(original))
+            val permitted=original.forPicker(true)
+            val button=requireNotNull(SkuEntry.picker(permitted))
+            assertEquals("OPEN_ADD_PICKER",SkuEntry.choices(permitted,false,false,true).first())
+            assertNotNull(page("倒计时 11").rebind(permitted,button,ReadAction.PANEL,""))
+            assertNull(page(title="X202跑鞋").rebind(permitted,button,ReadAction.PANEL,""))
+            for (label in listOf("提交订单","支付","立即下单","加购成功","已下架")) {
+                assertNull(SkuEntry.picker(page(label=label).forPicker(true)))
+                assertNull(page(label=label).rebind(permitted,button,ReadAction.PANEL,""))
+            }
+        }
+    }
+
+    @Test fun ordinaryEntryRespectsTaskScopeAndServerCapabilities() {
+        val journal=object:ReplayJournal {
+            override fun store(operation:String,site:Store,kind:String)=error("unexpected write")
+            override fun clear(operation:String)=error("unexpected clear")
+        }
+        for (scope in listOf("off","same","near")) {
+            val r=CompareRun(Store.JD,Store.TB,CompareClock { 0L },emptyList(),0,true)
+            r.replay=CartReplay(scope,true,journal)
+            val features=org.json.JSONObject().put("cartVision",1).put("skuVision",1).put("toolPlan",1)
+            r.candidate=org.json.JSONObject().put("match","same")
+            r.capabilities(features)
+            assertFalse(r.allowPlainPicker)
+            r.capabilities(features.put("detailPicker",1))
+            assertEquals(scope!="off",r.allowPlainPicker)
+            r.candidate!!.put("match","near")
+            assertEquals(scope=="near",r.allowPlainPicker)
+            r.replay!!.priceVerified=false
+            assertFalse(r.allowPlainPicker)
+        }
+    }
+
     @Test fun onlyLivePickerEvidencePermitsTheFirstAction() {
         for (site in listOf(Store.JD,Store.TB)) {
             for (p in listOf(item(site,popup=true),item(site,expand=true),item(site,required=true))) {

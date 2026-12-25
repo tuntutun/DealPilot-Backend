@@ -94,6 +94,21 @@ class CandidateLandingTest {
         }
     }
 
+    @Test fun firstPassiveLayoutAt917msCanFinishOnlyThePendingDetailRead() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            fun CompareRun.layout(now:Long=1917L,window:Int=1)=
+                passiveCandidateRefresh(site,window,0,0,now,now,null,allowShift=true)
+            val r=confirmed(site)
+            assertTrue(r.layout())
+            r.visit.verifyLanding(screen(site,2,node("加入购物车",20,1750,300)))
+            assertFalse(r.layout(2568))
+            assertFalse(confirmed(site).layout(2501))
+            assertFalse(confirmed(site).layout(window=2))
+            assertFalse(landing(site).layout(window=3768))
+            assertFalse(confirmed(site,ReadAction.PANEL).layout())
+        }
+    }
+
     @Test fun tailRequiresAnEarlierRefreshInTheConfirmedWindowAndNeverRenews() {
         val origin=landing()
         assertTrue(origin.scroll(at=1664))
