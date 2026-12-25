@@ -136,6 +136,75 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun rejectedTypingReobservesTheEditorWithAnImageInBothDirections()=runBlocking {
+        for ((from,to) in listOf(Store.JD to Store.TB,Store.TB to Store.JD)) {
+            val phone=Replay(from,to).apply { planner=true; present=true; marked=true; unsentTypes=2 }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(listOf(false),phone.headers)
+            assertEquals(1,run.platformMemory.turns)
+            assertEquals(3,phone.actions.count { it==ReadAction.TYPE }) // two rejections, one dispatched
+            assertEquals(1,phone.actions.count { it==ReadAction.SUBMIT })
+            assertEquals(1,phone.searchLaunches)
+        }
+    }
+
+    @Test fun interruptedSubmissionKeepsItsReceiptAndVerifiesMissingTitleOnce()=runBlocking {
+        for ((from,to) in listOf(Store.JD to Store.TB,Store.TB to Store.JD)) {
+            for (title in listOf("", "X201", "X201 Pro")) {
+                val phone=Replay(from,to).apply {
+                    planner=true; present=true; marked=true
+                    pauseAfterSubmit=true
+                    header=title
+                }
+                val (run,harness)=phone.harness("off",false)
+                harness.confirm(run)
+                try { harness.execute(); fail("expected interruption") }
+                catch (e:CompareHold) { assertEquals("scroll",e.observation) }
+                assertTrue(run.searchState.submitted)
+                assertSame(run.brief,run.platformMemory.submission)
+                run.revision++
+                if (title=="X201 Pro") {
+                    try { harness.execute(); fail("wrong query") }
+                    catch (e:CompareExit) { assertTrue(e.hint.contains("不符")) }
+                    assertFalse("rank" in phone.calls)
+                } else assertEquals("两边购物车已核对",harness.execute())
+                assertEquals(if (title.isEmpty()) listOf(true) else emptyList(),phone.headers)
+                assertEquals(1,phone.searchLaunches)
+                assertEquals(1,phone.actions.count { it==ReadAction.TYPE })
+                assertEquals(1,phone.actions.count { it==ReadAction.SUBMIT })
+                assertEquals(0,phone.adds+phone.checks)
+            }
+        }
+    }
+
+    @Test fun refreshingHeaderIsReadAgainBeforeAskingThePlanner()=runBlocking {
+        val phone=Replay(Store.JD,Store.TB).apply {
+            planner=true; present=true; marked=true; unsentTypes=2; unavailableHeaders=1
+        }
+        val (run,harness)=phone.harness("off",false)
+        harness.confirm(run)
+        assertEquals("两边购物车已核对",harness.execute())
+        assertEquals(listOf(false,false),phone.headers)
+        assertEquals(1,run.platformMemory.turns)
+        assertEquals(1,phone.actions.count { it==ReadAction.SUBMIT })
+    }
+
+    @Test fun missingRecoveryImageDoesNotStartATextOnlyPlanningLoop()=runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply { planner=true; unsentTypes=2; unavailableHeaders=3 }
+        val (run,harness)=phone.harness("off",false)
+        harness.confirm(run)
+        try { harness.execute(); fail("needs header") }
+        catch (e:CompareHold) { assertEquals("header_unreadable",e.observation) }
+        run.revision++
+        try { harness.execute(); fail("bounded stop") }
+        catch (e:CompareExit) { assertTrue(e.hint.contains("搜索栏")) }
+        assertEquals(0,run.platformMemory.turns)
+        assertEquals(2,phone.actions.count { it==ReadAction.TYPE })
+        assertEquals(0,phone.actions.count { it==ReadAction.SUBMIT })
+    }
+
     @Test fun exhaustedPlannerNeverTypesIntoRestoredEditorsOrRepeatsUnconfirmedActions()=runBlocking {
         for (failure in listOf("editor","echo","submit","budget")) {
             val phone=Replay(Store.JD,Store.TB).apply {
@@ -227,6 +296,23 @@ class CompareHarnessTest {
                 return false
             }
             return super<ComparePort>.openSearch(site,page,entry,q,accepted)
+        }
+        val headers=mutableListOf<Boolean>()
+        var pauseAfterSubmit=false
+        var unavailableHeaders=0
+        override suspend fun submitSearch(site:Store,page:ComparePage,op:ReadAction,q:String,accepted:()->Unit):Boolean {
+            val sent=super<ComparePort>.submitSearch(site,page,op,q,accepted)
+            if (sent && pauseAfterSubmit) {
+                pauseAfterSubmit=false
+                throw CompareHold("滚动","scroll")
+            }
+            return sent
+        }
+        override suspend fun searchHeader(site:Store,p:ComparePage,results:Boolean,q:String):ByteArray? {
+            assertEquals(if (results) "list" else "search",scene)
+            assertEquals("X201",q)
+            headers+=results
+            return if (headers.size<=unavailableHeaders) null else byteArrayOf(1)
         }
         var unsentTypes=0
         var echo=true
@@ -630,6 +716,18 @@ class CompareHarnessTest {
             }
             if (planner && stage=="platform") {
                 plannerHistory=payload.getJSONObject("context").getJSONArray("history")
+                if (scene in setOf("search","list")) {
+                    val ctx=payload.getJSONObject("context")
+                    val isList=scene=="list"
+                    assertEquals(if (isList) "RESULTS" else "EDITOR",ctx.getString("surface"))
+                    assertTrue("SEARCH_HEADER" in ctx.getJSONArray("facts").toString())
+                    assertEquals(1,payload.getJSONArray("crops").length())
+                    assertEquals("reference",payload.getJSONArray("crops").getString(0))
+                    return JSONObject().put("protocol",2).put("ok",true).put("task",payload.getString("task"))
+                        .put("revision",payload.getInt("revision")).put("calls",calls.size)
+                        .put("platformCalls",calls.count { it=="platform" }).put("assessment","VERIFY")
+                        .put("plan",JSONArray(listOf(if (isList) "READ_RESULTS" else "TYPE")))
+                }
                 assertEquals("home",scene)
                 assertEquals("HOME",payload.getJSONObject("context").getString("surface"))
                 assertEquals(0,payload.getJSONArray("crops").length())

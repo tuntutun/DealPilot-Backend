@@ -82,6 +82,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         (SkuEntry.isAdd(it.label) || it.label in setOf("立即购买","选规格")) } && !jdSearchHome
     val searchField get() = nodes.singleOrNull { it.optBoolean("editable") && it.box().bottom < height*.28 }
     val suggestions = cells.any { it.label in setOf("历史搜索","搜索历史","猜你想搜","搜索发现","热门搜索","最近搜索","清空历史") }
+    val emptySearchResults get()=cells.any { it.label.contains("没有找到相关") || it.label.contains("无搜索结果") }
     fun resultQueryMatches(query: String): Boolean? {
         val labels=nodes.filter { it.box().bottom<height*.28 }.mapNotNull { n ->
             val label=label(n)
@@ -92,7 +93,16 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 else -> null
             }?.keyText()?.takeIf { it.isNotBlank() }
         }
-        return if (labels.isEmpty()) null else labels.all { it==query.keyText() }
+        val key=query.keyText()
+        var complete=false
+        for (label in labels) {
+            if (label==key) { complete=true; continue }
+            // A visibly ellipsized prefix is partial evidence, never an exact match.
+            val prefix=label.trimEnd('…','.')
+            if (prefix.length<6 || !key.startsWith(prefix) ||
+                !(label.endsWith("…") || label.endsWith("..."))) return false
+        }
+        return true.takeIf { complete }
     }
     val identity get() = listOf(pkg,window,width,height)
     val selected get() = cells.filter { (it.selected || it.checked == true || it.label.startsWith("已选")) &&
@@ -312,9 +322,13 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     }
 
     /** Bind to a fresh node in the same window, and check its role again immediately before dispatch. */
-    fun rebind(old: ComparePage, n: JSONObject, op: ReadAction, query: String): JSONObject? {
-        if (protected || blocked || identity != old.identity || !state.optBoolean("screenReady") ||
-            old.node(n.optString("ref")) !== n || !globalSearch && op in searchOps) return null
+    fun rebind(old: ComparePage, n: JSONObject, op: ReadAction, query: String,
+               rejected:(String)->Unit={}): JSONObject? {
+        fun refuse(reason:String):JSONObject? { rejected(reason); return null }
+        if (identity!=old.identity) return refuse("window_changed")
+        if (protected || blocked || !state.optBoolean("screenReady")) return refuse("guard")
+        if (old.node(n.optString("ref"))!==n) return refuse("stale_node")
+        if (!globalSearch && op in searchOps) return refuse("not_global")
         if (pkg==Store.JD.pkg && op in setOf(ReadAction.DETAIL,ReadAction.PANEL,ReadAction.FORWARD,ReadAction.BACKWARD)
             && ComparePopup.blocking(this)) return null
         if (op==ReadAction.SEARCH && pkg==Store.JD.pkg) {
@@ -322,7 +336,13 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             val bound=find(op) ?: return null
             return bound.takeIf { BoundButton.same(n,bound) && old.jdEntryPoint(n)!=null && jdEntryPoint(bound)!=null }
         }
-        val live = nodes.singleOrNull { BoundButton.same(n,it) && it.optBoolean("enabled") &&
+        val live = if (op==ReadAction.TYPE || op==ReadAction.FOCUS || op==ReadAction.IME) {
+            val field=searchField
+            if (field==null) return refuse("missing_or_multiple_editors")
+            if (!field.optBoolean("enabled")) return refuse("editor_disabled")
+            if (!SearchInputGuard.sameField(n,field)) return refuse("editor_changed")
+            field
+        } else nodes.singleOrNull { BoundButton.same(n,it) && it.optBoolean("enabled") &&
             it.optBoolean("editable") == n.optBoolean("editable") && it.optBoolean("clickable") == n.optBoolean("clickable") }
             ?: return null
         if (cart && op !in setOf(ReadAction.HOME,ReadAction.FORWARD,ReadAction.BACKWARD)) return null
@@ -357,7 +377,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                     old.find(op) === n && find(op) === live &&
                     (!(submit || op==ReadAction.IME) || field.optString("value")==query &&
                         old.searchField?.optString("value")==query && !field.optBoolean("hintShown")) &&
-                    query.length in 1..60 && SearchInputGuard.stable(old.state,state,live,intent,compare=true)
+                    query.length in 1..60 && SearchInputGuard.stable(old.state,state,live,intent,compare=true,rejected=rejected)
             }
             else -> find(op) === live && old.find(op) === n
         }

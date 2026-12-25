@@ -59,6 +59,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         return Store.entries.firstOrNull { it.pkg == pkg }
     }
 
+    internal fun compareForegroundWindow(site:Store,window:Int):Boolean {
+        if (window<0 || !compareReady()) return false
+        val root=applicationRoot() ?: return false
+        return root.windowId==window && root.packageName?.toString()==site.pkg
+    }
+
     internal fun compareLaunching(run:CompareRun,eventPackage:String):Boolean {
         if (run.step!=CompareStep.OPEN || !run.searchState.awaitingForeground || !compareReady()) return false
         return run.searchState.transientLaunch(eventPackage,applicationRoot()?.packageName?.toString(),

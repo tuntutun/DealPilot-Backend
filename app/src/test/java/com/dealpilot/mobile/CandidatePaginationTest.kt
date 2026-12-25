@@ -94,6 +94,7 @@ class CandidatePaginationTest {
     private fun submitted(site:Store)=planned(site).apply {
         platformPlan=true
         step=CompareStep.SEARCH
+        platformMemory.submission=brief
         searchState.apply { entrySent=true; types=1; readBack=true; submitted=true }
     }
 
@@ -136,6 +137,8 @@ class CandidatePaginationTest {
                     .put("text",query).put("value",query)
                 return ComparePage(state,++frame)
             }
+            override suspend fun submitSearch(site:Store,page:ComparePage,op:ReadAction,q:String,accepted:()->Unit)=
+                act(site,page,op,q=q).also { if (it) accepted() }
             override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
                 assertEquals(query,q)
                 assertEquals(if (actions.size==1) ReadAction.TYPE else ReadAction.SUBMIT,op)
@@ -275,7 +278,13 @@ class CandidatePaginationTest {
             val phone=Results(echo)
             val session=ComparisonSession(r,phone,{ _,_ -> error("unbound results reached model") },{},{})
             try { PlatformLoop(session).execute(); fail("unbound result") }
-            catch (hold:CompareHold) { assertEquals("query_unbound",hold.observation) }
+            catch (hold:CompareHold) {
+                assertNull(echo)
+                assertEquals("header_unreadable",hold.observation)
+            } catch (stop:CompareExit) {
+                assertNotNull(echo)
+                assertTrue(stop.hint.contains("不符"))
+            }
             assertTrue(r.cards.isEmpty() && phone.actions.isEmpty())
         }
     }

@@ -60,6 +60,7 @@ internal interface ComparePort : ReplayPort {
         if (!page(site).sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
         back(site)
     }
+    suspend fun searchHeader(site:Store,p:ComparePage,results:Boolean,q:String):ByteArray?=null
     suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual?=null
     suspend fun openVisual(site:Store,p:ComparePage,visual:SearchVisual,accepted:()->Unit):Boolean=false
     suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean=false
@@ -69,6 +70,8 @@ internal interface ComparePort : ReplayPort {
         throw CompareHold("请回到京东首页后继续")
     }
     suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject? = old.find(op), q: String = ""): Boolean
+    suspend fun submitSearch(site:Store,page:ComparePage,op:ReadAction,q:String,accepted:()->Unit):Boolean =
+        act(site,page,op,q=q).also { if (it) accepted() }
     suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean =
         act(site,page,ReadAction.SEARCH,entry,q).also { if (it) accepted() }
     suspend fun dispatchVisit(site:Store, old:ComparePage, op:ReadAction, node:JSONObject, accepted:()->Unit):Boolean =
@@ -401,6 +404,16 @@ internal class CompareTools(
         } finally { hide(false) }
     }
 
+    override suspend fun searchHeader(site:Store,p:ComparePage,results:Boolean,q:String):ByteArray? {
+        if (q!=query() || !SearchHeader.available(p,results)) return null
+        return capture(site,p,true,recoveryHeader=results) { bitmap,words,mask ->
+            val areas=SearchHeader.areas(p,results,words,mask)
+            if (areas.isEmpty()) return@capture null
+            val region=Box(0,areas.minOf { it.top },p.width,areas.maxOf { it.bottom })
+            SearchVision.maskedHeader(bitmap,region,areas)
+        }
+    }
+
     override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual? {
         if (android.os.Build.VERSION.SDK_INT<34 || !SearchVision.available(site,p)) return null
         return capture(site,p,true,searchWindow=true) { bitmap,lines,mask ->
@@ -521,6 +534,11 @@ internal class CompareTools(
         delay(530)
     }
 
+    override suspend fun submitSearch(site:Store,page:ComparePage,op:ReadAction,q:String,accepted:()->Unit):Boolean {
+        require(op==ReadAction.SUBMIT || op==ReadAction.IME)
+        return actBound(site,page,op,page.find(op),q,accepted)
+    }
+
     override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit) =
         actBound(site,page,ReadAction.SEARCH,entry,q,accepted)
 
@@ -613,10 +631,11 @@ internal class CompareTools(
             if (op==ReadAction.DETAIL && site==Store.JD && query().isNotBlank() &&
                 current.page.resultQueryMatches(query())==false)
                 throw CompareHold("京东搜索词已变，未打开商品","query_unbound")
+            var refusal="node_or_role"
             val fresh = (if (recovery) SearchBinding.rebind(old,n,current.page,op)
                 else if (settling!=null) homeRefresh?.settled(old,n,settling,current.page)
-                else current.page.rebind(old,n,op,q)) ?: run {
-                trace("$op blocked=rebind frame=${current.page.frame}")
+                else current.page.rebind(old,n,op,q) { refusal=it }) ?: run {
+                trace("$op blocked=rebind frame=${current.page.frame} cause=$refusal")
                 if (op==ReadAction.PANEL) trace("sku_picker blocked=rebind before="+
                     SkuEntry.probe(old).reason+" current="+SkuEntry.probe(current.page).reason)
                 if (site==Store.TB && op==ReadAction.SEARCH) {
@@ -674,7 +693,9 @@ internal class CompareTools(
                 view.windowId != old.window || !view.isEnabled || view.isCheckable) return false
             val b = android.graphics.Rect().also { view.getBoundsInScreen(it) }
             val text = listOfNotNull(view.text?.toString(),view.contentDescription?.toString()).distinct().joinToString(" ").take(300)
-            if (fresh.box() != Box(b.left,b.top,b.right,b.bottom) || fresh.optString("text") != text ||
+            val hint=op==ReadAction.TYPE && fresh.optBoolean("hintShown")
+            if (fresh.box() != Box(b.left,b.top,b.right,b.bottom) ||
+                (if (hint) !view.isShowingHintText else fresh.optString("text")!=text) ||
                 service.compareStore() != site) return false
             if (op==ReadAction.SUBMIT && site==Store.JD) {
                 val editor=current.page.searchField ?: return false
@@ -761,9 +782,15 @@ internal class CompareTools(
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
                                     cards:List<Listing>?=null, searchWindow:Boolean=false, cartRow:Boolean=false,
+                                    recoveryHeader:Boolean?=null,
                                     process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
         val cartRead=frames!=null
         fun verify(now:ComparePage) {
+            if (recoveryHeader!=null) {
+                if (!SearchHeader.same(p,now,recoveryHeader,query()))
+                    throw CompareHold("搜索栏已变化，正在重新核对","search_header_changed")
+                return
+            }
             if (searchWindow && !SearchVision.available(store,now))
                 throw CompareHold("搜索入口已变化，请核对首页","navigation_changed")
             if (cards!=null) {

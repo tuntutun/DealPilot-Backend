@@ -807,7 +807,8 @@ class CompareSession:
                         selected = []
                         if response.get('ok'):
                             output = compare_platform.parse_output(response.get('content'))
-                            error = compare_platform.plan_error(output, data['tools'], popup=popup)
+                            error = compare_platform.plan_error(
+                                output, data['tools'], popup=popup, header='SEARCH_HEADER' in data['facts'])
                             if error:
                                 if 'planError' not in data:
                                     self.plan_correction = (self.revision, self.count, stage, data.get('candidate'), error)

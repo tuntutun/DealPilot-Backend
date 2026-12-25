@@ -98,6 +98,50 @@ class CompareRecordedPageTest {
         }
     }
 
+    @Test fun comparisonBindsTheEditorAcrossRotatingHintsButDoesNotOverwriteInput() {
+        val name="jd-search-input-idle-091"
+        val p=fixture(name)
+        val field=requireNotNull(p.searchField)
+        fun changed()=fixture(name).also {
+            it.node("n3")!!.put("text","换一条推荐词")
+            it.node("n1")!!.put("text","")
+        }
+        val next=changed()
+        assertSame(next.searchField,next.rebind(p,field,ReadAction.TYPE,"运动鞋"))
+        for (change in listOf<(ComparePage)->Unit>(
+            { it.searchField!!.put("value","用户刚输入的内容") },
+            { it.searchField!!.put("enabled",false) },
+            { it.node("n3")!!.put("editable",true) },
+            { it.node("n3")!!.put("clickable",true) },
+            { it.node("n3")!!.put("className","Dialog") },
+            { it.state.put("searchScope","SHOP") },
+            { it.state.put("observerEpoch","new") }
+        )) {
+            val unsafe=changed().also(change)
+            assertNull(unsafe.rebind(p,field,ReadAction.TYPE,"运动鞋"))
+        }
+    }
+
+    @Test fun androidHintMayRotateInsideTheFieldButRealInputHasPriority() {
+        fun idle(hint:String,shown:Boolean):ComparePage=fixture("jd-search-input-idle-091").also {
+            it.searchField!!.put("hintShown",shown).put("value",hint).put("text",hint)
+        }
+        val before=idle("推荐甲",true)
+        val old=before.searchField!!
+        assertNotNull(idle("推荐乙",true).rebind(before,old,ReadAction.TYPE,"商品"))
+        assertNull(idle("推荐甲",false).rebind(before,old,ReadAction.TYPE,"商品"))
+        assertNull(idle("用户输入",false).rebind(before,old,ReadAction.TYPE,"商品"))
+    }
+
+    @Test fun ellipsisNeedsVerificationAndAConflictingModelIsNeverAMatch() {
+        val q="Nike HV1488-300 44.5"
+        fun matches(value:String)=screen(Store.TB,1,node("搜索栏内容 "+value,120,125,620)).resultQueryMatches(q)
+        assertEquals(true,matches(q))
+        assertNull(matches("Nike HV1488-300…"))
+        assertEquals(false,matches("Nike HV1488-301…"))
+        assertEquals(false,matches("Nike HV1488-300"))
+    }
+
     @Test fun resultHeaderReadsTheExactSearchTermAndIgnoresClearButton() {
         val p=fixture("jd-results-091")
         assertEquals(true,p.resultQueryMatches("小米手环"))

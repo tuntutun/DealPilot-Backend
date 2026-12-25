@@ -21,6 +21,28 @@ class SearchVisionTest {
                      pixel:(Int,Int)->Int={ _,_ -> -1 })=
         SearchVision.locate(Store.entries.single { it.pkg==p.pkg },p,words,mask,pixel)
 
+    @Test fun recoveryImagesIncludeConflictingSuffixesButExcludeHistoryAndSensitiveText() {
+        val editor=screen(Store.JD,1,node("",105,108,580,72).put("editable",true),
+            node("搜索",740,110,159,62,true),node("搜索历史",180,305))
+        val field=editor.searchField!!.box()
+        val areas=SearchHeader.areas(editor,false,emptyList(),clear)
+        assertTrue(field in areas)
+        assertFalse(areas.any { it.bottom>200 })
+        assertTrue(SearchHeader.areas(editor,false,listOf(Cell("电话",field)),clear).isEmpty())
+        assertTrue(SearchHeader.areas(editor,false,emptyList(),CompareMask(clear.pane,
+            listOf(CompareLayer(1,1,CoverSource.OTHER,field)))).isEmpty())
+        val result=screen(Store.TB,2,node("综合",40,275),node("无搜索结果",120,450))
+        val term=Cell("X201",Box(145,125,296,180))
+        val row=Cell("X201",Box(125,510,336,600))
+        val suffix=Cell("Pro",Box(325,125,383,180))
+        val line=SearchHeader.areas(result,true,listOf(term,suffix,row),clear).single()
+        assertTrue(line.contains(term.rect) && line.contains(suffix.rect))
+        assertFalse(line.overlaps(row.rect))
+        val fallback=SearchHeader.areas(result,true,listOf(row),clear).single()
+        assertFalse(fallback.overlaps(row.rect))
+        assertTrue(SearchHeader.areas(result,true,listOf(Cell("电话",term.rect)),clear).isEmpty())
+    }
+
     @Test fun onlyThePlaceholderCanBeTappedAndTheBindingIsSingleUse() {
         for (site in Store.entries) {
             val p=home(site)
