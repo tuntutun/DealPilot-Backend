@@ -1,0 +1,83 @@
+package com.dealpilot.mobile
+
+import kotlin.math.abs
+
+/** IDs are local to one masked screenshot. The model has no coordinate or submit tool. */
+internal data class PickerFrame(
+    val page:ComparePage, val crop:ByteArray, val words:List<String>, val options:List<Cell>,
+    val footer:Cell?, val sku:String?, val unavailable:Boolean, val panel:Boolean,
+    val highlights:List<Int>, val modelSelection:String?=null
+) {
+    fun option(id:Int)=options.getOrNull(id-1)
+    fun samePanel(next:PickerFrame)=panel && next.panel && page.identity==next.page.identity &&
+        sku==next.sku && unavailable==next.unavailable && footer?.label==next.footer?.label
+    val selected get()=highlights.map { options[it].label }.sorted()
+    fun evidence()=(selected+listOfNotNull(modelSelection)).distinct()
+    fun sameView(next:PickerFrame)=samePanel(next) && selected==next.selected &&
+        options.map { it.label }.sorted()==next.options.map { it.label }.sorted()
+    fun sameButton(next:PickerFrame):Boolean {
+        val a=footer ?: return false
+        val b=next.footer ?: return false
+        return !unavailable && evidence().isNotEmpty() && sameView(next) && a.rect.overlaps(b.rect) && SkuEntry.isAdd(a.label) &&
+            options.isNotEmpty() && abs(a.x-b.x)<page.width/40 && abs(a.y-b.y)<page.height/60
+    }
+}
+
+internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false)
+internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val chosen:PickerFrame) {
+    val labels=moves.mapNotNull { it.label }.distinct()
+}
+
+internal object VisualPicker {
+    private val noStock=Regex("该地区无货|当前地区无货|无货订购|到货后?通知|库存不足|已售罄|^无货$|^缺货$|暂时无货|已下架")
+    private val excluded=Regex("通知|无货|缺货|订购|购物|加车|返回|关闭|取消|收起|地址|运费|配送|数量|限购|赠品|服务|保障|安装|换新|更多|尺码表|选择尺码|说明|详情|店铺|首页|客服|推荐|适合|编号|价格|[¥￥]|已选|^[-+×＋－−]$")
+    private val serial=Regex("""(?:编号|商品编码|SKU)[：:\s]*([0-9]{6,20})""",RegexOption.IGNORE_CASE)
+    private val privateText=Regex("www[.]|登录|密码|人脸识别|滑块|验证码",RegexOption.IGNORE_CASE)
+    private fun safe(s:String)=ComparePage.safeText(s) && s.none(Char::isISOControl) &&
+        !privateText.containsMatchIn(s)
+    fun readable(p:ComparePage)=p.state.optBoolean("screenReady") && !p.isCartSurface() && !p.resultsHeader &&
+        !p.protected && !p.blocked && !p.state.optBoolean("protectedShop") && !SkuEntry.directResult(p)
+    fun area(p:ComparePage)=Box(0,p.height/10,p.width,p.height*96/100)
+    fun frame(p:ComparePage,lines:List<Cell>,image:ByteArray,pixel:(Int,Int)->Int):PickerFrame {
+        val bounds=area(p)
+        val rows=lines.filter { bounds.contains(it.rect) && it.rect.width>0 && it.rect.height>0 }.sortedBy { it.y }
+        val h=p.height
+        val w=p.width
+        val footer=rows.singleOrNull { it.y>h*.81 && SkuEntry.isAdd(it.label) }
+        val headings=rows.filter { ComparePage.heading.matches(it.label.replace(" ","")) && it.y<h*.88 }
+        val sku=rows.firstNotNullOfOrNull { serial.find(it.label)?.groupValues?.get(1) }
+        val stop=rows.any { it.label.contains("加入购物车成功") || it.label.contains("已加入购物车") ||
+            it.label in setOf("去结算","支付","确认购买","提交订单","去支付","同意并继续") }
+        val unavailable=rows.any { noStock.containsMatchIn(it.label) }
+        val panel=readable(p) && !stop && (SkuEntry.opened(p) ||
+            (headings.isNotEmpty() || sku!=null) && (footer!=null || unavailable ||
+                rows.any { it.y>h*.81 && it.label in setOf("确定","确认") }) &&
+                rows.none { it.y>h*.81 && GuidedSurface.namedCartControl(it.label) })
+        val choices=rows.filter { c ->
+            c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
+                headings.any { it.y<c.rect.top } && c !in headings && c.label.length in 1..48 &&
+                safe(c.label) && !excluded.containsMatchIn(c.label) &&
+                c.label.any(Char::isLetterOrDigit) && rows.none { it!==c && it.rect.overlaps(c.rect) &&
+                    (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label)) }
+        }.take(60)
+        // Compare chip emphasis across fresh frames, not advertisements or countdown pixels.
+        val highlights=choices.mapIndexedNotNull { i,c ->
+            val r=c.rect
+            var accent=0
+            for (y in maxOf(0,r.top-h/80)..minOf(h-1,r.bottom+h/80) step 3)
+                for (x in maxOf(0,r.left-w/40)..minOf(w-1,r.right+w/40) step 3) {
+                    val rgb=pixel(x,y)
+                    if ((rgb shr 16 and 255)-(rgb shr 8 and 255)>75) accent++
+                }
+            i.takeIf { accent>10 || p.chosen(c.label) }
+        }
+        return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
+            choices,footer,sku,unavailable,panel,highlights)
+    }
+    fun rebound(old:PickerFrame,fresh:PickerFrame,label:String):Cell? {
+        if (!old.samePanel(fresh)) return null
+        val a=old.options.singleOrNull { it.label==label } ?: return null
+        return fresh.options.singleOrNull { it.label==label }?.takeIf { a.rect.overlaps(it.rect) &&
+            abs(a.x-it.x)<old.page.width/40 && abs(a.y-it.y)<old.page.height/60 }
+    }
+}

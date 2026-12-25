@@ -154,8 +154,8 @@ internal object CompareImages {
         return strip
     }
 
-    fun crop(image: Bitmap, region: Box, words: List<Cell>, limit: Int=760,toolbar:Boolean=false): ByteArray {
-        if (region.width < 30 || region.height < 30 || region.height > image.height*.68 ||
+    fun crop(image: Bitmap, region: Box, words: List<Cell>, limit: Int=760,toolbar:Boolean=false,picker:Boolean=false): ByteArray {
+        if (region.width < 30 || region.height < 30 || region.height > image.height*(if (picker) .88 else .68) ||
             region.top < image.height*.023 || (!toolbar && region.bottom > image.height*.965) ||
             (toolbar && (region.top<image.height*.68 || region.height>image.height/8)) ||
             !Box(0,0,image.width,image.height).contains(region))

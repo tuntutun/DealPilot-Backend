@@ -66,16 +66,42 @@ internal object CandidateBinding {
             .map { price.replace(it.label.trim(),"").trim() }.filter(String::isNotEmpty).sorted()
     }
 
-    // Normalize standalone live counters only. Keep titles, model numbers, merchant
-    // and variant text even when present alongside a price or sales count.
-    private val liveCounter=Regex("""(?:距(?:结束|开抢|活动结束)还?剩?|倒计时|剩余|还剩)?\s*\d{1,3}[:：]\d\d(?:[:：]\d\d)?(?:[.]\d+)?|(?:倒计时|剩余|还剩)\s*\d+\s*秒?|(?:已售|月销|销量|已抢|已拼)\s*[\d.]+[万千亿]?\+?[件笔单]?|[\d.]+[万千亿]?\+?人(?:付款|已购|购买|在看|收藏|加购)""")
-    fun sameEntryProduct(before:ComparePage,after:ComparePage):Boolean {
-        val a=productLabels(before)
-        val b=productLabels(after)
-        if (a==b) return true
-        val stable=a.filterNot(liveCounter::matches)
-        return stable.isNotEmpty() && stable==b.filterNot(liveCounter::matches)
+    // A model turn may span a carousel change, a promotion or a split timer.
+    // Check only identity evidence, never an inventory of all rendered strings.
+    private fun identityRows(p:ComparePage):List<Cell> {
+        val end=minOf(productEnd(p.cells,p.height),p.height*9/10)
+        return p.cells.filter { it.y<end && it.label.isNotBlank() }
     }
+
+    fun entryChange(before:ComparePage,after:ComparePage):String? {
+        if (before.identity!=after.identity) return "window"
+        val a=identityRows(before)
+        val b=identityRows(after)
+        fun shops(rows:List<Cell>)=rows.map { it.label }.filter(ComparePage.shopName::matches).map(::shopKey).toSet()
+        if (shops(a)!=shops(b)) return "shop"
+        // Only use product text, not a numeric fragment, clock or promotional copy.
+        fun titles(rows:List<Cell>)=rows.filter { c ->
+            c.y>before.height/8 && !c.selected && c.checked==null &&
+                !ComparePage.shopName.matches(c.label) && !decoration.containsMatchIn(c.label) &&
+                (c.label.count(Char::isLetter)>=2 && c.label.length>=5 || modelHints(c.label).isNotEmpty())
+        }
+        val left=titles(a)
+        val right=titles(b)
+        fun codes(rows:List<Cell>)=rows.flatMap { modelHints(it.label) }.toSet()
+        val old=codes(left)
+        val now=codes(right)
+        if (old!=now) return "model"
+        if (old.isNotEmpty()) return null
+        // Detect a replaced model-less title at the same position. A reflow
+        // or an unrelated label appearing elsewhere does not veto a tap.
+        fun title(c:Cell)=price.replace(c.label,"").keyText()
+        val anchor=left.maxByOrNull { title(it).length }
+        if (anchor!=null && right.none { title(it)==title(anchor) } &&
+            right.any { it.rect.overlaps(anchor.rect) && title(it)!=title(anchor) }) return "title"
+        return null
+    }
+    private val decoration=Regex("优惠|失效|销量|已售|月销|倒计时|[:：]\\d{2}|补贴|限时|还剩|人看过|人已买|人付款|评价|领券|到手价|已选|运费|配送|满减|促销")
+    fun sameEntryProduct(before:ComparePage,after:ComparePage)=entryChange(before,after)==null
 
     fun inspect(wanted:Listing,p:ComparePage,ocr:List<Cell> = emptyList()):Evidence {
         if (!p.detail || p.isCartSurface() || p.blocked || p.protected || p.resultsHeader ||

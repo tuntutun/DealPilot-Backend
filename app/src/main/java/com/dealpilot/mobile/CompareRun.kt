@@ -70,6 +70,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         return true
     }
 
+    var visualPicker=false
+        private set
     var detailPicker=false
         private set
     val allowPlainPicker get() = detailPicker && replay?.priceVerified==true && when (replay?.add) {
@@ -96,6 +98,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         cartVision=toolPlan && reply.optInt("cartVision")==1
         skuVision=cartVision && reply.optInt("skuVision")==1
         detailPicker=skuVision && reply.optInt("detailPicker")==1
+        visualPicker=detailPicker && reply.optInt("visualPicker")==1
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
@@ -160,7 +163,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     fun skip(reason: String) {
         check(canSkip)
         replay?.apply {
-            plan=null; proof=null; viaPicker=false; plainPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
+            visual=null; plan=null; proof=null; viaPicker=false; plainPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
             labels=emptyList(); note="未加购"
         }
         lastSkip = "第${index+1}件，$reason"

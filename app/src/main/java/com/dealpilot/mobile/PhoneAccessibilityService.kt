@@ -306,6 +306,25 @@ class PhoneAccessibilityService : AccessibilityService() {
         return accepted
     }
 
+    internal suspend fun scrollPicker(track:Box,guard:()->Unit,onDispatch:()->Unit):Boolean {
+        require(track.width==2 && track.height>0)
+        guard()
+        val path=Path().apply { moveTo(track.x.toFloat(),track.bottom.toFloat())
+            lineTo(track.x.toFloat(),track.top.toFloat()) }
+        return withTimeout(2000) { suspendCancellableCoroutine { continuation ->
+            val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
+            val sent=dispatchGesture(gesture,object: GestureResultCallback() {
+                override fun onCompleted(gestureDescription:GestureDescription?) {
+                    if (continuation.isActive) continuation.resume(true)
+                }
+                override fun onCancelled(gestureDescription:GestureDescription?) {
+                    if (continuation.isActive) continuation.resume(false)
+                }
+            },null)
+            if (sent) onDispatch() else if (continuation.isActive) continuation.resume(false)
+        } }
+    }
+
     private suspend fun dispatchCompareMark(arrow: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
         guard()
         val path=Path().apply { moveTo(arrow.x.toFloat(),arrow.y.toFloat()) }

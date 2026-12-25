@@ -46,6 +46,22 @@ class SkuEntryTest {
         }
     }
 
+    @Test fun dynamicFragmentsDoNotCancelEitherStoresRealPickerBinding() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            fun detail(value:String,shop:String="跑鞋旗舰店",name:String="耐克网球鞋 HV1488-300")=
+                screen(site,1,node(name,50,1100,820),node(shop,50,860),node(value,120,1670,700),
+                    node("购物车",50,1830,110,88,true),node("加入购物车",230,1830,360,90,true),
+                    node("立即购买",600,1830,365,90,true)).forPicker(true)
+            val old=detail("52")
+            val button=requireNotNull(SkuEntry.picker(old))
+            for (live in listOf(detail("51"),detail("优惠提醒 13:30:51"),detail("刚刚有两人浏览了此商品")))
+                assertNotNull(live.rebind(old,button,ReadAction.PANEL,""))
+            assertNull(detail("52",shop="另一家专营店").rebind(old,button,ReadAction.PANEL,""))
+            assertNull(detail("52",name="耐克网球鞋 HV1488-100").rebind(old,button,ReadAction.PANEL,""))
+            assertFalse(CandidateBinding.sameEntryProduct(detail("1",name="男款缓震跑鞋"),detail("1",name="女款训练鞋子")))
+        }
+    }
+
     @Test fun ordinaryEntryRespectsTaskScopeAndServerCapabilities() {
         val journal=object:ReplayJournal {
             override fun store(operation:String,site:Store,kind:String)=error("unexpected write")

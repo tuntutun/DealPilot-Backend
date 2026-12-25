@@ -10,6 +10,7 @@ internal interface ReplayJournal {
 }
 
 internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "") {
+    var visual:PickerRoute?=null
     var viaPicker=false
     var plainPicker=false
     var pickerPending=false
@@ -56,7 +57,7 @@ internal data class Inventory(val mark: CartMark?, val selected: Int?, val absen
 internal data class DetailProof(val window: Int, val shop: String, val item: String)
 internal data class ReplaySheet(val window: Int, val shop: String, val item: String, val options: List<String>,
                                 val selected: List<String>, val qty: Int, val add: Box, val proof: DetailProof?,
-                                val fromPicker:Boolean=false)
+                                val fromPicker:Boolean=false,val visual:PickerFrame?=null)
 
 /** Final confirmation and check operations use a single-use permit. */
 internal interface ReplayPort {
@@ -113,6 +114,19 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     private fun isCart(p: ComparePage) = p.cart || p.headedCart || p.state.optBoolean("cartHeaderCandidate")
 
     private suspend fun cart() {
+        val route=replay.visual
+        if (route!=null && r.step==CompareStep.INVENTORY) {
+            val now=ui.page(site)
+            if (!isCart(now) && now.window==route.chosen.page.window) {
+                val visible=ui.readPicker(site,now)
+                if (visible!=null && route.chosen.sameView(visible)) {
+                    log("cart_entry close_visual_sheet window="+now.window)
+                    ui.back(site)
+                } else if (!now.detail || !now.belongs(wanted)) {
+                    throw CompareHold("请核对当前规格窗，未返回其他页面")
+                }
+            }
+        }
         var p=ui.readCartEntry(site,log)
         if (isCart(p)) return
         if (p.sheet && !p.inlineSpecs) {
@@ -272,6 +286,57 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         }
     }
 
+    private suspend fun restoreVisual(route:PickerRoute) {
+        if (!replay.canAdd || !replay.viaPicker || replay.locked)
+            throw CompareExit("规格或授权未确认，未加购")
+        val first=ui.next(site)
+        if (SkuEntry.directResult(first) && replay.pickerPending) inspectPickerOutcome()
+        var frame=ui.readPicker(site,first)
+        if (frame==null || !frame.panel) {
+            if (replay.pickerPending) inspectPickerOutcome()
+            throw CompareHold("未能重新打开规格窗，未重复点击")
+        }
+        replay.sheetSeen()
+        replay.pickerWindow=first.window
+        replay.window=first.window
+        for (move in route.moves) {
+            val current=requireNotNull(frame)
+            if (current.unavailable && current.sku!=null && current.sku==route.chosen.sku)
+                throw CompareNext("目标规格已无货")
+            if (current.sameView(route.chosen)) break
+            // Never blindly replay a stale position. The same selected SKU may be
+            // preserved when returning, so skipped choices require another audit.
+            if (move.label!=null && current.sku!=null && current.sku==route.chosen.sku) continue
+            if (move.label!=null && current.options.none { it.label==move.label })
+                throw CompareHold("刚才的规格已不可见，未选择替代项")
+            if (!ui.movePicker(site,move.copy(before=current))) throw CompareHold("规格选项变化，未加购")
+            kotlinx.coroutines.delay(680)
+            frame=ui.readPicker(site,ui.next(site))
+            if (frame==null || frame.page.window!=first.window || !frame.panel)
+                throw CompareHold("未确认重新选择的规格")
+        }
+        val observed=requireNotNull(frame)
+        // Reuse a visual selection only for the same concrete SKU and visible option.
+        // The independent pre-add model must still confirm the live screen.
+        val label=route.chosen.modelSelection?.takeIf { name ->
+            observed.sku!=null && observed.sku==route.chosen.sku &&
+                observed.options.singleOrNull { it.label==name }!=null
+        }
+        val fresh=observed.copy(modelSelection=label)
+        if (fresh.unavailable) throw CompareNext("目标规格无货，未加购")
+        if (route.chosen.sku!=null && fresh.sku!=route.chosen.sku)
+            throw CompareHold("商品编号与选定的规格不一致，未加购")
+        if (SkuEntry.opened(fresh.page)) {
+            val native=fresh.page.binding(wanted,replay.labels,replay.proof,true)
+            if (native!=null) return audit(native,ProductRead(fresh.crop,fresh.words))
+        }
+        val button=fresh.footer ?: throw CompareHold("没有看到明确的加入购物车按钮")
+        if (fresh.evidence().isEmpty() || fresh.options.isEmpty() || !SkuEntry.isAdd(button.label)) throw CompareHold("未确认规格和加购按钮")
+        val sheet=ReplaySheet(first.window,wanted.shop,wanted.item,replay.labels,
+            fresh.evidence(),r.qty,button.rect,replay.proof,true,fresh)
+        audit(sheet,ProductRead(fresh.crop,fresh.words))
+    }
+
     suspend fun restore() {
         status("正在${site.title}选规格和${r.qty}${r.unit}")
         var p=ui.page(site)
@@ -279,8 +344,14 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             ui.back(site)
             p=ui.page(site)
         }
+        val visual=replay.visual
+        if (visual!=null && replay.pickerWindow!=null) {
+            if (replay.pickerWindow!=p.window) throw CompareHold("规格窗口已变化，未重复点击")
+            return restoreVisual(visual)
+        }
         if (!replay.replanOptions || replay.pickerWindow!=p.window) replay.pickerWindow=null
-        if (replay.viaPicker && (!p.sheet || p.inlineSpecs)) {
+        if (replay.viaPicker && (visual!=null || !p.sheet || p.inlineSpecs)) {
+            if (visual!=null && p.identity!=visual.detail.identity) throw CompareHold("返回的商品窗口已变化")
             if (!r.cartVision || !p.belongs(wanted)) throw CompareHold("请核对刚才的商品和店铺")
             replay.proof=p.detailProof(wanted)
             val requirement=replay.pickerRequirement
@@ -295,6 +366,10 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
                 throw CompareExit("当前款式不在加购授权内，未再次点击")
             status("正在重新展开"+site.title+"规格")
             if (!ui.act(site,p,ReadAction.PANEL,picker)) throw CompareHold("规格入口已变化，未点击")
+            if (visual!=null) {
+                replay.pickerWindow=p.window
+                return restoreVisual(visual)
+            }
             p=if (replay.pickerPending) pickerLanding() else ui.waitPage(site,SkuEntry::opened)
             if (!SkuEntry.opened(p)) throw CompareHold("规格窗尚未确认，未重复点击","picker_pending")
             replay.sheetSeen()
@@ -339,10 +414,14 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             throw CompareHold("请露出店名、商品、已选规格、件数和「加入购物车」按钮")
         }
         if (sheet.window!=replay.window) throw CompareHold("商品窗口已更换，未加购")
+        audit(sheet,ui.product(site,current))
+    }
+
+    private suspend fun audit(sheet:ReplaySheet,product:ProductRead) {
+        if (r.calls>=10 || r.clock.remaining<12000) throw CompareExit("剩余识别次数或时间不足以复核，未加购")
         status("正在复核${site.title}实际选中的${wanted.specs.joinToString(" ")} · ${r.qty}件")
-        val product=ui.product(site,current)
-        val context=JSONObject().put("source",r.selection).put("plan",replay.plan).put("qty",current.qty)
-            .put("candidate",r.candidate!!.getInt("id")).put("selected",JSONArray(current.selected))
+        val context=JSONObject().put("source",r.selection).put("plan",replay.plan).put("qty",sheet.qty)
+            .put("candidate",r.candidate!!.getInt("id")).put("selected",JSONArray(sheet.selected))
             .put("visible",JSONArray(product.words))
         val answer=request("compare_vision",r.token().put("stage","preadd").put("context",context)
             .put("crops",JSONArray(listOf(r.reference,ui.encode(product.crop)))))
@@ -357,7 +436,11 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             if (replay.add!="near") throw CompareNext("实际为近似款，未加购")
             replay.plan!!.put("match","near").put("equivalent",false)
         }
-        if (ui.page(site).binding(wanted,replay.labels,replay.proof,fromPicker)!=sheet) throw CompareHold("复核后选择已变，未加购")
+        val fresh=ui.page(site)
+        val visual=sheet.visual
+        val unchanged=if (visual==null) fresh.binding(wanted,replay.labels,replay.proof,sheet.fromPicker)==sheet
+            else ui.readPicker(site,fresh)?.let(visual::sameButton)==true
+        if (!unchanged) throw CompareHold("复核后选择已变，未加购")
         status("正在把${r.qty}件商品加入${site.title}购物车")
         once("add",audit) { ui.addOne(site,wanted,sheet) }
     }

@@ -57,7 +57,14 @@ class CandidateLandingTest {
         late.visit.verifyLanding(screen(Store.JD,2,node("选规格",10,1400)))
         assertFalse(late.refresh(1520,0))
         assertFalse(shifted().refresh(1500,0,2))
-        assertFalse(shifted().refresh(1700,0))
+        assertFalse(shifted().refresh(1917,0))
+        // ee77dc64ac, candidate 2. One layout pixel then a zero-delta callback 480 ms later.
+        val actual=confirmed()
+        assertTrue(actual.refresh(422,0))
+        assertTrue(actual.refresh(800,1))
+        assertTrue(actual.refresh(1280,0))
+        actual.visit.verifyLanding(screen(Store.JD,2,node("加入购物车",230,1740)))
+        assertFalse(actual.refresh(1290,0))
     }
 
     @Test fun task95bcc6a5e6ZeroDeltaInTheNewJdDetailAt573ms() {

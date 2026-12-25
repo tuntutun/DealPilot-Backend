@@ -153,6 +153,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             }
         } catch (e:CompareNext) {
             if (!run.canSkip) throw CompareHold(e.hint)
+            // Anonymous sheets are invisible to the normal detail/list back loop.
+            if (run.replay?.visual!=null && run.step in setOf(CompareStep.PANEL,CompareStep.RESTORE)) {
+                val current=ui.next(target)
+                val replay=requireNotNull(run.replay)
+                if (current.window==replay.window && ui.readPicker(target,current)?.panel==true) ui.back(target)
+            }
             log("candidate_result id="+run.candidate?.optInt("id")+" result=skip")
             run.skip(e.hint)
             log("skip "+run.lastSkip)
@@ -306,7 +312,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 run.replay?.pending?.isNotBlank()==true || p.state.optBoolean("truncated") ||
                 !p.state.optBoolean("screenReady") || p.state.optBoolean("protectedShop") ||
                 ComparePopup.blocking(p) || !sameEvidence(page,p) ||
-                CandidateBinding.productLabels(page)!=CandidateBinding.productLabels(p))
+                !CandidateBinding.sameEntryProduct(page,p))
                 throw CompareHold("当前商品已变化，请确认后继续","identity_stale")
         }
         checkPage(page)
@@ -406,11 +412,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             guard(fresh)
             if (page.identity!=fresh.identity) throw CompareHold("商品窗口已变化，未点击","entry_window")
             val verdict=result?.optString("verdict").orEmpty()
+            val changed=CandidateBinding.entryChange(page,fresh)
             val retry=when {
                 result==null -> "scroll"
                 action=="REOBSERVE" -> if (verdict.isEmpty()) "invalid" else "requested"
                 !sameEvidence(page,fresh) -> "selection"
-                !CandidateBinding.sameEntryProduct(page,fresh) -> "product"
+                changed!=null -> "changed_$changed"
                 probe.reason!=SkuEntry.probe(fresh).reason ||
                     options!=choices(fresh) -> "controls"
                 else -> "none"
@@ -465,6 +472,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 page=session.resolveJdPopup(ui.next(target))
                 continue
             }
+            if (picker && run.visualPicker && inspectPicker(fresh,tag)) return
             val landing=if (replay.pickerPending) engine.pickerLanding()
                 else ui.waitPage(target) { ComparePopup.blocking(it) || SkuEntry.opened(it) }
             run.visit.cancelLanding()
@@ -575,7 +583,123 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         visit.guard()
     }
 
+    // Start with the screenshot immediately after a successful dispatch.
+    // Native sheet recognition is optional, including for anonymous WebViews.
+    private suspend fun inspectPicker(detail:ComparePage,tag:String):Boolean {
+        val replay=requireNotNull(run.replay)
+        val revision=run.revision
+        val moves=mutableListOf<PickerMove>()
+        var previous:PickerMove?=null
+        var window:Int?=null
+        val goal=product.specs.joinToString(" ")
+        repeat(6) { index ->
+            val page=ui.next(target)
+            run.visit.verifyLanding(page)
+            if (SkuEntry.directResult(page) && replay.pickerPending) engine.inspectPickerOutcome()
+            if (window!=null && page.window!=window) throw CompareHold("规格窗口已切换，停止选择")
+            val frame=ui.readPicker(target,page) ?: return false
+            val last=previous
+            val unchanged=last!=null && last.before.sameView(frame)
+            if (unchanged && last.label==null && !last.alternate) {
+                val retry=PickerMove(frame,null,true)
+                if (!ui.movePicker(target,retry)) throw CompareHold("未能滚动规格窗")
+                previous=retry
+                moves[moves.lastIndex]=retry
+                delay(640)
+                return@repeat
+            }
+            if (unchanged && last?.alternate==true) throw CompareHold("规格已滑到底，未找到 $goal")
+            status(target.title+" · 正在看规格窗和库存\n目标 "+goal)
+            val context=JSONObject().put("id",run.candidate!!.getInt("id"))
+                .put("visible",JSONArray(frame.words)).put("options",JSONArray(frame.options.map { it.label }))
+                .put("picked",JSONArray(moves.mapNotNull { it.label }))
+            val result=run.observeCurrent(page) { model("sku_view",context,listOf(ui.encode(frame.crop))) }
+            if (revision!=run.revision || run.interrupted || run.pause.isNotBlank() || run.step!=CompareStep.NEXT ||
+                replay.locked || run.written) throw CompareHold("比价状态已改变")
+            val action=result?.optString("action") ?: "REOBSERVE"
+            log("sku_view $tag turn="+(index+1)+" action=$action options="+frame.options.size+
+                " panel="+frame.panel+" unavailable="+frame.unavailable)
+            if (action=="OTHER" || action=="REOBSERVE" || !frame.panel) {
+                if (SkuEntry.opened(page) && window==null && action!="OTHER") return false
+                if (index==0 && action!="OTHER") return@repeat
+                if (replay.pickerPending) engine.inspectPickerOutcome()
+                if (window!=null) throw CompareHold("未能确认当前规格选项，已停止点击")
+                return false
+            }
+            // A screenshot and the model both saw the sheet. The first tap did not add.
+            window=page.window
+            replay.sheetSeen()
+            run.visit.cancelLanding()
+            when (action) {
+                "OUT" -> {
+                    val current=ui.readPicker(target,ui.next(target))
+                    if (current==null || !frame.sameView(current)) throw CompareHold("库存变化，正在等待重新核对")
+                    status("$goal · 当前无货，继续看下一件")
+                    ui.back(target)
+                    throw CompareNext("$goal 当前无货或不可选")
+                }
+                "READY" -> {
+                    if (frame.unavailable) {
+                        val check=ui.readPicker(target,ui.next(target))
+                        if (check==null || !frame.sameView(check)) throw CompareHold("库存刚刚变化，请重新核对")
+                        ui.back(target)
+                        throw CompareNext("$goal 当前无货")
+                    }
+                    val chosen=frame.option(requireNotNull(result).optInt("option"))?.label
+                    replay.visual=PickerRoute(detail,moves.toList(),frame.copy(modelSelection=chosen))
+                    replay.window=page.window
+                    status("已选规格，正在复核 $goal")
+                    log("sku_opened $tag picker=true visual=true window="+page.window)
+                    return true
+                }
+                "PICK","SCROLL" -> {
+                    val label=if (action=="PICK") requireNotNull(result).optInt("option").let { id ->
+                        frame.option(id)?.label ?: throw CompareHold("未找到对应规格选项")
+                    } else null
+                    if (label!=null && moves.any { it.label==label }) throw CompareHold("选中状态未更新，未重复点 $label")
+                    val move=PickerMove(frame,label)
+                    status(if (label==null) "正在规格窗内向下找 $goal" else "正在选择 $label，随后核对库存")
+                    if (!ui.movePicker(target,move)) throw CompareHold("当前规格位置已变化，未误点其他选项")
+                    previous=move
+                    moves+=move
+                    delay(680)
+                }
+                else -> throw CompareHold("规格判断无效，未点击")
+            }
+        }
+        throw CompareHold("本次未选齐 $goal，已停止继续滚动")
+    }
+
+    private suspend fun planVisual(route:PickerRoute) {
+        val replay=requireNotNull(run.replay)
+        val listing=current().listing
+        val frame=route.chosen
+        val controls=JSONArray(frame.options.mapIndexed { i,c ->
+            JSONObject().put("id",i+1).put("label",c.label).put("selected",c.label in frame.evidence())
+        })
+        val context=JSONObject().put("source",product.evidence()).put("candidate",run.candidate)
+            .put("title",listing.title).put("shop",listing.shop).put("visible",JSONArray(frame.words))
+            .put("controls",controls)
+        val decision=run.observeCurrent(frame.page) {
+            turn("panel",context,listOf(product.reference,ui.encode(frame.crop)),false)
+        } ?: throw CompareHold("规格正在滚动，尚未确认")
+        if (decision.readAgain) throw CompareNext("未能确认已选规格")
+        val item=decision.result
+        val refreshed=ui.readPicker(target,ui.next(target))
+        if (refreshed==null || !frame.sameView(refreshed)) throw CompareHold("已选规格变化，未确认加购")
+        if (item.optString("match")=="skip" || CompareResult.conflicts(product.specs,item.specs()))
+            throw CompareNext(item.optString("reason","目标规格不匹配"))
+        if (item.optString("shop").isBlank()) item.put("shop",listing.shop)
+        if (listing.shop.isBlank() || CandidateBinding.shopKey(item.optString("shop"))!=CandidateBinding.shopKey(listing.shop) ||
+            item.optString("item").keyText().length<2 || item.specs().isEmpty()) throw CompareNext("商品、店铺或规格未核对")
+        replay.plan=item
+        replay.labels=route.labels.ifEmpty { item.specs() }
+        log("panel_result visual=true match="+item.optString("match")+" options="+route.labels.size)
+        status("已核对 "+item.specs().joinToString(" ")+"，正在查购物车")
+    }
+
     private suspend fun panel(extra:Bound?=null) {
+        run.replay?.visual?.let { return planVisual(it) }
         val listing=current().listing
         val resumed=run.visit.detailSent && run.visit.sentRevision!=run.revision
         val first=extra ?: resumedSheet ?: if (resumed) recoverCandidate(listing) else Bound(session.resolveJdPopup(ui.page(target)))
@@ -610,7 +734,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             val fresh=session.resolveJdPopup(ui.next(target))
             if (p.identity!=fresh.identity || !canInspectDetail(fresh) || !fresh.sheet ||
                 !CandidateBinding.sameEntryProduct(p,fresh) ||
-                decision!=null && (!sameEvidence(p,fresh) || CandidateBinding.anchors(p)!=CandidateBinding.anchors(fresh)))
+                decision!=null && (!sameEvidence(p,fresh)))
                 throw CompareHold("规格页已变化，未补读","candidate_window_changed")
             status("正在补读当前商品的规格")
             return panel(Bound(fresh,readCandidate(fresh,recovering=true,forceOcr=true)))
