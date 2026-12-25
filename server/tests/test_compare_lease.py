@@ -208,9 +208,11 @@ class LeaseTest(unittest.TestCase):
         row, product = self.source()
         row.update(title='小米1…', rowSpec='白色 512GB', selected=['白色', '512GB'])
         product.update(name='小米1', item='小米1', query='小米1', specs=row['selected'],
-                       modelKnown=False, nextAction='CONFIRM')
+                       modelKnown=False, nextAction='CONFIRM', styleConfirmed=True)
+        self.token.update(cartVision=1)
         reply = self.vision('selection', 0, row, product)
         self.assertEqual(('小米 白色 512GB', False), (reply['result']['query'], reply['result']['modelKnown']))
+        self.assertNotIn('styleConfirmed', reply['result'])
         self.assertEqual(1, self.ark.answer.call_count)
         self.assertIsNone(self.session.retry_row)
 
@@ -822,16 +824,85 @@ class LeaseTest(unittest.TestCase):
         self.assertIn('摘要近照', prompt)
         self.assertNotIn('点开灰色规格箭头后的面板', prompt)
 
-    def visual_candidate(self, priced=False):
-        self.admit()
+    def visual_candidate(self, priced=False, candidates=1, **admission):
+        self.admit(**admission)
         self.token.update(cartVision=1)
         item = self.vision('selection', 0, *self.source())['result']
         quote = dict(step='OPEN', seq=1, firstCents=5000, firstAt=1) if priced else {}
         self.assertTrue(self.control('target', 1, checkpoint=quote)['ok'])
         card = dict(title='X201 跑鞋', shop='运动旗舰店')
         pick = dict(id=1, match='near', needsEvidence=True, evidence='X201', reason='待核')
-        rank = self.vision('rank', 1, dict(source=item, cards=[dict(id=1, **card)]), dict(items=[pick]))
+        cards = [dict(id=i+1, **card) for i in range(candidates)]
+        rank = self.vision('rank', 1, dict(source=item, cards=cards),
+                           dict(items=[dict(pick, id=c['id']) for c in cards]))
         return dict(source=item, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+
+    def test_picker_allowance_is_earned_only_by_admitted_reads_and_survives_resume(self):
+        for bad in (True, '4', 5, -1):
+            self.assertFalse(self.admit(pickerReadBudget=bad)['ok'])
+        self.assertFalse(self.admit(mode='cartSku', pickerReadBudget=4)['ok'])
+        self.visual_candidate(priced=True, candidates=2, pickerReadBudget=4)
+        self.assertEqual((11, 0, 4), (self.session.call_limit, self.status()['pickerReads'],
+                                       self.status()['pickerReadBudget']))
+        ctx = dict(id=1, visible=[], options=['黑色'], picked=[])
+        read = dict(action='READY', option=1)
+        for invalid in (1, 'true', None):
+            reply = self.vision('sku_view', 1, dict(ctx, stockConflict=invalid), read, 1)
+            self.assertEqual('scope', reply['error'])
+        self.assertEqual(0, self.status()['pickerReads'])
+        reply = self.vision('sku_view', 1, dict(ctx, stockConflict=True), read, 1)
+        self.assertEqual((1, read), (reply['pickerReads'], reply['result']))
+        self.assertIn('当前选中目标规格', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertEqual(1, self.control('resume', 3)['pickerReads'])
+        for n in range(2, 6):
+            reply = self.vision('sku_view', 3, ctx, read, 1)
+            self.assertEqual(min(n, 4), reply['pickerReads'])
+        self.assertEqual(15, self.session.call_limit)
+        skipped = self.control('skip', 4)
+        self.assertEqual((4, 7), (skipped['pickerReads'], skipped['calls']))
+        for n in range(8, 12):
+            self.assertEqual(n, self.vision('sku_view', 4, dict(ctx, id=2), read, 1)['calls'])
+        self.assertEqual(0, self.session.platform_calls)
+        self.assertFalse(self.session.issued)
+        self.assertTrue(self.control('pause', 5)['ok'])
+        self.reset()
+        self.assertTrue(self.status()['canRecover'])
+        reply = self.control('recover', 6, instance='2'*32)
+        self.assertEqual((4, 11, 'off', 15), (reply['pickerReads'], reply['calls'], reply['add'], self.session.call_limit))
+
+    def test_picker_does_not_expand_old_budget_or_exceed_negotiated_limit(self):
+        for budget in (0, 4):
+            self.visual_candidate(**({'pickerReadBudget': budget} if budget else {}))
+            if not budget:
+                self.assertNotIn('pickerReadBudget', self.status())
+            context = dict(id=1, visible=[], options=[], picked=[])
+            for count in range(3, 12 + budget):
+                reply = self.vision('sku_view', 1, context, dict(action='REOBSERVE', option=0), 1)
+                self.assertEqual(count, reply['calls'])
+            self.assertEqual('budget', self.vision('sku_view', 1, context, {}, 1)['error'])
+            self.assertEqual(11 + budget, self.session.call_limit)
+            self.assertTrue(self.control('stop', 2)['ok'])
+            self.token.update(task='b'*32)
+
+    def test_authorized_detail_summary_cannot_bypass_picker_with_inspect(self):
+        self.visual_candidate(priced=True)
+        ctx = dict(id=1, inline=True, sheet=True, visible=['已选黑色'], attempt=1,
+                   choices=['OPEN_ADD_PICKER', 'INSPECT', 'SKIP'], entry='plain', sought=False,
+                   toolbar=False, detailPicker=True)
+        inspect = dict(action='INSPECT', verdict='MATCH')
+        self.assertEqual('OPEN_ADD_PICKER', self.vision('sku_entry', 1, ctx, inspect)['result']['action'])
+        for bad in (dict(inspect, verdict='UNKNOWN'), dict(inspect, verdict='DIFFERENT'), dict(inspect, x=5)):
+            self.assertEqual('REOBSERVE', self.vision('sku_entry', 1, ctx, bad)['result']['action'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual(['OPEN_ADD_PICKER', 'SKIP'], request['input']['choices'])
+        self.assertEqual(request['input']['choices'], request['schema']['properties']['action']['enum'])
+        self.assertEqual('OPEN_ADD_PICKER', self.vision('sku_entry', 1, ctx,
+                         dict(inspect, action='OPEN_ADD_PICKER'))['result']['action'])
+        sheet = dict(ctx, inline=False, entry='sheet', choices=['INSPECT', 'SKIP'])
+        self.assertEqual(inspect, self.vision('sku_entry', 1, sheet, inspect)['result'])
+        self.assertIsNone(self.session.plan)
+        self.assertFalse(self.session.issued)
 
     def test_source_and_target_use_only_the_checkout_quantity(self):
         self.admit(observeCart=True)
@@ -1030,6 +1101,85 @@ class LeaseTest(unittest.TestCase):
         del self.token['toolPlan']
         self.assertEqual(item, self.vision('selection', 0, row, item)['result'])
         self.assertNotIn('nextAction', self.ark.answer.call_args.args[0]['schema']['properties'])
+
+    def style_candidate(self, source='tb', target='jd', add='near', confirmed=True):
+        self.assertTrue(self.admit(source=source, target=target, add=add, pickerReadBudget=4)['ok'])
+        self.token.update(cartVision=1)
+        row = dict(mode='cartSku', qty=1, title='经典暖绒洞洞鞋', shop='鞋店', rowSpec='黑色 43')
+        product = dict(name=row['title'], item=row['title'], shop=row['shop'], specs=['黑色', '43'],
+                       unit='双', reason='经典款加绒内衬，黑色43码选中', modelKnown=False,
+                       origin='selected', query=row['title'], styleConfirmed=confirmed)
+        selection = self.vision('selection', 0, row, product)['result']
+        self.assertIn('styleConfirmed', self.ark.answer.call_args.args[0]['schema']['required'])
+        self.assertFalse(selection['modelKnown'])
+        self.assertIs(confirmed, selection.get('styleConfirmed', False))
+        self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))['ok'])
+        card = dict(title='经典加绒洞洞鞋', shop='运动旗舰店')
+        pick = dict(id=1, match='near', needsEvidence=True, evidence='同系列', reason='尺码待核')
+        rank = self.vision('rank', 1, dict(source=selection, cards=[dict(id=1, **card)]), dict(items=[pick]))
+        context = dict(source=selection, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+        mapping = dict(match='same', specs=['曜石黑', 'EU43'], identity='same',
+                       evidence='经典版加绒内衬和鞋面对应', reason='黑色43码选中',
+                       dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='色卡对应'),
+                                   dict(source='43', target='EU43', verdict='equal', evidence='同尺码表')])
+        return context, mapping
+
+    def test_model_less_style_keeps_real_identity_through_matching_add_and_cart_price_read(self):
+        ctx, mapping = self.style_candidate()
+        picker = dict(id=1, visible=[], options=['EU43'], picked=[])
+        self.vision('sku_view', 1, picker, dict(action='READY', option=1), 1)
+        plan = self.vision('panel', 1, ctx, dict(mapping, optionIds=[1], equivalent=True,
+                           item=ctx['title'], shop=ctx['shop']))['result']
+        self.assertEqual(('same', False), (plan['match'], plan['needsEvidence']))
+        self.assertFalse(self.ark.answer.call_args.args[0]['input']['source']['modelKnown'])
+        self.assertFalse(self.session.source_selection['modelKnown'])
+        self.assertIn('具体商品', self.ark.answer.call_args.args[0]['instructions'])
+        data = dict(source=ctx['source'], plan=plan, qty=1, selected=plan['specs'], candidate=1)
+        op = dict(kind='add', operation='a'*32, candidate=1, target='jd', qty=1)
+        self.assertFalse(self.control('prepare', 1, **op)['ok'])
+        for bad in (dict(mapping, identity='unknown'), dict(mapping, dimensions=mapping['dimensions'][:1])):
+            audit = self.vision('preadd', 1, data, dict(bad, qty=1, confirmed=True))
+            self.assertFalse(audit['result']['confirmed'])
+            self.assertFalse(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+        audit = self.vision('preadd', 1, data, dict(mapping, qty=1, confirmed=True))
+        self.assertTrue(audit['result']['confirmed'])
+        self.assertTrue(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+        self.assertFalse(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+        receipt = self.control('receipt', 1, **op, outcome='observed')
+        self.assertEqual(receipt, self.control('receipt', 1, **op, outcome='observed'))
+        target = dict(mode='cartSku', source=ctx['source'], qty=1)
+        checked = self.vision('cart_match', 1, target, dict(mapping, origin='selected', equivalent=True,
+                              item=ctx['title'], shop=ctx['shop']), 3)['result']
+        self.assertTrue(checked['equivalent'])
+        self.assertFalse(checked['needsEvidence'])
+
+    def test_style_near_remains_subject_to_explicit_authorization_and_conflicts(self):
+        for scope, allowed in (('same', False), ('near', True)):
+            ctx, mapping = self.style_candidate('jd', 'tb', add=scope)
+            result = dict(mapping, match='near', reason='内衬材质有差异')
+            result['dimensions'][0].update(verdict='different')
+            panel = dict(result, optionIds=[1], equivalent=False, item=ctx['title'], shop=ctx['shop'])
+            conflict = self.vision('panel', 1, ctx, dict(panel, identity='conflict'))['result']
+            self.assertEqual('skip', conflict['match'])
+            self.assertIsNone(self.session.plan)
+            plan = self.vision('panel', 1, ctx, panel)['result']
+            self.assertEqual(('near', False), (plan['match'], plan['needsEvidence']))
+            audit_data = dict(source=ctx['source'], plan=plan, qty=1, selected=plan['specs'], candidate=1)
+            audit = self.vision('preadd', 1, audit_data, dict(result, qty=1, confirmed=True))
+            op = dict(kind='add', operation='a'*32, candidate=1, target='tb', qty=1, audit=audit['requestId'])
+            self.assertEqual(allowed, self.control('prepare', 1, **op)['ok'])
+            self.assertTrue(self.control('stop', 2)['ok'])
+            self.token.update(task='b'*32)
+
+    def test_missing_style_evidence_cannot_be_added_to_source_by_client(self):
+        ctx, mapping = self.style_candidate(confirmed=False)
+        panel = dict(mapping, optionIds=[1], equivalent=True, item=ctx['title'], shop=ctx['shop'])
+        forged = dict(ctx, source=dict(ctx['source'], styleConfirmed=True))
+        self.assertEqual('selection', self.vision('panel', 1, forged, panel)['error'])
+        plan = self.vision('panel', 1, ctx, panel)['result']
+        self.assertTrue(plan['needsEvidence'])
+        op = dict(kind='check', operation='b'*32, candidate=1, target='jd', qty=1)
+        self.assertEqual('scope', self.control('prepare', 1, **op)['error'])
 
     def mapped_plan(self, verdict='equal'):
         self.assertTrue(self.admit()['ok'])

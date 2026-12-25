@@ -138,8 +138,15 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private fun lookup(p:ComparePage):JSONObject? {
         val entry=p.find(ReadAction.SEARCH) ?: return null
         if (target==Store.JD && p.jdEntryPoint(entry)==null) return null
+        if (preferVisual && (inspected==null && memory.inspections<2 || visual?.canOpen==true) &&
+            SearchVision.available(target,p)) return null
         return entry
     }
+
+    // A known rejection is safe to recover. Once a tap has been sent we only
+    // observe its effect and never offer a second tap through the image.
+    private val preferVisual get()=target==Store.TB && !state.entrySent &&
+        (memory.rejections[OPEN_SEARCH] ?: 0)>=2
 
     private fun recovered(p:ComparePage):JSONObject? {
         val n=confirmedBar ?: return null
@@ -270,6 +277,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private fun accepted(p:ComparePage) {
         state.entrySent=true
         state.requireHome=false
+        state.arrival.taobao.cancel()
         session.log("home_search dispatched window="+p.window)
     }
 
@@ -281,7 +289,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         }
         memory.inspections++
         inspected=p
-        val bar=SearchBinding.bar(p)
+        val bar=if (preferVisual) null else SearchBinding.bar(p)
         if (bar!=null && ui.searchEvidence(target,p,bar)) confirmedBar=bar
         else if (SearchBinding.home(p)) visual=ui.inspectSearch(target,p)
         else if (target==Store.JD && ui.inspectJdLanding(p)==JdLanding.MAIN) inspectedHome=p.window
@@ -487,7 +495,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             var observation=describe(page)
             // Missing home evidence is an observation problem. Complete the
             // read before the first model decision, even if STOP is an option.
-            if (canReadLanding && observation.surface in setOf("UNKNOWN","HOME") &&
+            if ((canReadLanding || target==Store.TB && observation.surface=="HOME") &&
+                observation.surface in setOf("UNKNOWN","HOME") &&
                 INSPECT_SEARCH in observation.tools && OPEN_SEARCH !in observation.tools) {
                 logEntry(page,observation)
                 page=inspect(page)
@@ -508,7 +517,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 // Even a complete screenshot may not yield a safe entry. Native
                 // controls can appear while the feed settles. Recheck before planning.
                 if (++settle>3) stop(page,"entry_unbound")
-                if (settle==2 && target==Store.JD && memory.inspections<2) discardInspection()
+                if (settle==2 && target in setOf(Store.JD,Store.TB) && memory.inspections<2) discardInspection()
                 page=observe(false)
                 continue
             }

@@ -68,7 +68,7 @@ internal fun JSONObject.platformIssue():PlanIssue? {
 internal class PlatformPlanner(private val session:ComparisonSession) {
     private val run=session.run
     private val memory=run.platformMemory
-    val exhausted get()=memory.turns>=5 || run.calls>=10
+    val exhausted get()=memory.turns>=5 || run.calls>=run.callLimit-1
 
     private var correction:PlanIssue?=null
     private var corrected=false
@@ -101,7 +101,7 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
             run.current!=run.target || answer.optString("task")!=run.id ||
             answer.optInt("revision",-1)!=revision || answer.optInt("protocol")!=2) reject()
         val calls=answer.optInt("calls",-1)
-        if (calls!=before+1 || calls !in run.calls..11 || answer.optInt("platformCalls",-1)!=memory.turns) reject()
+        if (calls!=before+1 || calls !in run.calls..run.callLimit || answer.optInt("platformCalls",-1)!=memory.turns) reject()
         run.calls=calls
         if (!answer.optBoolean("ok")) {
             val issue=answer.platformIssue() ?: reject()

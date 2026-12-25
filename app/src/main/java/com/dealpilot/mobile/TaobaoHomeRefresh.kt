@@ -38,16 +38,13 @@ internal class TaobaoHomeRefresh {
     private fun home(p:ComparePage):Boolean {
         if (p.pkg!=Store.TB.pkg || p.window<0 || !p.state.optBoolean("screenReady") ||
             p.state.optBoolean("protectedShop") || p.suggestions || p.nodes.any { it.optBoolean("editable") } ||
-            GuidedSurface.popupClose(p.state) || p.find(ReadAction.SEARCH)==null) return false
+            GuidedSurface.popupClose(p.state) ||
+            p.find(ReadAction.SEARCH)==null && !SearchVision.available(Store.TB,p)) return false
         val selected=p.cells.singleOrNull { it.rect.top>p.height*.78 && (it.selected ||
             it.label.replace(Regex("[,， ]"),"").endsWith("已选中")) } ?: return false
         return selected.label.replace(Regex("[,， ]"),"") in setOf("首页","首页已选中","首页首页已选中") &&
             selected.rect.right<=p.width*.31
     }
-
-    private fun feed(p:ComparePage)=p.cells.filter {
-        it.text.isNotBlank() && it.rect.top>p.height*.28 && it.rect.bottom<p.height*.78
-    }.map { it.copy(ref="") }
 
     fun observe(p:ComparePage) {
         if (started==null) return
@@ -72,14 +69,13 @@ internal class TaobaoHomeRefresh {
                 eventAt<burstStart || now-(received ?: now)>200L)) return false
         if (old==null) {
             // No action until the selected tab and the same window have been seen.
-            if (observed || offset || now-start>1500L || dy !in -50..50 || movement+abs(dy)>64 ||
+            if (observed || now-start>1500L || dy !in -50..50 || movement+abs(dy)>64 ||
                 earlyWindow!=null && earlyWindow!=window) return false
             earlyWindow=window
         } else if (window!=old.window || dy !in -old.height/50..old.height/50 ||
             movement+abs(dy)>old.height/30) return false
-        // An absolute list index/offset alone does not prove a gesture. If one
-        // is reported, require the original feed anchors to stay put as well.
-        if (offset && (old==null || !hasAnchors(old))) return false
+        // The recommendation list reports an absolute position even during
+        // passive layout. Require two fresh header reads in that case.
         if (!pending) burstStart=eventAt
         events++
         movement+=abs(dy)
@@ -91,11 +87,6 @@ internal class TaobaoHomeRefresh {
     private fun changed():Nothing {
         cancel()
         throw CompareHold("淘宝首页或搜索入口仍在变化，未点击。请等页面稳定后继续","tb_home_scroll_changed")
-    }
-
-    private fun hasAnchors(page:ComparePage):Boolean {
-        val rows=feed(page)
-        return rows.isNotEmpty() && rows.maxOf { it.y }-rows.minOf { it.y }>=page.height/10
     }
 
     private fun sameHome(old:ComparePage,next:ComparePage)=old.identity==next.identity &&
@@ -115,8 +106,7 @@ internal class TaobaoHomeRefresh {
 
     fun settled(old:ComparePage,button:JSONObject,first:ComparePage,last:ComparePage):JSONObject? {
         if (!canReobserve(old,button,first) || !sameHome(first,last)) return null
-        // A carousel may replace its copy without moving the search control.
-        if (feed(first).map { it.rect }!=feed(last).map { it.rect }) return null
+        // Feed cards can be replaced or reflow independently of this header.
         val entry=first.find(ReadAction.SEARCH) ?: return null
         return last.rebind(first,entry,ReadAction.SEARCH,"")
     }
@@ -124,14 +114,28 @@ internal class TaobaoHomeRefresh {
     // A second small refresh restarts only this quiet period.
     fun quietMs(now:Long)=received?.let { (it+200L-now).coerceIn(0L,200L) } ?: 0L
 
+    // A fresh visual capture has already proved the same OCR field twice.
+    // Recheck the tab, window and target row after the last scroll callback.
+    fun visualReady(first:ComparePage,last:ComparePage,bound:VisualBinding,now:Long):Boolean {
+        val original=before ?: return false
+        return pending && quietMs(now)==0L && original.identity==first.identity &&
+            sameHome(first,last) && SearchVision.matches(first,bound) && SearchVision.matches(last,bound)
+    }
+
     fun beforeDispatch(op:ReadAction,fresh:ComparePage,now:Long,settling:ComparePage?=null) {
         val at=received ?: return
-        if (op!=ReadAction.SEARCH || now-at<200L || now-burstStart>2500L) changed()
+        if (now-at<200L || now-burstStart>2500L) changed()
         val old=before ?: changed()
+        if (op==ReadAction.RECOVER_SEARCH) {
+            val bar=SearchBinding.bar(old) ?: changed()
+            if (!sameHome(old,fresh) || SearchBinding.rebind(old,bar,fresh,op)==null) changed()
+            cancel()
+            return
+        }
+        if (op!=ReadAction.SEARCH) changed()
         val bar=old.find(ReadAction.SEARCH) ?: changed()
-        if (offsetReported && feed(old)!=feed(fresh)) changed()
         if (settling==null) {
-            if (earlyWindow!=null || events>1 || !sameHome(old,fresh) || !hasAnchors(old) || feed(old)!=feed(fresh) ||
+            if (offsetReported || earlyWindow!=null || events>1 || !sameHome(old,fresh) ||
                 fresh.rebind(old,bar,ReadAction.SEARCH,"")==null) changed()
         } else if (settled(old,bar,settling,fresh)==null) changed()
         cancel()

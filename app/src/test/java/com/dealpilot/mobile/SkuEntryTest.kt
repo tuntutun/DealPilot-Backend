@@ -25,6 +25,44 @@ class SkuEntryTest {
         }
     }
 
+    @Test fun matchedAuthorizedProductUsesTheBoundButtonInsteadOfReadingAnInlineSummary() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            val p=item(site).forPicker(true)
+            assertTrue(p.inlineSpecs)
+            val options=SkuEntry.choices(p,false,false)
+            assertFalse("INSPECT" in options)
+            assertTrue("OPEN_ADD_PICKER" in options)
+            for (request in listOf("INSPECT","SKIP","FIND_SPEC","OPEN_SPEC")) {
+                assertEquals("OPEN_ADD_PICKER",SkuEntry.action(request,"MATCH",options,true))
+                assertEquals(request,SkuEntry.action(request,"MATCH",options,false))
+                assertEquals(request,SkuEntry.action(request,"MATCH",SkuEntry.choices(p,true,false),true))
+                for (verdict in listOf("UNKNOWN","DIFFERENT"))
+                    assertEquals(request,SkuEntry.action(request,verdict,options,true))
+            }
+            assertEquals("REOBSERVE",SkuEntry.action("REOBSERVE","MATCH",options,true))
+        }
+    }
+
+    @Test fun onlyStockForTheCurrentSelectionOrTheFooterTriggersARecheck() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            val p=screen(site,1,node("1",520,420,90,55,true))
+            fun frame(text:String,top:Int)=VisualPicker.frame(p,listOf(
+                Cell("尺码",Box(50,600,180,660)),Cell("42-43",Box(40,810,190,890)),
+                Cell(text,Box(675,top,890,top+50)),Cell("加入购物车",Box(200,1750,605,1810))
+            ),byteArrayOf(1)) { x,y -> if (x<250 && y>800) 0xff0000 else 0 }
+            for (label in listOf("到货通知","无货","暂时无货","已售罄","缺货","库存不足")) {
+                val other=frame(label,820)
+                assertEquals(listOf("42-43"),other.selected)
+                assertFalse(other.unavailable)
+                assertTrue(other.sameButton(other))
+                val footer=frame(label,1790)
+                assertTrue(footer.unavailable)
+                assertFalse(footer.sameButton(footer))
+            }
+            assertTrue(frame("该商品在该地区无货，可切换其他地址尝试购买",460).unavailable)
+        }
+    }
+
     @Test fun ordinaryEntryIgnoresPromotionAndCountdownButNotNewItemOrTransaction() {
         for (site in listOf(Store.JD,Store.TB)) {
             fun page(tick:String="倒计时 12",title:String="X201跑鞋",label:String="下单立减")=

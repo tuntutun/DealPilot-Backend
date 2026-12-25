@@ -16,6 +16,10 @@ from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
                             safe_checkpoint, write_record)
 
 
+BASE_CALLS = 11
+PICKER_READ_BUDGET = 4
+
+
 # Keep the title supplement to product text. Do not forward UI controls, account
 # or delivery data. The model treats all product text as untrusted.
 _UNSAFE_TITLE = re.compile(
@@ -100,6 +104,7 @@ class CompareSession:
         self.pending = None
         self.revision = 0
         self.count = self.platform_calls = 0
+        self.picker_budget = self.picker_reads = 0
         self.plan_correction = None
         self.panel_correction = None
         self.deadline = 0
@@ -121,6 +126,8 @@ class CompareSession:
         lost = 0 if item['paused'] else min(elapsed, item['lease'])
         self.task, self.revision, self.count = item['task'], item['revision'], item['calls']
         self.platform_calls = item.get('platformCalls', 0)
+        self.picker_budget = item.get('pickerReadBudget', 0)
+        self.picker_reads = item.get('pickerReads', 0)
         self.instance = item['instance']
         self.retired = set(item.get('retired', []))
         self.origin, self.destination, self.mode = item['source'], item['target'], item['mode']
@@ -147,6 +154,7 @@ class CompareSession:
             active = dict(task=self.task, instance=self.instance, source=self.origin,
                           target=self.destination, mode=self.mode, observing=self.observing,
                           revision=self.revision, calls=self.count, platformCalls=self.platform_calls,
+                          pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads,
                           checkpoint=self.checkpoint,
                           # Keep the protocol-2 fields readable by an older worker on rollback.
                           remaining=self.deadline-end, side=self.deadline-end, idle=now-end,
@@ -203,7 +211,8 @@ class CompareSession:
                             sideMs=max(0, int(1000*(self.deadline-end))),
                             leaseMs=max(0, int(1000*(self.lease_end-now))) if self.paused is None else 0,
                             canRecover=bool(self.instance and self.paused is not None and self.deadline > end and
-                                            not (written or busy) and self.count < 11))
+                                            not (written or busy) and self.count < self.call_limit))
+            response.update(self._picker_progress())
         return response
 
     def _update(self, req):
@@ -232,6 +241,10 @@ class CompareSession:
         mode = req.get('mode', 'detail')
         if mode not in ('detail', 'cartSku', 'cartReplay'):
             return denied('upgrade')
+        picker_budget = req.get('pickerReadBudget', 0)
+        if (type(picker_budget) is not int or picker_budget not in (0, PICKER_READ_BUDGET)
+                or picker_budget and (mode != 'cartReplay' or not instance)):
+            return denied('scope')
         if mode == 'cartReplay':
             if req.get('add') not in ('off', 'same', 'near') or type(req.get('check')) is not bool:
                 return denied('scope')
@@ -257,6 +270,7 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
+        self.picker_budget, self.picker_reads = picker_budget, 0
         self.plan_correction = self.panel_correction = None
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
@@ -280,8 +294,18 @@ class CompareSession:
                            popupPlan=int(self.destination == 'jd'))
         return receipt
 
+    @property
+    def call_limit(self):
+        # Only admitted picker observations earn an allowance. All other
+        # stages share the original budget, including after a pause or skip.
+        return BASE_CALLS + self.picker_reads
+
+    def _picker_progress(self):
+        return dict(pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads) if self.picker_budget else {}
+
     def _receipt(self):
-        return dict(ok=True, protocol=2, task=self.task, revision=self.revision, calls=self.count)
+        return dict(ok=True, protocol=2, task=self.task, revision=self.revision, calls=self.count,
+                    **self._picker_progress())
 
     def _end(self, stop=None):
         self.ark.cancel('compare-' + self.task)
@@ -311,12 +335,12 @@ class CompareSession:
             if (log.get('pending') != key or log['task'] != self.task or log['kind'] != op
                     or req.get('outcome') not in ('observed', 'unsent', 'failed')):
                 return denied('stale')
-            history[key] = dict(request=self._receipt_key(req), calls=self.count)
+            history[key] = dict(request=self._receipt_key(req), calls=self.count, progress=self._picker_progress())
             self._record(dict(log, pending='', outcome=req['outcome'], receipts=history))
         else:
-            if self.observing and (not self.source_selection['modelKnown'] or self.plan.get('needsEvidence')):
+            if self.observing and (not cart_selection.identified(self.source_selection) or self.plan.get('needsEvidence')):
                 return denied('scope')
-            if op in self.issued or log.get('pending') or self.count >= 11 or key in history:
+            if op in self.issued or log.get('pending') or self.count >= self.call_limit or key in history:
                 return denied('stale')
             if op == 'add':
                 if (self.issued or self.add == 'off' or not self.audit or self.audit[0] != req.get('audit')
@@ -375,7 +399,7 @@ class CompareSession:
             result = dict(self._receipt(), revision=req['revision'], state='stopped')
             if (req.get('review') is True and self.replay and self.instance and self.checked_cart and
                     self.source_selection and not self.interrupted and self.paused is None and not self.pending and
-                    self.count < 11 and self.deadline > now and not self._journal().get('pending')):
+                    self.count < self.call_limit and self.deadline > now and not self._journal().get('pending')):
                 self.review_ticket = compare_decisions.ReviewTicket(
                     self.task, self.instance, req['revision'], min(now + 15, self.deadline),
                     self.source_selection, self.checked_cart, self.count)
@@ -491,7 +515,7 @@ class CompareSession:
                 receipt = log.get('receipts', {}).get(req.get('operation'))
                 if receipt and receipt['request'] == self._receipt_key(req):
                     return dict(ok=True, protocol=2, task=req['task'], revision=req['revision'],
-                                calls=receipt['calls'], operation=req['operation'])
+                                calls=receipt['calls'], operation=req['operation'], **receipt.get('progress', {}))
             if busy and action != 'stop':
                 return dict(self._status(busy, instance), ok=False, error='busy')
             if fn == 'start_compare':
@@ -510,7 +534,7 @@ class CompareSession:
                 return self._control(req, now)
             if self.paused is not None or req['revision'] != self.revision or self.pending:
                 return denied('stale')
-            if self.count >= 11 or now >= self.deadline:
+            if self.count >= self.call_limit or now >= self.deadline:
                 return denied('budget')
             stage, data = req['stage'], req['context']
             observe = stage in ('cart_locate', 'sku_entry', 'sku_view')
@@ -615,12 +639,12 @@ class CompareSession:
             elif platform:
                 turns = compare_platform.MAX_TURNS - self.platform_calls
                 if popup:
-                    data, count = compare_platform.popup_observation(data, turns, 11 - self.count)
+                    data, count = compare_platform.popup_observation(data, turns, self.call_limit - self.count)
                     data['site'] = self.destination
                     prompt, schema = compare_platform.popup_contract(data)
                 else:
                     data, count = compare_platform.observation(
-                        self.destination, self.source_selection['query'], data, turns, 11 - self.count)
+                        self.destination, self.source_selection['query'], data, turns, self.call_limit - self.count)
                     prompt, schema = compare_platform.contract(data)
                 if ('planError' in data and
                         self.plan_correction != (self.revision, self.count, stage, data.get('candidate'), data['planError'])):
@@ -683,7 +707,7 @@ class CompareSession:
             mapped = bool(self.instance and self.replay)
             if planning:
                 turn = (stage, data['candidate']['id'] if stage == 'panel' else 0)
-                allow_read = (req['allowRead'] and turn not in self.looked and self.count < 10
+                allow_read = (req['allowRead'] and turn not in self.looked and self.count < self.call_limit - 1
                               and (stage != 'selection' or (not has_detail and self.retry_row is None))
                               and (stage != 'rank' or 4 <= len(cards) < 8))
                 if turn in self.looked:
@@ -697,12 +721,14 @@ class CompareSession:
                 prompt, schema = model_contract(stage, mapped)
                 if mapped:
                     prompt += platform_instruction(stage, site)
+                    if stage != 'selection' and data['source'].get('styleConfirmed') is True:
+                        prompt = cart_selection.match_prompt(prompt)
             if planning:
                 prompt, schema, choices = observation_contract(stage, prompt, schema, allow_read)
             if has_detail:
                 prompt = detail_title_prompt(stage, prompt)
             if selecting:
-                prompt, schema = cart_selection.contract(prompt, schema)
+                prompt, schema = cart_selection.contract(prompt, schema, assess_style=checkout_bound)
             if checkout_bound:
                 prompt, schema = compare_observe.checkout_contract(prompt, schema)
             if row_only:
@@ -755,6 +781,8 @@ class CompareSession:
                     self.plan_correction = self.panel_correction = None
                     if platform:
                         self.platform_calls += 1
+                    if stage == 'sku_view' and self.picker_reads < self.picker_budget:
+                        self.picker_reads += 1
                     if identity or stage == 'sku_entry':
                         # A resumed observation supersedes any unconsumed plan.
                         self.plan = self.audit = self.chosen = self.checked_cart = None
@@ -796,7 +824,9 @@ class CompareSession:
                         if not response.get('ok'):
                             return dict(receipt, ok=False, error='model', issue='provider')
                         try:
-                            value = compare_observe.validate(stage, data, json.loads(response['content']))
+                            value = compare_observe.validate(
+                                stage, data, json.loads(response['content']),
+                                allow_plain=stage == 'sku_entry' and allow_plain)
                         except (KeyError, TypeError, ValueError):
                             return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
                         return dict(receipt, result=value)
@@ -826,7 +856,10 @@ class CompareSession:
                                 # provider cannot supply, override or default either.
                                 output = dict(output, qty=data['qty'])
                             if selecting and self.observing:
-                                result = cart_selection.validate_selection(output, data, action if planning else None)
+                                result = cart_selection.validate_selection(
+                                    output, data, action if planning else None, assess_style=checkout_bound)
+                            elif mapped and stage in ('panel', 'preadd', 'cart_match'):
+                                result = cart_selection.validate_match(stage, output, data)
                             else:
                                 result = validate(stage, output, data, mapped=mapped)
                     except CartReadError as exc:
@@ -842,7 +875,7 @@ class CompareSession:
                         if vision and stage == 'panel' and planning and issue in ('schema', 'invalid_json', 'action'):
                             field = ('nextAction' if issue == 'action' else
                                      compare_observe.panel_field(output, schema, data['controls']))
-                            retry = not correction and self.count < 11 and self.deadline - self.clock() > 2
+                            retry = not correction and self.count < self.call_limit and self.deadline - self.clock() > 2
                             if retry:
                                 self.panel_correction = (self.revision, self.count, number, field)
                             # Never return a partial option list, issue a plan or advance the phase.
@@ -850,7 +883,7 @@ class CompareSession:
                         if selecting and issue == 'schema':
                             receipt['field'] = cart_selection.field_error(output, schema)
                         if (self.observing and stage == 'selection' and self.retry_row is None
-                                and self.count < 11 and self.deadline - self.clock() > 2):
+                                and self.count < self.call_limit and self.deadline - self.clock() > 2):
                             self.retry_row = anchor
                             return dict(receipt, retrySelection=True, issue=issue)
                         return dict(receipt, ok=False, error='model', issue=issue)

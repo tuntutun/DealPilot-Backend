@@ -110,7 +110,12 @@ class PhoneAccessibilityService : AccessibilityService() {
         if (!compareReady()) throw CompareHold("请解锁手机后继续")
         val fresh=applicationRoot()
         CompareForeground.verify(site,root.windowId,fresh?.windowId,fresh?.packageName?.toString())
-        return ComparePage(state,++compareFrame,jdWindows.matches(site,root.windowId))
+        val page=ComparePage(state,++compareFrame,jdWindows.matches(site,root.windowId))
+        // A visually verified cart WebView may still expose no native header.
+        // Allow a fresh inspection only. CompareTools checks the live pixels again.
+        if (comparison?.cartInspection(site,page)==true)
+            state.put("cartHeaderCandidate",true).put("cartVisualCandidate",true)
+        return page
     }
 
     private fun compareTree(site: Store, cartRead:CartTreeRead?=null): Pair<AccessibilityNodeInfo,List<Node>> {

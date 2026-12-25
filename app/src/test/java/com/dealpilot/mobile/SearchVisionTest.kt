@@ -49,6 +49,31 @@ class SearchVisionTest {
         assertFalse(requireNotNull(scan { x,_ -> if (x in 475..576) 0 else -1 }).canOpen)
     }
 
+    @Test fun unusableTaobaoNodeStillAllowsAnIndependentlyBoundVisualField() {
+        fun page(frame:Long,vararg extra:JSONObject):ComparePage {
+            val p=home(Store.TB,7,true,node("搜索栏",112,150,260,100,true),
+                node("搜索",773,150,165,100,true),*extra)
+            return ComparePage(p.state,frame)
+        }
+        val p=page(1)
+        assertNull(p.find(ReadAction.SEARCH))
+        assertTrue(SearchVision.available(Store.TB,p))
+        val field=requireNotNull(scan(p))
+        assertTrue(field.canOpen)
+        assertTrue(hint.rect.contains(field.point))
+        val r=TaobaoHomeRefresh().apply { begin(0); observe(p) }
+        assertTrue(r.defer(7,0,22,300,320,input=false,offset=true))
+        assertFalse(r.visualReady(p,page(2),field,410))
+        assertTrue(r.visualReady(p,page(2),field,720))
+        for (other in listOf("拍照","直播","搜索本店","搜索框","登录验证")) {
+            val changed=page(3,node(other,128,150,256,105,true))
+            assertNull(scan(changed))
+            assertFalse(r.visualReady(p,changed,field,720))
+        }
+        assertNull(scan(page(4),listOf(submit)))
+        assertNull(scan(page(5),listOf(hint.copy(rect=Box(350,180,530,220)),submit)))
+    }
+
     @Test fun aButtonAloneHotwordOrOverlappingLabelIsNeverOffered() {
         for (labels in listOf(listOf(submit),listOf(hint.copy(text="热销耳机"),submit),
             listOf(hint.copy(text="搜索淘宝商品"),submit),prompt+hint,

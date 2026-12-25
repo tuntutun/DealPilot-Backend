@@ -30,14 +30,17 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         val key=stage to (run.candidate?.getInt("id") ?: 0)
         val planned=run.toolPlan && allowRead!=null
         // Leave room for the follow-up model turn. Keep the same task-wide limits.
-        val offered=allowRead==true && key !in run.observations && run.calls<10 && run.clock.remaining>24000
-        if (run.calls >= 11) throw CompareExit("达到识别次数上限")
+        val offered=allowRead==true && key !in run.observations && run.calls<run.callLimit-1 && run.clock.remaining>24000
+        if (stage=="sku_view") {
+            if (!run.canReadPicker) throw CompareExit("剩余次数不足以复核规格和购物车，未继续点击")
+        } else if (run.calls>=run.callLimit) throw CompareExit("达到识别次数上限")
         val started=System.nanoTime()
         val payload=run.token().put("stage",stage).put("context",context).put("crops",JSONArray(images))
         if (run.cartVision) payload.put("cartVision",1)
         if (planned) payload.put("toolPlan",1).put("allowRead",offered)
         val answer = request("compare_vision",payload)
         run.calls = answer.getInt("calls")
+        if (stage=="sku_view") run.recordPickerRead(answer)
         val elapsed=(System.nanoTime()-started)/1_000_000
         log("model $stage ${answer.optString("requestId")} calls=${run.calls} requestMs=$elapsed "+
             "providerMs="+answer.optLong("providerMs",-1)+" images="+images.size)
@@ -45,8 +48,8 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             ui.validateDecision(key,step,revision,"EVALUATE",false,false)
             val field=answer.optString("field").takeIf { it.matches(Regex("[a-zA-Z]{1,32}")) } ?: "structure"
             log("panel_invalid field=$field retry="+answer.optBoolean("retryPanel"))
-            if (!answer.optBoolean("retryPanel") || key in run.observations || run.calls>=11)
-                throw CompareNext("规格结果未通过校验，已跳过该候选")
+            if (!answer.optBoolean("retryPanel") || key in run.observations || run.calls>=run.callLimit)
+                throw CompareHold("本件规格结果仍不完整，请核对后继续","panel_unresolved")
             run.observations.add(key)
             return Decision(answer,true)
         }
@@ -70,14 +73,14 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
     protected suspend fun cartSelection(site: Store): CartEvidence {
         if (ui.pendingCartRead(site)) return ui.cartEvidence(site,status)
         var page=cartEntry(site)
-        if (!run.cartVision || site==target && run.calls>=10) {
+        if (!run.cartVision || site==target && run.calls>=run.callLimit-1) {
             run.cartRead.focus=null
             return ui.cartEvidence(site,status,page)
         }
         val rev=run.revision
         var issue="unclear"
         for (attempt in 1..2) {
-            if (run.calls>=10) break
+            if (run.calls>=run.callLimit-1) break
             status("正在看"+site.title+"购物车，区分店铺和勾选商品")
             run.cartRead.focus=null
             val look=run.observeCurrent(page) {
@@ -108,7 +111,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
                     log("cart_vision reobserve reason=$issue")
                 }
             }
-            if (attempt==1 && run.calls<10) page=cartEntry(site,ui.next(site))
+            if (attempt==1 && run.calls<run.callLimit-1) page=cartEntry(site,ui.next(site))
         }
         throw CompareHold(when(issue) {
             "focus_arrow" -> "已找到商品，规格入口位置变化，请露出当前选项"

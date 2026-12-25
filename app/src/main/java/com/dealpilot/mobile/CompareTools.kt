@@ -22,11 +22,14 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null, val window: Int? = null,
-                                  val tap: Box? = null, val scroll:CompareScroll? = null) {
+                                  val tap: Box? = null, val scroll:CompareScroll? = null,
+                                  val cart:CartArrival?=null,val home:Boolean=false) {
     fun accepts(pkg: String, kind: Int, at: Long, region: Box?, text: String, windowId: Int? = null,
-                eventAt:Long=0, received:Long=0, dx:Int=0, dy:Int=0): Boolean =
+                eventAt:Long=0, received:Long=0, dx:Int=0, dy:Int=0,touching:Boolean=false): Boolean =
         pkg == site.pkg && type == kind && (scroll!=null || at <= until) && (window==null || windowId==window) &&
-            (box == null || region == box || tap!=null && region!=null && box.contains(region) && region.contains(tap)) &&
+            (box == null || region == box || tap!=null && region!=null && box.contains(region) && region.contains(tap) ||
+                !touching && kind==AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                    cart?.callback(site,windowId,box,region,eventAt,received)==true) &&
             (value == null || value == text) &&
             (scroll==null || scroll.accept(eventAt,received,dx,dy))
 }
@@ -39,6 +42,11 @@ internal interface ComparePort : ReplayPort {
     suspend fun movePicker(site:Store,move:PickerMove):Boolean=false
     fun page(store: Store): ComparePage
     suspend fun cartEntry(site:Store):ComparePage=page(site)
+    suspend fun openCart(site:Store,page:ComparePage,entry:JSONObject,accepted:()->Unit):Boolean =
+        act(site,page,ReadAction.CART,entry).also { if (it) accepted() }
+    suspend fun awaitCart(site:Store) {
+        waitPage(site) { it.pkg==site.pkg && it.isCartSurface() && !it.sheet }
+    }
     suspend fun cartSheetVisible(site:Store,page:ComparePage):Boolean=false
     suspend fun next(store: Store): ComparePage = page(store)
     suspend fun searchFrame(store:Store, immediate:Boolean):ComparePage = next(store)
@@ -96,7 +104,8 @@ internal class CompareTools(
     private val awaitLaunchWindow:suspend ()->Unit={},
     private val launchSent:()->Unit={},
     private val query:()->String={ "" },
-    private val homeRefresh:TaobaoHomeRefresh?=null
+    private val homeRefresh:TaobaoHomeRefresh?=null,
+    private val cartArrival:CartArrival?=null
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
     private val buffers=WindowBufferPolicy()
@@ -191,6 +200,27 @@ internal class CompareTools(
 
     override suspend fun cartEntry(site:Store) =
         cartObservation(site,"entry")
+
+    override suspend fun awaitCart(site:Store) {
+        val hint="已点"+site.title+"购物车，请露出购物车标题和底部结算栏后继续，不会重复点击"
+        waitForCart("arrival",hint) {
+            val layouts=cartArrival?.layouts
+            val p=cartObservation(site,"arrival")
+            if (layouts!=cartArrival?.layouts) return@waitForCart null
+            if (p.isCartSurface() && !p.sheet) {
+                trace("cart_arrival window="+p.window+" evidence="+p.state.optString("cartPageEvidence","header"))
+                return@waitForCart true
+            }
+            val arrival=cartArrival ?: return@waitForCart null
+            if (!arrival.candidate(site,p)) return@waitForCart null
+            val seen=capture(site,p,true,CartReadSequence(site)) { _,lines,mask ->
+                CartSurface.visual(lines+mask.visible(p.cells),p.width,p.height)
+            }
+            trace("cart_arrival window="+p.window+" nodes="+p.nodes.size+" visual="+seen)
+            if (layouts==arrival.layouts && arrival.inspected(site,p,seen)) true else null
+        }
+    }
+
     override suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage {
         val start=SystemClock.elapsedRealtime()
         repeat(14) {
@@ -400,6 +430,8 @@ internal class CompareTools(
         try {
             delay(80)
             val fresh=live(site).page
+            if (site==Store.TB && homeRefresh?.pending==true &&
+                !homeRefresh.visualReady(p,fresh,bound,SystemClock.uptimeMillis())) return false
             if (!SearchVision.matches(fresh,bound) || service.compareStore()!=site ||
                 service.compareCovered(fresh.state,bound.point)) return false
             service.compareTarget(site,fresh.window,bound.region,"全站搜索栏")
@@ -465,7 +497,11 @@ internal class CompareTools(
     override suspend fun back(site: Store) {
         beforeInteraction()
         val p = page(site)
-        if (p.nodes.isEmpty()) throw CompareHold("请手动返回上一页")
+        if (p.state.optBoolean("cartVisualCandidate")) {
+            capture(site,p,true,CartReadSequence(site)) { _,lines,mask ->
+                requireCartPixels(p,lines+mask.visible(p.cells))
+            }
+        } else if (p.nodes.isEmpty()) throw CompareHold("请手动返回上一页")
         sendBack(site)
     }
 
@@ -487,6 +523,9 @@ internal class CompareTools(
 
     override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit) =
         actBound(site,page,ReadAction.SEARCH,entry,q,accepted)
+
+    override suspend fun openCart(site:Store,page:ComparePage,entry:JSONObject,accepted:()->Unit) =
+        actBound(site,page,ReadAction.CART,entry,"",accepted)
 
     override suspend fun act(site: Store, old: ComparePage, op: ReadAction, n: JSONObject?, q: String) =
         actBound(site,old,op,n,q) {}
@@ -690,10 +729,14 @@ internal class CompareTools(
             if (event==AccessibilityEvent.TYPE_VIEW_SCROLLED)
                 motion=CompareScroll(SystemClock.uptimeMillis(),op==ReadAction.FORWARD)
             expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
-                old.window,scroll=motion))
+                old.window,scroll=motion,cart=cartArrival.takeIf { op==ReadAction.CART },
+                home=site==Store.TB && op==ReadAction.HOME))
             val dispatched=if (action==null) view.setEditorText(q) else view.performAction(action)
             // Commit before the animation wait. Cancellation cannot undo a dispatched tap.
-            if (dispatched) accepted() else motion?.failedDispatch()
+            if (dispatched) {
+                if (op==ReadAction.HOME && site==Store.TB) homeRefresh?.begin(SystemClock.uptimeMillis())
+                accepted()
+            } else motion?.failedDispatch()
             trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched")
             dispatched
         } finally { hide(false) }
@@ -846,6 +889,13 @@ internal class CompareTools(
         }
     }
 
+    // A visually identified WebView is only a hint for this fresh read.
+    // Separate title and SKU visits legitimately cover the cart behind them.
+    private fun requireCartPixels(p:ComparePage,words:List<Cell>) {
+        if (p.state.optBoolean("cartVisualCandidate") && !CartSurface.visual(words,p.width,p.height))
+            throw CompareHold("请露出购物车标题和底部结算栏","cart_visual_changed")
+    }
+
     private suspend fun slice(site: Store, p: ComparePage, frames:CartReadSequence?=null,
                               hint:JdCartHint?=null): CartSlice {
         if (!p.cart && !p.headedCart && !p.state.optBoolean("cartHeaderCandidate") || p.sheet)
@@ -853,6 +903,7 @@ internal class CompareTools(
         return capture(site,p,true,frames) { image,lines,mask ->
             val native=mask.visible(p.cells)
             if (CartSku.panel(lines+native,p.width,p.height)!=null) throw CompareHold("请先收起规格面板")
+            requireCartPixels(p,lines+native)
             mask.selectedRow(p.cells+lines,p.width,p.height)
             mask.footer(p.cells+lines,p.width,p.height,false)
             val cells=CompareImages.cart(image,lines,p,mask,bridge::imageText)
@@ -874,8 +925,26 @@ internal class CompareTools(
         val scan=CartScan(target,store=site)
         for (i in 0..11) {
             val frames=CartReadSequence(site)
-            val p=cartObservation(site,"inventory")
-            val snapshot=slice(site,p,frames,hint)
+            suspend fun sample():Pair<ComparePage,CartSlice> {
+                val page=cartObservation(site,"inventory")
+                return page to slice(site,page,frames,hint)
+            }
+            val (p,snapshot)=if (i!=0 || cartArrival?.sent!=true) sample() else {
+                var possible=false
+                waitForCart("inventory","购物车仍在加载，请稍后继续") {
+                    val layouts=cartArrival.layouts
+                    val (page,first)=sample()
+                    if (layouts!=cartArrival.layouts) {
+                        possible=possible || first.itemHint || first.rows.any { target.owns(it.row) }
+                        trace("cart_arrival discard_shifted window="+page.window)
+                        return@waitForCart null
+                    }
+                    cartArrival.settled()
+                    if (possible && (first.empty || !first.itemHint && first.rows.none { target.owns(it.row) }))
+                        throw CompareHold("购物车布局变化，请露出刚才的商品后继续","cart_row_shifted")
+                    page to first
+                }
+            }
             val result=scan.inspect(snapshot,i+1,trace) {
                 val next=frames.take() ?: cartObservation(site,"inventory")
                 if (next.identity!=p.identity)
@@ -994,6 +1063,7 @@ internal class CompareTools(
             val words=lines+entry.cells
             if (CartSku.panel(lines+mask.visible(entry.cells),entry.width,entry.height)!=null)
                 throw CompareHold("请先收起购物车的规格弹层")
+            requireCartPixels(entry,lines+mask.visible(entry.cells))
             val cells=CompareImages.cart(image,lines,entry,mask)
             CartScene.prepare(site,entry.window,entry.width,entry.height,cells,
                 { CartSpecArrow.find(entry.width,entry.height,it.rect,image::getPixel) },
@@ -1009,6 +1079,7 @@ internal class CompareTools(
             val native=mask.visible(p.cells)
             if (CartSku.panel(lines+native,p.width,p.height)!=null)
                 throw CompareHold("请先收起规格面板，露出已勾选的商品",if (afterReturn) "sheet_loading" else "")
+            requireCartPixels(p,lines+native)
             mask.selectedRow(p.cells+lines,p.width,p.height)
             mask.footer(p.cells+lines,p.width,p.height,quote)
             val cells=CompareImages.cart(image,lines,p,mask,bridge::imageText)

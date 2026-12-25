@@ -67,6 +67,17 @@ class CandidateLandingTest {
         assertFalse(actual.refresh(1290,0))
     }
 
+    @Test fun secondSettledLayoutDoesNotAbortThePendingJdDetail() {
+        fun CompareRun.refresh(at:Long,dy:Int) =
+            passiveCandidateRefresh(Store.JD,1,0,dy,1000+at,1000+at,null,allowShift=true)
+        val r=confirmed()
+        for ((at,dy) in listOf(681L to 0,781L to 0,1191L to 2,1413L to 0,2078L to 2))
+            assertTrue(r.refresh(at,dy))
+        r.visit.verifyLanding(screen(Store.JD,2,node("加入购物车",230,1740)))
+        assertTrue(r.refresh(2130,0))
+        assertFalse(r.refresh(2140,2))
+    }
+
     @Test fun task95bcc6a5e6ZeroDeltaInTheNewJdDetailAt573ms() {
         // The DP trace recorded both windows and zero deltas. Android recorded
         // ProductDetailActivity separately. The event binding here is synthetic.

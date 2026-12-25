@@ -13,7 +13,7 @@ internal class SourceProduct private constructor(
         fun from(run:CompareRun):SourceProduct {
             val s=requireNotNull(run.selection)
             return SourceProduct(s.toString(),s.optString("name"),s.getString("item"),run.qty,
-                s.specs().toList(),run.unit,s.optBoolean("modelKnown") && !s.optBoolean("needsEvidence"),
+                s.specs().toList(),run.unit,s.hasSourceIdentity(),
                 run.first,run.id,run.source,run.revision,run.reference)
         }
     }
@@ -32,7 +32,7 @@ internal class CandidateVisit {
         // One short tail, anchored at the first zero delta in the confirmed
         // destination. Neither repeated activity signals nor later scrolls renew it.
         var refreshAt:Long?=null
-        var shifted=false
+        var shifts=0
         var trailingZero=false
         var deferred=false
         fun initial(at:Long)=at-start in 0L..900L
@@ -48,6 +48,7 @@ internal class CandidateVisit {
     var blocked=false
         private set
     var moves=0
+    var picker:PickerSession?=null
     var soughtSpecs=false
     fun block() {
         cancelLanding()
@@ -60,6 +61,7 @@ internal class CandidateVisit {
         panelSent=false
         blocked=false
         moves=0
+        picker=null
         soughtSpecs=false
     }
     fun accepted(op:ReadAction,site:Store?=null,window:Int=-1,revision:Int=-1) {
@@ -118,19 +120,20 @@ internal class CandidateVisit {
         return true
     }
 
-    // One small shift and its zero-delta callback may finish a pending JD
-    // detail read. The original tap fixes the deadline for both callbacks.
+    // A second layout pass must follow a settled first pass. Both share
+    // the initial dispatch deadline. A continuous scroll never qualifies.
     fun layoutShift(window:Int,dy:Int,eventAt:Long,now:Long):Boolean {
         val t=landing ?: return false
         if (t.site!=Store.JD || t.op!=ReadAction.DETAIL || !t.destination || t.window!=window ||
             t.stale || t.refreshAt==null || eventAt !in t.last..now ||
             now-t.start !in 0..2300L || now-eventAt>300) return false
         if (dy==0) {
-            if (!t.shifted || t.trailingZero || eventAt-t.last>650) return false
+            if (t.shifts==0 || t.trailingZero || eventAt-t.last>650) return false
             t.trailingZero=true
         } else {
-            if (dy !in -2..2 || t.shifted) return false
-            t.shifted=true
+            if (dy !in -2..2 || t.shifts>=2 || t.shifts==1 && !t.trailingZero) return false
+            t.shifts++
+            t.trailingZero=false
         }
         t.last=eventAt
         t.deferred=true
@@ -289,6 +292,11 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         return visual.canOpen && port.openVisual(site,p,visual,accepted)
     }
 
+    override suspend fun openCart(site:Store,page:ComparePage,entry:JSONObject,accepted:()->Unit):Boolean {
+        requireSite(site)
+        check(site==run.target && run.step in setOf(CompareStep.INVENTORY,CompareStep.RECONCILE))
+        return port.openCart(site,page,entry,accepted)
+    }
     override suspend fun openSearch(site:Store,page:ComparePage,entry:JSONObject,q:String,accepted:()->Unit):Boolean {
         requireSite(site)
         check(site==run.target && run.step==CompareStep.SEARCH)
