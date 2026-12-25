@@ -23,18 +23,27 @@ internal object SearchEntryGuard {
         return listOf(Regex("首页(?:首页)?(?:已选中|未选中|按钮)*"),Regex("购物车(?:\\d+\\+?)?(?:已选中|未选中|按钮)*"),
             Regex("我的(?:淘宝|天猫|京东)?(?:已选中|未选中|按钮)*")).count { p -> footer.any(p::matches) } >= 2
     }
-    fun stable(before: JSONObject, after: JSONObject, target: JSONObject?): Boolean {
-        target ?: return false
+    fun stable(before: JSONObject, after: JSONObject, target: JSONObject?) =
+        refusal(before,after,target)==null
+
+    // Only constant codes leave this function. Never log the home hint or search text.
+    fun refusal(before:JSONObject,after:JSONObject,target:JSONObject?):String? {
+        target ?: return "entry_missing"
         if (listOf("packageName","windowId","width","height").any { before.opt(it) != after.opt(it) } ||
             before.optString("packageName") !in setOf("com.jingdong.app.mall","com.taobao.taobao","com.tmall.wireless") ||
-            !hasNavigation(before) || !hasNavigation(after)) return false
-        val r=target.optJSONObject("bounds") ?: return false
+            !hasNavigation(before) || !hasNavigation(after)) return "navigation"
+        val r=target.optJSONObject("bounds") ?: return "bounds"
         val w=after.optInt("width"); val h=after.optInt("height")
-        if (!target.optBoolean("clickable") || target.optBoolean("editable") || !target.optBoolean("enabled") ||
-            r.optInt("left") < 0 || r.optInt("right") > w || r.optInt("top") < 0 || r.optInt("bottom") > h*.28 ||
-            r.optInt("right")-r.optInt("left") < w*.55 || r.optInt("bottom")-r.optInt("top") > h*.10 ||
-            label(target) !in setOf("搜索栏","搜索框","搜索商品","搜索宝贝")) return false
+        if (!target.optBoolean("clickable") || target.optBoolean("editable") || !target.optBoolean("enabled"))
+            return "disabled"
+        if (r.optInt("left") < 0 || r.optInt("right") > w || r.optInt("top") < 0 || r.optInt("bottom") > h*.28)
+            return "region"
+        if (r.optInt("right")-r.optInt("left") < w*.55) return "width"
+        if (r.optInt("bottom")-r.optInt("top") > h*.10) return "height"
+        if (label(target) !in setOf("搜索栏","搜索框","搜索商品","搜索宝贝")) return "role"
         val key=signature(target)
-        return nodes(before).count { signature(it)==key }==1 && nodes(after).count { signature(it)==key }==1
+        if (nodes(before).count { signature(it)==key }!=1 || nodes(after).count { signature(it)==key }!=1)
+            return "signature"
+        return null
     }
 }

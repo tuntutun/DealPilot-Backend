@@ -141,9 +141,23 @@ internal object CompareImages {
         return Box(w/18,h/8,w*17/18,minOf(stop,h*46/100))
     }
 
-    fun crop(image: Bitmap, region: Box, words: List<Cell>, limit: Int=760): ByteArray {
+    // Only the live action strip. Exclude the feed, delivery row and system area.
+    fun toolbarBox(p:ComparePage,words:List<Cell>,mask:CompareMask):Box? {
+        if (p.sheet && !p.inlineSpecs || !p.detail || p.isCartSurface() || p.protected || p.blocked ||
+            p.resultsHeader || p.explicitSheet || !p.state.optBoolean("screenReady")) return null
+        val button=SkuEntry.probe(p).button?.box() ?: words.filter {
+            SkuEntry.isAdd(it.label) && it.rect.top>=p.height*.68 && it.rect.width>=30
+        }.map { it.rect }.distinct().singleOrNull() ?: return null
+        val strip=Box(0,button.top,p.width,button.bottom)
+        if (strip.height !in 30..p.height/8 || strip.height*2>p.width || strip.bottom>p.height || mask.covers(strip) ||
+            words.any { it.rect.overlaps(strip) && ComparePage.personal.containsMatchIn(it.text) }) return null
+        return strip
+    }
+
+    fun crop(image: Bitmap, region: Box, words: List<Cell>, limit: Int=760,toolbar:Boolean=false): ByteArray {
         if (region.width < 30 || region.height < 30 || region.height > image.height*.68 ||
-            region.top < image.height*.023 || region.bottom > image.height*.965 ||
+            region.top < image.height*.023 || (!toolbar && region.bottom > image.height*.965) ||
+            (toolbar && (region.top<image.height*.68 || region.height>image.height/8)) ||
             !Box(0,0,image.width,image.height).contains(region))
             throw CompareHold("请让商品完整显示后继续")
         val scale = minOf(1f,limit.toFloat()/maxOf(region.width,region.height))

@@ -40,6 +40,76 @@ class SkuEntryTest {
         }
     }
 
+    @Test fun bothAppsBindARealButtonThroughItsSingleLabelAndRejectStaleActions() {
+        assertTrue(SkuEntry.opensOptions("展开商品规格"))
+        assertFalse(SkuEntry.opensOptions("选择规格并购买"))
+        assertFalse(SkuEntry.opensOptions("加入购物车"))
+        for (site in listOf(Store.JD,Store.TB)) {
+            fun product(frame:Long,caption:String="加入购物车",choice:Boolean=true,extra:String="")=
+                screen(site,frame,node("X201跑鞋",50,330),node("购物车",45,1750,135,90,true),
+                    node("",230,1750,340,95,true).put("skuChoice",choice),
+                    node(caption,270,1770,230,55).put("parentRef","n2"),
+                    node("立即购买",600,1750,300,95,true),
+                    node(extra,255,1775,90,35).put("parentRef","n2"))
+            val old=product(1)
+            val button=requireNotNull(SkuEntry.picker(old))
+            assertEquals("choice",SkuEntry.probe(old).reason)
+            assertNotNull(product(2).rebind(old,button,ReadAction.PANEL,""))
+            for (changed in listOf(product(2,"立即购买"),product(2,choice=false),
+                    product(2,extra="支付"),product(2,"确认加入购物车"))) {
+                assertNull(SkuEntry.picker(changed))
+                assertNull(changed.rebind(old,button,ReadAction.PANEL,""))
+            }
+            val plain=product(2,choice=false)
+            assertEquals("plain",SkuEntry.probe(plain).reason)
+            assertFalse("OPEN_ADD_PICKER" in SkuEntry.choices(plain,false,false,true))
+            val mask=CompareMask(Box(0,0,1000,2000),emptyList())
+            assertEquals(Box(0,1750,1000,1845),CompareImages.toolbarBox(old,old.cells,mask))
+            assertNull(CompareImages.toolbarBox(old,old.cells+Cell("配送至",button.box()),mask))
+            val blocked=mask.copy(layers=listOf(CompareLayer(9,1,CoverSource.OTHER,button.box())))
+            assertNull(CompareImages.toolbarBox(old,old.cells,blocked))
+        }
+    }
+
+    @Test fun aVisualRequirementMustStillMatchTheLiveToolbarAndCurrentProduct() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            fun page(frame:Long,explicit:String="")=screen(site,frame,node("手机",60,360),
+                node("购物车",50,1750,120,95,true),node("加入购物车",220,1750,350,95,true),
+                node("立即购买",600,1750,350,95,true),node(explicit,80,840,380,60))
+            val evidence=listOf(Cell("加入购物车",Box(240,1760,530,1830)),Cell("请选择颜色、容量",Box(70,930,460,1000)))
+            val p=page(1)
+            val prompt=requireNotNull(SkuEntry.visualPrompt(p,evidence))
+            val bound=p.withPrompt(prompt)
+            assertEquals("plain",SkuEntry.probe(p).reason)
+            assertEquals("visual",SkuEntry.probe(bound).reason)
+            val button=requireNotNull(SkuEntry.picker(bound))
+            assertNotNull(page(2).withPrompt(prompt).rebind(bound,button,ReadAction.PANEL,""))
+            assertNull(page(2).rebind(bound,button,ReadAction.PANEL,""))
+            assertNull(page(2).withPrompt(prompt.copy(text="请选择尺码")).rebind(bound,button,ReadAction.PANEL,""))
+            assertNull(SkuEntry.visualPrompt(page(2,"已选：白色"),evidence))
+            assertNull(SkuEntry.visualPrompt(page(2,"商品推荐"),evidence))
+            assertNull(SkuEntry.visualPrompt(p,evidence.take(1)))
+            assertNull(SkuEntry.visualPrompt(p,evidence.drop(1)))
+            for (bad in listOf("已选：白色","支付","购买数量","请选择版本"))
+                assertNull(SkuEntry.visualPrompt(p,evidence+Cell(bad,Box(80,1100,600,1180))))
+        }
+    }
+
+    @Test fun bothStoresCanOpenASeparateSelectorInsideALabelledChild() {
+        for (site in listOf(Store.TB,Store.JD)) {
+            fun detail(frame:Long,label:String)=screen(site,frame,node("X201跑鞋",50,330),
+                node("",60,660,820,108,true),node(label,90,675,540,55).put("parentRef","n1"),
+                node("加入购物车",220,1750,340,95,true),node("购物车",40,1750,120,90,true))
+            val old=detail(1,"已选规格：白色 512GB")
+            val n=requireNotNull(old.find(ReadAction.PANEL))
+            assertTrue("OPEN_SPEC" in SkuEntry.choices(old,false,false,true))
+            assertNotNull(detail(2,"已选规格：白色 512GB").rebind(old,n,ReadAction.PANEL,""))
+            assertNull(detail(2,"已选规格：红色").rebind(old,n,ReadAction.PANEL,""))
+            assertNull(detail(2,"已选规格：立即购买").find(ReadAction.PANEL))
+            assertNull(detail(2,"确认订单").find(ReadAction.PANEL))
+        }
+    }
+
     @Test fun genericConfirmRequiresPickerProvenanceAndNoPurchaseAlternative() {
         for (site in listOf(Store.JD,Store.TB)) {
             val item=CartTarget("运动旗舰店","X201",listOf("EU42"),1)
@@ -47,6 +117,7 @@ class SkuEntryTest {
                 node("尺码",65,720),node("EU42",80,855,190,70,true).put("selected",true),
                 node("数量1",700,1400),node(extra,65,1590),node("确定",80,1800,830,95,true))
             val p=sheet("")
+            assertNull(sheet("无货").binding(item,item.specs,fromPicker=true))
             assertTrue(SkuEntry.opened(p))
             assertNull(p.addButton())
             assertNull(p.binding(item,item.specs))

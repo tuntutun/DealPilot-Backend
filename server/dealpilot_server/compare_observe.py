@@ -42,13 +42,30 @@ def cart(data, store):
 
 
 def entry(data, listing, store):
-    if (set(data) != {'id', 'choices', 'inline', 'sheet', 'visible', 'attempt'}
-            or type(data['inline']) is not bool or type(data['sheet']) is not bool
+    fields = {'id', 'choices', 'inline', 'sheet', 'visible', 'attempt'}
+    extended = 'entry' in data
+    if extended:
+        fields.update(('entry', 'toolbar', 'sought'))
+    if (set(data) != fields or type(data['inline']) is not bool or type(data['sheet']) is not bool
             or not _positive(data['attempt'], 2)):
         raise ValueError('entry observation')
     options = data['choices']
+    allowed = {'OPEN_SPEC', 'OPEN_ADD_PICKER', 'INSPECT', 'REOBSERVE', 'SKIP'}
+    if extended:
+        proof = data['entry']
+        picker = ('expand', 'popup', 'choice', 'required', 'visual')
+        if (proof not in (*picker, 'missing', 'ambiguous', 'plain', 'unsafe', 'sheet', 'unavailable')
+                or type(data['toolbar']) is not bool or type(data['sought']) is not bool):
+            raise ValueError('entry proof')
+        if proof == 'visual' and (not data['toolbar'] or data['sheet'] or data['inline']):
+            raise ValueError('visual entry')
+        if proof not in picker:
+            allowed.remove('OPEN_ADD_PICKER')
+        if (data['attempt'] == 1 and not data['sought'] and (not data['sheet'] or data['inline'])
+                and proof in ('missing', 'plain')):
+            allowed.add('FIND_SPEC')
     if (not isinstance(options, list) or not options or len(options) > 5 or
-            any(a not in ('OPEN_SPEC', 'OPEN_ADD_PICKER', 'INSPECT', 'REOBSERVE', 'SKIP') for a in options)
+            any(a not in allowed for a in options)
             or len(set(options)) != len(options) or 'SKIP' not in options):
         raise ValueError('entry tools')
     title, shop = listing
@@ -58,6 +75,16 @@ def entry(data, listing, store):
         'inline 仅表示商品页出现规格字样，不代表弹层已展开。优先打开可选规格的面板。'
         'OPEN_ADD_PICKER 表示手机核实仅展开选项的加购入口，OPEN_SPEC 表示独立选规格入口。'
         '已打开规格面板，或当前已能完整核对选项时选 INSPECT。看不全不要猜测，不得要求加购、购买或更改购物车。')
+    if extended:
+        if data['toolbar']:
+            prompt += '第三张是当前商品同一帧的底部操作栏。对照按钮、所在位置和可选动作。'
+        prompt += (
+            '只判断搜索卡和当前商品是否一致，此步无需核对来源款式或选中的规格。'
+            '同一商品且尚未展开时，优先 OPEN_ADD_PICKER 打开加购规格窗，其次 OPEN_SPEC 打开独立的选择栏。'
+            'entry 为 visual 时先对照 visible 中明确要求选择的提示与底栏，若已选或可能直接写入就不要打开加购。'
+            'entry 为 plain 时加购按钮可能直接入车，不要试点。若没有安全入口而可选 FIND_SPEC，'
+            '选它让手机向下找一次规格栏，再看新图。sought 为真表示已找过。'
+            '缺乏入口不能当作商品不同。没有后续动作时选 SKIP，保留对商品本身的 verdict。')
     return dict(data, title=title, shop=shop), prompt, _object(
         action=_enum(*options), verdict=_enum('MATCH', 'DIFFERENT', 'UNKNOWN'))
 

@@ -48,6 +48,7 @@ internal class CandidateVisit {
     var blocked=false
         private set
     var moves=0
+    var soughtSpecs=false
     fun block() {
         cancelLanding()
         blocked=true
@@ -59,6 +60,7 @@ internal class CandidateVisit {
         panelSent=false
         blocked=false
         moves=0
+        soughtSpecs=false
     }
     fun accepted(op:ReadAction,site:Store?=null,window:Int=-1,revision:Int=-1) {
         when(op) {
@@ -82,7 +84,8 @@ internal class CandidateVisit {
                 Store.JD -> activity=="ProductDetailActivity"
                 Store.TB,Store.TM -> activity=="DetailActivity" || activity=="DetailCoreActivity"
             }
-            ReadAction.PANEL -> activity=="SkuActivity" || activity=="SkuDialog"
+            ReadAction.PANEL -> activity=="SkuActivity" || activity=="SkuDialog" ||
+                t.site!=Store.JD && activity=="TBXSkuActivity"
             else -> false
         }
         if (t.stale || site!=t.site || window<0 || eventAt<t.last ||
@@ -219,7 +222,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         requireSite(site)
         if (op==ReadAction.DETAIL || op==ReadAction.PANEL && run.step==CompareStep.NEXT)
             error("Candidate taps require a receipt")
-        if (op==ReadAction.PANEL && n!=null && ComparePage.unsafe.containsMatchIn(old.label(n)) &&
+        if (op==ReadAction.PANEL && n!=null && ComparePage.unsafe.containsMatchIn(SkuEntry.caption(old,n)) &&
             (!run.cartVision || site!=run.target || run.step!=CompareStep.RESTORE || run.replay?.viaPicker!=true ||
                 run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==n)) return false
         return port.act(site,old,op,n,q)
@@ -278,7 +281,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
                 ReadAction.PANEL -> !v.detailSent || v.panelSent
                 else -> true
             }) throw CompareHold("候选已打开或不再有效，请核对当前页面","visit_sent")
-        if (op==ReadAction.PANEL && ComparePage.unsafe.containsMatchIn(old.label(node)) &&
+        if (op==ReadAction.PANEL && ComparePage.unsafe.containsMatchIn(SkuEntry.caption(old,node)) &&
             (!run.cartVision || run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==node)) return false
         return port.dispatchVisit(site,old,op,node) {
             v.accepted(op,site,old.window,run.revision)

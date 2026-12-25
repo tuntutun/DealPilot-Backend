@@ -275,7 +275,7 @@ class CompareSession:
     def _admission(self):
         receipt = self._receipt()
         if self.instance and self.replay:
-            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1, cartVision=1,
+            receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1, cartVision=1, skuVision=1,
                            platformPlan=1, platformCalls=self.platform_calls, identityPlan=int(self.destination == 'jd'),
                            popupPlan=int(self.destination == 'jd'))
         return receipt
@@ -360,6 +360,7 @@ class CompareSession:
         self._save()
         return dict(self._status(instance=self.instance), toolPlan=int(self.replay),
                     navigationPlan=int(self.replay), reviewPlan=int(self.replay), cartVision=int(self.replay),
+                    skuVision=int(self.replay),
                     platformPlan=int(self.replay), platformCalls=self.platform_calls,
                     identityPlan=int(self.replay and self.destination == 'jd'),
                     popupPlan=int(self.replay and self.destination == 'jd'))
@@ -591,7 +592,7 @@ class CompareSession:
                                not valid_detail_titles(data['detailTitles'])):
                 return denied('selection')
             if observe:
-                count = 2 if stage == 'sku_entry' else 1
+                count = 2 + int(data.get('toolbar') is True) if stage == 'sku_entry' else 1
             elif identity:
                 count = 2
                 data, prompt, schema = compare_decisions.page_identity(self.listings[data['id']], lines)
@@ -711,7 +712,13 @@ class CompareSession:
                     with Image.open(path, formats=('JPEG',)) as image:
                         if image.width * image.height > 1600000:
                             return denied('images')
-                        if platform:
+                        if stage == 'sku_entry' and i == 2:
+                            if image.width > 760 or image.height * 2 > image.width:
+                                return denied('images')
+                            clean = image.convert('RGB')
+                            clean.info.clear()
+                            clean.save(path, 'JPEG', quality=94)
+                        elif platform:
                             if image.size != compare_platform.HEADER_SIZE:
                                 return denied('images')
                             # Re-encode pixels only. Never forward file metadata or trailing bytes.
