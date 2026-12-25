@@ -222,8 +222,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             return "搜索栏"
         val holder = parent(n)
         if (label(n).isBlank() && holder != null && !holder.optBoolean("clickable") &&
-            holder.box().contains(n.box()) && n.box().width > width*.55 && label(holder) == "搜索栏" &&
-            nodes.count { parent(it) === holder && clickable(it) && it.box().width > width*.55 } == 1)
+            holder.box().contains(n.box()) && label(holder) == "搜索栏" && SearchEntryGuard.shapeRefusal(state,n)==null &&
+            nodes.count { parent(it) === holder && clickable(it) && SearchEntryGuard.shapeRefusal(state,it)==null } == 1)
             return label(holder)
         return label(n)
     }
@@ -292,8 +292,9 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                     n.optBoolean("selected") && label(n).startsWith("我的"))
             }) null
         else nodes.filter { n ->
-            globalSearch && clickable(n) && !unsafe.containsMatchIn(label(n)) && n.box().top<height*.25 &&
-                homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝")
+            globalSearch && clickable(n) && !n.optBoolean("password") && !unsafe.containsMatchIn(label(n)) &&
+                n.box().top<height*.25 && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") &&
+                SearchEntryGuard.shapeRefusal(state,n)==null
         }.let { found -> found.singleOrNull { n ->
             found.none { outer -> outer !== n && descendant(n,outer) && outer.box()==n.box() }
         } }

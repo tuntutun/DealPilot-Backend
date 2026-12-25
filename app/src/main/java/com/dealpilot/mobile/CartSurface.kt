@@ -33,6 +33,93 @@ internal class CartWindow {
 
 }
 
+/** One accepted comparison-cart tap. Survives pause/resume, but never a new candidate.
+ * A new window can trigger a local inspection. Only the live cart or a masked
+ * cart screenshot can complete it. Neither the callback nor the window proves a row. */
+internal class CartArrival {
+    private var site:Store?=null
+    private var from=-1
+    private var sentAt=0L
+    private var activity=-1
+    private var inspected=-1
+    private var lastLayout=0L
+    private var distance=0
+    private var settled=false
+    var layouts=0
+        private set
+    val sent get()=site!=null
+
+    fun reset() {
+        site=null
+        from=-1
+        activity=-1
+        inspected=-1
+        layouts=0
+        distance=0
+        lastLayout=0
+        settled=false
+    }
+
+    fun sent(store:Store,window:Int,now:Long) {
+        reset()
+        site=store
+        from=window
+        sentAt=now
+    }
+
+    fun destination(store:Store?,window:Int,name:String?,eventAt:Long) {
+        if (store==null || site!=store || window<0 || name==null) return
+        // Android can start the cart Activity before performAction returns.
+        if (CartWindow.known(store.pkg,name) && eventAt-sentAt in -120L..1500L) {
+            activity=window
+            lastLayout=maxOf(lastLayout,eventAt)
+        }
+        else if (name.endsWith("Activity") && !CartWindow.known(store.pkg,name)) {
+            if (activity==window) activity=-1
+            if (inspected==window) inspected=-1
+        }
+    }
+
+    /** Only while acquiring the first cart screen. Never suppress a user's
+     * gesture, a later inventory scroll, or move the deadline on refresh. */
+    fun passive(store:Store?,window:Int,dx:Int,dy:Int,eventAt:Long,now:Long):Boolean {
+        if (settled || store==null || site!=store || activity<0 || activity==from || window!=activity ||
+            now-sentAt !in 0L..2200L || now-eventAt !in 0L..300L || eventAt<lastLayout ||
+            dx!=0 || dy !in 0..(280-distance) || layouts>=3) return false
+        lastLayout=eventAt
+        distance+=dy
+        layouts++
+        return true
+    }
+
+    fun settled() { settled=true }
+
+    fun callback(store:Store,window:Int?,target:Box,region:Box?,eventAt:Long,now:Long):Boolean {
+        if (site!=store || from<0 || window!=from || eventAt-sentAt !in -120L..800L ||
+            now-eventAt !in 0L..350L) return false
+        // A badge or caption can report its own bounds. A detached source has
+        // no bounds at all and requires a confirmed different cart Activity.
+        if (region==null || region.width<=0 || region.height<=0)
+            return activity>=0 && activity!=from
+        return target.contains(region)
+    }
+
+    fun candidate(store:Store,p:ComparePage):Boolean =
+        site==store && from>=0 && p.pkg==store.pkg && p.window>=0 &&
+            (activity<0 || activity==from || activity==p.window) && (inspected<0 || inspected==p.window) &&
+            p.state.optBoolean("screenReady") && !p.state.optBoolean("truncated") &&
+            !p.isCartSurface() && !p.sheet && !p.detail && !p.resultsHeader && !p.blocked && !p.protected &&
+            !ComparePopup.modal(p) && !GuidedSurface.offerSurface(p.state)
+
+    fun inspected(store:Store,p:ComparePage,confirmed:Boolean):Boolean {
+        if (!confirmed || !candidate(store,p)) return false
+        inspected=p.window
+        return true
+    }
+
+    fun inspection(store:Store,p:ComparePage)=inspected>=0 && inspected==p.window && candidate(store,p)
+}
+
 /** A confirmed cart tap may expose a new WebView window before Android reports its activity.
  * This permits a single destination to be checked locally, without establishing that it is a cart. */
 internal class CartTransition {
@@ -74,6 +161,20 @@ internal object CartSurface {
     private val controls = Regex("^(?:全选|管理|编辑|清理失效宝贝|全部商品|已选\\d+件|(?:去)?结算(?:[（(]\\d+[)）])?|(?:合计|总计)[：:¥￥0-9].*)$")
     private val readable = Regex("结算|合计|全选|商品数量|^[×xX]\\s*\\d+")
     private val emptyCart = Regex("购物车.{0,4}(?:空空如也|还是空的|暂无商品|没有商品)")
+    private val checkout = Regex("^(?:去|领券)?结算(?:[(（][0-9]{1,3}件?[)）])?$")
+    /** This only identifies the cart for another read. Count and absence still
+     * come from CartSku.inventory, independently on two live screenshots. */
+    fun visual(cells:List<Cell>,w:Int,h:Int):Boolean {
+        if (w<=0 || h<=0 || CartSku.panel(cells,w,h)!=null ||
+            cells.any { it.y>h*.65 && it.label in setOf("加入购物车","立即购买","马上购买","提交订单","立即支付") })
+            return false
+        val header=cells.any { headingAt(it.label,it.x,it.y,w,h) }
+        if (header && cells.any { it.y in h/8..h*70/100 && emptyCart.containsMatchIn(it.label) }) return true
+        val footer=cells.any { it.y>h*.74 && it.x>w*.6 && it.rect.height in 1..h/10 &&
+            checkout.matches(it.label.replace(" ","")) }
+        return footer && (header || cells.any { it.x<w*.3 && it.y>h*.74 && it.label=="全选" })
+    }
+
     fun headingAt(text: CharSequence?, x: Int, y: Int, w: Int, h: Int): Boolean =
         w > 0 && h > 0 && x in 0..(w*.74).toInt() && y in 0..(h*.21).toInt() &&
             heading.matches(GuidedSurface.navigationLabel(text).replace(" ",""))

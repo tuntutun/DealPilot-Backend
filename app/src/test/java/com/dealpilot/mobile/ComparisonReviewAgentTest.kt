@@ -65,6 +65,67 @@ class ComparisonReviewAgentTest {
         }
     }
 
+    @Test fun verifiedStyleWithoutAModelNumberStillNeedsCompleteTargetEvidence() {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val r=sample(from,to)
+            val source=r.selection!!.put("modelKnown",false).put("reason","同系列加绒款，已选黑色43码")
+            assertFalse(source.hasSourceIdentity())
+            reject(r)
+            source.put("styleConfirmed","true")
+            assertFalse(source.hasSourceIdentity())
+            source.put("styleConfirmed",true)
+            assertTrue(source.hasSourceIdentity())
+            assertFalse(source.getBoolean("modelKnown"))
+            assertFalse(r.itemText.contains("不自动加购"))
+            reject(r) // the target still lacks identity evidence
+            r.panel!!.put("evidence","同系列加绒款")
+            assertTrue(r.exact(now))
+            r.panel!!.remove("dimensions")
+            r.panel!!.remove("identity")
+            reject(r)
+            source.put("needsEvidence",true)
+            assertFalse(source.hasSourceIdentity())
+            source.remove("needsEvidence")
+            source.put("reason","")
+            assertFalse(source.hasSourceIdentity())
+        }
+    }
+
+    @Test fun pickerAllowanceIsNegotiatedBoundedAndDoesNotDuplicateAfterResume() {
+        val r=sample()
+        r.replay=CartReplay("near",true,object:ReplayJournal {
+            override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
+            override fun clear(operation:String)=error("unexpected write")
+        })
+        val reply=r.token().put("toolPlan",1).put("cartVision",1).put("skuVision",1)
+            .put("detailPicker",1).put("visualPicker",1).put("calls",0)
+        r.capabilities(reply)
+        r.calls=10
+        r.recordPickerRead(reply)
+        assertEquals(11,r.callLimit)
+        assertTrue(r.canReadPicker)
+        r.calls=11
+        assertFalse(r.canReadPicker)
+        r.capabilities(reply.put("pickerReadBudget",4).put("pickerReads",0))
+        r.calls=8
+        for (i in 1..4) {
+            assertTrue(r.canReadPicker)
+            r.calls++
+            val receipt=reply.put("calls",r.calls).put("pickerReads",i)
+            r.recordPickerRead(receipt)
+            r.alignPlatformTurns(receipt)
+            assertEquals(11+i,r.callLimit)
+        }
+        assertFalse(r.canReadPicker) // three remaining calls for panel, audit and cart
+        r.recordPickerRead(reply)
+        assertEquals(15,r.callLimit)
+        try {
+            r.alignPlatformTurns(reply.put("pickerReads",5))
+            fail("unbounded picker progress")
+        } catch (_:CompareHold) {}
+        assertEquals(15,r.callLimit)
+    }
+
     @Test fun staleFutureMissingAndNonpositiveTotalsNeverShowSavings() {
         val r = sample()
         r.panel!!.put("reason","目标平台便宜30元")

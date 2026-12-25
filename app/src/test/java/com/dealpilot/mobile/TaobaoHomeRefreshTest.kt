@@ -37,9 +37,9 @@ class TaobaoHomeRefreshTest {
         assertFalse(refresh.scroll(at=1900,now=1920))
     }
 
-    @Test fun anyRealMovementOrNewWindowBlocksTheTapEvenWithFixedHeader() {
-        for (fresh in listOf(home(2,offset=22),home(2,window=4483),home(2,selected=false),
-            home(2,entryX=71),home(2,label="商品已变化"),home(2,label="安全验证"),home(2,site=Store.JD),
+    @Test fun changedHeaderTabWindowOrProtectionBlocksTheTap() {
+        for (fresh in listOf(home(2,window=4483),home(2,selected=false),
+            home(2,entryX=71),home(2,label="安全验证"),home(2,site=Store.JD),
             home(2).apply { state.put("truncated",true) },home(2).apply { state.put("screenReady",false) },
             home(2).apply { state.put("protectedShop",true) },home())) {
             val refresh=armed()
@@ -49,14 +49,26 @@ class TaobaoHomeRefreshTest {
         }
     }
 
-    @Test fun bindingFailureReportsTheRejectedFieldWithoutKeepingTheSearchHint() {
-        val p=home()
-        val next=home(2)
-        val a=p.find(ReadAction.SEARCH)!!
-        val b=next.find(ReadAction.SEARCH)!!
-        for (n in listOf(a,b)) n.getJSONObject("bounds").put("right",600)
-        assertNull(next.rebind(p,a,ReadAction.SEARCH,""))
-        assertEquals("width",next.searchRefusal(p,a,b))
+    @Test fun d2d4db10eaNamedSearchFieldIsUsableWhileTheDetachedSubmitIsNot() {
+        // Header and tab bounds from the post-run home sample. Other tabs are synthetic.
+        fun sample(frame:Long,entry:org.json.JSONObject=node("搜索栏",218,294,677,109,true)):ComparePage {
+            val p=screen(Store.TB,frame,entry,node("搜索",1008,297,229,102,true),
+                node("搜索",1008,297,229,102),node("首页",0,2538,256,182,true).put("selected",true),
+                node("购物车",760,2538,230,182,true),node("我的",1024,2538,256,182,true))
+            return ComparePage(p.state.put("width",1280).put("height",2772),frame)
+        }
+        val first=sample(1)
+        val next=sample(2)
+        val entry=requireNotNull(first.find(ReadAction.SEARCH))
+        assertEquals(Box(218,294,895,403),entry.box())
+        assertSame(next.nodes.first(),next.rebind(first,entry,ReadAction.SEARCH,""))
+        for (bad in listOf(node("搜索栏",218,294,108,109,true),node("搜索栏",1008,297,229,102,true),
+            node("搜索栏",218,294,677,109,true).put("enabled",false),node("店内搜索",218,294,677,109,true),
+            node("搜索",218,294,677,109,true),node("搜索框",218,294,677,1,true))) {
+            val page=sample(2,bad)
+            assertNull(page.find(ReadAction.SEARCH))
+            assertNull(page.rebind(first,entry,ReadAction.SEARCH,""))
+        }
     }
 
     @Test fun recordedTaobaoPairsInvalidateBothFramesAndSettleBeforeOneSearch() {
@@ -109,7 +121,7 @@ class TaobaoHomeRefreshTest {
         assertFalse(refresh.scroll())
         assertFalse(armed(home(selected=false)).scroll())
         assertFalse(armed(home(site=Store.TM)).scroll())
-        assertFalse(armed(home(label="")).defer(4482,0,22,1630,1642,input=false,offset=true))
+        assertTrue(armed(home(label="")).defer(4482,0,22,1630,1642,input=false,offset=true))
         assertFalse(TaobaoHomeRefresh().apply { begin(0) }.scroll())
     }
 
@@ -147,7 +159,7 @@ class TaobaoHomeRefreshTest {
         val first=home(2,entryY=102)
         val refresh=armed(old)
         assertTrue(refresh.canReobserve(old,entry,first))
-        for (bad in listOf(home(3,entryY=103),home(3,entryY=102,offset=1),home(3,window=1,entryY=102),
+        for (bad in listOf(home(3,entryY=103),home(3,window=1,entryY=102),
             home(3,selected=false,entryY=102),home(3,label="安全验证",entryY=102),
             home(3,entryY=102).apply { state.put("truncated",true) },
             home(3,entryY=102).apply { nodes.first().put("resourceId","different") },first))
@@ -157,7 +169,7 @@ class TaobaoHomeRefreshTest {
         assertFalse(refresh.canReobserve(old,entry,home(2,entryY=102).apply { nodes.first().put("className","Other") }))
     }
 
-    @Test fun sparseFeedNeedsReobservationAndAbsoluteOffsetRequiresStationaryContent() {
+    @Test fun refreshRechecksTheFieldIndependentlyOfFeedContentOrLayout() {
         val sparse=armed(home(label=""))
         assertTrue(sparse.scroll())
         sparse.beforeDispatch(ReadAction.SEARCH,home(3,label=""),2100,home(2,label=""))
@@ -165,10 +177,13 @@ class TaobaoHomeRefreshTest {
         val fixed=armed()
         assertTrue(fixed.defer(4482,0,22,300,320,input=false,offset=true))
         fixed.beforeDispatch(ReadAction.SEARCH,home(3),800,home(2))
-        val moved=armed()
-        assertTrue(moved.defer(4482,0,22,300,320,input=false,offset=true))
-        assertThrows(CompareHold::class.java) {
-            moved.beforeDispatch(ReadAction.SEARCH,home(3,offset=22),800,home(2,offset=22))
+        for (elapsed in listOf(162L,1223L,1500L)) {
+            val moved=TaobaoHomeRefresh().apply { begin(0) }
+            if (elapsed>200) moved.observe(home())
+            assertTrue(moved.defer(4482,0,22,elapsed-5,elapsed,input=false,offset=true))
+            if (elapsed<=200) moved.observe(home())
+            moved.beforeDispatch(ReadAction.SEARCH,home(3,offset=44,label="商品已变化"),elapsed+450,home(2,offset=22))
+            assertFalse(moved.pending)
         }
     }
 

@@ -26,21 +26,32 @@ internal object SearchEntryGuard {
     fun stable(before: JSONObject, after: JSONObject, target: JSONObject?) =
         refusal(before,after,target)==null
 
+    // A named Taobao field shares its row with a separate right-hand submit
+    // button. Judge the field itself, not the fraction of the entire screen.
+    fun shapeRefusal(state:JSONObject,target:JSONObject):String? {
+        val r=target.optJSONObject("bounds") ?: return "bounds"
+        val w=state.optInt("width"); val h=state.optInt("height")
+        val left=r.optInt("left"); val right=r.optInt("right")
+        val top=r.optInt("top"); val bottom=r.optInt("bottom")
+        if (left<0 || right>w || top<0 || bottom>h*.28 || right<=left || bottom<=top) return "region"
+        if (bottom-top>h*.10) return "height"
+        if (state.optString("packageName")==Store.TB.pkg) {
+            if (left>=w/2 || right<=w/2 || bottom-top<w/32 || right-left<3*(bottom-top)) return "shape"
+        } else if (right-left<w*.55) return "width"
+        return null
+    }
+
     // Only constant codes leave this function. Never log the home hint or search text.
     fun refusal(before:JSONObject,after:JSONObject,target:JSONObject?):String? {
         target ?: return "entry_missing"
         if (listOf("packageName","windowId","width","height").any { before.opt(it) != after.opt(it) } ||
             before.optString("packageName") !in setOf("com.jingdong.app.mall","com.taobao.taobao","com.tmall.wireless") ||
             !hasNavigation(before) || !hasNavigation(after)) return "navigation"
-        val r=target.optJSONObject("bounds") ?: return "bounds"
-        val w=after.optInt("width"); val h=after.optInt("height")
-        if (!target.optBoolean("clickable") || target.optBoolean("editable") || !target.optBoolean("enabled"))
+        if (!target.optBoolean("clickable") || target.optBoolean("editable") || !target.optBoolean("enabled") ||
+            target.optBoolean("password") || !target.isNull("checked"))
             return "disabled"
-        if (r.optInt("left") < 0 || r.optInt("right") > w || r.optInt("top") < 0 || r.optInt("bottom") > h*.28)
-            return "region"
-        if (r.optInt("right")-r.optInt("left") < w*.55) return "width"
-        if (r.optInt("bottom")-r.optInt("top") > h*.10) return "height"
         if (label(target) !in setOf("搜索栏","搜索框","搜索商品","搜索宝贝")) return "role"
+        shapeRefusal(after,target)?.let { return it }
         val key=signature(target)
         if (nodes(before).count { signature(it)==key }!=1 || nodes(after).count { signature(it)==key }!=1)
             return "signature"

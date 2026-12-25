@@ -24,13 +24,17 @@ internal data class PickerFrame(
 }
 
 internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false)
+// Retain progress only after the model and the live window have confirmed
+// the same sheet. Resumption always takes a new screenshot before acting.
+internal class PickerSession(val detail:ComparePage,val window:Int,val moves:MutableList<PickerMove>)
 internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val chosen:PickerFrame) {
     val labels=moves.mapNotNull { it.label }.distinct()
 }
 
 internal object VisualPicker {
-    private val noStock=Regex("该地区无货|当前地区无货|无货订购|到货后?通知|库存不足|已售罄|^无货$|^缺货$|暂时无货|已下架")
-    private val excluded=Regex("通知|无货|缺货|订购|购物|加车|返回|关闭|取消|收起|地址|运费|配送|数量|限购|赠品|服务|保障|安装|换新|更多|尺码表|选择尺码|说明|详情|店铺|首页|客服|推荐|适合|编号|价格|[¥￥]|已选|^[-+×＋－−]$")
+    private val stockBanner=Regex("(?:该地区|当前地区|当前地址|所选(?:规格|商品)|当前(?:规格|商品))(?:暂时?|已)?(?:无货|缺货|库存不足|售罄|下架)")
+    private val stockAction=Regex("^(?:无货订购|到货后?通知|通知我|库存不足|已售罄|售罄|无货|缺货|暂时无货|已下架)$")
+    private val excluded=Regex("通知|无货|缺货|售罄|库存不足|下架|订购|购物|加车|返回|关闭|取消|收起|地址|运费|配送|数量|限购|赠品|服务|保障|安装|换新|更多|尺码表|选择尺码|说明|详情|店铺|首页|客服|推荐|适合|编号|价格|[¥￥]|已选|^[-+×＋－−]$")
     private val serial=Regex("""(?:编号|商品编码|SKU)[：:\s]*([0-9]{6,20})""",RegexOption.IGNORE_CASE)
     private val privateText=Regex("www[.]|登录|密码|人脸识别|滑块|验证码",RegexOption.IGNORE_CASE)
     private fun safe(s:String)=ComparePage.safeText(s) && s.none(Char::isISOControl) &&
@@ -48,7 +52,13 @@ internal object VisualPicker {
         val sku=rows.firstNotNullOfOrNull { serial.find(it.label)?.groupValues?.get(1) }
         val stop=rows.any { it.label.contains("加入购物车成功") || it.label.contains("已加入购物车") ||
             it.label in setOf("去结算","支付","确认购买","提交订单","去支付","同意并继续") }
-        val unavailable=rows.any { noStock.containsMatchIn(it.label) }
+        // Badges on other colours and sizes are part of the model's image,
+        // never a veto on the selected item. A conflict triggers a fresh read.
+        val unavailable=rows.any { c ->
+            val text=c.label.replace(" ","")
+            stockBanner.containsMatchIn(text) ||
+                c.y>h*.865 && stockAction.matches(text)
+        }
         val panel=readable(p) && !stop && (SkuEntry.opened(p) ||
             (headings.isNotEmpty() || sku!=null) && (footer!=null || unavailable ||
                 rows.any { it.y>h*.81 && it.label in setOf("确定","确认") }) &&
@@ -56,7 +66,7 @@ internal object VisualPicker {
         val choices=rows.filter { c ->
             c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
                 headings.any { it.y<c.rect.top } && c !in headings && c.label.length in 1..48 &&
-                safe(c.label) && !excluded.containsMatchIn(c.label) &&
+                safe(c.label) && !excluded.containsMatchIn(c.label) && !stockAction.matches(c.label) &&
                 c.label.any(Char::isLetterOrDigit) && rows.none { it!==c && it.rect.overlaps(c.rect) &&
                     (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label)) }
         }.take(60)

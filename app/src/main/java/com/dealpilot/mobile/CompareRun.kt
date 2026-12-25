@@ -3,6 +3,18 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 import java.util.UUID
 
+internal const val PICKER_READ_BUDGET = 4
+
+/** A verified style can identify an item without inventing a model number. */
+internal fun JSONObject.hasSourceIdentity():Boolean {
+    if (optBoolean("needsEvidence")) return false
+    if (opt("modelKnown")==true) return true
+    val labels=optJSONArray("specs") ?: return false
+    return opt("modelKnown")==false && opt("styleConfirmed")==true && optString("origin")=="selected" &&
+        optString("item").isNotBlank() && optString("reason").isNotBlank() && labels.length()>0 &&
+        (0 until labels.length()).all { labels.optString(it).isNotBlank() }
+}
+
 internal class CompareClock(private val now: () -> Long) {
     private val start = now()
     private var idle = 0L
@@ -93,12 +105,32 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var navigationPlan=false
     var reviewPlan=false
     var secondOpinion:ReviewOpinion?=null
+    private var pickerBudget=0
+    private var pickerReads=0
+    val stockRecheck get()=pickerBudget>0
+    val callLimit get() = 11 + pickerReads
+    val canReadPicker get():Boolean {
+        if (pickerBudget==0) return calls<callLimit
+        // Reserve the panel, pre-add audit (if enabled) and target cart match.
+        val reserve=if (replay?.add in setOf("near","same") && replay?.priceVerified==true) 3 else 2
+        val cost=if (pickerReads<pickerBudget) 0 else 1
+        return calls+cost+reserve<=callLimit
+    }
+    fun recordPickerRead(reply:JSONObject) {
+        if (pickerBudget==0) return
+        val used=reply.optInt("pickerReads",-1)
+        if (reply.optInt("pickerReadBudget")!=pickerBudget || used !in 0..minOf(pickerBudget,reply.optInt("calls")))
+            throw CompareHold("未能核对规格识别次数，请重新比价","invalid_progress")
+        pickerReads=maxOf(pickerReads,used)
+    }
     fun capabilities(reply:JSONObject) {
         toolPlan=reply.optInt("toolPlan")==1 && replay!=null
         cartVision=toolPlan && reply.optInt("cartVision")==1
         skuVision=cartVision && reply.optInt("skuVision")==1
         detailPicker=skuVision && reply.optInt("detailPicker")==1
         visualPicker=detailPicker && reply.optInt("visualPicker")==1
+        pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==PICKER_READ_BUDGET) PICKER_READ_BUDGET else 0
+        pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
@@ -108,6 +140,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     }
     // Call only with the server receipt for this admission, recovery or resume.
     fun alignPlatformTurns(reply:JSONObject) {
+        recordPickerRead(reply)
         if (!platformPlan) return
         val used=reply.optInt("platformCalls",-1)
         if (used !in 0..5) throw CompareHold("未能核对搜索进度，请重新比价","invalid_progress")
@@ -154,8 +187,9 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     val itemText get() = selection?.let {
         listOf(it.getString("name"),it.specs().joinToString(" "),qty.toString()+unit).joinToString(" ") +
             if (!it.getBoolean("modelKnown")) {
-                if (detailPicker && replay?.add in setOf("near","same") && replay?.priceVerified==true)
-                    "\n型号待核，可点加购选规格，可能直接入车。不确认加购或勾选"
+                if (it.hasSourceIdentity()) "\n按款式和已选规格核对，不要求款号"
+                else if (detailPicker && replay?.add in setOf("near","same") && replay?.priceVerified==true)
+                    "\n商品身份待核，可点加购选规格，可能直接入车。不确认加购或勾选"
                 else "\n按商品名和已选规格搜索，不自动加购或勾选"
             } else ""
     }.orEmpty()
@@ -163,6 +197,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     fun skip(reason: String) {
         check(canSkip)
         replay?.apply {
+            cartArrival.reset()
             visual=null; plan=null; proof=null; viaPicker=false; plainPicker=false; pickerRequirement=null; pickerWindow=null; replanOptions=false
             labels=emptyList(); note="未加购"
         }

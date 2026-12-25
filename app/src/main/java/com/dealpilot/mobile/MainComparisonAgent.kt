@@ -28,7 +28,7 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     .put("enabled",true).put("installed",true)
                     .put("mode",if (permission!=null) "cartReplay" else if (run.cartMode) "cartSku" else "detail")
                 if (permission!=null) start.put("observeCart",true).put("add",permission.add).put("check",permission.check)
-                    .put("reviewed",permission.reviewed)
+                    .put("reviewed",permission.reviewed).put("pickerReadBudget",PICKER_READ_BUDGET)
                 run.capabilities(request("start_compare",start))
                 run.accepted = true
                 if (permission!=null && permission.reviewed.isNotEmpty()) permission.journal.clear(permission.reviewed)
@@ -62,8 +62,9 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                         throw CompareHold("已选商品、规格或件数变了，请核对原商品或结束后再比")
                     run.resumeSelection=null
                 }
-                run.replay?.identified=selected.optBoolean("modelKnown") && !selected.optBoolean("needsEvidence")
-                log("identity known="+selected.optBoolean("modelKnown")+" queryChars="+selected.optString("query").length)
+                run.replay?.identified=selected.hasSourceIdentity()
+                log("identity known="+selected.optBoolean("modelKnown")+" style="+selected.optBoolean("styleConfirmed")+
+                    " queryChars="+selected.optString("query").length)
                 run.rowStamp = stamp
                 run.selection = selected
                 run.cartRow = row

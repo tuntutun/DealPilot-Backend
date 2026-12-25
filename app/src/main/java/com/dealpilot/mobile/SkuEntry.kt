@@ -129,9 +129,18 @@ internal object SkuEntry {
             if (p.find(ReadAction.PANEL)!=null) add("OPEN_SPEC")
             if (seek && (!again || canRetrySeek) && canSeek(p)) add("FIND_SPEC")
         }
-        if (ready(p) && p.sheet && (!sent || !p.inlineSpecs)) add("INSPECT")
+        // An inline size summary is still a detail page. Never substitute it
+        // for the sheet when a bound add-to-cart entry is available.
+        if (ready(p) && p.sheet && (!p.inlineSpecs || !sent && "OPEN_ADD_PICKER" !in this)) add("INSPECT")
         if (!again) add("REOBSERVE")
         add("SKIP")
+    }
+
+    fun action(requested:String,verdict:String,options:List<String>,authorized:Boolean):String {
+        if (authorized && verdict=="MATCH" && "OPEN_ADD_PICKER" in options &&
+            requested in setOf("INSPECT","OPEN_SPEC","SKIP","FIND_SPEC"))
+            return "OPEN_ADD_PICKER"
+        return requested
     }
 
     fun opened(p:ComparePage)=ready(p) && p.sheet && !p.inlineSpecs &&

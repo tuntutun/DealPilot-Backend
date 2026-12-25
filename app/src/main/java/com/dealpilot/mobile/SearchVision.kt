@@ -32,14 +32,14 @@ internal data class VisualBinding(
     val point get()=jd?.point ?: Box(hint.x,hint.y,hint.x+1,hint.y+1)
 }
 
-/** A fallback for a home bar drawn without an accessibility search node.
+/** A fallback for a home bar without a usable accessibility search node.
  * A hot word, magnifier, detached submit button or page title cannot qualify. */
 internal object SearchVision {
     private val hints=setOf("全站搜索","搜索商品","搜商品","搜索宝贝","搜索京东商品","搜索淘宝商品","搜索天猫商品")
     private val hazard=Regex("验证|登录|授权|确认订单|订单详情|收银台|店内|本店")
 
     fun available(site:Store,p:ComparePage):Boolean =
-        site.pkg==p.pkg && SearchBinding.home(p) && SearchBinding.bar(p)==null &&
+        site.pkg==p.pkg && SearchBinding.home(p) && (site==Store.TB || SearchBinding.bar(p)==null) &&
             homeTab(p)!=null && p.nodes.none { it.optBoolean("password") }
 
     private fun homeTab(p:ComparePage)=p.nodes.singleOrNull {
@@ -49,15 +49,32 @@ internal object SearchVision {
             (it.optBoolean("selected") || name.endsWith("已选中"))
     }?.box()
 
-    private fun safeRow(p:ComparePage,area:Box):Boolean = p.nodes.none { n ->
-        n.box().overlaps(area) && (n.optBoolean("clickable") || n.optBoolean("editable") ||
-            !n.isNull("checked") || p.label(n).let { it.isNotBlank() && it !in hints && it!="搜索" })
+    private fun safeRow(p:ComparePage,area:Box,hint:Box,submit:Box?):Boolean {
+        val row=p.nodes.filter { it.box().overlaps(area) }
+        if (row.any { it.optBoolean("editable") || !it.isNull("checked") }) return false
+        var fieldSeen=false
+        return row.all { n ->
+            val label=p.label(n)
+            val clickable=n.optBoolean("clickable")
+            when {
+                !clickable && (label.isBlank() || label in hints || label=="搜索") -> true
+                p.pkg!=Store.TB.pkg || clickable && !n.optBoolean("enabled") -> false
+                label=="搜索" && submit!=null && n.box().contains(submit) && n.box().left>hint.right -> true
+                (label in hints || label in setOf("搜索栏","搜索框") || n===SearchBinding.bar(p)) &&
+                    n.box().contains(hint) && (submit==null || !n.box().overlaps(submit)) &&
+                    n.box().height<=p.height/10 && (!clickable || !fieldSeen) -> {
+                    if (clickable) fieldSeen=true
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     fun matches(p:ComparePage,b:VisualBinding):Boolean =
         if (b.jd!=null) JdSearchEvidence.matches(p,b)
         else p.window==b.window && p.width==b.width && p.height==b.height && available(b.site,p) &&
-            homeTab(p)==b.homeTab && safeRow(p,b.region)
+            homeTab(p)==b.homeTab && safeRow(p,b.region,b.hint,b.submit)
 
     /** Check for the long, plain field between placeholder and button. A lone
      * label on a blank page needs contrasting boundaries above AND below. */
@@ -95,13 +112,13 @@ internal object SearchVision {
             hint.height !in w/65..w/16 || hint.width !in hint.height*2..hint.height*10) return null
         val area=Box(w/24,hint.y-w/16,w*23/24,hint.y+w/16)
         if (area.top<h*.025 || area.bottom>h*.25 || !mask.pane.contains(area) ||
-            mask.covers(area) || !safeRow(p,area)) return null
+            mask.covers(area)) return null
         val others=lines.filter { it!==placeholder && area.overlaps(it.rect) }
         val submit=others.singleOrNull()?.takeIf {
             it.text.trim()=="搜索" && it.rect.left>w*.68 && it.rect.width in w/25..w/6 &&
                 it.rect.height in w/65..w/16 && abs(it.y-hint.y)<w/40 && area.contains(it.rect)
         }?.rect
-        if (others.isNotEmpty() && submit==null) return null
+        if (others.isNotEmpty() && submit==null || !safeRow(p,area,hint,submit)) return null
         val strong=field(hint,w,submit,pixel)
         return VisualBinding(site,p.window,w,h,homeTab(p) ?: return null,area,hint,caption,submit,strong)
     }

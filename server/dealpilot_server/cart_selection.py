@@ -2,7 +2,7 @@
 import re
 
 
-def contract(prompt, schema):
+def contract(prompt, schema, *, assess_style=False):
     # The pinned kernel shares schema nodes across fields and stages. Build fresh
     # properties so the short query/unit constraints never affect other roles.
     props = {}
@@ -18,7 +18,13 @@ def contract(prompt, schema):
         '仅因缺少型号不要请求详情。不同品类的规格维度和写法可以不同，按当前商品实际已选项填写。'
         'selected 为空时仍须看第二张图的选中框或已选摘要，不能使用默认值。'
         'specs 至多8项，每项及其他文本至多120字，query 至多60字，unit 至多4字，理由简短。')
-    return prompt, dict(schema, properties=props)
+    if assess_style:
+        props['styleConfirmed'] = {'type': 'boolean'}
+        prompt += (
+            'styleConfirmed 指无款号也能核实具体商品。仅在 modelKnown=false、已选项清晰，且有核心品名、'
+            '版型或系列、材质、图案等可区分具体款式的证据时为真，在 reason 写出依据。'
+            '只有品牌、泛称、颜色尺码、相似外观，或型号是关键但被截断、代际不清、有冲突时均为假。')
+    return prompt, dict(schema, properties=props, required=list(props))
 
 
 def field_error(output, schema):
@@ -57,13 +63,22 @@ def source_result(output):
                 query=output['query'] if output['query'].strip() else name)
 
 
-def validate_selection(output, context, action):
+def validate_selection(output, context, action, *, assess_style=False):
     """Accept a verified selection without requiring a model number."""
     from dealpilot_algorithm.floating_compare import CartReadError, validate
 
+    style = False
+    if assess_style and isinstance(output, dict) and 'styleConfirmed' in output:
+        output = output.copy()
+        style = output.pop('styleConfirmed')
+        if type(style) is not bool:
+            raise ValueError('invalid style')
     output = source_result(output)
+    # A truncated identifier may be reduced to a brand by the kernel. Never
+    # carry a style verdict across that fallback.
+    original = (output.get('name'), output.get('item')) if isinstance(output, dict) else None
     try:
-        return validate('selection', output, context)
+        result = validate('selection', output, context)
     except CartReadError as exc:
         # Legacy clients can explicitly ask for more title evidence. Preserve
         # their retry for a truncated identifier, but never require a model.
@@ -73,4 +88,37 @@ def validate_selection(output, context, action):
         # The kernel gates its conservative name + specs search on secondLook.
         # Apply that rule locally, without changing the model's observation
         # count, making another request, or skipping any evidence checks.
-        return validate('selection', output, dict(context, secondLook=True))
+        result = validate('selection', output, dict(context, secondLook=True))
+    if (style and not result['modelKnown'] and result['reason'].strip()
+            and original == (result['name'], result['item']) and not re.search(r'…|\.\.', result['item'])):
+        result['styleConfirmed'] = True
+    return result
+
+
+def identified(source):
+    return not source.get('needsEvidence') and (
+        source.get('modelKnown') is True or source.get('styleConfirmed') is True)
+
+
+def match_prompt(prompt):
+    prompt = (prompt.replace('型号、版本、容量、套装、数量缺一不能宣称等价', '适用的款式和关键规格缺一不能宣称等价')
+              .replace('按型号、代际、关键配置判断 identity', '按具体款式和适用的关键属性判断 identity'))
+    return prompt + (
+        '来源已依据款式核实，没有明确款号。用能区分具体商品的品名、系列、版型、材质、图案和已选规格判断，'
+        '无需虚构型号。仅凭相似图片、颜色或尺码不能证明同款。关键代际或配置不明仍须判为待核。'
+        '列表缺少信息可留待选规格时核对。明确冲突标 skip，证据充分但有非关键差异标 near 并说明。')
+
+
+def validate_match(stage, output, context):
+    """Adapt the pinned kernel's identity flag only for the dimension check.
+
+    Keep the stored selection and model inputs unchanged. A known source
+    style never supplies a target identity, dimension, or write permission.
+    """
+    from dealpilot_algorithm.floating_compare import validate
+
+    source = context['source']
+    if (source.get('styleConfirmed') is True and identified(source)
+            and isinstance(output, dict) and output.get('identity') == 'same'):
+        context = dict(context, source=dict(source, modelKnown=True))
+    return validate(stage, output, context, mapped=True)

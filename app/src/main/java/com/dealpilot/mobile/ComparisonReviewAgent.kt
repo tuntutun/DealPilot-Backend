@@ -14,14 +14,14 @@ internal enum class ReviewOpinion(val note:String) {
 internal fun CompareRun.reviewRequest(stopped:Boolean):JSONObject? {
     if (!reviewPlan || stopped || interrupted || replay==null || !replay?.pending.isNullOrEmpty() ||
         first==null || second==null || panel?.optString("origin")!="selected" ||
-        selection==null || calls>=11 || secondOpinion!=null) return null
+        selection==null || calls>=callLimit || secondOpinion!=null) return null
     return token().put("action","review").put("sourceCents",first!!.cents).put("targetCents",second!!.cents)
 }
 
 internal fun CompareRun.acceptReview(reply:JSONObject):Boolean {
     if (secondOpinion!=null || !reply.optBoolean("ok") || reply.optInt("protocol")!=2 ||
         reply.optString("task")!=id || reply.optInt("revision",-1)!=revision ||
-        reply.optInt("calls")!=calls+1 || calls>=11) return false
+        reply.optInt("calls")!=calls+1 || calls>=callLimit) return false
     secondOpinion=ReviewOpinion.entries.singleOrNull { it.name==reply.optString("verdict") } ?: return false
     calls++
     return true
@@ -73,8 +73,9 @@ internal object ComparisonReviewAgent {
         val source = run.selection ?: return Verdict.UNCONFIRMED
         val target = run.panel ?: return Verdict.UNCONFIRMED
         if (run.source == run.target || run.interrupted || run.replay?.pending.orEmpty().isNotEmpty() ||
-            run.replay?.priceVerified == false || !source.optBoolean("modelKnown") ||
-            source.optString("origin") != "selected" || source.optBoolean("needsEvidence") ||
+            run.replay?.priceVerified == false || !source.hasSourceIdentity() ||
+            source.optString("origin") != "selected" ||
+            !source.optBoolean("modelKnown") && (!target.has("identity") || target.optString("evidence").isBlank()) ||
             target.optBoolean("needsEvidence") || !bound(a,source) || !bound(b,target) ||
             (run.cartMode || target.has("origin")) && target.optString("origin") != "selected")
             return Verdict.UNCONFIRMED

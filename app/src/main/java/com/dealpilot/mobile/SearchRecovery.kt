@@ -16,12 +16,13 @@ internal object SearchBinding {
         p.cells.none { it.label in setOf("订单详情","订单确认","交易详情","我的订单","确认收货","收银台") }
 
     fun home(p:ComparePage):Boolean {
-        if (!allowed(p) || p.resultsHeader || p.find(ReadAction.SEARCH)!=null) return false
+        if (!allowed(p) || p.resultsHeader || p.pkg!=Store.TB.pkg && p.find(ReadAction.SEARCH)!=null) return false
         if (p.pkg==Store.JD.pkg) return JdHomeSearch.selectedMain(p)
-        return p.pkg in setOf(Store.TB.pkg,Store.TM.pkg) && SearchEntryGuard.hasNavigation(p.state) &&
-            p.nodes.count { it.box().top>p.height*.78 && it.box().right<=p.width*.31 &&
-                it.optBoolean("selected") && p.label(it)=="首页" }==1 &&
-            p.nodes.none { it.box().top>p.height*.78 && it.optBoolean("selected") && p.label(it)!="首页" }
+        if (p.pkg !in setOf(Store.TB.pkg,Store.TM.pkg) || !SearchEntryGuard.hasNavigation(p.state)) return false
+        val selected=p.cells.singleOrNull { it.rect.top>p.height*.78 &&
+            (it.selected || it.label.endsWith("已选中")) } ?: return false
+        return selected.rect.right<=p.width*.31 &&
+            selected.label.replace(Regex("[,， ]"),"") in setOf("首页","首页已选中","首页首页已选中")
     }
 
     private fun button(p:ComparePage,n:JSONObject)=n.optBoolean("enabled") && n.optBoolean("clickable") &&
@@ -29,7 +30,7 @@ internal object SearchBinding {
         Box(0,0,p.width,p.height).contains(n.box()) && n.box().height in 1..p.height/10
 
     fun bar(p:ComparePage):JSONObject? {
-        if (!home(p)) return null
+        if (!home(p) || p.find(ReadAction.SEARCH)!=null) return null
         val n=p.nodes.singleOrNull {
             val b=it.box()
             button(p,it) && b.top>=p.height*.023 && b.bottom<p.height*.25 && b.width>=p.width*.5 &&
@@ -88,7 +89,7 @@ internal class SearchRecovery(private val session:ComparisonSession) {
         if (!eligible() || page.pkg!=run.target.pkg) return false
         val revision=run.revision
         val back=SearchBinding.back(page)
-        if (back==null && !SearchBinding.home(page)) return false
+        if (back==null && (!SearchBinding.home(page) || page.find(ReadAction.SEARCH)!=null)) return false
         val bar=if (back==null) SearchBinding.bar(page) else null
         val search=bar!=null && ui.searchEvidence(run.target,page,bar)
         if (!eligible() || run.revision!=revision) return false

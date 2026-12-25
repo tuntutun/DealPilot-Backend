@@ -74,6 +74,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var tip = ""
     private var finishNote = ""
     private var expected: ExpectedEvent? = null
+    private var homeAcknowledged=false
+
+    fun cartInspection(site:Store,p:ComparePage):Boolean = active?.let {
+        it.current==site && it.target==site && it.step in setOf(CompareStep.INVENTORY,CompareStep.RESTORE,
+            CompareStep.RECONCILE,CompareStep.CART_TARGET,CompareStep.CART_TARGET_TOTAL) &&
+            it.replay?.cartArrival?.inspection(site,p)==true
+    }==true
     private var memory: List<String> = emptyList()
     private var memoryWindow = -1
     private var memorySite: Store? = null
@@ -162,6 +169,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 return
             }
             r.visit.destination(site,e.windowId,e.className?.toString(),e.eventTime)
+            r.replay?.cartArrival?.destination(site,e.windowId,e.className?.toString(),e.eventTime)
             if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
                 r.searchState.jdReturn.destination(e.windowId)
             if (site==null && phone.compareLaunching(r,pkg)) {
@@ -187,7 +195,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==Store.TB && r.current==site &&
             r.target==site && r.platformPlan && r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) && r.searchState.launchSent &&
             r.searchState.requireHome && !r.searchState.entrySent && !r.searchState.submitted && r.searchState.types==0 &&
-            (expected==null || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
+            (expected==null || expected?.home==true || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
             phone.compareSafety.current(r)==null && r.searchState.arrival.taobao.defer(e.windowId,
                 e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis(),
                 input=e.action!=0 || window.touching(),offset=e.fromIndex>0 || e.scrollY>0)) {
@@ -199,6 +207,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
             r.searchState.arrival.deferScroll(e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,SystemClock.uptimeMillis())) {
             trace(r,"search launch_scroll recheck window="+e.windowId)
+            return
+        }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && e.action==0 && !window.touching() &&
+            r.step==CompareStep.INVENTORY && r.current==site && r.target==site && !r.written &&
+            r.replay?.pending.isNullOrEmpty() && phone.compareSafety.current(r)==null &&
+            r.replay?.cartArrival?.passive(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
+                SystemClock.uptimeMillis())==true) {
+            trace(r,"cart_refresh recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
@@ -232,11 +248,15 @@ internal class FloatingCompare(private val service: MobileService, private val p
             Box(b.left,b.top,b.right,b.bottom)
         }
         if (expected?.accepts(pkg,e.eventType,SystemClock.elapsedRealtime(),region,e.text.firstOrNull()?.toString().orEmpty(),
-                e.windowId,e.eventTime,received,e.scrollDeltaX,e.scrollDeltaY) == true) {
+                e.windowId,e.eventTime,received,e.scrollDeltaX,e.scrollDeltaY,touching=window.touching()) == true) {
             expected?.takeIf { it.scroll!=null && SystemClock.elapsedRealtime()>it.until }?.let {
                 trace(r,"scroll tail window="+e.windowId+" dy="+e.scrollDeltaY+" callbackMs="+(received-e.eventTime))
             }
-            if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) expected = null
+            // A tab and its accessibility wrapper may both acknowledge the HOME
+            // tap. Accept one repeat on the same bound area, never renew expiry.
+            if (expected?.home==true && !homeAcknowledged && !r.searchState.entrySent)
+                homeAcknowledged=true
+            else if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) expected=null
             return
         }
         if (site == r.source && e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && !r.clock.onTarget &&
@@ -658,13 +678,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val ui = CompareTools(phone,::guard,{ on ->
             if (owner==generation) { hidden = on; if (on) window.hide() else render() }
         },{
+            homeAcknowledged=false
             expected = it
             if (r.step==CompareStep.OPEN && r.searchState.requireHome && it.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 val now=SystemClock.uptimeMillis()
                 r.searchState.arrival.begin(now)
                 if (r.target==Store.TB && r.platformPlan) r.searchState.arrival.taobao.begin(now)
             }
-        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,homeRefresh=r.searchState.arrival.taobao,
+        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,homeRefresh=r.searchState.arrival.taobao,cartArrival=r.replay?.cartArrival,
             awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
