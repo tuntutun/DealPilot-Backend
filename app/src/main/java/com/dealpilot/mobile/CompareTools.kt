@@ -35,6 +35,8 @@ internal data class JdSearchRead(val page:ComparePage,val main:Boolean,val visua
                                  val capturedAt:Long=0)
 
 internal interface ComparePort : ReplayPort {
+    suspend fun readPicker(site:Store,p:ComparePage):PickerFrame?=null
+    suspend fun movePicker(site:Store,move:PickerMove):Boolean=false
     fun page(store: Store): ComparePage
     suspend fun cartEntry(site:Store):ComparePage=page(site)
     suspend fun cartSheetVisible(site:Store,page:ComparePage):Boolean=false
@@ -308,6 +310,65 @@ internal class CompareTools(
                 JdSearchRead(fresh,main,visual,taken)
             } finally { shot.bitmap.recycle() }
         }
+    }
+
+    override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
+        if (p.pkg!=site.pkg || !VisualPicker.readable(p)) return null
+        return capture(site,p,true) { bitmap,lines,mask ->
+            val area=VisualPicker.area(p)
+            val all=mask.visible(p.cells)+lines
+            val crop=CompareImages.crop(bitmap,area,all,1200,picker=true)
+            VisualPicker.frame(p,lines,crop,bitmap::getPixel)
+        }
+    }
+
+    override suspend fun movePicker(site:Store,move:PickerMove)=pickerGesture(site,move,false)
+
+    // Read twice across model latency. Only addOne can request the footer.
+    private suspend fun pickerGesture(site:Store,move:PickerMove,submit:Boolean):Boolean {
+        val old=move.before
+        val p=page(site)
+        if (old.page.identity!=p.identity) return false
+        val fresh=readPicker(site,p) ?: return false
+        val verified=SystemClock.elapsedRealtime()
+        if (!old.samePanel(fresh)) return false
+        val target=when {
+            submit -> fresh.footer?.takeIf { old.sameButton(fresh) }?.rect ?: return false
+            move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return false
+            else -> {
+                if (!old.sameView(fresh)) return false
+                val x=p.width*(if (move.alternate) 58 else 78)/100
+                Box(x-1,p.height*34/100,x+1,p.height*81/100)
+            }
+        }
+        beforeInteraction()
+        hide(true)
+        try {
+            delay(80)
+            val current=live(site).page
+            if (p.identity!=current.identity || !VisualPicker.readable(current) ||
+                service.compareStore()!=site || service.compareCovered(current.state,target) ||
+                SystemClock.elapsedRealtime()-verified>1800) return false
+            val swipe=!submit && move.label==null
+            if (p.selected!=current.selected || p.qty!=current.qty || p.sheet!=current.sheet) return false
+            if (!swipe && current.cells.any { it.rect.overlaps(target) &&
+                    ComparePage.unsafe.containsMatchIn(it.label) && !(submit && SkuEntry.isAdd(it.label)) }) return false
+            service.compareTarget(site,p.window,target,if (submit) "加入购物车" else "选择规格")
+            val now=SystemClock.elapsedRealtime()
+            if (swipe) {
+                val motion=CompareScroll(SystemClock.uptimeMillis(),true)
+                val sent=service.scrollPicker(target,check) {
+                    expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_SCROLLED,now+1100,
+                        window=p.window,scroll=motion))
+                }
+                if (!sent) motion.failedDispatch()
+                return sent
+            }
+            val point=Box(target.x,target.y,target.x+1,target.y+1)
+            return service.tapSearchPoint(point,check) {
+                expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,now+800,window=p.window))
+            }
+        } finally { hide(false) }
     }
 
     override suspend fun inspectSearch(site:Store,p:ComparePage):SearchVisual? {
@@ -843,6 +904,13 @@ internal class CompareTools(
     }
 
     override suspend fun addOne(site: Store, target: CartTarget, sheet: ReplaySheet): Boolean {
+        sheet.visual?.let {
+            if (sheet.item!=target.item || sheet.shop!=target.shop || sheet.qty!=target.qty ||
+                sheet.window!=it.page.window || sheet.add!=it.footer?.rect) return false
+            val sent=pickerGesture(site,PickerMove(it,null),true)
+            if (sent) delay(850)
+            return sent
+        }
         beforeInteraction()
         hide(true)
         val sent=try {

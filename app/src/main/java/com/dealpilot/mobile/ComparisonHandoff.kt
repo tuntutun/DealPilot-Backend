@@ -126,7 +126,7 @@ internal class CandidateVisit {
             t.stale || t.refreshAt==null || eventAt !in t.last..now ||
             now-t.start !in 0..2300L || now-eventAt>300) return false
         if (dy==0) {
-            if (!t.shifted || t.trailingZero || eventAt-t.last>350) return false
+            if (!t.shifted || t.trailingZero || eventAt-t.last>650) return false
             t.trailingZero=true
         } else {
             if (dy !in -2..2 || t.shifted) return false
@@ -216,6 +216,18 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
     override suspend fun back(site:Store) {
         requireSite(site)
         port.back(site)
+    }
+    override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
+        requireSite(site)
+        if (site!=run.target || !run.visualPicker || !run.visit.panelSent) return null
+        return port.readPicker(site,p)
+    }
+    override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
+        requireSite(site)
+        if (site!=run.target || !run.visualPicker || !run.visit.panelSent ||
+            run.step !in setOf(CompareStep.NEXT,CompareStep.RESTORE) ||
+            run.replay?.locked!=false || run.written || run.replay?.pickerPending!=false) return false
+        return port.movePicker(site,move)
     }
     override suspend fun closeCartSheet(site:Store,old:ComparePage) {
         requireSite(site)

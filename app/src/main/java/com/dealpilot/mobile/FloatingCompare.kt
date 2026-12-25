@@ -777,6 +777,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                             "selection" -> "读取已选规格"
                             "rank" -> "对照候选商品"
                             "sku_entry" -> "核对商品与规格入口"
+                            "sku_view" -> "查看规格窗和库存"
                             "page_identity" -> "核对京东搜索卡和当前商品"
                             "panel" -> "核对候选规格"
                             "preadd" -> "加购前复核"

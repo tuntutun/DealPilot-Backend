@@ -865,6 +865,21 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual(4, changed['result']['qty'])
         self.assertFalse(changed['result']['equivalent'])
 
+    def test_picker_observation_only_selects_current_ids_and_cannot_authorize_add(self):
+        self.visual_candidate(priced=True)
+        ctx = dict(id=1, visible=['颜色', '尺码'], options=['42.5', '44.5'], picked=[])
+        select = dict(action='PICK', option=2)
+        self.assertFalse(self.vision('sku_view', 1, dict(ctx, id=2), select, 1)['ok'])
+        self.assertFalse(self.vision('sku_view', 1, dict(ctx, options=['收货地址']), select, 1)['ok'])
+        self.assertEqual(select, self.vision('sku_view', 1, ctx, select, 1)['result'])
+        for bad in (dict(select, option=3), dict(select, action='ADD'), dict(select, x=100), dict(select, option=True)):
+            self.assertEqual('REOBSERVE', self.vision('sku_view', 1, ctx, bad, 1)['result']['action'])
+        for action in ('SCROLL', 'OUT', 'READY'):
+            value = dict(action=action, option=0)
+            self.assertEqual(value, self.vision('sku_view', 1, ctx, value, 1)['result'])
+        self.assertIsNone(self.session.plan)
+        self.assertIsNone(self.session.audit)
+
     def test_entry_only_uses_offered_actions_and_a_bound_candidate(self):
         self.visual_candidate()
         ctx = dict(id=1, inline=True, sheet=True, visible=['运动鞋'], attempt=1,
