@@ -30,10 +30,11 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         val key=stage to (run.candidate?.getInt("id") ?: 0)
         val planned=run.toolPlan && allowRead!=null
         // Leave room for the follow-up model turn. Keep the same task-wide limits.
-        val offered=allowRead==true && key !in run.observations && run.calls<run.callLimit-1 && run.clock.remaining>24000
+        val limit=run.stageLimit(stage)
+        val offered=allowRead==true && key !in run.observations && run.calls<limit-1 && run.clock.remaining>24000
         if (stage=="sku_view") {
             if (!run.canReadPicker) throw CompareExit("剩余次数不足以复核规格和购物车，未继续点击")
-        } else if (run.calls>=run.callLimit) throw CompareExit("达到识别次数上限")
+        } else if (run.calls>=limit) throw CompareExit("本阶段识别次数已用完，未继续操作")
         val started=System.nanoTime()
         val payload=run.token().put("stage",stage).put("context",context).put("crops",JSONArray(images))
         if (run.cartVision) payload.put("cartVision",1)

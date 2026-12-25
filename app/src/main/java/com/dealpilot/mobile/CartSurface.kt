@@ -45,6 +45,7 @@ internal class CartArrival {
     private var lastLayout=0L
     private var distance=0
     private var settled=false
+    private var deferred=false
     var layouts=0
         private set
     val sent get()=site!=null
@@ -57,6 +58,7 @@ internal class CartArrival {
         layouts=0
         distance=0
         lastLayout=0
+        deferred=false
         settled=false
     }
 
@@ -101,7 +103,20 @@ internal class CartArrival {
         // no bounds at all and requires a confirmed different cart Activity.
         if (region==null || region.width<=0 || region.height<=0)
             return activity>=0 && activity!=from
-        return target.contains(region)
+        if (target.contains(region)) return true
+        // A small wrapper can acknowledge the same icon after the activity changes.
+        return activity>=0 && activity!=from && region.contains(target) &&
+            region.width<=target.width*2 && region.height<=target.height*2
+    }
+
+    fun deferDetached(store:Store?,window:Int,region:Box?,eventAt:Long,now:Long):Boolean {
+        if (store==null || site!=store || window!=from || from<0 || settled || activity>=0 ||
+            deferred || region!=null && region.width>0 && region.height>0 ||
+            eventAt-sentAt !in -120L..300L || now-eventAt !in 0L..250L) return false
+        // A detached callback may arrive before the cart Activity event.
+        // openCart must still observe a verified destination, with no retry.
+        deferred=true
+        return true
     }
 
     fun candidate(store:Store,p:ComparePage):Boolean =

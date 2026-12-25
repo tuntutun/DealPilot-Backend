@@ -6,9 +6,35 @@ import org.junit.Test
 
 /** Timings from D001 / 85ad505692. No shopping data is used by the replay. */
 class CompareLatencyTest {
+    @Test fun oneStationaryHomeCallbackDuringTheTransitionCannotAuthorizeAnotherTap() {
+        val state=SearchProgress()
+        state.entrySent=true
+        state.rememberEntry(7292,1000)
+        assertFalse(state.departedHomeRefresh(7296,1550,1560))
+        assertTrue(state.departedHomeRefresh(7292,1550,1560))
+        assertFalse(state.departedHomeRefresh(7292,1560,1570))
+        state.rememberEntry(7292,2000)
+        assertFalse(state.departedHomeRefresh(7292,3000,3000))
+        state.types=1
+        assertFalse(state.departedHomeRefresh(7292,2300,2300))
+    }
     private val list=Box(0,300,1280,2700)
     private fun backward(site:Store=Store.JD)=ExpectedEvent(site,4096,1800,list,window=3268,
         scroll=CompareScroll(1000,false))
+
+    @Test fun delayedPickerMotionIsBoundToTheAcceptedSwipe() {
+        for (site in listOf(Store.TB,Store.JD)) {
+            val e=ExpectedEvent(site,4096,2100,window=3268,scroll=CompareScroll(1000,true,940))
+            fun accept(dy:Int,at:Long=1918,window:Int=3268,touch:Boolean=false)=
+                e.accepts(site.pkg,4096,at,null,"",window,at,at,0,dy,touching=touch)
+            assertFalse(accept(155,touch=true))
+            assertFalse(accept(155,window=3269))
+            assertFalse(accept(-155))
+            assertTrue(accept(155))
+            assertFalse(accept(330,1990))
+            assertFalse(accept(1,2151))
+        }
+    }
 
     @Test fun ownTailAt830And844MsMatchesOnlyTheOriginalScroll() {
         for (site in listOf(Store.JD,Store.TB)) {

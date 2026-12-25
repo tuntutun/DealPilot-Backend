@@ -105,6 +105,7 @@ class CompareSession:
         self.revision = 0
         self.count = self.platform_calls = 0
         self.picker_budget = self.picker_reads = 0
+        self.cart_flow = 0
         self.plan_correction = None
         self.panel_correction = None
         self.deadline = 0
@@ -128,6 +129,7 @@ class CompareSession:
         self.platform_calls = item.get('platformCalls', 0)
         self.picker_budget = item.get('pickerReadBudget', 0)
         self.picker_reads = item.get('pickerReads', 0)
+        self.cart_flow = item.get('cartFlow', 0)
         self.instance = item['instance']
         self.retired = set(item.get('retired', []))
         self.origin, self.destination, self.mode = item['source'], item['target'], item['mode']
@@ -154,7 +156,7 @@ class CompareSession:
             active = dict(task=self.task, instance=self.instance, source=self.origin,
                           target=self.destination, mode=self.mode, observing=self.observing,
                           revision=self.revision, calls=self.count, platformCalls=self.platform_calls,
-                          pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads,
+                          pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads, cartFlow=self.cart_flow,
                           checkpoint=self.checkpoint,
                           # Keep the protocol-2 fields readable by an older worker on rollback.
                           remaining=self.deadline-end, side=self.deadline-end, idle=now-end,
@@ -242,6 +244,9 @@ class CompareSession:
         if mode not in ('detail', 'cartSku', 'cartReplay'):
             return denied('upgrade')
         picker_budget = req.get('pickerReadBudget', 0)
+        flow = req.get('cartFlow', 0)
+        if type(flow) is not int or flow not in (0, 1) or flow and not picker_budget:
+            return denied('scope')
         if (type(picker_budget) is not int or picker_budget not in (0, PICKER_READ_BUDGET)
                 or picker_budget and (mode != 'cartReplay' or not instance)):
             return denied('scope')
@@ -271,6 +276,7 @@ class CompareSession:
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
         self.picker_budget, self.picker_reads = picker_budget, 0
+        self.cart_flow = flow
         self.plan_correction = self.panel_correction = None
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
@@ -296,12 +302,23 @@ class CompareSession:
 
     @property
     def call_limit(self):
-        # Only admitted picker observations earn an allowance. All other
-        # stages share the original budget, including after a pause or skip.
-        return BASE_CALLS + self.picker_reads
+        # Only admitted picker reads expand the shared allowance. The new
+        # checkout stages also have a bounded, separate tail reservation.
+        return BASE_CALLS + self.picker_reads + 5 * self.cart_flow
+
+    def stage_limit(self, stage):
+        if not self.cart_flow:
+            return self.call_limit
+        reserve = {'panel': 4, 'preadd': 3, 'cart_row': 2,
+                   'cart_locate': 1 if self.on_target else 5, 'cart_match': 0,
+                   'sku_view': 4 if self.picker_reads < self.picker_budget else 5}
+        return self.call_limit - reserve.get(stage, 5)
 
     def _picker_progress(self):
-        return dict(pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads) if self.picker_budget else {}
+        result = dict(pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads) if self.picker_budget else {}
+        if self.cart_flow:
+            result.update(cartFlow=self.cart_flow)
+        return result
 
     def _receipt(self):
         return dict(ok=True, protocol=2, task=self.task, revision=self.revision, calls=self.count,
@@ -537,7 +554,9 @@ class CompareSession:
             if self.count >= self.call_limit or now >= self.deadline:
                 return denied('budget')
             stage, data = req['stage'], req['context']
-            observe = stage in ('cart_locate', 'sku_entry', 'sku_view')
+            if not isinstance(stage, str) or self.count >= self.stage_limit(stage):
+                return denied('budget')
+            observe = stage in ('cart_locate', 'cart_row', 'sku_entry', 'sku_view')
             vision = req.get('cartVision') == 1 and self.replay and bool(self.instance)
             if observe:
                 if (not vision or fn != 'compare_vision' or 'toolPlan' in req or not isinstance(data, dict)
@@ -545,7 +564,11 @@ class CompareSession:
                     return denied('scope')
                 store = {'jd': '京东', 'tb': '淘宝', 'tm': '天猫'}[self.destination if self.on_target else self.origin]
                 try:
-                    if stage == 'cart_locate':
+                    if stage == 'cart_row':
+                        if not (self.cart_flow and self.phase == 'panel' and self.on_target and self.plan):
+                            return denied('order')
+                        data, prompt, schema = compare_observe.cart(data, store, self.plan)
+                    elif stage == 'cart_locate':
                         if not (self.phase == 'selection' and not self.on_target or
                                 self.phase == 'panel' and self.on_target and self.plan):
                             return denied('order')
@@ -639,12 +662,12 @@ class CompareSession:
             elif platform:
                 turns = compare_platform.MAX_TURNS - self.platform_calls
                 if popup:
-                    data, count = compare_platform.popup_observation(data, turns, self.call_limit - self.count)
+                    data, count = compare_platform.popup_observation(data, turns, self.stage_limit(stage) - self.count)
                     data['site'] = self.destination
                     prompt, schema = compare_platform.popup_contract(data)
                 else:
                     data, count = compare_platform.observation(
-                        self.destination, self.source_selection['query'], data, turns, self.call_limit - self.count)
+                        self.destination, self.source_selection['query'], data, turns, self.stage_limit(stage) - self.count)
                     prompt, schema = compare_platform.contract(data)
                 if ('planError' in data and
                         self.plan_correction != (self.revision, self.count, stage, data.get('candidate'), data['planError'])):
@@ -731,6 +754,9 @@ class CompareSession:
                 prompt, schema = cart_selection.contract(prompt, schema, assess_style=checkout_bound)
             if checkout_bound:
                 prompt, schema = compare_observe.checkout_contract(prompt, schema)
+            check_specs = self.cart_flow and stage in ('selection', 'sku_view', 'preadd')
+            if check_specs:
+                prompt, schema = compare_observe.required_specs(stage, prompt, schema)
             if row_only:
                 prompt = prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照').replace(
                     '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
@@ -825,8 +851,13 @@ class CompareSession:
                         if not response.get('ok'):
                             return dict(receipt, ok=False, error='model', issue='provider')
                         try:
+                            output = json.loads(response['content'])
+                            if check_specs:
+                                missing = compare_observe.missing_spec(output)
+                                if missing:
+                                    return dict(receipt, result=dict(action='MISSING', missingSpec=missing))
                             value = compare_observe.validate(
-                                stage, data, json.loads(response['content']),
+                                stage, data, output,
                                 allow_plain=stage == 'sku_entry' and allow_plain)
                         except (KeyError, TypeError, ValueError):
                             return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
@@ -835,6 +866,19 @@ class CompareSession:
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
+                            if check_specs:
+                                missing = compare_observe.missing_spec(output)
+                                if missing:
+                                    response = dict(self._receipt(), requestId=key, providerMs=provider_ms,
+                                                    issue='missing_spec', missingSpec=missing)
+                                    if stage == 'selection':
+                                        self.retry_row = anchor
+                                        return dict(response, retrySelection=True)
+                                    return dict(response, result=dict(confirmed=False, missingSpec=missing))
+                                if stage == 'preadd':
+                                    already = output.pop('alreadyInCart')
+                                    if type(already) is not bool:
+                                        raise ValueError('invalid cart evidence')
                             if identity:
                                 verdict = compare_decisions.decision(output, 'verdict', compare_decisions.PAGE_VERDICTS)
                                 if not verdict:
@@ -915,7 +959,10 @@ class CompareSession:
                     elif self.replay and stage == 'cart_match':
                         self.checked_cart = result if result['match'] != 'skip' else None
                     elif self.replay and stage == 'preadd':
-                        self.audit = (key, self.clock(), result)
+                        if check_specs and already:
+                            result = dict(result, alreadyInCart=True)
+                        else:
+                            self.audit = (key, self.clock(), result)
                     return dict(receipt, result=result)
         finally:
             with self.lock:

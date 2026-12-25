@@ -12,12 +12,30 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
     fun context(attempt:Int):JSONObject {
         val items=parts.mapIndexed { i,part ->
             val c=part.cell
-            val mark=c.checked==true
+            val mark=c.checked!=null
             JSONObject().put("id",i+1).put("text",if (mark) "" else c.text)
-                .put("kind",if (mark) "checked" else if (part.arrow!=null) "arrow" else "text")
+                .put("kind",when (c.checked) {
+                    true -> "checked"
+                    false -> "unchecked"
+                    null -> if (part.arrow!=null) "arrow" else "text"
+                })
                 .put("x",(c.x-area.left)*1000/area.width).put("y",(c.y-area.top)*1000/area.height)
         }
         return JSONObject().put("attempt",attempt).put("cells",JSONArray(items))
+    }
+
+    fun targetChoice(result:JSONObject,target:CartTarget):CartRowFocus? {
+        if (result.optString("action")!="FOUND" || result.has("qty")) return null
+        fun item(key:String)=parts.getOrNull(result.optInt(key,0)-1)?.cell
+        val mark=item("mark") ?: return null
+        val title=item("title") ?: return null
+        val spec=item("spec") ?: return null
+        val shop=item("shop") ?: return null
+        if (mark.checked==null || listOf(shop,title,spec).any { it.checked!=null } ||
+            !CartFocus.plausible(title,spec,mark,w) || !CartSku.specLine(spec,w,h) ||
+            shop.y>=title.y || shop.text.storeKey()!=target.shop.storeKey() ||
+            !target.matches(listOf(title.text,spec.text))) return null
+        return CartRowFocus(site,window,shop.text,title.text,spec.text)
     }
 
     fun choice(decision:JSONObject):CartFocus? {
@@ -40,12 +58,16 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
 
     companion object {
         fun prepare(site:Store,window:Int,w:Int,h:Int,cells:List<Cell>,
+                    arrow:(Cell)->Box?,crop:(Box)->ByteArray) = prepare(site,window,w,h,cells,false,arrow,crop)
+
+        fun prepare(site:Store,window:Int,w:Int,h:Int,cells:List<Cell>,inventory:Boolean,
                     arrow:(Cell)->Box?, crop:(Box)->ByteArray):CartScene {
             val foot=cells.singleOrNull { CartSku.checkoutCount(it,w,h)!=null }
             val bottom=minOf(foot?.rect?.top ?: h*85/100,h*85/100).coerceAtLeast(h/3)
-            val marks=cells.filter { it.checked==true && it.x<w*.16 && it.y in h/9 until bottom }
+            val marks=cells.filter { (it.checked==true || inventory && it.checked==false) &&
+                it.x<w*.16 && it.y in h/9 until bottom }
             val size=minOf(h*66/100,maxOf(w*3/5,h*36/100))
-            val center=marks.maxOfOrNull { it.y } ?: h/2
+            val center=if (inventory) h/9+size/2 else marks.maxOfOrNull { it.y } ?: h/2
             val top=(center-size/2).coerceIn(h/9,maxOf(h/9,bottom-size))
             val box=Box(0,top,w,minOf(bottom,top+size))
             val parts=cells.asSequence().filter { c ->
@@ -57,6 +79,56 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
                 .sortedBy { it.y }.map { Part(it,if (CartSku.specLine(it,w,h)) arrow(it) else null) }.toList()
             return CartScene(site,window,w,h,box,parts,crop(box))
         }
+    }
+}
+
+/** The model nominates text only. Reconstruct a unique row from fresh local
+ * evidence on every read. A failed binding can never mean an empty cart. */
+internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,val title:String,val spec:String) {
+    // Compare the same live text pixels immediately before tapping a ring.
+    // Exclude thumbnails, promotional timers, totals and the floating ball.
+    fun stamp(row:SkuRow,pixel:(Int,Int)->Int):Long {
+        var value=1L
+        for (box in listOfNotNull(row.titleBox,row.arrow))
+            for (y in box.top until box.bottom step 3) for (x in box.left until box.right step 3)
+                value=value*31+pixel(x,y)
+        return value
+    }
+
+    fun bind(w:Int,h:Int,cells:List<Cell>,target:CartTarget):Inventory? {
+        if (cells.any { Regex("计算中|更新中|正在加载|加载失败|网络异常").containsMatchIn(it.text) }) return null
+        val foot=cells.singleOrNull { CartSku.checkoutCount(it,w,h)!=null } ?: return null
+        val count=CartSku.checkoutCount(foot,w,h) ?: return null
+        val body=cells.filter { it.y>h*.09 && it.y<minOf(foot.rect.top-h/80,h*85/100) }
+        val marks=body.filter { it.checked!=null && it.x<w*.16 }
+        val candidates=body.filter { it.checked==null && it.text.keyText()==title.keyText() }
+        val summaries=body.filter { CartSku.specLine(it,w,h) && it.text.keyText()==spec.keyText() }
+        val rows=candidates.flatMap { name -> summaries.mapNotNull { line ->
+            val header=body.filter { it.checked==null && it.rect.left<w*.32 && it.y<name.rect.top &&
+                (it.text.storeKey()==shop.storeKey() || ComparePage.shopName.matches(it.label)) }.maxByOrNull { it.y }
+            if (header==null || header.text.storeKey()!=shop.storeKey() || name.y-header.y>w*2/5 ||
+                line.text.contains("…") || line.text.contains("..")) return@mapNotNull null
+            val mark=marks.singleOrNull { it.y in name.rect.top..line.rect.bottom+h/24 } ?: return@mapNotNull null
+            if (!CartFocus.plausible(name,line,mark,w) || mark.x !in 1..w*14/100 ||
+                Regex("全选|全店|店铺").containsMatchIn(mark.text) ||
+                body.any { it.y in name.rect.top..line.y+w/6 && (Regex("失效|已下架|已售罄").containsMatchIn(it.text) ||
+                    it.rect.left in w/12..w/4 && abs(it.y-mark.y)<w/45 && ComparePage.shopName.matches(it.label)) })
+                return@mapNotNull null
+            val crop=Box(w/10,name.rect.top-h/160,w*97/100,minOf(foot.rect.top-h/100,line.rect.bottom+h/110))
+            val row=SkuRow(name.text,line.text,header.text,if (mark.checked==true) count else 0,
+                crop,line.rect,null,titleBox=name.rect,summaryOnly=true)
+            if (!Box(0,0,w,h).contains(name.rect) || !crop.contains(line.rect) ||
+                !target.owns(row) || !target.matches(listOf(row.title,row.sku)))
+                return@mapNotNull null
+            CartMark(row,mark.rect,mark.checked==true,this)
+        } }
+        val found=rows.singleOrNull() ?: return null
+        val extra=marks.filter { it.checked==true && it.rect!=found.box }
+        if (found.checked) {
+            if (count<=0 || extra.isNotEmpty() && (extra.size!=1 ||
+                CartSku.header(extra.single(),found.row.crop.top,w,body)==null)) return null
+        } else if (count!=0 || extra.isNotEmpty()) return null
+        return Inventory(found,count)
     }
 }
 

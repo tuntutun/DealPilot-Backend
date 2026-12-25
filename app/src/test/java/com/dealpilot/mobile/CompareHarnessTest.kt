@@ -406,6 +406,14 @@ class CompareHarnessTest {
         var needScroll=false
         var seekCount=0
         var inventoryReads=0
+        var cartFlow=false
+        var unreadableRows=false
+        var existingSku=false
+        var sourceMissing=0
+        var missingInPicker=false
+        var movingStock=false
+        var stockFrames=0
+        val order=mutableListOf<String>()
         var brokenPanel=false
         var linkedSizes=false
         var sceneRetry=false
@@ -528,9 +536,19 @@ class CompareHarnessTest {
             assertEquals(dest,site)
             assertEquals("targetCart",scene)
             inventoryReads++
+            order+="inventory"
+            if (unreadableRows) throw CompareHold("unreadable",site.code+"_inventory_unreadable")
             val box=Box(50,85,410,154)
             val row=SkuRow("X201跑鞋","曜石黑 EU42","跑鞋旗舰店",if (marked) checkoutCount else 0,box,box,null)
             return Inventory(if (present) CartMark(row,box,marked) else null,if(marked) checkoutCount else 0,!present && !incomplete)
+        }
+        override suspend fun targetScene(site:Store):CartScene {
+            val p=sampleCart(site,123,count=0,selected=false)
+            return CartScene.prepare(site,p.window,p.width,p.height,p.cells,true,{ null },{ byteArrayOf(3) })
+        }
+        override suspend fun bindTarget(site:Store,target:CartTarget,focus:CartRowFocus):Inventory? {
+            val p=sampleCart(site,124,count=if (marked) 2 else 0,qty=9,selected=marked)
+            return focus.bind(p.width,p.height,p.cells,target)
         }
         override suspend fun addOne(site: Store,target: CartTarget,sheet: ReplaySheet): Boolean {
             assertEquals(dest,site)
@@ -545,6 +563,7 @@ class CompareHarnessTest {
                 assertEquals("加入购物车",visual.footer?.label)
             } else assertEquals(sheet,page(site).binding(target,sheet.options,sheet.proof,sheet.fromPicker))
             adds++
+            order+="add"
             present=true
             scene="item"
             if (loseReply) throw CompareHold("lost")
@@ -648,7 +667,14 @@ class CompareHarnessTest {
                 Cell("加入购物车",Box(326,1780,671,1840)))
             if (scrolled) lines+=listOf(Cell("尺码",Box(40,800,141,845)),Cell("EU42",Box(90,912,226,970)))
             if (otherUnavailable) lines+=Cell("无货",Box(711,912,812,970))
-            if (size && outOfStock) lines+=Cell("该商品在该地区无货",Box(120,458,815,508))
+            if (size && outOfStock) {
+                if (movingStock) {
+                    when (++stockFrames) {
+                        1 -> lines+=Cell("浅灰",Box(300,660,420,705))
+                        2 -> throw CompareHold("切换中","window_switch")
+                    }
+                } else lines+=Cell("该商品在该地区无货",Box(120,458,815,508))
+            }
             return VisualPicker.frame(p,lines,byteArrayOf(6)) { _,y -> if (size && y>900) 0xff0000 else 0 }
         }
         override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
@@ -689,8 +715,9 @@ class CompareHarnessTest {
                 .put("cartVision",if (cartVision) 1 else 0)
                 .put("skuVision",if (skuVision) 1 else 0)
                 .put("detailPicker",if (detailPicker) 1 else 0)
-                .put("visualPicker",if (anonymousSheet) 1 else 0)
+                .put("visualPicker",if (anonymousSheet || cartFlow) 1 else 0)
                 .put("calls",0).put("pickerReadBudget",if (negotiate) 4 else 0).put("pickerReads",0)
+                .put("cartFlow",if (cartFlow) payload.getInt("cartFlow") else 0)
                 .put("popupPlan",if (popups) 1 else 0)
             if (name!="compare_vision") {
                 if (payload.optString("action")=="prepare") {
@@ -701,6 +728,7 @@ class CompareHarnessTest {
             }
             val stage = payload.getString("stage")
             calls += stage
+            order+=stage
             if (popups && stage=="popup") {
                 val o=payload.getJSONObject("context")
                 val sku=scene=="sheet"
@@ -741,6 +769,11 @@ class CompareHarnessTest {
                 val crops=payload.getJSONArray("crops")
                 assertEquals(2,crops.length())
                 sourceImages+=crops.toString()
+                if (sourceMissing>0) {
+                    sourceMissing--
+                    return JSONObject().put("retrySelection",true).put("calls",calls.size)
+                        .put("issue","missing_spec").put("missingSpec","尺码")
+                }
                 if (retry && calls.size==1) return JSONObject().put("retrySelection",true).put("calls",1).put("issue","model_unknown")
             }
             if (standard) {
@@ -758,6 +791,14 @@ class CompareHarnessTest {
             if (brokenPanel && stage=="panel" && calls.count { it=="panel" }==1)
                 return JSONObject().put("calls",calls.size).put("retryPanel",true).put("field","optionIds")
             val value = when (stage) {
+                "cart_row" -> {
+                    val cells=payload.getJSONObject("context").getJSONArray("cells").objects()
+                    fun id(test:(JSONObject)->Boolean)=cells.single(test).getInt("id")
+                    JSONObject().put("action","FOUND").put("mark",id { it.getString("kind")=="unchecked" })
+                        .put("shop",id { it.getString("text").contains("旗舰店") })
+                        .put("title",id { it.getString("text").contains("X201") })
+                        .put("spec",id { it.getString("text").contains("EU42") })
+                }
                 "cart_locate" -> {
                     assertEquals(1,payload.getInt("cartVision"))
                     assertEquals(1,payload.getJSONArray("crops").length())
@@ -780,7 +821,8 @@ class CompareHarnessTest {
                         outOfStock -> "OUT"
                         else -> "READY"
                     }
-                    JSONObject().put("action",action).put("option",if (action=="PICK") 2 else 0)
+                    if (missingInPicker) JSONObject().put("action","MISSING").put("missingSpec","尺码")
+                    else JSONObject().put("action",action).put("option",if (action=="PICK") 2 else 0)
                 }
                 "sku_entry" -> {
                     val ctx=payload.getJSONObject("context")
@@ -829,6 +871,7 @@ class CompareHarnessTest {
                     }))
                 }
                 "preadd" -> JSONObject().put("match",if(near) "near" else "same").put("qty",qty)
+                    .put("alreadyInCart",existingSku)
                     .put("confirmed",color && size).put("specs",JSONArray(listOf("曜石黑","EU42")))
                 "panel" -> product().put("match",if(near || partialPanel) "near" else "same").put("specs",JSONArray(listOf("曜石黑","EU42")))
                     .put("needsEvidence",partialPanel)
@@ -1164,6 +1207,94 @@ class CompareHarnessTest {
         picker=true; anonymousSheet=true; qty=2; color=true; negotiate=true
     }
 
+    @Test fun bothPlatformsSubmitInTheSamePickerThenResolveTheCartWithoutPreflight() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=visualReplay(from,to).apply {
+                cartFlow=true; ordinary=true; resetPicker=true; unreadableRows=true; sourceMissing=1
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            assertEquals(listOf("cart_locate","selection","cart_locate","selection"),phone.calls)
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(listOf("item"),phone.pickerReceipts)
+            assertEquals(1,phone.visualClicks)
+            assertEquals(1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertEquals(1,phone.inventoryReads)
+            assertEquals(listOf("preadd","add","inventory","cart_row","cart_locate","cart_match"),
+                phone.order.takeLast(6))
+            assertTrue(phone.journal.isEmpty())
+        }
+    }
+
+    @Test fun nativePickerCanConfirmWithoutClosingOnBothStores() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=visualReplay(from,to).apply {
+                cartFlow=true; ordinary=true; anonymousSheet=false; color=false; qty=1
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(1,phone.pickerReceipts.size)
+            assertEquals(2,phone.actions.count { it==ReadAction.OPTION })
+            assertEquals(listOf("add","check"),phone.permissions)
+            assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
+        }
+    }
+
+    @Test fun defaultSelectionRequiresAnAuditButNoExtraPickAndNeverChangesMergedQuantity() = runBlocking {
+        val phone=visualReplay(Store.TB,Store.JD).apply {
+            cartFlow=true; ordinary=true; size=true; scrolled=true; checkoutCount=3
+        }
+        val (run,h)=phone.harness()
+        h.confirm(run)
+        try { h.execute(); fail("merged quantity") }
+        catch (e:CompareHold) { assertEquals("cart_checkout_count",e.observation) }
+        assertEquals(0,phone.visualClicks)
+        assertEquals(1,phone.calls.count { it=="preadd" })
+        assertEquals(1,phone.adds)
+        assertFalse("cart_match" in phone.calls)
+        assertFalse(phone.actions.any { it==ReadAction.MORE || it==ReadAction.LESS })
+        assertNull(run.second)
+    }
+
+    @Test fun missingSourceAttributeNeverUsesAnUnrelatedDefaultOrMovesToSecondCandidate() = runBlocking {
+        for (early in listOf(true,false)) {
+            val phone=visualReplay(Store.TB,Store.JD).apply {
+                cartFlow=true; ordinary=true; sourceMissing=if (early) 2 else 0; missingInPicker=!early
+            }
+            val (run,h)=phone.harness()
+            if (early) {
+                try { h.execute(); fail("missing source") }
+                catch (e:CompareHold) { assertEquals("source_missing",e.observation); assertTrue("尺码" in e.hint) }
+            } else {
+                h.confirm(run)
+                try { h.execute(); fail("missing dimension") }
+                catch (e:CompareExit) { assertTrue("尺码" in e.hint) }
+            }
+            assertEquals(0,run.index)
+            assertEquals(0,phone.adds+phone.checks+phone.inventoryReads+phone.visualClicks)
+        }
+    }
+
+    @Test fun explicitExistingSkuAndLostDispatchNeverSubmitAgain() = runBlocking {
+        for (already in listOf(true,false)) {
+            val phone=visualReplay(Store.JD,Store.TB).apply {
+                cartFlow=true; ordinary=true; existingSku=already; present=already; loseReply=!already
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            if (!already) {
+                try { h.execute();fail("lost receipt") } catch (e:CompareHold) { assertEquals("lost",e.hint) }
+                assertEquals(CompareStep.RECONCILE,run.step)
+            }
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(if (already) 0 else 1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertEquals(1,phone.pickerReceipts.size)
+        }
+    }
+
     @Test fun inlineSummaryAndOtherSizesSoldOutStillReachTheCartOnTheFirstCandidate() = runBlocking {
         for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
             val phone=visualReplay(from,to).apply {
@@ -1236,6 +1367,21 @@ class CompareHarnessTest {
             assertEquals("cart_match",phone.calls.last())
             assertTrue(phone.calls.size in 12..15)
         }
+    }
+
+    @Test fun changingOptionCountAndATransientWindowRequireAStableStockRecheckBeforeSkipping() = runBlocking {
+        val phone=visualReplay(Store.TB,Store.JD).apply {
+            cartFlow=true; ordinary=true; firstUnavailable=true; movingStock=true
+        }
+        val (run,h)=phone.harness()
+        h.confirm(run)
+        assertEquals("两边购物车已核对",h.execute())
+        assertEquals(1,run.index)
+        assertEquals(2,phone.rechecks)
+        assertEquals(2,phone.pickerReceipts.size)
+        assertEquals(1,phone.adds)
+        assertEquals(1,phone.checks)
+        assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
     }
 
     @Test fun outOfStockAfterPickingNeverDispatchesTheFooterOrInventory() = runBlocking {

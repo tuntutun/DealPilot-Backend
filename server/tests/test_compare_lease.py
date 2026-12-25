@@ -1139,13 +1139,15 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual(item, self.vision('selection', 0, row, item)['result'])
         self.assertNotIn('nextAction', self.ark.answer.call_args.args[0]['schema']['properties'])
 
-    def style_candidate(self, source='tb', target='jd', add='near', confirmed=True):
-        self.assertTrue(self.admit(source=source, target=target, add=add, pickerReadBudget=4)['ok'])
+    def style_candidate(self, source='tb', target='jd', add='near', confirmed=True, flow=0):
+        self.assertTrue(self.admit(source=source, target=target, add=add, pickerReadBudget=4, cartFlow=flow)['ok'])
         self.token.update(cartVision=1)
         row = dict(mode='cartSku', qty=1, title='经典暖绒洞洞鞋', shop='鞋店', rowSpec='黑色 43')
         product = dict(name=row['title'], item=row['title'], shop=row['shop'], specs=['黑色', '43'],
                        unit='双', reason='经典款加绒内衬，黑色43码选中', modelKnown=False,
                        origin='selected', query=row['title'], styleConfirmed=confirmed)
+        if flow:
+            product.update(missingSpec='')
         selection = self.vision('selection', 0, row, product)['result']
         self.assertIn('styleConfirmed', self.ark.answer.call_args.args[0]['schema']['required'])
         self.assertFalse(selection['modelKnown'])
@@ -1160,6 +1162,61 @@ class LeaseTest(unittest.TestCase):
                        dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='色卡对应'),
                                    dict(source='43', target='EU43', verdict='equal', evidence='同尺码表')])
         return context, mapping
+
+    def test_cart_flow_missing_size_requires_fresh_evidence_for_the_same_row(self):
+        self.assertFalse(self.admit(cartFlow=1)['ok'])
+        self.assertFalse(self.admit(cartFlow=True, pickerReadBudget=4)['ok'])
+        self.assertEqual(1, self.admit(cartFlow=1, pickerReadBudget=4)['cartFlow'])
+        self.token.update(cartVision=1)
+        row, product = self.source()
+        first = self.vision('selection', 0, dict(row, rowOnly=True, selected=['黑色']),
+                            dict(product, missingSpec='尺码'))
+        self.assertTrue(first['retrySelection'])
+        self.assertEqual('尺码', first['missingSpec'])
+        self.assertIsNone(self.session.source_selection)
+        self.assertFalse(self.control('target', 1)['ok'])
+        second = dict(product, specs=['黑色', '43'], missingSpec='')
+        self.assertFalse(self.vision('selection', 0, dict(row, shop='别的店'), second)['ok'])
+        read = self.vision('selection', 0, dict(row, selected=['黑色', '43']), second)
+        self.assertEqual(['黑色', '43'], read['result']['specs'])
+        self.assertNotIn('missingSpec', read['result'])
+
+    def test_reserved_cart_turns_and_bound_target_ids(self):
+        ctx, mapping = self.style_candidate(flow=1)
+        self.assertEqual((11, 12, 13, 14, 15, 16), tuple(self.session.stage_limit(stage) for stage in
+                         ('rank', 'panel', 'preadd', 'cart_row', 'cart_locate', 'cart_match')))
+        picker = dict(id=1, visible=[], options=['EU43'], picked=[])
+        result = self.vision('sku_view', 1, picker, dict(action='READY', option=1, missingSpec='尺码'), 1)
+        self.assertEqual('MISSING', result['result']['action'])
+        self.assertIn('missingSpec', self.ark.answer.call_args.args[0]['schema']['required'])
+        cells = [dict(id=i, x=100, y=200, kind='unchecked' if i == 1 else 'text', text=text)
+                 for i, text in enumerate(('', ctx['title'], '曜石黑 EU43', ctx['shop']), 1)]
+        scene = dict(attempt=1, cells=cells)
+        found = dict(action='FOUND', mark=1, title=2, spec=3, shop=4)
+        self.assertFalse(self.vision('cart_row', 1, scene, found, 1)['ok'])
+        plan = self.vision('panel', 1, ctx, dict(mapping, optionIds=[1], equivalent=True,
+                           item=ctx['title'], shop=ctx['shop']))['result']
+        self.assertEqual(found, self.vision('cart_row', 1, scene, found, 1)['result'])
+        self.assertEqual(plan['specs'], self.ark.answer.call_args.args[0]['input']['target']['specs'])
+        for bad in (dict(found, mark=2), dict(found, qty=1), dict(found, shop=0)):
+            self.assertEqual('REOBSERVE', self.vision('cart_row', 1, scene, bad, 1)['result']['action'])
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertEqual(1, self.control('resume', 3)['cartFlow'])
+        self.assertEqual(17, self.session.call_limit)
+
+    def test_final_live_audit_only_grants_one_add_for_a_complete_new_sku(self):
+        ctx, mapping = self.style_candidate(source='jd', target='tb', flow=1)
+        plan = self.vision('panel', 1, ctx, dict(mapping, optionIds=[1], equivalent=True,
+                           item=ctx['title'], shop=ctx['shop']))['result']
+        data = dict(source=ctx['source'], plan=plan, qty=1, selected=plan['specs'], candidate=1)
+        op = dict(kind='add', operation='a'*32, candidate=1, target='tb', qty=1)
+        value = dict(mapping, qty=1, confirmed=True, missingSpec='', alreadyInCart=False)
+        for bad in (dict(value, missingSpec='尺码'), dict(value, alreadyInCart=True)):
+            audit = self.vision('preadd', 1, data, bad)
+            self.assertFalse(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+        audit = self.vision('preadd', 1, data, value)
+        self.assertTrue(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+        self.assertFalse(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
 
     def test_model_less_style_keeps_real_identity_through_matching_add_and_cart_price_read(self):
         ctx, mapping = self.style_candidate()

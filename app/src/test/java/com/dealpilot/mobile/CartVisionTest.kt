@@ -7,6 +7,26 @@ import org.junit.Test
 
 class CartVisionTest {
     private val arrow=Box(611,470,626,478)
+    @Test fun nominatedRowCanLackAnArrowButNeedsLocalShopSkuCheckboxAndFooter() {
+        for (site in listOf(Store.TB,Store.JD)) {
+            val target=CartTarget("跑鞋旗舰店","X201",listOf("曜石黑","EU42"),2)
+            val p=sampleCart(site,1,count=0,qty=9,selected=false)
+            val focus=CartRowFocus(site,p.window,"跑鞋旗舰店","运动鞋 X201","曜石黑 EU42")
+            fun read(cells:List<Cell>)=focus.bind(1000,2000,cells,target)
+            val mark=requireNotNull(read(p.cells)?.mark)
+            assertFalse(mark.checked)
+            assertEquals(0,mark.row.qty)
+            assertTrue(mark.row.summaryOnly)
+            assertEquals(2,read(sampleCart(site,2,count=2,qty=9).cells)?.mark?.row?.qty)
+            assertNull(read(p.cells.filterNot { it.text.contains("结算") }))
+            assertNull(read(p.cells.filterNot { it.text.contains("旗舰店") }))
+            assertNull(read(p.cells.filterNot { it.checked!=null }))
+            assertNull(read(p.cells+Cell("",Box(45,420,105,475),checked=false)))
+            assertNull(read(p.cells+Cell("",Box(45,810,105,875),checked=true)))
+            assertNull(read(sampleCart(site,3,sku="曜石黑 EU43").cells))
+            assertNotEquals(focus.stamp(mark.row) { _,_ -> 0 },focus.stamp(mark.row) { _,_ -> 1 })
+        }
+    }
     private fun scene(p:ComparePage,hasArrow:Boolean=true)=CartScene.prepare(
         Store.entries.single { it.pkg==p.pkg },p.window,p.width,p.height,p.cells,
         { if (hasArrow && it.rect.top==452) arrow else null },{ byteArrayOf(7) })

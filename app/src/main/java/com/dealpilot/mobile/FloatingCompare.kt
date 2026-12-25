@@ -210,8 +210,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && e.action==0 && !window.touching() &&
-            r.step==CompareStep.INVENTORY && r.current==site && r.target==site && !r.written &&
-            r.replay?.pending.isNullOrEmpty() && phone.compareSafety.current(r)==null &&
+            (r.step==CompareStep.INVENTORY && !r.written && r.replay?.pending.isNullOrEmpty() ||
+                r.cartFlow && r.step==CompareStep.RECONCILE && r.replay?.kind=="add") &&
+            r.current==site && r.target==site && phone.compareSafety.current(r)==null &&
             r.replay?.cartArrival?.passive(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
                 SystemClock.uptimeMillis())==true) {
             trace(r,"cart_refresh recheck window="+e.windowId+" dy="+e.scrollDeltaY)
@@ -226,7 +227,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.current==r.target &&
             site==r.current && phone.compareSafety.current(r)==null &&
             r.searchState.stationaryRefresh(r.step,site,e.scrollDeltaX,e.scrollDeltaY,
-                e.action!=0 || window.touching()) { phone.compareForegroundWindow(r.current,e.windowId) }) {
+                e.action!=0 || window.touching()) {
+                phone.compareForegroundWindow(r.current,e.windowId) ||
+                    r.step==CompareStep.SEARCH && phone.compareStore()==r.current &&
+                    r.searchState.departedHomeRefresh(e.windowId,e.eventTime,SystemClock.uptimeMillis())
+            }) {
             trace(r,"search_refresh recheck window="+e.windowId+" submitted="+r.searchState.submitted)
             r.changes.signal()
             return
@@ -272,6 +277,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
             if (expected?.home==true && !homeAcknowledged && !r.searchState.entrySent)
                 homeAcknowledged=true
             else if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) expected=null
+            return
+        }
+        if (r.cartFlow && r.step in setOf(CompareStep.INVENTORY,CompareStep.RECONCILE) &&
+            e.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED && expected?.type==e.eventType &&
+            site==r.current && !window.touching() && phone.compareSafety.current(r)==null &&
+            expected?.cart?.deferDetached(site,e.windowId,region,e.eventTime,received)==true) {
+            expected=null
+            trace(r,"cart_callback detached=true wait_for_arrival=true")
             return
         }
         if (site == r.source && e.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && !r.clock.onTarget &&
@@ -805,7 +818,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         detail=="accepted" -> r.event("start",r.source.title+" → "+r.target.title)
                         detail.startsWith("quote ") -> r.event("price",r.current.title+"已核价",detail.split(" ").getOrNull(2)
                             ?.toLongOrNull()?.let { "¥"+CompareResult.money(it) }.orEmpty())
-                        detail.startsWith("dispatch ") -> r.event("action",if (detail.startsWith("dispatch add")) "已发出加购，等待核对" else "已发出勾选，等待核对")
+                        detail.startsWith("sku_opened ") -> r.event("action","已打开规格窗")
+                        detail.startsWith("sku_pick ") -> r.event("action","已点选规格，正在复核")
+                        detail.startsWith("sent ") -> r.event("action",if (detail.startsWith("sent add")) "已发出加购，等待核对" else "已发出勾选，等待核对")
+                        detail.startsWith("add_confirmed ") -> r.event("action","已在购物车找到加购商品")
                         detail.startsWith("receipt ") -> r.event("receipt","已收到购物车操作回执",r.replay?.status().orEmpty())
                     }
                     if (detail.startsWith("model ")) {
@@ -1101,7 +1117,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 if (command!="confirm" && pauseCall?.isActive==true) { toast("正在同步暂停，请稍后继续"); return }
                 if (phone.compareStore()!=r.current && r.step!=CompareStep.OPEN) { openPaused(r.current); return }
                 if (r.cartMode && r.step == CompareStep.CART_SOURCE) needsRestart = true
-                if (r.step==CompareStep.RESTORE && r.replay?.locked==false) r.step=CompareStep.INVENTORY
+                if (r.step==CompareStep.RESTORE && r.replay?.locked==false && r.replay?.inPlace!=true)
+                    r.step=CompareStep.INVENTORY
                 if (r.cartMode && r.step == CompareStep.CART_TARGET_TOTAL) {
                     r.step = CompareStep.CART_TARGET
                     r.panel = null
@@ -1309,7 +1326,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 }.orEmpty()
                 val heading=if (from!=null && to!=null) from.title+" → "+to.title else "请先打开购物车"
                 val effect=if (add=="off") "需要加购时请你操作。" else
-                    "允许点"+(to?.title ?: "目标平台")+"的加购按钮选规格，部分商品会直接入车，结束后保留。"
+                    "允许在"+(to?.title ?: "目标平台")+"加购并保留商品。部分商品点入口就入车，已有同款可能累加件数。"
                 heading+"\n"+tip.ifBlank { old+effect+"不会改原购物车、领券或下单。" }
             }
             else -> {
