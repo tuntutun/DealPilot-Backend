@@ -277,4 +277,21 @@ internal object CartSku {
         if (top>=first.rect.bottom) return null
         return Box(w/32,top,w-w/32,minOf(end,h*96/100))
     }
+
+    /** The reader has just tapped this row's spec arrow and a new window of the same
+     * app is showing. Which option is selected is read by the selection model, which
+     * rejects a capture without a readable selected option. Locally this only bounds
+     * the capture: no heading, button or option wording is required, so a changed
+     * sheet layout cannot stall the read. A visible checkout or total means the cart
+     * itself, never a sheet. */
+    fun openedSheet(words: List<Cell>, w: Int, h: Int): Box? {
+        if (w<=0 || h<=0) return null
+        val top=h/10
+        val bottom=h*96/100
+        if (words.any { checkoutCount(it,w,h)!=null || plain(it).startsWith("合计") }) return null
+        val lines=words.filter { it.rect.top>=top && it.rect.bottom<=bottom && it.label.isNotBlank() &&
+            ComparePage.safeText(it.text) }.map { it.label }.distinct()
+        if (lines.size<2) return null
+        return Box(w/32,top,w-w/32,bottom)
+    }
 }

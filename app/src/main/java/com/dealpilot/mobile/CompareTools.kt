@@ -1374,7 +1374,15 @@ internal class CompareTools(
                         CartVisitRead(p,title=TitleRead(title.titles,CompareImages.crop(image,title.box,words,limit=1100)))
                     }
                 } else {
-                    val box=CartSku.panel(words,p.width,p.height,area) ?: return@capture null
+                    val origin=cartFlow.visitOrigin(site)
+                    // A new window of the same app right after this reader's own arrow tap.
+                    // The selection model, not the sheet's wording, decides what is selected.
+                    val opened=origin!=null && p.window>=0 && p.window!=origin &&
+                        p.pkg==site.pkg && !p.isCartSurface() && !p.protected && !p.blocked
+                    val box=CartSku.panel(words,p.width,p.height,area)
+                        ?: (if (opened) CartSku.openedSheet(words,p.width,p.height) else null)?.also {
+                            if (area==null) trace("sku_sheet opened window="+p.window+" origin="+origin)
+                        } ?: return@capture null
                     mask.readRegion(box,"已选规格面板",p.cells,words,true,row.sku)
                     val inside=words.filter { box.contains(it.rect) && ComparePage.safeText(it.text) }
                     val selected=inside.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
