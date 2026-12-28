@@ -68,6 +68,36 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         cornerRadius=dp(round).toFloat()
     }
 
+    private var shiftedFrom: Int? = null
+
+    fun pinnedRibbon(): PinnedRibbon? {
+        val root = window ?: return null
+        if (ribbonKey == null || !root.isAttachedToWindow || !root.isShown || !root.isLaidOut) return null
+        val id = root.createAccessibilityNodeInfo()?.windowId?.takeIf { it >= 0 } ?: return null
+        val xy = IntArray(2)
+        root.getLocationOnScreen(xy)
+        return PinnedRibbon(id, Box(xy[0], xy[1], xy[0] + root.width, xy[1] + root.height))
+    }
+
+    fun positionFor(target: Box?): Boolean {
+        val root = window ?: return false
+        val ribbon = pinnedRibbon() ?: return false
+        if (target == null || !ribbon.bounds.overlaps(target)) return true
+        val available = room().second - params.height - params.y
+        val offset = ribbon.offset(target, dp(4), available) ?: return false
+        shiftedFrom = params.y
+        params.y += offset
+        return runCatching { wm.updateViewLayout(root, params) }.isSuccess
+    }
+
+    fun restorePosition() {
+        val origin = shiftedFrom ?: return
+        shiftedFrom = null
+        val root = window ?: return
+        params.y = origin
+        if (root.isAttachedToWindow) runCatching { wm.updateViewLayout(root, params) }
+    }
+
     fun touching()=pressed
     suspend fun awaitRelease() {
         while (touching()) delay(32)
@@ -90,6 +120,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     }
 
     fun hide() {
+        shiftedFrom = null
         window?.let { old ->
             val id=runCatching { old.createAccessibilityNodeInfo()?.windowId }.getOrNull() ?: -1
             val now=SystemClock.elapsedRealtime()
@@ -553,7 +584,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         params.x=if (ball) {
             if (prefs.getBoolean("dockRight",true)) right-edge else edge
         } else right/2
-        params.y=if (ball) prefs.getInt("orbTop",bottom/2).coerceIn(0,bottom) else minOf(dp(10),bottom)
+        params.y=if (ball) prefs.getInt("orbTop",bottom/2).coerceIn(0,bottom) else if (shiftedFrom != null) params.y.coerceIn(0,bottom) else minOf(dp(10),bottom)
         params.flags=baseFlags
         if (!ball) params.flags=params.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         if (compact || "pause" in map || badge=="比价中")

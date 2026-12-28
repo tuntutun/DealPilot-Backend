@@ -29,6 +29,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private val prefs = service.getSharedPreferences("dp_compare_read",Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main)
     private val window = CompareWindow(service,::action)
+    fun pinnedRibbon() = window.pinnedRibbon()
     private val enabled get() = prefs.getBoolean("enabled",false)
     private var gate = CompareGate("waiting")
     private val busy get() = gate.state != "ready" || controller.bridge.owner == "AGENT"
@@ -711,7 +712,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 r.searchState.arrival.begin(now)
                 if (r.target==Store.TB && r.platformPlan) r.searchState.arrival.taobao.begin(now)
             }
-        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,
+        },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,overlay=window,
             activePicker={ r.visit.picker?.window.takeIf { r.panelScan } },homeRefresh=r.searchState.arrival.taobao,cartArrival=r.replay?.cartArrival,
             awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
