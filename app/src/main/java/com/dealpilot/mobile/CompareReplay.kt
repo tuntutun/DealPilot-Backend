@@ -9,7 +9,13 @@ internal interface ReplayJournal {
     fun clear(operation: String)
 }
 
-internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "") {
+internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "",
+                          val oneTap: Boolean = false) {
+    companion object {
+        // Only a fresh tap on the labelled start action opts into this policy.
+        fun start(journal: ReplayJournal, reviewed: String) =
+            CartReplay("near", true, journal, reviewed, oneTap = true)
+    }
     val cartArrival=CartArrival()
     var visual:PickerRoute?=null
     var viaPicker=false
