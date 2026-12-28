@@ -55,7 +55,8 @@ class SheetActionFlowTest {
         assertEquals(listOf("cart","tap OPTIONS","observe OPTIONS","scroll","back","cart"),cart.calls)
         assertSame(chosen,e.selection)
         assertEquals(listOf("DONE","SCROLL","WAIT","NOT_SHEET","UNCLEAR"),asked[0].second)
-        assertTrue(asked[0].first.panelPhotos.isEmpty())
+        // Even one frame is sent as one panel page (run f1086a23 was denied without it).
+        assertEquals(listOf(11),asked[0].first.panelPhotos.map { it.single().toInt() })
         assertEquals(listOf(11,12),asked[1].first.panelPhotos.map { it.single().toInt() })
         assertEquals(listOf("DONE","SCROLL","WAIT","NOT_SHEET","UNCLEAR"),asked[1].second)
         assertEquals(2,e.panelPhotos.size)
@@ -67,7 +68,7 @@ class SheetActionFlowTest {
         val e=flow(listOf(SheetStep.Done(chosen))).read(cart,Store.JD,{})
         assertEquals(listOf("cart","tap OPTIONS","observe OPTIONS","back","cart"),cart.calls)
         assertSame(chosen,e.selection)
-        assertTrue(e.panelPhotos.isEmpty())
+        assertEquals(1,e.panelPhotos.size)
     }
 
     @Test fun scrollingStopsAfterTwoAndIsNoLongerOffered() = runBlocking {
@@ -88,7 +89,7 @@ class SheetActionFlowTest {
         val e=flow(listOf(SheetStep.Wait,SheetStep.Done(chosen)),asked,waited).read(cart,Store.TB,{})
         assertEquals(listOf(600L),waited)
         assertEquals(2,cart.calls.count { it=="observe OPTIONS" })
-        assertTrue(e.panelPhotos.isEmpty())
+        assertEquals(listOf(12),e.panelPhotos.map { it.single().toInt() })
         assertEquals(12,asked[1].first.sheetPhoto.single().toInt())
         assertEquals(listOf("DONE","SCROLL","WAIT","NOT_SHEET","UNCLEAR"),asked[1].second)
         val again=flow(listOf(SheetStep.Wait,SheetStep.Wait,SheetStep.Wait),waited=waited)

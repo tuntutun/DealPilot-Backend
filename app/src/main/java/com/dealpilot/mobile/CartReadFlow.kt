@@ -84,7 +84,9 @@ internal class CartReadFlow(private val target:Store?=null) {
             val options=pages.map { it.options ?: throw CompareHold("没能确认已选规格，请回到原商品重读","sheet_unconfirmed",true) }
             return CartEvidence(frame.row,frame.photo,options.last().photo,options.flatMap { it.selected }.distinct(),
                 options.flatMap { it.visible }.distinct().take(120),frame.titles,title?.photo,title?.titles.orEmpty(),
-                if (options.size>1) options.map { it.photo } else emptyList())
+                // One page is still a panel page: the server's page-scan mode denies a
+                // sheet selection without panelPages (run f1086a23: "request images").
+                options.map { it.photo })
         }
         // Each frame goes to the model while the sheet is still open. A hold here keeps
         // the visit pending, so a resume asks again without tapping the arrow again.

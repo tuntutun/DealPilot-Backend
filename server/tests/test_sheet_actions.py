@@ -116,6 +116,18 @@ class SheetActionTest(unittest.TestCase):
         del self.token['cartVision']
         self.assertFalse(self.ask(product)['ok'])
 
+    def test_one_frame_must_still_be_sent_as_one_panel_page(self):
+        # Run f1086a23 (0.6.38): the phone sent row + sheet without panelPages.
+        self.admit()
+        self.ark.answer.return_value = dict(ok=True, content=json.dumps(dict(self.product, sheetAction='DONE',
+                                                                             sheetReason='选中')))
+        data = {**self.row, 'sheetActions': True, 'sheetChoices': CHOICES}
+        reply = self.session.call('compare_vision', dict(self.token, stage='selection', revision=0,
+                                                         context=data, crops=[self.image]*2))
+        self.assertEqual((False, 'images'), (reply['ok'], reply['error']))
+        self.ark.answer.assert_not_called()
+        self.assertTrue(self.ask(dict(self.product, sheetAction='DONE', sheetReason='选中'), pages=1)['ok'])
+
     def test_contract_helpers(self):
         prompt, schema = compare_observe.sheet_contract('', dict(properties=dict(specs=dict(type='array'))),
                                                        ('DONE', 'UNCLEAR'))
