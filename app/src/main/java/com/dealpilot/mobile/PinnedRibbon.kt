@@ -2,7 +2,7 @@ package com.dealpilot.mobile
 
 import android.view.accessibility.AccessibilityWindowInfo
 
-/** One live, compact DP window. Never grant exemptions based on the package alone. */
+/** One live DP progress window (bar or minimized orb). Never grant exemptions based on the package alone. */
 internal data class PinnedRibbon(val id: Int, val bounds: Box) {
     fun owns(layer: CompareLayer): Boolean =
         id >= 0 && layer.id == id && layer.source == CoverSource.OWN &&

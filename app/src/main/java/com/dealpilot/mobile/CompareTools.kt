@@ -100,7 +100,7 @@ internal interface ComparePort : ReplayPort {
 internal class CompareTools(
     private val service: PhoneAccessibilityService,
     private val check: () -> Unit,
-    private val hide: (Boolean) -> Unit,
+    hide: (Boolean) -> Unit,
     private val expect: (ExpectedEvent) -> Unit,
     private val block: (Store) -> Unit,
     private val trace: (String) -> Unit,
@@ -119,8 +119,11 @@ internal class CompareTools(
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
     private val buffers=WindowBufferPolicy()
-    private val ribbon=RibbonVisibility({ target -> overlay?.positionFor(target)==true },
-        { overlay?.restorePosition() },hide)
+    private val ribbon=RibbonVisibility({ target ->
+        val pinned=overlay?.positionFor(target)==true
+        if (overlay!=null && !pinned) trace("overlay fallback=unavailable_or_obstructed")
+        pinned
+    }, { overlay?.restorePosition() }, hide)
     private suspend fun clearDisplay() {
         if (ribbon.hideForDisplay()) {
             trace("overlay fallback=display")
