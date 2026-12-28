@@ -4,7 +4,7 @@
     "frontend": {
       "directory": "DealPilot-Frontend",
       "repository": "https://github.com/tuntutun/DealPilot-Frontend.git",
-      "commit": "9588846a149925007e1e3956828cad4d24bff1ef"
+      "commit": "48a27dcb93995139e7cae133bf12fef4e168a7e5"
     },
     "algorithm": {
       "directory": "DealPilot-Algorithm",

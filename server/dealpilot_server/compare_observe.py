@@ -270,7 +270,7 @@ def panel_contract(prompt, schema, correction):
             return dict(node, properties={k: bounded(v) for k, v in node['properties'].items()})
         return dict(node, maxLength=120) if node['type'] == 'string' else node
     prompt += (' 所有文本不超过120字，数组至多8项。optionIds 只填本次 controls 实有的不重复整数编号，'
-               '没有对应按钮时用空数组。dimensions 的 source 逐条照抄原规格，不要拼接。未核实用 unknown。')
+               '没有对应按钮时用空数组。未核实用 unknown。')
     if correction:
         prompt += ' 上次回复未通过校验，检查 ' + correction + '。按本轮截图和可用编号重新输出完整结果。'
     return prompt, bounded(schema)

@@ -92,10 +92,24 @@ internal fun CompareRun.record(state:String, reason:String="", now:Long=System.c
         .put("item",item?.optString("item").orEmpty()).put("rowStamp",rowStamp).put("specs",item?.optJSONArray("specs") ?: JSONArray())
         .put("qty",item?.optInt("qty") ?: 0).put("unit",item?.optString("unit").orEmpty().ifBlank { "件" })
         .put("modelKnown",item?.optBoolean("modelKnown")==true)
+        .put("styleConfirmed",item?.opt("styleConfirmed")==true && item.hasSourceIdentity())
         .put("summary",if (state=="done") headline(now) else reason.ifBlank { status })
         .put("detail",detail).put("exact",state=="done" && exact(now)).put("calls",calls).put("effect",effect)
         .put("first",first?.row()).put("second",second?.row()).put("events",JSONArray(events.toList()))
         .put("previousId",previousId)
+}
+
+// The WebView only highlights a saving on a completed, verified comparison.
+internal fun JSONObject.verifiedSaving():Long? {
+    if (optString("status")!="done" || !optBoolean("exact") || !(optBoolean("modelKnown") || optBoolean("styleConfirmed"))) return null
+    val a=optJSONObject("first") ?: return null
+    val b=optJSONObject("second") ?: return null
+    val qty=optInt("qty")
+    if (qty<=0 || a.optInt("qty")!=qty || b.optInt("qty")!=qty) return null
+    val left=a.optLong("cents")
+    val right=b.optLong("cents")
+    if (left<=0 || right<=0 || left==right) return null
+    return kotlin.math.abs(left-right)
 }
 
 internal fun CompareRun.finalState(stopped:Boolean) = when {

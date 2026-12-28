@@ -10,11 +10,15 @@ import java.time.format.DateTimeFormatter
 
 internal enum class Store(val code: String, val pkg: String, val title: String) {
     TB("tb", "com.taobao.taobao", "淘宝"),
-    TM("tm", "com.tmall.wireless", "天猫"),
+    TM("tm", "com.tmall.wireless", "淘宝"),
     JD("jd", "com.jingdong.app.mall", "京东");
 
+    // One storefront in the UI. Keep package ownership and saved cart sessions distinct.
+    fun entry(installed: (Store) -> Boolean): Store? =
+        (if (this == JD) listOf(JD) else listOf(TB, TM)).firstOrNull(installed)
+
     fun other(installed: (Store) -> Boolean) =
-        (if (this == JD) listOf(TB, TM) else listOf(JD)).firstOrNull(installed)
+        (if (this == JD) TB else JD).entry(installed)
 }
 
 internal fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }

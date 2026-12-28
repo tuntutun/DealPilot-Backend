@@ -785,7 +785,10 @@ class CompareSession:
         try:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
             if not navigating and not platform and not identity and not observe:
-                prompt, schema = model_contract(stage, mapped)
+                if mapped and stage in ('panel', 'preadd', 'cart_match'):
+                    prompt, schema = cart_selection.match_contract(stage, data['source'])
+                else:
+                    prompt, schema = model_contract(stage, mapped)
                 if mapped:
                     prompt += platform_instruction(stage, site)
                     if stage != 'selection' and data['source'].get('styleConfirmed') is True:
@@ -805,7 +808,7 @@ class CompareSession:
                 prompt = prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照').replace(
                     '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
                 prompt += (' 当前没有可操作的规格箭头。最后一图仅是同一商品行的已选摘要近照。'
-                           '只按两次画面均清晰可见的已选原文读取。如有省略、冲突或其他商品干扰，specs 留空。')
+                           '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
             if vision and stage == 'panel':
                 prompt, schema = compare_observe.panel_contract(prompt, schema, correction)
                 if data.get('optionsChanged') is True:
@@ -962,11 +965,11 @@ class CompareSession:
                     except (KeyError, TypeError, ValueError) as exc:
                         issue = {'invalid action': 'action', 'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
-                                 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
+                                 'invalid dimensions': 'dimensions', 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
-                        if vision and stage == 'panel' and planning and issue in ('schema', 'invalid_json', 'action'):
-                            field = ('nextAction' if issue == 'action' else
+                        if vision and stage == 'panel' and planning and issue in ('schema', 'invalid_json', 'action', 'dimensions'):
+                            field = ('nextAction' if issue == 'action' else 'dimensions' if issue == 'dimensions' else
                                      compare_observe.panel_field(output, schema, data['controls']))
                             retry = not correction and self.count < self.call_limit and self.deadline - self.clock() > 2
                             if retry:

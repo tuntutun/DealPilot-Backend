@@ -59,6 +59,7 @@ internal object CompareHistory {
             Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
     private fun visible(row:JSONObject):JSONObject {
+        row.put("savingCents",row.verifiedSaving())
         for (key in listOf("instance","seq","rowStamp","revision")) row.remove(key)
         return row
     }

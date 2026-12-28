@@ -13,6 +13,39 @@ class CompareRecordTest {
         .put("specs",JSONArray(listOf("白色","512GB")))
     private val product=CartTarget("某旗舰店","A1",listOf("白色","512GB"),1)
 
+    @Test fun savingOnlyHighlightsCompletedComparableCartTotals() {
+        val row=selection().put("status","done").put("exact",true)
+            .put("first",JSONObject().put("cents",10000).put("qty",1))
+            .put("second",JSONObject().put("cents",9200).put("qty",1))
+        assertEquals(800L,row.verifiedSaving())
+        val style=JSONObject(row.toString()).put("modelKnown",false).put("styleConfirmed",true)
+        assertEquals(800L,style.verifiedSaving())
+        assertNull(style.put("exact",false).verifiedSaving())
+        for ((key,value) in listOf("status" to "partial","qty" to 2,"modelKnown" to false,"exact" to false)) {
+            assertNull(JSONObject(row.toString()).put(key,value).verifiedSaving())
+        }
+        row.getJSONObject("second").put("cents",10000)
+        assertNull(row.verifiedSaving())
+        row.getJSONObject("second").put("cents",0)
+        assertNull(row.verifiedSaving())
+        row.remove("first")
+        assertNull(row.verifiedSaving())
+    }
+
+    @Test fun oneTaobaoEntryKeepsBothClientPackagesAndOnlyTwoComparisonDirections() {
+        for (site in listOf(Store.TB,Store.TM)) {
+            assertEquals("淘宝",site.title)
+            assertEquals(Store.TB,site.entry { true })
+            assertEquals(Store.TM,site.entry { it==Store.TM })
+            assertNull(site.entry { it==Store.JD })
+            assertEquals(Store.JD,site.other { true })
+        }
+        assertEquals(Store.TB,Store.JD.other { true })
+        assertEquals(Store.TM,Store.JD.other { it==Store.TM })
+        assertNotEquals(Store.TM.pkg,Store.TB.pkg)
+        assertEquals(Store.TM,storeOf("tm"))
+    }
+
     @Test fun migrateRealAttemptsWithoutMakingUpAResult() {
         fun entry(step:String,event:String,site:String="tb")=JSONObject()
             .put("site",site).put("task",id).put("ts",1000L).put("step",step).put("event",event).toString()

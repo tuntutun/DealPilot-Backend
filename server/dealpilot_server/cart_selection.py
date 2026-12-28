@@ -12,6 +12,7 @@ def contract(prompt, schema, *, assess_style=False):
         elif name == 'specs':
             field = dict(field, maxItems=8, items=dict(field['items'], maxLength=120))
         props[name] = field
+    prompt = prompt.replace('specs逐项抄录选中的颜色、尺码、版本、包装等原文', 'specs逐项读取已选的颜色、尺码、版本、包装等实际属性')
     prompt = prompt.replace('检索词保留品牌、型号和能区分版本的关键词。', '').replace(
         '检索词使用有依据的品牌、品类和关键已选规格', '检索词只用有依据的品牌和品类')
     prompt += (
@@ -21,7 +22,8 @@ def contract(prompt, schema, *, assess_style=False):
         'selected 为空时仍须看第二张图的选中框或已选摘要，不能使用默认值。'
         'query 是跨平台搜索短词，只用品牌、商品系列或主型号、核心品名，尽量用两三个词。'
         '不要带已选规格、颜色分类中的货号、尺码、容量、口味、套装、数量、促销词或堆叠卖点。'
-        '保留能区分商品的代际，例如手机的 Pro。款号仍记录在 item，已选原文完整记录在 specs，供后续核对。'
+        '保留能区分商品的代际，例如手机的 Pro。款号仍记录在 item，specs 保留区分商品的已选值和货号，剔除同一按钮上的选购建议或营销语。'
+        '例如已选「43 尺码偏小建议拍大半码」记为「43」，不得按建议换码。不能拆清时保留原文。'
         'specs 至多8项，每项及其他文本至多120字，query 至多60字，unit 至多4字，理由简短。')
     if assess_style:
         props['styleConfirmed'] = {'type': 'boolean'}
@@ -169,16 +171,105 @@ def match_prompt(prompt):
         '列表缺少信息可留待选规格时核对。明确冲突标 skip，证据充分但有非关键差异标 near 并说明。')
 
 
-def validate_match(stage, output, context):
-    """Adapt the pinned kernel's identity flag only for the dimension check.
+def match_contract(stage, source):
+    """Only the provider sees indices. The phone and the pinned validator use bound text."""
+    from dealpilot_algorithm.floating_compare import model_contract
 
-    Keep the stored selection and model inputs unchanged. A known source
-    style never supplies a target identity, dimension, or write permission.
-    """
+    prompt, _ = model_contract(stage)
+    _, schema = model_contract(stage, mapped=True)
+    props = dict(schema['properties'])
+    dimension = props['dimensions']['items']
+    fields = dimension['properties']
+    indexed = dict(sourceIndex=dict(type='integer', enum=list(range(1, len(source['specs']) + 1)) or [1]),
+                   targetIndex=dict(type='integer', enum=list(range(9))),
+                   verdict=fields['verdict'], evidence=fields['evidence'])
+    props['dimensions'] = dict(type='array', items=dict(dimension, properties=indexed, required=list(indexed)))
+    prompt += (
+        '按型号、代际、关键配置判断 identity，取 same、different、unknown、conflict，并给出可见依据。'
+        '店名、销量、价格、相似图片都不能单独证明同款。按实际商品判断适用属性，勿要求无关属性。'
+        'specs 只列目标实际规格值，每项一次，至多8项。营销语、选码建议不改变实际选择，不能根据建议换码。'
+        '对 source.specs 每项独立判断一次，按顺序输出 dimensions。sourceIndex 是原规格序号，'
+        'targetIndex 是本次输出 specs 中的对应序号，均从1开始，不是界面按钮编号。无对应项填0。'
+        '不要复述原规格。根据图片、选中标志和规格表判断实际含义，写法不同仍可等价。'
+        '每项 evidence 写可见依据，verdict 为 equal 等价、different 有差异、unknown 无法确认、'
+        'conflict 明确冲突。缺货、换码、错款或关键属性冲突必须 skip。证据不足不得标 same。'
+        'reason 写明具体差异或无法确认的属性。')
+    if stage == 'preadd':
+        prompt += (' 本次只看真实选中状态，逐项与来源及 plan 比较。允许同义、换序或附加选购建议，'
+                   '实际选项改变、无法证明仍与计划一致或不可买时 confirmed=false。')
+    return prompt, dict(schema, properties=props)
+
+
+def _bind_dimensions(output, source):
+    if not isinstance(output, dict) or not isinstance(output.get('specs'), list):
+        raise ValueError('invalid dimensions')
+    specs = output['specs']
+    raw = output.get('dimensions')
+    if (not isinstance(raw, list) or len(specs) > 8 or len(raw) > 8
+            or any(not isinstance(value, str) for value in specs)):
+        raise ValueError('invalid dimensions')
+    pairs = {}
+    for pair in raw:
+        if not isinstance(pair, dict) or pair.keys() != {'sourceIndex', 'targetIndex', 'verdict', 'evidence'}:
+            raise ValueError('invalid dimensions')
+        i, j = pair['sourceIndex'], pair['targetIndex']
+        if (type(i) is not int or type(j) is not int or not 1 <= i <= len(source['specs'])
+                or not 0 <= j <= len(specs) or i in pairs or not isinstance(pair['evidence'], str)):
+            raise ValueError('invalid dimensions')
+        pairs[i] = dict(source=source['specs'][i-1], target=specs[j-1] if j else '',
+                        evidence=pair['evidence'], verdict=pair['verdict'])
+    return dict(output, dimensions=[pairs[i] for i in sorted(pairs)])
+
+
+def _exact_selection(result):
+    return (result.get('identity') == result.get('match') == 'same'
+            and not result.get('needsEvidence') and bool(result.get('dimensions'))
+            and all(p['verdict'] == 'equal' and p['target'].strip() and p['evidence'].strip()
+                    for p in result['dimensions']))
+
+
+def _aligned_plan(plan, audit):
+    """Compare through numbered source dimensions, retaining the independent plan."""
+    from dealpilot_algorithm.floating_compare import _contradiction
+
+    if not (plan.get('equivalent') is True and audit.get('confirmed') is True
+            and _exact_selection(plan) and _exact_selection(audit)):
+        return plan
+    before, now = plan['dimensions'], audit['dimensions']
+    if len(before) != len(now):
+        return plan
+    # Both observations were sorted by sourceIndex. Translate only the labels
+    # for individually verified pairs. Unmapped current specs stay unmatched.
+    translated = []
+    for expected, actual in zip(before, now):
+        if expected['source'] != actual['source']:
+            return plan
+        if _contradiction(expected['target'], actual['target']):
+            return dict(plan, needsEvidence=True)
+        translated.append(actual['target'])
+    return dict(plan, specs=translated)
+
+
+def validate_match(stage, output, context):
     from dealpilot_algorithm.floating_compare import validate
 
     source = context['source']
-    if (source.get('styleConfirmed') is True and identified(source)
-            and isinstance(output, dict) and output.get('identity') == 'same'):
+    bound = _bind_dimensions(output, source)
+    if source.get('styleConfirmed') is True and identified(source) and bound.get('identity') == 'same':
         context = dict(context, source=dict(source, modelKnown=True))
-    return validate(stage, output, context, mapped=True)
+    if stage == 'preadd':
+        context = dict(context, plan=_aligned_plan(context['plan'], bound))
+    result = validate(stage, bound, context, mapped=True)
+    if result.get('needsEvidence') and result['match'] != 'skip':
+        if result['identity'] == 'unknown' or not identified(source):
+            result['reason'] = '商品身份仍待核实'
+        elif len(result['dimensions']) != len(source['specs']):
+            result['reason'] = '部分来源规格没有对应项'
+        else:
+            for pair in result['dimensions']:
+                if pair['verdict'] == 'unknown' or not pair['target'].strip() or not pair['evidence'].strip():
+                    result['reason'] = '缺少已选依据 · ' + pair['source'][:60]
+                    break
+            else:
+                result['reason'] = '已选项与规格计划未能逐项对应'
+    return result
