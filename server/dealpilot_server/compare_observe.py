@@ -224,6 +224,44 @@ def panel_pages(prompt, stage, count):
     return prompt
 
 
+SHEET_ACTIONS = ('DONE', 'SCROLL', 'WAIT', 'NOT_SHEET', 'UNCLEAR')
+MAX_SHEET_TURNS = 4
+
+
+def sheet_contract(prompt, schema, choices):
+    """The open source cart sheet: the model judges it and names one next step.
+
+    The phone only executes SCROLL or WAIT inside the sheet and never taps it.
+    Any action other than DONE is returned on its own and never advances the task.
+    """
+    allowed = [a for a in SHEET_ACTIONS if a in choices]
+    prompt += (' 第二张起是点开灰色规格箭头后此刻的规格面板截图，面板仍开着。先判断下一步，填 sheetAction：'
+               'DONE=每一组规格的已选项都已在图中清楚可见，并照常填写结果；'
+               'SCROLL=能看到某组标题或面板明显还有内容，但该组的选中项被截在屏幕下方；'
+               'WAIT=面板仍在加载、动画或被提示短暂遮住；'
+               'NOT_SHEET=图中不是该商品的规格面板，例如广告、登录、验证或购物车本身；'
+               'UNCLEAR=选中框不明显、多个像选中，或与商品行矛盾。'
+               '已选项都能看清时直接 DONE，不要为了看完全部备选项而 SCROLL。'
+               'sheetReason 用一句话写出依据。非 DONE 时其余字段照常填写，但不会被采用。')
+    if 'SCROLL' not in allowed:
+        prompt += ' 已不能再滑动，看不全就选 UNCLEAR。'
+    if 'WAIT' not in allowed:
+        prompt += ' 已不能再等待。'
+    props = dict(schema['properties'], sheetAction=dict(type='string', enum=allowed),
+                 sheetReason=dict(type='string', maxLength=80))
+    return prompt, _object(**props)
+
+
+def sheet_action(output, choices):
+    if not isinstance(output, dict):
+        raise ValueError('invalid sheet action')
+    action = output.pop('sheetAction', None)
+    reason = output.pop('sheetReason', '')
+    if action not in SHEET_ACTIONS or action not in choices or not isinstance(reason, str):
+        raise ValueError('invalid sheet action')
+    return action, reason.strip()[:80]
+
+
 def required_specs(stage, prompt, schema):
     prompt += (' 逐项判断实际会改变所购商品的必选属性。missingSpec 仅填来源缺失的一个关键属性名称，'
                '如尺码或容量。没有缺项填空串。不要按品类硬套属性，不要求有型号。'

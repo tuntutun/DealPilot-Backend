@@ -18,6 +18,11 @@ from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
 
 
 BASE_CALLS = 11
+
+
+def sheet_actions_enabled():
+    """DP_SHEET_ACTIONS=0 returns the source sheet read to the local page scan without a release."""
+    return os.environ.get('DP_SHEET_ACTIONS', '1') == '1'
 PICKER_READ_BUDGET = 4
 SCAN_READ_BUDGET = 18
 MAX_PANEL_PAGES = 10
@@ -280,6 +285,7 @@ class CompareSession:
         self.replay = mode == 'cartReplay'
         self.observing = self.replay and (bool(instance) or req.get('observeCart') is True)
         self.retry_row = None
+        self.sheet_turns = 0
         self.add, self.check = req.get('add', 'off'), req.get('check', False)
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
@@ -308,7 +314,11 @@ class CompareSession:
             receipt.update(toolPlan=1, navigationPlan=1, reviewPlan=1, cartVision=1, skuVision=1, detailPicker=1, visualPicker=1,
                            platformPlan=1, platformCalls=self.platform_calls, identityPlan=int(self.destination == 'jd'),
                            popupPlan=int(self.destination == 'jd'))
+            if self.cart_flow and self.observing and sheet_actions_enabled():
+                receipt.update(sheetActions=1)
         return receipt
+
+    sheet_turns = 0
 
     @property
     def call_limit(self):
@@ -399,6 +409,7 @@ class CompareSession:
         self.deadline += now - self.paused
         self.on_target = False
         self.paused = self.retry_row = self.source_selection = None
+        self.sheet_turns = 0
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
         self.add, self.check = 'off', False
@@ -479,6 +490,7 @@ class CompareSession:
             self.looked = set()
             self.navigation = self.checked_cart = None
             self.retry_row = None
+            self.sheet_turns = 0
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
@@ -725,6 +737,19 @@ class CompareSession:
                         count = 3
             elif data.get('mode') == 'cartSku':
                 return denied('selection')
+            sheet = None
+            if stage == 'selection' and 'sheetActions' in data:
+                # The phone asks while the source spec sheet is still open. Only the
+                # admitted cart reader, never a row summary or a detail title turn.
+                choices = data.get('sheetChoices')
+                if (data['sheetActions'] is not True or not self.cart_mode or not self.observing or not vision
+                        or row_only or has_detail or not sheet_actions_enabled() or not isinstance(choices, list)
+                        or 'DONE' not in choices or len(set(choices)) != len(choices)
+                        or any(c not in compare_observe.SHEET_ACTIONS for c in choices)):
+                    return denied('selection')
+                if self.sheet_turns >= compare_observe.MAX_SHEET_TURNS:
+                    choices = [c for c in choices if c not in ('SCROLL', 'WAIT')]
+                sheet = tuple(choices)
             if stage == 'rank':
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
@@ -809,6 +834,8 @@ class CompareSession:
                     '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
                 prompt += (' 当前没有可操作的规格箭头。最后一图仅是同一商品行的已选摘要近照。'
                            '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
+            if sheet:
+                prompt, schema = compare_observe.sheet_contract(prompt, schema, sheet)
             if vision and stage == 'panel':
                 prompt, schema = compare_observe.panel_contract(prompt, schema, correction)
                 if data.get('optionsChanged') is True:
@@ -917,6 +944,12 @@ class CompareSession:
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
+                            if sheet:
+                                step, why = compare_observe.sheet_action(output, sheet)
+                                if step != 'DONE':
+                                    self.sheet_turns += 1
+                                    return dict(self._receipt(), requestId=key, providerMs=provider_ms,
+                                                result=dict(sheetAction=step, sheetReason=why))
                             if check_specs:
                                 missing = compare_observe.missing_spec(output)
                                 if missing:
@@ -963,7 +996,8 @@ class CompareSession:
                     except json.JSONDecodeError:
                         issue = 'invalid_json'
                     except (KeyError, TypeError, ValueError) as exc:
-                        issue = {'invalid action': 'action', 'unconfirmed cart specification': 'missing_specs',
+                        issue = {'invalid action': 'action', 'invalid sheet action': 'sheet_action',
+                                 'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
                                  'invalid dimensions': 'dimensions', 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)

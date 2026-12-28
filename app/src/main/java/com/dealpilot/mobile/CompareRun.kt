@@ -97,6 +97,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var cartVision=false
         private set
     var toolPlan=false
+    var sheetActions=false
+        private set
     val platformMemory=PlatformMemory()
     var platformPlan=false
     var popupPlan=false
@@ -152,6 +154,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==budget) budget else 0
         cartFlow=pickerBudget>0 && reply.optInt("cartFlow")==1
         cartRead.scanPanels=panelScan
+        sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
+        cartRead.sheetActions=sheetActions
         pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1

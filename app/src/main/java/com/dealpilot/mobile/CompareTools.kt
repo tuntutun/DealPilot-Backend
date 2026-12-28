@@ -19,7 +19,8 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
                                 val selected: List<String>, val visible: List<String>,
                                 val titles: List<String> = emptyList(), val detailPhoto: ByteArray? = null,
                                 val detailTitles: List<String> = emptyList(),
-                                val panelPhotos:List<ByteArray> = emptyList())
+                                val panelPhotos:List<ByteArray> = emptyList(),
+                                val selection: JSONObject? = null)
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null, val window: Int? = null,
@@ -1326,7 +1327,7 @@ internal class CompareTools(
     }
 
     override suspend fun observeVisit(site:Store,kind:CartVisit,row:SkuRow):CartVisitRead {
-        if (kind!=CartVisit.OPTIONS || !cartFlow.scanPanels) return visitFrame(site,kind,row)
+        if (kind!=CartVisit.OPTIONS || !cartFlow.scanPanels || cartFlow.judging) return visitFrame(site,kind,row)
         val previous=cartFlow.scanArea(site)
         val first=visitFrame(site,kind,row,previous)
         fun view(read:CartVisitRead)=read.options?.viewport ?: PanelView.incomplete()
@@ -1347,6 +1348,15 @@ internal class CompareTools(
             selected=options.flatMap { it.selected }.distinct(),
             visible=options.flatMap { it.visible }.distinct().take(120),
             pages=options.map { it.photo }))
+    }
+
+    /** SCROLL from the model: one swipe on the sheet's own track, never a tap. */
+    override suspend fun scrollVisit(site:Store,kind:CartVisit,row:SkuRow,read:CartVisitRead):CartVisitRead {
+        val view=read.options?.viewport ?: throw CompareHold("规格面板没有看全，请核对后继续","sheet_scroll")
+        if (!movePanel(site,view,PanelMotion(true))) throw CompareHold("规格面板没能滑动，请核对后继续","sheet_scroll")
+        trace("sku_sheet scroll window="+view.page.window)
+        delay(640)
+        return visitFrame(site,kind,row,view.area)
     }
 
     private suspend fun visitFrame(site:Store,kind:CartVisit,row:SkuRow,area:Box?=null):CartVisitRead {
