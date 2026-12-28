@@ -37,7 +37,8 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 log("agent source site="+source.code)
             }
             CompareStep.CART_SOURCE -> {
-                var evidence = cartSelection(source)
+                run.cartRead.judge = if (run.sheetActions) this::judgeSheet else null
+                var evidence = try { cartSelection(source) } finally { run.cartRead.judge = null }
                 val row = evidence.row
                 suspend fun identify():JSONObject {
                     run.reference = ui.encode(evidence.rowPhoto)
@@ -45,7 +46,8 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                     status("正在核对"+source.title+"商品和已选规格 · 底部结算"+row.qty+"件")
                     return turn("selection",cartContext(evidence),images,false).result
                 }
-                var selected=identify()
+                // Selected while the sheet was open (sheetActions); otherwise ask now as before.
+                var selected=evidence.selection ?: identify()
                 if (selected.optBoolean("retrySelection") && run.replay!=null) {
                     log("selection retry issue="+selected.optString("issue")+" field="+selected.optString("field"))
                     if (run.cartFlow && selected.has("missingSpec")) {
