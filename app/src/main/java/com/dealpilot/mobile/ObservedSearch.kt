@@ -35,6 +35,8 @@ internal class SearchProgress {
     var recoveryDone=false
     var observedAgain=false
     var launchSent=false
+    /** A results link was tried once for this task; a failure falls back to the home search. */
+    var linkTried=false
     var awaitingForeground=false
     // A system notification during the DP-to-shop handoff is not a completed
     // switch. LaunchForeground still has to prove the target before SEARCH.

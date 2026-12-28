@@ -10,11 +10,27 @@ internal data class OptionsRead(val selected:List<String>, val visible:List<Stri
                                 val viewport:PanelView?=null, val pages:List<ByteArray> = emptyList())
 internal data class CartVisitRead(val page:ComparePage, val title:TitleRead?=null, val options:OptionsRead?=null)
 
+/** What the model asks the reader to do next while the source sheet is still open.
+ * The reader only scrolls inside the sheet, waits, or leaves it; it never taps it. */
+internal sealed class SheetStep {
+    data class Done(val selection:org.json.JSONObject):SheetStep()
+    object Scroll:SheetStep()
+    object Wait:SheetStep()
+    /** Leave the sheet without a selection; the caller identifies it as before. */
+    object Fallback:SheetStep()
+    data class Stop(val hint:String, val code:String):SheetStep()
+}
+internal const val MAX_SHEET_SCROLLS=2
+internal const val MAX_SHEET_WAITS=2
+
 internal interface CartReadPort {
     suspend fun stableRow(site:Store, saved:SkuRow?, entry:ComparePage?=null):CartFrame
     suspend fun openCartVisit(site:Store, frame:CartFrame, kind:CartVisit, sent:()->Unit)
     suspend fun observeVisit(site:Store, kind:CartVisit, row:SkuRow):CartVisitRead
     suspend fun leaveVisit(site:Store, read:CartVisitRead, sent:()->Unit)
+    /** One swipe inside the open sheet, then a fresh, stable frame. */
+    suspend fun scrollVisit(site:Store, kind:CartVisit, row:SkuRow, read:CartVisitRead):CartVisitRead =
+        observeVisit(site,kind,row)
 }
 
 /** A successful dispatch advances to observation before waiting for Android's animation callback.
@@ -23,9 +39,15 @@ internal class CartReadFlow(private val target:Store?=null) {
     private class Visit(val site:Store, val frame:CartFrame, val kind:CartVisit, val title:TitleRead?) {
         var returning:CartVisitRead?=null
         var bounds:Box?=null
+        var selection:org.json.JSONObject?=null
     }
     private var visit:Visit?=null
     var scanPanels=false
+    /** Admitted by the server (sheetActions=1); judge is set only for the source read. */
+    var sheetActions=false
+    var judge:(suspend (CartEvidence, List<String>) -> SheetStep)?=null
+    var pause:suspend (Long)->Unit={ kotlinx.coroutines.delay(it) }
+    val judging get()=sheetActions && judge!=null
     fun scanArea(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds
     /** The cart window in which the reader tapped the current row's spec arrow. */
     fun visitOrigin(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.frame?.page?.window
@@ -58,10 +80,55 @@ internal class CartReadFlow(private val target:Store?=null) {
             ui.openCartVisit(site,frame,kind) { visit=next }
             if (visit!==next) throw CompareHold("未能打开商品，请核对购物车后继续")
         }
+        fun evidence(pages:List<CartVisitRead>):CartEvidence {
+            val options=pages.map { it.options ?: throw CompareHold("没能确认已选规格，请回到原商品重读","sheet_unconfirmed",true) }
+            return CartEvidence(frame.row,frame.photo,options.last().photo,options.flatMap { it.selected }.distinct(),
+                options.flatMap { it.visible }.distinct().take(120),frame.titles,title?.photo,title?.titles.orEmpty(),
+                // One page is still a panel page: the server's page-scan mode denies a
+                // sheet selection without panelPages (run f1086a23: "request images").
+                options.map { it.photo })
+        }
+        // Each frame goes to the model while the sheet is still open. A hold here keeps
+        // the visit pending, so a resume asks again without tapping the arrow again.
+        suspend fun judged(active:Visit, first:CartVisitRead, ask:suspend (CartEvidence, List<String>) -> SheetStep):CartVisitRead {
+            val pages=mutableListOf(first)
+            var scrolls=0
+            var waits=0
+            while (true) {
+                val choices=buildList {
+                    add("DONE")
+                    if (scrolls<MAX_SHEET_SCROLLS) add("SCROLL")
+                    if (waits<MAX_SHEET_WAITS) add("WAIT")
+                    add("NOT_SHEET")
+                    add("UNCLEAR")
+                }
+                when (val step=ask(evidence(pages),choices)) {
+                    is SheetStep.Done -> { active.selection=step.selection; break }
+                    SheetStep.Fallback -> break
+                    is SheetStep.Stop -> throw CompareHold(step.hint,step.code)
+                    SheetStep.Scroll -> {
+                        if (scrolls>=MAX_SHEET_SCROLLS) throw CompareHold("规格面板太长，请手动核对已选规格后继续","sheet_scroll_limit")
+                        scrolls++
+                        pages+=ui.scrollVisit(site,active.kind,frame.row,pages.last())
+                    }
+                    SheetStep.Wait -> {
+                        if (waits>=MAX_SHEET_WAITS) throw CompareHold("规格面板一直没有加载好，请核对后继续","sheet_wait_limit")
+                        waits++
+                        pause(600)
+                        pages[pages.lastIndex]=ui.observeVisit(site,active.kind,frame.row)
+                    }
+                }
+            }
+            val last=pages.last()
+            val merged=evidence(pages)
+            return last.copy(options=last.options!!.copy(selected=merged.selected,visible=merged.visible,pages=merged.panelPhotos))
+        }
         suspend fun readAndClose():CartVisitRead {
             val active=requireNotNull(visit)
             active.returning?.let { return it }
-            val read=ui.observeVisit(site,active.kind,frame.row)
+            val ask=judge
+            val first=ui.observeVisit(site,active.kind,frame.row)
+            val read=if (active.kind==CartVisit.OPTIONS && sheetActions && ask!=null) judged(active,first,ask) else first
             ui.leaveVisit(site,read) { active.returning=read }
             if (active.returning==null) throw CompareHold("请手动返回"+site.title+"购物车")
             return read
@@ -95,10 +162,11 @@ internal class CartReadFlow(private val target:Store?=null) {
         progress("正在从"+site.title+"购物车的灰色规格按钮查看已选项")
         open(CartVisit.OPTIONS)
         val options=readAndClose().options
+        val chosen=visit?.selection
         returned()
         if (options==null) throw CompareHold("没能确认已选规格，请回到原商品重读","sheet_unconfirmed",true)
         return CartEvidence(frame.row,frame.photo,options.photo,options.selected,options.visible,frame.titles,
-            title?.photo,title?.titles.orEmpty(),options.pages)
+            title?.photo,title?.titles.orEmpty(),options.pages,chosen)
     }
 }
 

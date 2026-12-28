@@ -156,6 +156,29 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             if (evidence.detailTitles.isNotEmpty()) put("detailTitles",JSONArray(evidence.detailTitles))
         }
 
+    /** One selection turn while the source sheet is open. Only DONE is a selection. */
+    protected suspend fun judgeSheet(evidence:CartEvidence, choices:List<String>):SheetStep {
+        run.reference=ui.encode(evidence.rowPhoto)
+        val context=cartContext(evidence).put("sheetActions",true).put("sheetChoices",JSONArray(choices))
+        status("正在看"+source.title+"规格面板 · 底部结算"+evidence.row.qty+"件")
+        val decision=turn("selection",context,listOf(run.reference)+panelImages(evidence),null)
+        if (decision.readAgain) {
+            log("sheet_action fallback")
+            return SheetStep.Fallback
+        }
+        val result=decision.result
+        val action=result.optString("sheetAction")
+        log("sheet_action action="+action.ifBlank { "DONE" }+" pages="+maxOf(1,evidence.panelPhotos.size)+
+            " choices="+choices.joinToString("/")+" reason="+result.optString("sheetReason").take(60))
+        return when (action) {
+            "" -> SheetStep.Done(result)
+            "SCROLL" -> if ("SCROLL" in choices) SheetStep.Scroll else SheetStep.Stop("规格面板太长，请手动核对已选规格后继续","sheet_scroll_limit")
+            "WAIT" -> if ("WAIT" in choices) SheetStep.Wait else SheetStep.Stop("规格面板一直没有加载好，请核对后继续","sheet_wait_limit")
+            "NOT_SHEET" -> SheetStep.Stop("当前不是该商品的规格面板，请核对后继续","sheet_not_found")
+            else -> SheetStep.Stop("没能看清已选规格，请核对规格面板后继续","sheet_unclear")
+        }
+    }
+
     protected fun panelImages(evidence:CartEvidence)=
         evidence.panelPhotos.ifEmpty { listOf(evidence.sheetPhoto) }.map(ui::encode)
 

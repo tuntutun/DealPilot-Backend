@@ -204,6 +204,11 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         check(store==run.target && run.step==CompareStep.OPEN)
         port.launchSearchHome(store)
     }
+    override suspend fun launchSearchLink(store:Store, url:String):Boolean {
+        requireSite(store)
+        check(store==run.target && run.step==CompareStep.OPEN)
+        return port.launchSearchLink(store,url)
+    }
     override suspend fun launch(store:Store) {
         requireSite(store)
         port.launch(store)

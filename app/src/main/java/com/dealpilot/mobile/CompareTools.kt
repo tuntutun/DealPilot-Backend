@@ -19,7 +19,8 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
                                 val selected: List<String>, val visible: List<String>,
                                 val titles: List<String> = emptyList(), val detailPhoto: ByteArray? = null,
                                 val detailTitles: List<String> = emptyList(),
-                                val panelPhotos:List<ByteArray> = emptyList())
+                                val panelPhotos:List<ByteArray> = emptyList(),
+                                val selection: JSONObject? = null)
 internal data class Candidate(val listing: Listing, val photo: ByteArray)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null, val window: Int? = null,
@@ -57,6 +58,8 @@ internal interface ComparePort : ReplayPort {
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
+    /** Open a search-results link in the store. False when the store cannot open it. */
+    suspend fun launchSearchLink(store: Store, url: String): Boolean = false
     suspend fun back(site: Store)
     suspend fun closeCartSheet(site:Store,old:ComparePage) {
         if (!page(site).sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
@@ -257,8 +260,17 @@ internal class CompareTools(
 
     override suspend fun launch(store: Store) = launch(store,searchHome=false)
     override suspend fun launchSearchHome(store: Store) = launch(store,searchHome=true)
+    override suspend fun launchSearchLink(store: Store, url: String): Boolean {
+        val link=android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)).setPackage(store.pkg)
+        if (link.resolveActivity(service.packageManager)==null) {
+            trace("search_link unresolved "+store.code)
+            return false
+        }
+        launch(store,searchHome=true,link=link)
+        return true
+    }
 
-    private suspend fun launch(store: Store, searchHome:Boolean) {
+    private suspend fun launch(store: Store, searchHome:Boolean, link:android.content.Intent?=null) {
         beforeInteraction()
         if (!ShopLaunch.needsLaunch(searchHome) { withContext(Dispatchers.IO) { service.compareStore() } == store }) return
         check()
@@ -269,16 +281,16 @@ internal class CompareTools(
             service.compareSafety.check(store)
             trace("launch window ready ms="+(SystemClock.elapsedRealtime()-waitingSince))
         }
-        val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
+        val i = link ?: service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
         val start=SystemClock.elapsedRealtime()
         fun dispatchFrom(owner:android.content.Context) {
             check()
             if (searchHome) service.compareSafety.check(store)
             expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
-            trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
+            trace(if (link!=null) "open_search_link_"+store.code else if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
             val sentAt=SystemClock.elapsedRealtime()
-            runCatching { owner.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
+            runCatching { owner.startActivity(i.addFlags(if (link!=null) android.content.Intent.FLAG_ACTIVITY_NEW_TASK else ShopLaunch.flags(searchHome))) }
                 .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
             if (searchHome) launchSent()
             trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-sentAt))
@@ -1336,7 +1348,7 @@ internal class CompareTools(
     }
 
     override suspend fun observeVisit(site:Store,kind:CartVisit,row:SkuRow):CartVisitRead {
-        if (kind!=CartVisit.OPTIONS || !cartFlow.scanPanels) return visitFrame(site,kind,row)
+        if (kind!=CartVisit.OPTIONS || !cartFlow.scanPanels || cartFlow.judging) return visitFrame(site,kind,row)
         val previous=cartFlow.scanArea(site)
         val first=visitFrame(site,kind,row,previous)
         fun view(read:CartVisitRead)=read.options?.viewport ?: PanelView.incomplete()
@@ -1357,6 +1369,15 @@ internal class CompareTools(
             selected=options.flatMap { it.selected }.distinct(),
             visible=options.flatMap { it.visible }.distinct().take(120),
             pages=options.map { it.photo }))
+    }
+
+    /** SCROLL from the model: one swipe on the sheet's own track, never a tap. */
+    override suspend fun scrollVisit(site:Store,kind:CartVisit,row:SkuRow,read:CartVisitRead):CartVisitRead {
+        val view=read.options?.viewport ?: throw CompareHold("规格面板没有看全，请核对后继续","sheet_scroll")
+        if (!movePanel(site,view,PanelMotion(true))) throw CompareHold("规格面板没能滑动，请核对后继续","sheet_scroll")
+        trace("sku_sheet scroll window="+view.page.window)
+        delay(640)
+        return visitFrame(site,kind,row,view.area)
     }
 
     private suspend fun visitFrame(site:Store,kind:CartVisit,row:SkuRow,area:Box?=null):CartVisitRead {
@@ -1403,7 +1424,8 @@ internal class CompareTools(
                     if (inside.size<2) return@capture null
                     CartVisitRead(p,options=OptionsRead(selected,inside.map { it.text }.distinct().take(42),
                         if (whole) CompareImages.crop(image,box,words,1200,picker=true)
-                        else CompareImages.crop(image,box,words,limit=1024),PanelView(p,box,inside,pixel=image::getPixel)))
+                        else CompareImages.crop(image,box,words,limit=1024),
+                        PanelView(p,box,inside,pixel=image::getPixel,shared=whole)))
                 }
             }
             if (read==null) { prior=null; return@waitForCart null }

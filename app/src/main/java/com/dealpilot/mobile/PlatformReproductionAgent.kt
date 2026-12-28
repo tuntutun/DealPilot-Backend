@@ -38,6 +38,10 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             run.step=CompareStep.CART_TARGET
             return
         }
+        if (!run.searchState.launchSent && openResultsLink()) {
+            run.step=CompareStep.SEARCH
+            return
+        }
         status("正在打开"+target.title+"首页")
         run.searchState.requireHome=true
         if (!run.searchState.launchSent) {
@@ -50,6 +54,44 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         }
         else log("launch already dispatched, observing foreground")
         run.step=CompareStep.SEARCH
+    }
+
+    /** Land on this query's results without the home page. Any doubt returns false
+     * before a submission is recorded, so the home search runs exactly as before. */
+    private suspend fun openResultsLink():Boolean {
+        val state=run.searchState
+        if (!run.searchLink || !run.platformPlan || state.linkTried) return false
+        val query=product.evidence().getString("query")
+        val url=SearchLink.url(target,query) ?: return false
+        state.linkTried=true
+        status("正在打开"+target.title+"搜索结果")
+        state.requireHome=false
+        state.awaitingForeground=true
+        val sent=try { ui.launchSearchLink(target,url) } finally { state.awaitingForeground=false }
+        if (!sent) {
+            log("search_link fallback reason=unresolved")
+            return false
+        }
+        for (attempt in 1..6) {
+            val page=try { ui.next(target) } catch (e:CompareHold) {
+                if (e.restart || e.observation !in setOf("window_switch","tree_timeout","window_moving","frame_changed")) throw e
+                log("search_link wait issue="+e.observation)
+                kotlinx.coroutines.delay(400)
+                continue
+            }
+            if (SearchLink.landed(page,target,query)) {
+                // Same receipt as a verified submit; the loop then reads these results.
+                state.launchSent=true
+                state.submitted=true
+                run.platformMemory.submission=product
+                log("search_link landed attempt=$attempt window="+page.window)
+                return true
+            }
+            if (attempt==6) log("search_link fallback reason=landing results="+page.resultsHeader+
+                " match="+page.resultQueryMatches(query)+" window="+page.window)
+            else kotlinx.coroutines.delay(400)
+        }
+        return false
     }
 
     suspend fun executeStep():String? {
