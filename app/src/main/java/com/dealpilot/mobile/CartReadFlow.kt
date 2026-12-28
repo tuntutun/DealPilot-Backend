@@ -27,6 +27,8 @@ internal class CartReadFlow(private val target:Store?=null) {
     private var visit:Visit?=null
     var scanPanels=false
     fun scanArea(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds
+    /** The cart window in which the reader tapped the current row's spec arrow. */
+    fun visitOrigin(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.frame?.page?.window
     fun rememberArea(site:Store,area:Box) {
         visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds=area
     }
