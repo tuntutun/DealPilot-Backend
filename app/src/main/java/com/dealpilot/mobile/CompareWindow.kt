@@ -48,17 +48,17 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     private var afterTouch: (() -> Unit)?=null
     private var more=false
     private val prefs=context.getSharedPreferences("dp_compare_read",Context.MODE_PRIVATE)
-    private val ink=Color.rgb(25,36,33)
-    private val mint=Color.rgb(175,250,213)
-    private val dim=Color.rgb(197,210,204)
-    private val warn=Color.rgb(255,218,165)
-    private val white=Color.rgb(244,250,246)
-    private val soft=Color.rgb(45,56,53)
-    private val faint=Color.rgb(38,48,45)
-    private val pick=Color.rgb(59,81,72)
-    private val dark=Color.rgb(14,22,20)
-    private val muted=Color.rgb(174,189,181)
-    private val outline=Color.rgb(68,83,77)
+    private val paper=Color.WHITE
+    private val blue=Color.rgb(36,79,223)
+    private val dim=Color.rgb(81,99,132)
+    private val warn=Color.rgb(148,77,12)
+    private val ink=Color.rgb(19,30,54)
+    private val soft=Color.rgb(237,243,255)
+    private val faint=Color.rgb(245,247,251)
+    private val selectedFill=Color.rgb(228,237,255)
+    private val track=Color.rgb(238,242,249)
+    private val muted=Color.rgb(93,110,143)
+    private val outline=Color.rgb(185,204,255)
     private val transparent=Color.TRANSPARENT
 
     private fun bg(fill: Int,round: Int=11)=GradientDrawable().apply {
@@ -158,7 +158,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         }
     }
 
-    private fun label(value: String,size: Float=14f,color: Int=white,bold: Boolean=false)=TextView(context).apply {
+    private fun label(value: String,size: Float=14f,color: Int=ink,bold: Boolean=false)=TextView(context).apply {
         text=value
         textSize=size
         setTextColor(color)
@@ -168,7 +168,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         if (bold) typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
     }
 
-    private fun button(value: String,cmd: String,fill: Int=soft,color: Int=white,size: Float=14f)=Button(context).apply {
+    private fun button(value: String,cmd: String,fill: Int=soft,color: Int=ink,size: Float=14f)=Button(context).apply {
         text=value
         isAllCaps=false
         textSize=size
@@ -179,7 +179,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         minimumHeight=0; minHeight=0
         gravity=Gravity.CENTER
         setPadding(dp(4),dp(3),dp(4),dp(3))
-        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x24ffffff),bg(fill),bg(white))
+        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x204A70FF),bg(fill),bg(ink))
         stateListAnimator=null
         setOnClickListener { act(cmd) }
         // The secure overlay is obscured in screen captures. Expose only
@@ -223,7 +223,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     }
 
     private fun orb(badge: String): View {
-        val tint=if (badge in setOf("接管","暂停","待处理")) warn else mint
+        val tint=if (badge in setOf("接管","暂停","待处理","待确认")) warn else blue
         val running=badge=="比价中"
         val sign=when {
             running -> "◌"
@@ -235,12 +235,12 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         return root(true).apply {
             orientation=LinearLayout.VERTICAL
             gravity=Gravity.CENTER
-            background=bg(ink,28).apply { setStroke(dp(2),tint) }
+            background=bg(tint,28).apply { setStroke(dp(2),paper) }
             contentDescription="DP 悬浮比价，$badge，点按展开，拖动贴边"
             setOnClickListener { act("menu") }
             moveHandle(this,"orb")
-            put(label(sign,18f,tint,true).apply { gravity=Gravity.CENTER },h=20)
-            put(label(badge,if (badge.length>2) 11f else 14f,tint,true).apply {
+            put(label(sign,18f,paper,true).apply { gravity=Gravity.CENTER },h=20)
+            put(label(badge,if (badge.length>2) 11f else 14f,paper,true).apply {
                 gravity=Gravity.CENTER
                 isSingleLine=true
             },h=19)
@@ -249,7 +249,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
 
     private fun heading(name: String, kind: String): View = line().apply {
         val compact=kind=="compact"
-        val grip=label("⠿  "+name,if (compact) 12.5f else 14f,mint,true).apply {
+        val grip=label("⠿  "+name,if (compact) 12.5f else 15f,ink,true).apply {
             maxLines=if (compact) 2 else 1
             ellipsize=TextUtils.TruncateAt.END
             contentDescription="$name，拖动标题栏移动悬浮窗"
@@ -257,28 +257,24 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         }
         moveHandle(grip,kind)
         put(grip,0,42,1f)
-        put(button("↘  收起","fold",faint,dim,12f),65,34,gap=6)
+        put(button("↘  收起","fold",soft,blue,12f),65,34,gap=6)
     }
 
     private fun LinearLayout.site(value: String) {
-        val name=listOf("淘宝","天猫","京东").firstOrNull { it in value }
+        val name=listOf("淘宝","京东").firstOrNull { it in value }
         if (name!=null) {
-            val brand=when(name) {
-                "淘宝" -> Color.rgb(255,88,0)
-                "京东" -> Color.rgb(231,42,51)
-                else -> Color.rgb(254,0,54)
-            }
+            val brand=if (name=="京东") Color.rgb(231,42,51) else Color.rgb(255,88,0)
             put(label(if (name=="京东") "JD" else name.take(1),10f,Color.WHITE,true).apply {
                 gravity=Gravity.CENTER
                 background=bg(brand,5)
             },19,19)
         }
-        put(label(value,13f,white,true),-2,-2,gap=if(name==null) 0 else 5)
+        put(label(value,13f,ink,true),-2,-2,gap=if(name==null) 0 else 5)
     }
 
     private fun LinearLayout.menu(title: String, actions: Map<String,String>) {
         if (title.isNotBlank()) put(label(title).apply { setLineSpacing(0f,1.3f) },gap=5)
-        put(button("⌗  "+actions.getValue("read")+"   ›","read",mint,ink,15f),h=44,gap=13)
+        put(button("⌗  "+actions.getValue("read")+"   ›","read",blue,paper,15f),h=44,gap=13)
         val secondary=line()
         for (cmd in listOf("detail","history","hide")) {
             val value=actions[cmd] ?: continue
@@ -299,20 +295,18 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 site(route[1].trim())
             } else put(label("本次权限",13f),-2)
             put(label("仅本次",12f,muted).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL },0,36,1f)
-            actions["switchTarget"]?.let { text ->
-                put(button(text,"switchTarget",soft,mint,12f),-2,36,gap=7)
-            }
+            background=bg(faint,13)
+            setPadding(dp(12),dp(6),dp(12),dp(6))
         })
-        put(View(context).apply { setBackgroundColor(outline) },h=1,gap=6)
-        put(label("允许自动加购",13.5f,white,true),gap=12)
+        put(label("允许自动加购",13.5f,ink,true),gap=12)
         val options=line().apply {
             setPadding(dp(4),dp(4),dp(4),dp(4))
-            background=bg(dark)
+            background=bg(track)
         }
         for (cmd in listOf("off","same","near")) {
             val raw=actions.getValue(cmd)
             val picked=raw.startsWith("✓")
-            val item=button(raw.removePrefix("✓").trim(),cmd,if(picked) pick else transparent,if(picked) mint else dim,13f)
+            val item=button(raw.removePrefix("✓").trim(),cmd,if(picked) blue else transparent,if(picked) paper else dim,13f)
             item.isSelected=picked
             options.put(item,0,36,1f,gap=if(cmd=="off") 0 else 3)
         }
@@ -320,15 +314,15 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         actions["mark"]?.let { value ->
             val enabled=value.contains("开启")
             val toggle=FrameLayout(context).apply {
-                background=bg(if(enabled) mint else Color.rgb(86,98,94),16)
-                addView(View(context).apply { background=bg(if(enabled) ink else Color.WHITE,8) },
+                background=bg(if(enabled) blue else Color.rgb(191,202,224),16)
+                addView(View(context).apply { background=bg(paper,8) },
                     FrameLayout.LayoutParams(dp(16),dp(16),Gravity.CENTER_VERTICAL or
                         (if(enabled) Gravity.END else Gravity.START)).apply {
                         marginStart=dp(3); marginEnd=dp(3)
                     })
             }
             put(line().apply {
-                put(label("只勾选目标行",13.5f,white,true),0,-2,1f)
+                put(label("只勾选目标行",13.5f,ink,true),0,-2,1f)
                 put(toggle,37,22)
                 contentDescription=value
                 setOnClickListener { act("mark") }
@@ -338,27 +332,62 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         if (note.isNotBlank()) put(label(note,12f,dim).apply { setLineSpacing(0f,1.25f) })
         put(line().apply {
             put(button(actions["cancelSetup"] ?: "返回","cancelSetup"),72,42)
-            put(button(actions.getValue("begin"),"begin",mint,ink),0,42,1f,8)
+            put(button(actions.getValue("begin"),"begin",blue,paper),0,42,1f,8)
         },gap=14)
     }
 
     private fun LinearLayout.steps(stage: Int,gap: Int) {
         if (stage !in 0..4) return
-        val bar=line()
+        val bar=line().apply { background=bg(track,2) }
         repeat(5) { i ->
-            bar.put(View(context).apply { background=bg(if(i<=stage) mint else outline,2) },
-                0,3,1f,if(i==0) 0 else 4)
+            bar.put(View(context).apply { background=bg(if(i<=stage) blue else track,2) },
+                0,3,1f)
         }
         bar.contentDescription="第${stage+1}步，共5步"
         put(bar,gap=gap)
     }
 
+    private fun LinearLayout.runner(title:String, actions:Map<String,String>, stage:Int, source:Store, target:Store) {
+        val current=if(stage==0) source else target
+        put(line().apply {
+            val platform=current.title
+            val jd=current==Store.JD
+            put(label(if (jd) "JD" else "淘",14f,paper,true).apply {
+                gravity=Gravity.CENTER
+                background=bg(if(jd) Color.rgb(231,42,51) else Color.rgb(255,88,0),9)
+                contentDescription=platform
+            },32,32)
+            val grip=label(title.lineSequence().first()+"  ﹀",15f,ink,true).apply {
+                maxLines=2
+                ellipsize=TextUtils.TruncateAt.END
+                contentDescription="$platform，$title，点按展开，拖动移动悬浮窗"
+                setOnClickListener { act("expand") }
+            }
+            moveHandle(grip,"compact")
+            put(grip,0,46,1f,9)
+            put(button("↘","fold",transparent,muted,18f).apply { contentDescription="收起" },40,40)
+        })
+        steps(stage,6)
+        put(line().apply {
+            site(source.title)
+            put(label("  →  ",14f,muted),-2)
+            site(target.title)
+            put(View(context),0,1,1f)
+            actions["pause"]?.let {
+                put(button("Ⅱ","pause",soft,blue,15f).apply { contentDescription=it },40,40)
+            }
+            actions["stop"]?.let {
+                put(button("■","stop",faint,dim,15f).apply { contentDescription=it },40,40,gap=6)
+            }
+        },gap=6)
+    }
+
     private fun LinearLayout.progress(title: String, actions: Map<String,String>, stage: Int, refresh: ()->Unit) {
         val paused="confirm" in actions || "resume" in actions || "assist" in actions
         val lines=title.lines()
-        put(label(lines.first(),15f,if(paused) warn else white,true),gap=2)
+        put(label(lines.first(),15f,if(paused) warn else ink,true),gap=2)
         for (msg in lines.drop(1).filter { it.isNotBlank() }) {
-            put(label(msg,12.5f,if ("已核 ¥" in msg) mint else dim),gap=5)
+            put(label(msg,12.5f,if ("已核 ¥" in msg) blue else dim),gap=5)
         }
         steps(stage,12)
         val primary=listOf("confirm","assist","resume","pause").firstOrNull { it in actions }
@@ -366,20 +395,20 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         put(line().apply {
             if (primary!=null) {
                 val text=actions.getValue(primary)
-                put(button(text,primary,if(paused) mint else soft,if(paused) ink else mint,13f),0,40,1f)
+                put(button(text,primary,if(paused) blue else soft,if(paused) paper else blue,13f),0,40,1f)
             }
-            actions["stop"]?.let { put(button(it,"stop",soft,white,13f),74,40,gap=7) }
-            if (extras.isNotEmpty()) put(button("⋯","",soft,white,19f).apply {
+            actions["stop"]?.let { put(button(it,"stop",soft,ink,13f),74,40,gap=7) }
+            if (extras.isNotEmpty()) put(button("⋯","",soft,ink,19f).apply {
                 contentDescription="更多操作"
                 setOnClickListener { more=!more; refresh() }
             },40,40,gap=7)
         },gap=12)
-        if (more) for ((cmd,name) in extras) put(button(name,cmd,soft,white,13f),h=40,gap=7)
+        if (more) for ((cmd,name) in extras) put(button(name,cmd,soft,ink,13f),h=40,gap=7)
     }
 
     private fun LinearLayout.result(title: String, actions: Map<String,String>) {
         val lines=title.lines().filter { it.isNotBlank() }
-        put(label(lines.firstOrNull().orEmpty(),22f,mint,true),gap=3)
+        put(label(lines.firstOrNull().orEmpty(),22f,blue,true),gap=3)
         val note=lines.drop(1).joinToString("\n")
         if (note.isNotBlank()) put(label(note,12.5f,dim),gap=6)
         for (cmd in listOf("source","target")) {
@@ -390,12 +419,12 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
             val amount=summary.substringAfter('¥',"").let { if(it.isEmpty()) "" else "¥$it" }
             val cheaper=lines.firstOrNull()?.startsWith(name+"便宜")==true
             val entry=column().apply {
-                background=bg(if(cheaper) pick else faint)
+                background=bg(if(cheaper) selectedFill else faint)
                 setPadding(dp(10),dp(10),dp(10),dp(10))
                 put(line().apply {
                     site(name)
                     put(label(summary.substringBefore('¥').trim().drop(2).trim(),11f,muted),0,-2,1f,6)
-                    put(label(amount,16f,if(cheaper) mint else white,true),-2)
+                    put(label(amount,16f,if(cheaper) blue else ink,true),-2)
                     put(label("›",17f),-2,gap=6)
                 })
                 if (spec.isNotEmpty()) put(label(spec,11.5f,dim),gap=5)
@@ -405,40 +434,40 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
             put(entry,gap=8)
         }
         put(line().apply {
-            actions["history"]?.let { put(button(it,"history",soft,white,13f),0,42,1f) }
-            actions["adjust"]?.let { put(button(it,"adjust",mint,ink,14f),0,42,1f,8) }
+            actions["history"]?.let { put(button(it,"history",soft,ink,13f),0,42,1f) }
+            actions["adjust"]?.let { put(button(it,"adjust",blue,paper,14f),0,42,1f,8) }
         },gap=14)
     }
 
     fun show(title: String, actions: List<Pair<String,String>> = emptyList(), badge: String="比价",
-             stage: Int=-1): Boolean {
+             stage: Int=-1, source:Store?=null, target:Store?=null): Boolean {
         val (width,height)=room()
         val allowed=Settings.canDrawOverlays(context)
         val map=actions.toMap()
         val ball=title.isEmpty() && actions.isEmpty()
-        val compact=actions.singleOrNull()?.first=="expand"
+        val compact="expand" in map
         val progress=!ball && !compact && "stop" in map && ("confirm" in map || "pause" in map || "resume" in map || "assist" in map)
         val setup="begin" in map && map.keys.containsAll(listOf("off","same","near"))
         val result="adjust" in map && "read" !in map
         val kind=when { ball -> "orb"; compact -> "compact"; else -> "panel" }
         if (!progress) more=false
-        val key="$title/$actions/$width/$height/$allowed/$badge/$stage/$more"
+        val key="$title/$actions/$width/$height/$allowed/$badge/$stage/$more/$source/$target"
         if (allowed && window?.isAttachedToWindow==true) {
             if (current==key) { afterTouch=null; return true }
             if (touching()) {
                 // Preserve the drag handle until release, then paint the newest state.
-                afterTouch={ show(title,actions,badge,stage) }
+                afterTouch={ show(title,actions,badge,stage,source,target) }
                 return true
             }
         }
         hide()
         if (!allowed) return false
-        val widthDp=when { compact -> 284; progress -> 309; result -> 340; else -> 326 }
+        val widthDp=when { compact -> 372; progress -> 356; result -> 340; else -> 326 }
         params.width=if(ball) dp(56) else minOf(dp(widthDp),width-dp(20))
         val view=if(ball) orb(badge) else root(false).apply {
             orientation=LinearLayout.VERTICAL
             val side=if (width<dp(355)) 11 else 14
-            background=bg(ink,if(progress) 18 else 21).apply { setStroke(maxOf(1,dp(1)),outline) }
+            background=bg(paper,if(progress || compact) 16 else 21).apply { setStroke(maxOf(1,dp(1)),outline) }
             setPadding(dp(side),dp(6),dp(side),dp(if(compact) 6 else 12))
             val name=when {
                 compact -> title.lineSequence().first()+"  ›"
@@ -450,13 +479,14 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 "reviewed" in map -> "购物车待核对"
                 else -> "DealPilot"
             }
-            put(heading(name,kind))
-            if (compact) steps(stage,2)
+            if (compact && source!=null && target!=null) {
+                runner(title,map,stage,source,target)
+            } else put(heading(name,kind))
             if (!compact) {
                 val body=column()
                 when {
                     setup -> body.setup(title,map)
-                    progress -> body.progress(title,map,stage) { show(title,actions,badge,stage) }
+                    progress -> body.progress(title,map,stage) { show(title,actions,badge,stage,source,target) }
                     result -> body.result(title,map)
                     "read" in map -> body.menu(title,map)
                     else -> {
@@ -480,7 +510,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
             ball -> bottom/2
             compact -> dp(16)
             result -> bottom-dp(10)
-            progress -> if(stage==1 || stage==4) dp(14) else bottom-dp(16)
+            progress -> dp(14)
             else -> (bottom*.64).toInt()
         }
         params.y=prefs.getInt(kind+"Top",initial).coerceIn(0,bottom)

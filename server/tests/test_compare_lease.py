@@ -730,7 +730,7 @@ class LeaseTest(unittest.TestCase):
         row.update(source=source, rowSpec='曜石黑')
         item = dict(item='X201', shop='商场', origin='selected', specs=['曜石黑'], qty=1, match='same',
                     identity='same', equivalent=True, reason='勾选曜石黑', evidence='型号相同',
-                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='图示黑色')])
+                    dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='图示黑色')])
         self.assertTrue(self.vision('cart_match', 1, row, item, 3)['ok'])
         prices = dict(sourceCents=10000, targetCents=9900)
         self.assertFalse(self.control('review', 1, **prices)['ok'])
@@ -766,7 +766,7 @@ class LeaseTest(unittest.TestCase):
         row.update(source=source, rowSpec='曜石黑', detailTitles=['X201 跑鞋'])
         item = dict(item='X201', shop='商场', origin='selected', specs=['曜石黑'], qty=1, match='same',
                     identity='same', equivalent=True, reason='勾选曜石黑', evidence='型号相同',
-                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='图示黑色')])
+                    dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='图示黑色')])
         self.assertEqual('images', self.vision('cart_match', 1, row, item, 3)['error'])
         changed = dict(row, source=dict(source, qty=2))
         self.assertEqual('selection', self.vision('cart_match', 1, changed, item, 4)['error'])
@@ -990,7 +990,7 @@ class LeaseTest(unittest.TestCase):
         rank = self.vision('rank', 1, dict(source=source, cards=[dict(id=1, **card)]), dict(items=[pick]))
         ctx = dict(source=source, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
         same = dict(match='same', specs=['曜石黑'], identity='same', evidence='X201', reason='黑色',
-                    dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='对应')],
+                    dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='对应')],
                     equivalent=True, shop='运动旗舰店', item='X201')
         self.assertTrue(self.vision('panel', 1, ctx, dict(same, optionIds=[1]))['ok'])
         target = dict(row, source=source, rowSpec='曜石黑', shop='运动旗舰店')
@@ -1095,7 +1095,7 @@ class LeaseTest(unittest.TestCase):
         ctx = self.visual_candidate()
         self.token.update(toolPlan=1, allowRead=False)
         response = dict(match='same', specs=['曜石黑'], identity='same', evidence='X201', reason='黑色',
-                        dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='对应')],
+                        dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='对应')],
                         equivalent=True, optionIds=[9], shop='运动旗舰店', item='X201', nextAction='EVALUATE')
         for expected in (True, False):
             reply = self.vision('panel', 1, ctx, response)
@@ -1113,7 +1113,7 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(reply['retryPanel'])
         self.assertIsNone(self.session.plan)
         response = dict(match='same', specs=['曜石黑'], identity='same', evidence='X201', reason='黑色',
-                        dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='对应')],
+                        dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='对应')],
                         equivalent=True, optionIds=[1], shop='运动旗舰店', item='X201', nextAction='EVALUATE')
         self.assertEqual([1], self.vision('panel', 1, ctx, response)['result']['optionIds'])
         self.assertFalse(self.session.issued)
@@ -1145,7 +1145,7 @@ class LeaseTest(unittest.TestCase):
         candidate = result['result']['items'][0]
         detail = dict(source=item, candidate=candidate, controls=[dict(id=1)], title='X201', shop='')
         panel = dict(match='same', specs=['曜石黑'], identity='same', evidence='款号 X201', reason='选中黑色款',
-                     dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='配色图对应')],
+                     dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='配色图对应')],
                      equivalent=True, optionIds=[1], shop='', item='X201')
         reply = self.vision('panel', 1, detail, dict(panel, nextAction='READ_VISUAL'))
         self.assertEqual('READ_VISUAL', reply['nextAction'])
@@ -1191,9 +1191,84 @@ class LeaseTest(unittest.TestCase):
         context = dict(source=selection, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
         mapping = dict(match='same', specs=['曜石黑', 'EU43'], identity='same',
                        evidence='经典版加绒内衬和鞋面对应', reason='黑色43码选中',
-                       dimensions=[dict(source='黑色', target='曜石黑', verdict='equal', evidence='色卡对应'),
-                                   dict(source='43', target='EU43', verdict='equal', evidence='同尺码表')])
+                       dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='色卡对应'),
+                                   dict(sourceIndex=2, targetIndex=2, verdict='equal', evidence='同尺码表')])
         return context, mapping
+
+    def test_numbered_specs_compare_actual_size_not_the_purchase_hint_in_both_directions(self):
+        for origin, target in [('tb', 'jd'), ('jd', 'tb')]:
+            with self.subTest(origin=origin):
+                self.assertTrue(self.admit(source=origin, target=target, add='same', pickerReadBudget=4, cartFlow=1)['ok'])
+                self.token.update(cartVision=1)
+                row, product = self.source()
+                original = ['绿黑 IM4136-405', '43 尺码偏小建议拍大半码']
+                row.update(title='莫兰特4 IM4136-405', rowSpec=' '.join(original))
+                product.update(name='莫兰特4', item=row['title'], specs=original, query='耐克 莫兰特4',
+                               styleConfirmed=False, missingSpec='')
+                source = self.vision('selection', 0, row, product)['result']
+                self.assertIn('不得按建议换码', self.ark.answer.call_args.args[0]['instructions'])
+                self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))['ok'])
+                card = dict(title=row['title'], shop='运动旗舰店')
+                pick = dict(id=1, match='near', needsEvidence=True, evidence='同款号', reason='待核')
+                rank = self.vision('rank', 1, dict(source=source, cards=[dict(id=1, **card)]), dict(items=[pick]))
+                ctx = dict(source=source, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+                pairs = [dict(sourceIndex=i, targetIndex=i, verdict='equal', evidence='已选标记清晰') for i in (1, 2)]
+                mapping = dict(identity='same', match='same', specs=['绿黑 IM4136-405', '43'],
+                               evidence='同款号', reason='颜色尺码一致', dimensions=pairs)
+                panel = dict(mapping, optionIds=[], equivalent=True, item=card['title'], shop=card['shop'])
+                plan = self.vision('panel', 1, ctx, panel)['result']
+                request = self.ark.answer.call_args.args[0]
+                props = request['schema']['properties']['dimensions']['items']['properties']
+                self.assertEqual({'sourceIndex', 'targetIndex', 'verdict', 'evidence'}, set(props))
+                self.assertNotIn('照抄原规格', request['instructions'])
+                self.assertNotIn('原样抄录原规格', request['instructions'])
+                self.assertEqual(('same', False), (plan['match'], plan['needsEvidence']))
+                self.assertEqual(original, [p['source'] for p in plan['dimensions']])
+                data = dict(source=source, plan=plan, qty=1, selected=plan['specs'], candidate=1)
+                op = dict(kind='add', operation='e'*32, candidate=1, target=target, qty=1)
+                changed = [dict(p, targetIndex=3-p['targetIndex']) for p in pairs]
+                # The source still has advice attached. Even a false 'equal'
+                # must not turn a visible change from planned 43 to 42 into a permit.
+                wrong = dict(mapping, specs=['绿黑', '42'], qty=1, confirmed=True, missingSpec='', alreadyInCart=False)
+                refused = self.vision('preadd', 1, data, wrong)
+                self.assertFalse(refused['result']['confirmed'])
+                self.assertFalse(self.control('prepare', 1, **op, audit=refused['requestId'])['ok'])
+                actual = dict(mapping, specs=['EU 43', '绿黑'], dimensions=changed[::-1])
+                audit = self.vision('preadd', 1, data, dict(actual, qty=1, confirmed=True, missingSpec='', alreadyInCart=False))
+                self.assertTrue(audit['result']['confirmed'])
+                self.assertEqual(mapping['specs'], self.session.plan['specs'])
+                self.assertEqual(actual['specs'], audit['result']['specs'])
+                self.assertTrue(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+                self.assertFalse(self.control('prepare', 1, **op, audit=audit['requestId'])['ok'])
+                self.assertTrue(self.control('receipt', 1, **op, outcome='observed')['ok'])
+                checked = self.vision('cart_match', 1, dict(mode='cartSku', source=source, qty=1),
+                                      dict(actual, origin='selected', equivalent=True,
+                                           item=card['title'], shop=card['shop']), 3)['result']
+                self.assertTrue(checked['equivalent'])
+                self.assertEqual('EU 43', checked['dimensions'][1]['target'])
+                self.assertTrue(self.control('stop', 2)['ok'])
+                self.token.update(task='b'*32)
+
+    def test_invalid_indices_cannot_supply_missing_evidence_or_change_the_plan(self):
+        ctx, mapping = self.style_candidate()
+        pair, size = mapping['dimensions']
+        panel = dict(mapping, optionIds=[1], equivalent=True, item=ctx['title'], shop=ctx['shop'])
+        plan = self.vision('panel', 1, ctx, panel)['result']
+        data = dict(source=ctx['source'], plan=plan, qty=1, selected=plan['specs'], candidate=1)
+        verify = dict(mapping, qty=1, confirmed=True)
+        for bad in (dict(sourceIndex=1), dict(sourceIndex=3), dict(targetIndex=True), dict(targetIndex=-1),
+                    dict(targetIndex=3), dict(targetIndex='2'), dict(source='43'), dict(evidence=None)):
+            with self.assertRaises(ValueError):
+                cart_selection.validate_match('preadd', dict(verify, dimensions=[pair, dict(size, **bad)]), data)
+        for bad in (dict(targetIndex=0), dict(verdict='unknown'), dict(evidence='')):
+            audit = cart_selection.validate_match('preadd', dict(verify, dimensions=[pair, dict(size, **bad)]), data)
+            self.assertFalse(audit['confirmed'])
+            self.assertIn('43', audit['reason'])
+        for bad in (dict(specs=['黑色', 'EU42']), dict(specs=['曜石黑', 'EU43', '附带服务']),
+                    dict(confirmed=False), dict(qty=2),
+                    dict(dimensions=[pair, dict(size, verdict='conflict')])):
+            self.assertFalse(cart_selection.validate_match('preadd', dict(verify, **bad), data)['confirmed'])
+        self.assertEqual(['曜石黑', 'EU43'], plan['specs'])
 
     def test_scan_binds_completed_pages_to_both_plan_and_final_audit(self):
         self.assertFalse(self.admit(panelScan=1, pickerReadBudget=4)['ok'])
@@ -1358,7 +1433,7 @@ class LeaseTest(unittest.TestCase):
         candidate = self.vision('rank', 1, dict(source=source, cards=cards), ranked)['result']['items'][0]
         detail = dict(source=source, candidate=candidate, controls=[dict(id=1)], title='X201', shop='')
         mapping = dict(match='same', specs=['曜石黑'], identity='same', evidence='款号 X201', reason='选中黑色款',
-                       dimensions=[dict(source='黑色', target='曜石黑', verdict=verdict, evidence='配色图对应')])
+                       dimensions=[dict(sourceIndex=1, targetIndex=1, verdict=verdict, evidence='配色图对应')])
         panel = dict(mapping, equivalent=True, optionIds=[1], shop='', item='X201')
         plan = self.vision('panel', 1, detail, panel)['result']
         audit_data = dict(source=source, plan=plan, qty=1, selected=['曜石黑'], candidate=1)

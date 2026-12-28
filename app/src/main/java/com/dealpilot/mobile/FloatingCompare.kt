@@ -425,7 +425,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private fun start(cart: Boolean) {
         if (active != null || !allowed()) return
         val site = phone.compareStore()
-        if (site == null) { tip = if (cart) "请先打开淘宝、天猫或京东的购物车" else "请先打开商品详情"; return }
+        if (site == null) { tip = if (cart) "请先打开淘宝（含天猫）或京东的购物车" else "请先打开商品详情"; return }
         val other = target(site)
         if (!checked || CompareHistory.stopRequest(service)!=null || needsRefresh) {
             tip="正在确认上次比价状态，请稍后点开始"
@@ -929,10 +929,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
         render()
     }
     fun openPlatform(code:String,record:JSONObject?=null) {
-        val site=storeOf(code) ?: return
+        val requested=storeOf(code) ?: return
         if (active!=null || !allowed()) { toast("请先确认悬浮球已就绪，且没有未完成的比价"); return }
-        if (service.packageManager.getLaunchIntentForPackage(site.pkg)==null) {
-            toast("未检测到"+site.title)
+        fun installed(site:Store) = service.packageManager.getLaunchIntentForPackage(site.pkg)!=null
+        val site=if (record==null) requested.entry(::installed) else requested.takeIf(::installed)
+        if (site==null) {
+            toast("未检测到"+if (requested==Store.TM) "天猫客户端" else requested.title)
             return
         }
         last=null
@@ -1086,12 +1088,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 tip=""
             }
             "read" -> {
-                if (phone.compareStore()==null) { tip="先去淘宝、天猫或京东的购物车，只勾选要比的那一行" }
+                if (phone.compareStore()==null) { tip="先去淘宝（含天猫）或京东的购物车，只勾选要比的那一行" }
                 else { setup = true; tip = ""; add = "off"; mark = false }
             }
             "off","same","near" -> if (setup) add=command
-            "switchTarget" -> if (setup && phone.compareStore()==Store.JD)
-                preferred=if (target(Store.JD)==Store.TB) Store.TM else Store.TB
             "mark" -> mark = !mark
             "reviewed" -> reviewed = prefs.getString("pending","").orEmpty()
             "begin" -> if (setup) start(true)
@@ -1258,6 +1258,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 val subtotal = r.first?.let { "\n"+r.source.title+"已核 ¥"+CompareResult.money(it.cents) }.orEmpty()
                 if (!expanded) {
                     actions += "expand" to "操作"
+                    if (r.pause.isEmpty()) actions += "pause" to "暂停并接管"
+                    actions += "stop" to "结束比价"
                 } else {
                     if (r.pause.isEmpty()) actions += "pause" to "暂停并接管"
                     else if (stop!=null) actions += "resume" to "处理后继续"
@@ -1314,8 +1316,6 @@ internal class FloatingCompare(private val service: MobileService, private val p
             setup -> {
                 val from=phone.compareStore()
                 val to=from?.let(::target)
-                if (from==Store.JD && listOf(Store.TB,Store.TM).all { service.packageManager.getLaunchIntentForPackage(it.pkg)!=null })
-                    actions += "switchTarget" to if (to==Store.TB) "切换到天猫" else "切换到淘宝"
                 for ((cmd,text) in listOf("off" to "关闭","same" to "仅同款","near" to "含近似款"))
                     actions += cmd to (if (cmd==add) "✓ "+text else text)
                 actions += "mark" to ("只勾选目标行 · "+if (mark) "开启" else "关闭")
@@ -1346,7 +1346,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             done != null -> "结果"
             else -> "比价"
         }
-        if (!window.show(title,actions,badge,r?.step?.stage ?: -1)) {
+        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,r?.source,r?.target)) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
             if (r != null && r.pause.isEmpty()) hold("悬浮窗已关闭，请重新开启后继续")
