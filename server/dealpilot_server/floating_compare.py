@@ -20,6 +20,11 @@ from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
 BASE_CALLS = 11
 
 
+def search_link_enabled():
+    """DP_SEARCH_LINK=0 returns cross-store searches to the home search box without a release."""
+    return os.environ.get('DP_SEARCH_LINK', '1') == '1'
+
+
 def sheet_actions_enabled():
     """DP_SHEET_ACTIONS=0 returns the source sheet read to the local page scan without a release."""
     return os.environ.get('DP_SHEET_ACTIONS', '1') == '1'
@@ -316,6 +321,8 @@ class CompareSession:
                            popupPlan=int(self.destination == 'jd'))
             if self.cart_flow and self.observing and sheet_actions_enabled():
                 receipt.update(sheetActions=1)
+            if search_link_enabled():
+                receipt.update(searchLink=1)
         return receipt
 
     sheet_turns = 0
@@ -427,7 +434,8 @@ class CompareSession:
                     skuVision=int(self.replay), detailPicker=int(self.replay), visualPicker=int(self.replay),
                     platformPlan=int(self.replay), platformCalls=self.platform_calls,
                     identityPlan=int(self.replay and self.destination == 'jd'),
-                    popupPlan=int(self.replay and self.destination == 'jd'))
+                    popupPlan=int(self.replay and self.destination == 'jd'),
+                    searchLink=int(self.replay and search_link_enabled()))
 
     def _control(self, req, now):
         cmd = req.get('action')
