@@ -27,6 +27,10 @@ class OpenedCartSheetTest {
         assertNull(CartSku.panel(sheet(),w,h))
         val box=requireNotNull(CartSku.openedSheet(sheet(),w,h))
         assertEquals(Box(w/32,h/10,w-w/32,h*96/100),box)
+        // CompareImages.crop limits: an ordinary crop may not exceed 68% of the screen
+        // (run 96caf283 stopped with "请让商品完整显示后继续"); a picker crop may use 88%.
+        assertTrue(box.height>h*68/100)
+        assertTrue(box.height<=h*88/100 && box.top>=h*23/1000 && box.bottom<=h*965/1000)
         for (line in sheet().filter { it.rect.top>=h/10 && it.rect.bottom<=h*96/100 })
             assertTrue(line.text,box.contains(line.rect))
     }

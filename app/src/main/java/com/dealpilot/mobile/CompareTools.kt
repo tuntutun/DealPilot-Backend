@@ -1379,17 +1379,21 @@ internal class CompareTools(
                     // The selection model, not the sheet's wording, decides what is selected.
                     val opened=origin!=null && p.window>=0 && p.window!=origin &&
                         p.pkg==site.pkg && !p.isCartSurface() && !p.protected && !p.blocked
-                    val box=CartSku.panel(words,p.width,p.height,area)
+                    val headed=CartSku.panel(words,p.width,p.height,area)
+                    val box=headed
                         ?: (if (opened) CartSku.openedSheet(words,p.width,p.height) else null)?.also {
                             if (area==null) trace("sku_sheet opened window="+p.window+" origin="+origin)
                         } ?: return@capture null
+                    // The whole opened sheet is taller than a headed panel; capture it as a picker.
+                    val whole=headed==null
                     mask.readRegion(box,"已选规格面板",p.cells,words,true,row.sku)
                     val inside=words.filter { box.contains(it.rect) && ComparePage.safeText(it.text) }
                     val selected=inside.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
                         .map { it.text }.distinct().take(14)
                     if (inside.size<2) return@capture null
                     CartVisitRead(p,options=OptionsRead(selected,inside.map { it.text }.distinct().take(42),
-                        CompareImages.crop(image,box,words,limit=1024),PanelView(p,box,inside,pixel=image::getPixel)))
+                        if (whole) CompareImages.crop(image,box,words,1200,picker=true)
+                        else CompareImages.crop(image,box,words,limit=1024),PanelView(p,box,inside,pixel=image::getPixel)))
                 }
             }
             if (read==null) { prior=null; return@waitForCart null }
