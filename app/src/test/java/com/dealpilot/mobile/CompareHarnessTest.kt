@@ -353,6 +353,7 @@ class CompareHarnessTest {
         var retry=false
         val sourceImages=mutableListOf<String>()
         var unknown=false
+        var missingPrice=false
         var quoteMiss=false
         var header=""
         var present = false
@@ -662,7 +663,8 @@ class CompareHarnessTest {
             return CartEvidence(row,byteArrayOf(2),byteArrayOf(3),listOf(sku),listOf("尺码","颜色"),
                 panelPhotos=if (scan) listOf(byteArrayOf(3),byteArrayOf(4)) else emptyList())
         }
-        override suspend fun cartTotal(site:Store,row:SkuRow): Long {
+        override suspend fun cartTotal(site:Store,row:SkuRow): Long? {
+            if (missingPrice && site==orig) return null
             assertEquals(site,opened.last())
             if (quoteMiss) { quoteMiss=false; throw CompareHold("未看到勾选","check_missing") }
             return if(site==orig)119800L else 115800L
@@ -1700,6 +1702,37 @@ class CompareHarnessTest {
         harness.execute()
         assertEquals(1,phone.adds)
         assertTrue(phone.journal.isEmpty())
+    }
+
+    @Test fun startActionSearchesBothWaysAndOnlyQuotesANearMatchAsReference() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB,Store.JD to Store.TM)) {
+            val phone=Replay(from,to).apply { near=true }
+            val (run,harness)=phone.harness()
+            run.replay=CartReplay.start(run.replay!!.journal,"")
+            assertEquals(LogoState.ACTIVE,CompareRibbon.from(run).source)
+            assertEquals(LogoState.WAITING,CompareRibbon.from(run).target)
+            harness.execute()
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(listOf("add","check"),phone.permissions)
+            assertEquals(1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertNotNull(run.first)
+            assertNotNull(run.second)
+            assertFalse(run.exact(System.currentTimeMillis()))
+            assertFalse(run.headline(System.currentTimeMillis()).contains("便宜"))
+            assertEquals(2,CompareRibbon.from(run,true).count)
+        }
+    }
+
+    @Test fun missingSourcePriceCannotGrantAWriteOrSkipReview() = runBlocking {
+        val phone=Replay(Store.JD,Store.TB).apply { missingPrice=true }
+        val (run,harness)=phone.harness()
+        run.replay=CartReplay.start(run.replay!!.journal,"")
+        try { harness.execute(); fail("unverified source") }
+        catch (e:CompareHold) { assertEquals("confirm_source",e.observation) }
+        assertTrue(phone.permissions.isEmpty())
+        assertFalse(run.advanceVerifiedSource())
+        assertEquals(0,phone.searchLaunches)
     }
 
     @Test fun independentPermissionsAndNearResults() = runBlocking {
