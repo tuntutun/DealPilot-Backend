@@ -90,6 +90,10 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
                 if (run.first==null) run.replay?.priceVerified=false
                 log("source total")
                 run.step = if (run.replay!=null) CompareStep.CONFIRM_SOURCE else CompareStep.OPEN
+                if (run.advanceVerifiedSource()) {
+                    log("source_verified target="+target.code)
+                    run.event("progress","原购物车已核实，去"+target.title+"搜索")
+                }
             }
             CompareStep.CONFIRM_SOURCE -> throw CompareHold(run.confirmationText,"confirm_source")
             CompareStep.READ -> {

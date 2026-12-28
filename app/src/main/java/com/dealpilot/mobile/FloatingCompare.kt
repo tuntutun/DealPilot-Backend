@@ -58,8 +58,6 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var expanded = active!=null
     private var minimized = false
     private var setup = false
-    private var add = "off"
-    private var mark = false
     private var reviewed = ""
     private val journal = object : ReplayJournal {
         override fun store(operation: String, site: Store, kind: String): Boolean =
@@ -454,7 +452,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 tip = "请先核对上次操作"
                 return
             }
-            run.replay = CartReplay(add,mark,journal,reviewed)
+            run.replay = CartReplay.start(journal,reviewed)
             run.previousId=repeatFrom?.optString("id").orEmpty()
             run.resumeSelection=repeatFrom?.takeIf { it.optInt("qty")>0 && it.optJSONArray("specs")?.length()!=0 }
             reviewed = ""
@@ -468,7 +466,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         tip = ""
         expanded = false
         needsRestart = false
-        trace(run,if (cart) "start cartReplay add=$add check=$mark" else "start detail")
+        trace(run,if (cart) "start cartReplay add=${run.replay?.add} check=${run.replay?.check}" else "start detail")
         drive(run)
     }
 
@@ -939,8 +937,6 @@ internal class FloatingCompare(private val service: MobileService, private val p
         }
         last=null
         setup=false
-        add="off"
-        mark=false
         reviewed=""
         tip=""
         repeatFrom=record
@@ -1076,7 +1072,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (r!=null && command in setOf("confirm","resume","assist","skip","platform","restart") &&
             refusePlatform(phone.compareSafety.current(r))) return
         when (command) {
-            "menu","expand" -> { minimized = false; expanded = true; tip = "" }
+            "menu","expand" -> {
+                minimized = false
+                expanded = command=="expand" || r==null || r.pause.isNotEmpty()
+                tip = ""
+            }
+            "compact" -> { expanded=false; minimized=false }
             "fold" -> {
                 JdEntryProbe.consume(service)
                 minimized=true
@@ -1087,14 +1088,16 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 reviewed=""
                 tip=""
             }
-            "read" -> {
-                if (phone.compareStore()==null) { tip="先去淘宝（含天猫）或京东的购物车，只勾选要比的那一行" }
-                else { setup = true; tip = ""; add = "off"; mark = false }
+            "read","begin" -> {
+                if (r != null) return
+                setup = true
+                tip = ""
+                start(true)
             }
-            "off","same","near" -> if (setup) add=command
-            "mark" -> mark = !mark
-            "reviewed" -> reviewed = prefs.getString("pending","").orEmpty()
-            "begin" -> if (setup) start(true)
+            "reviewed" -> if (setup) {
+                reviewed = prefs.getString("pending","").orEmpty()
+                start(true)
+            }
             "cancelSetup" -> { setup = false; tip = ""; repeatFrom=null; preferred=null; reviewed="" }
             "probe" -> measureScreens()
             "jdEntryProbe" -> testJdEntry()
@@ -1163,7 +1166,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 }
             }
             "restart" -> restart()
-            "adjust" -> { expanded=true; last=null; tip=""; add="off"; mark=false; reviewed=""; repeatFrom=null }
+            "adjust" -> { expanded=true; last=null; tip=""; reviewed=""; repeatFrom=null }
             "hide" -> {
                 if (active != null) finish("已关闭")
                 prefs.edit().putBoolean("enabled",false).remove("notice").apply()
@@ -1261,7 +1264,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     if (r.pause.isEmpty()) actions += "pause" to "暂停并接管"
                     actions += "stop" to "结束比价"
                 } else {
-                    if (r.pause.isEmpty()) actions += "pause" to "暂停并接管"
+                    if (r.pause.isEmpty()) {
+                        actions += "pause" to "暂停并接管"
+                        actions += "compact" to "收起详情"
+                    }
                     else if (stop!=null) actions += "resume" to "处理后继续"
                     else if (r.interrupted && r.written) actions += "assist" to "去"+r.target.title+"核对"
                     else if (r.interrupted && r.dispatchedVisitPending()) {
@@ -1314,29 +1320,17 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 "上次" + kind + "待确认。请先查看" + prefs.getString("pendingSite","") + "购物车，避免重复操作。"
             }
             setup -> {
-                val from=phone.compareStore()
-                val to=from?.let(::target)
-                for ((cmd,text) in listOf("off" to "关闭","same" to "仅同款","near" to "含近似款"))
-                    actions += cmd to (if (cmd==add) "✓ "+text else text)
-                actions += "mark" to ("只勾选目标行 · "+if (mark) "开启" else "关闭")
                 actions += "begin" to "开始比价"
                 actions += "cancelSetup" to "返回"
-                val old=repeatFrom?.let {
-                    listOf(it.optString("name"),it.specs().joinToString(" "),it.optInt("qty").toString()+it.optString("unit"))
-                        .joinToString(" ")+"，将重新核对购物车。\n"
-                }.orEmpty()
-                val heading=if (from!=null && to!=null) from.title+" → "+to.title else "请先打开购物车"
-                val effect=if (add=="off") "需要加购时请你操作。" else
-                    "允许在"+(to?.title ?: "目标平台")+"加购并保留商品。部分商品点入口就入车，已有同款可能累加件数。"
-                heading+"\n"+tip.ifBlank { old+effect+"不会改原购物车、领券或下单。" }
+                tip.ifBlank { "按购物车当前选择重比，含近似款。按需加购并只勾选目标行，不下单。" }
             }
             else -> {
                 if (CompareProbe.enabled(service)) actions += "probe" to "只读截图对比"
-                actions += "read" to "标品比价"
+                actions += "read" to "开始比价"
                 actions += "detail" to "非标品 · 从详情页比价"
                 actions += "history" to "比价记录"
                 actions += "hide" to "关闭悬浮球"
-                tip.ifBlank { "只在当前购物车勾选要比的一行。\n读出商品、规格和件数后，你确认再去另一家搜索。" }
+                tip.ifBlank { "购物车只选一行，默认含近似款。\n按需加购并保留，只勾选目标行，不下单。" }
             }
         }
         val badge = when {
@@ -1346,7 +1340,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
             done != null -> "结果"
             else -> "比价"
         }
-        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,r?.source,r?.target)) {
+        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,r?.source ?: done?.source,r?.target ?: done?.target,
+                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) })) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
             if (r != null && r.pause.isEmpty()) hold("悬浮窗已关闭，请重新开启后继续")

@@ -56,7 +56,18 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         "\n搜索词  "+selection!!.getString("query")+
         if (first==null) "\n来源合计未核实，仅查找候选" else ""
 
-    /** Only the explicit confirmation button can move a replay past this gate. */
+    /** Bind the same immutable source snapshot as an explicit confirmation.
+     * Unpriced, interrupted, recovered or ambiguous selections still need review. */
+    fun advanceVerifiedSource(): Boolean {
+        val auth = replay ?: return false
+        val item = selection ?: return false
+        val quote = first ?: return false
+        if (!auth.oneTap || !auth.identified || !auth.priceVerified || auth.pending.isNotEmpty() ||
+            quote.cents <= 0 || quote.target.qty != item.optInt("qty") || item.optInt("qty") <= 0 ||
+            item.optString("origin") != "selected" || item.specs().isEmpty() || !item.hasSourceIdentity()) return false
+        return confirmSource()
+    }
+
     fun confirmSource():Boolean {
         if (step!=CompareStep.CONFIRM_SOURCE || replay==null || clock.onTarget || interrupted ||
             selection==null || selection!!.optString("query").isBlank()) return false
