@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "kernel_id": "06a76bfde384c642bd85479b0bb496e19e23e920214afd9130ba465ae2d9fa93",
+  "kernel_id": "308f875040c478cb8f2ea2f8b51aeb2dcc95b6c305ba606272ef57a08fbf7f3c",
   "commits": {
     "DealPilot-Backend": "f937457e0a25567dd053360db73d82034ef7a61d",
     "DealPilot-Algorithm": "49231dff42d450d004ac7c8f4fe4f208843fcb10",
@@ -35,25 +35,27 @@
     "DealPilot-Frontend/flow-ui.css": "613edbf4f03a2ab507d11ea4c9345c3bdd140ed3c8a8052fab344cf53dc53949",
     "DealPilot-Frontend/index.html": "f0df013e8ed45cdcc5ca4ce01d024cbf4daaae424e2131efc81282ec67e39fc6",
     "DealPilot-Frontend/home.css": "96b1ce624235b92bf4242bad3ce702eb6e7d0c881ae644a5a5a8e50c16677de1",
-    "DealPilot-Frontend/cart-compare.js": "b77917a25967cb1cf238c0e2bf6863e0b0c4d7b4309bef13705e2b229201e7c3",
+    "DealPilot-Frontend/cart-compare.js": "e8bf403202d3d8ea195b2dbe1a61c43bf1ffb9d1b8d5ef6ded9b352a6c4f41c7",
     "DealPilot-Frontend/result-reveal.js": "1e3157794fb3131a514849a72b096fa94486feaae14f200f66b91cf839e19599",
     "DealPilot-Frontend/conversation-results.js": "bdc4ae788516963401aa6fa9f146a3cc56becb7766fbec45a275aa548c73c79b",
     "DealPilot-Frontend/mobile-model.js": "b0aa3f483bb19fb89e3d06dfbca5282ad662e81c1a75b6108d5a9ed81cb1ebbb",
     "DealPilot-Frontend/result-reveal.css": "69526e3c9f1f879a0747ec76d4d7d4a0869f6f31b5dc5997a2d8d52eaf3e0436",
     "DealPilot-Frontend/product-link.js": "fba792ba6dc9a7b34565a2c15ddc5f7d1699a32ba62e5c459c960498ce94ac16",
-    "DealPilot-Frontend/cart-compare.css": "8983a9530ad9423423b38038c9eaef584ed7a971ab41d1529ae29a54ab0de266",
+    "DealPilot-Frontend/cart-compare.css": "98f933cfbc6006ed71bfaffebdc44ca081040810674a49655e910c01196218d2",
     "DealPilot-Frontend/quote-review.js": "7ab41ef0e95299ada703f2f7a24102e234e516841b2475888447087f79e4291c",
     "DealPilot-Frontend/workbench.html": "7e436e4ac240835454339e19c0e6fe1acc926ab3a179edfdb10980382425d8dd",
     "DealPilot-Frontend/purchase-summary.js": "f928d9a55b6cae5e6d19cc90ef4da6341e3b7268f56f3def3339a1152fc0ff61",
     "DealPilot-Frontend/style.css": "f210cb5833102ef4f02ce25f174075c0ceb5eebe1c4814fa964b425d27f1e85e",
     "DealPilot-Frontend/minimal.css": "f436075aa78cc08a6d4227cedea542c277d88e97759a56366f186ee6196fd0f9",
-    "DealPilot-Frontend/neutral-ui.css": "1bff5eaf5ec1769e2d1c5204a5dd715f639ad5b8cc1f3ecff70d035ad737994f",
-    "DealPilot-Frontend/mobile-app.js": "5a8819a1e13deec4e78b34b57e338b68cb89d82c777dbf50ba5dfc7daaa07ade",
+    "DealPilot-Frontend/neutral-ui.css": "63c833e55363038d01e74bf0cd0e4ee5ba4a2a03ca95fd2194711535d7e57ef5",
+    "DealPilot-Frontend/mobile-app.js": "83e4050fcb4e537151027a4145b8e4b8e5ad3d8d3dc78be9e4ee46c5ad52adaf",
     "DealPilot-Frontend/home-composer.js": "27cb88a88ca679f763d2d58de1f37eb55db3f2f0192ca5b22d0fb5e35db19df1",
     "DealPilot-Frontend/app.js": "5c0e0644cab5bbfe77cbe2245eda8a2b5ad225b98388ba47ffd210379c8ef856",
     "DealPilot-Frontend/mobile.css": "4e60652b18bd4fdd3d865bb780ff4a5f990029d9ad391562c131de92eef3d8ae",
     "DealPilot-Frontend/handoff-supplement.js": "aaa1c7ed1ea2b7b83dbb5b098f9ed70557cd0a6d215232f6d7a73ccf2992d06a",
+    "DealPilot-Frontend/assets/cobalt-tag.svg": "aa1118f30872a78d77d16cbe0e4bade057b171ae14aaed5b99e46adf2be3ea4d",
     "DealPilot-Frontend/assets/dealpilot-app-icon.svg": "bd84cb494f414edd9674451481beade3d1aea9c0f825f8b32e4067e426df2525",
+    "DealPilot-Frontend/assets/cobalt-bag.svg": "805d2194ca907757c0bd9a572cd47fb6bbc2f81953d667b02ba45c867430f2dc",
     "DealPilot-Frontend/assets/cart-icons.svg": "78bfe8ca343b77297ceae066017d5134fa8c7cbfdd5b7aa7914f95f4f393a19a",
     "DealPilot-Algorithm/dealpilot_algorithm/cart_selection.py": "2ce79f6b69d3d93d9cd416c0464513508b04bcf6e9364777d74b472438977551",
     "DealPilot-Algorithm/dealpilot_algorithm/guided_contract.py": "41976ac963a794069149c07de7f834c936b67c9ad2faae34c37ac545f4ca8eb1",
@@ -104,7 +106,7 @@
     "0.5.24: preserve business offer panels, remember successful claims, prefer verified close controls"
   ],
   "component_commits": {
-    "frontend": "9588846a149925007e1e3956828cad4d24bff1ef",
+    "frontend": "48a27dcb93995139e7cae133bf12fef4e168a7e5",
     "algorithm": "87415baad692de07f5408c27ceb94f83f0bbcfef"
   },
   "compatible_cart_recovery": [
