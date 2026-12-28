@@ -58,6 +58,8 @@ internal interface ComparePort : ReplayPort {
     suspend fun waitPage(store: Store, ready: (ComparePage) -> Boolean): ComparePage
     suspend fun launch(store: Store)
     suspend fun launchSearchHome(store: Store) = launch(store)
+    /** Open a search-results link in the store. False when the store cannot open it. */
+    suspend fun launchSearchLink(store: Store, url: String): Boolean = false
     suspend fun back(site: Store)
     suspend fun closeCartSheet(site:Store,old:ComparePage) {
         if (!page(site).sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
@@ -248,8 +250,17 @@ internal class CompareTools(
 
     override suspend fun launch(store: Store) = launch(store,searchHome=false)
     override suspend fun launchSearchHome(store: Store) = launch(store,searchHome=true)
+    override suspend fun launchSearchLink(store: Store, url: String): Boolean {
+        val link=android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)).setPackage(store.pkg)
+        if (link.resolveActivity(service.packageManager)==null) {
+            trace("search_link unresolved "+store.code)
+            return false
+        }
+        launch(store,searchHome=true,link=link)
+        return true
+    }
 
-    private suspend fun launch(store: Store, searchHome:Boolean) {
+    private suspend fun launch(store: Store, searchHome:Boolean, link:android.content.Intent?=null) {
         beforeInteraction()
         if (!ShopLaunch.needsLaunch(searchHome) { withContext(Dispatchers.IO) { service.compareStore() } == store }) return
         check()
@@ -260,16 +271,16 @@ internal class CompareTools(
             service.compareSafety.check(store)
             trace("launch window ready ms="+(SystemClock.elapsedRealtime()-waitingSince))
         }
-        val i = service.packageManager.getLaunchIntentForPackage(store.pkg)
+        val i = link ?: service.packageManager.getLaunchIntentForPackage(store.pkg)
             ?: throw CompareExit("未检测到"+store.title)
         val start=SystemClock.elapsedRealtime()
         fun dispatchFrom(owner:android.content.Context) {
             check()
             if (searchHome) service.compareSafety.check(store)
             expect(ExpectedEvent(store, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, SystemClock.elapsedRealtime()+800))
-            trace(if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
+            trace(if (link!=null) "open_search_link_"+store.code else if (searchHome) "open_search_home_"+store.code else "open_"+store.code)
             val sentAt=SystemClock.elapsedRealtime()
-            runCatching { owner.startActivity(i.addFlags(ShopLaunch.flags(searchHome))) }
+            runCatching { owner.startActivity(i.addFlags(if (link!=null) android.content.Intent.FLAG_ACTIVITY_NEW_TASK else ShopLaunch.flags(searchHome))) }
                 .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
             if (searchHome) launchSent()
             trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-sentAt))
