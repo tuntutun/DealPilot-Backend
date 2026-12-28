@@ -12,12 +12,16 @@ def contract(prompt, schema, *, assess_style=False):
         elif name == 'specs':
             field = dict(field, maxItems=8, items=dict(field['items'], maxLength=120))
         props[name] = field
+    prompt = prompt.replace('检索词保留品牌、型号和能区分版本的关键词。', '').replace(
+        '检索词使用有依据的品牌、品类和关键已选规格', '检索词只用有依据的品牌和品类')
     prompt += (
         '本轮核对购物车已选规格。商品可以没有型号。已确认商品和所选规格时，即使没有款号，'
-        '也要返回结果，modelKnown=false，item 填核心品名，query 使用有依据的商品名和关键规格。'
+        '也要返回结果，modelKnown=false，item 填核心品名。'
         '仅因缺少型号不要请求详情。不同品类的规格维度和写法可以不同，按当前商品实际已选项填写。'
         'selected 为空时仍须看第二张图的选中框或已选摘要，不能使用默认值。'
-        'query 精简成品牌、系列或型号、核心品名和必要的区分词，不要拼接整行规格、重复属性或属性标题。'
+        'query 是跨平台搜索短词，只用品牌、商品系列或主型号、核心品名，尽量用两三个词。'
+        '不要带已选规格、颜色分类中的货号、尺码、容量、口味、套装、数量、促销词或堆叠卖点。'
+        '保留能区分商品的代际，例如手机的 Pro。款号仍记录在 item，已选原文完整记录在 specs，供后续核对。'
         'specs 至多8项，每项及其他文本至多120字，query 至多60字，unit 至多4字，理由简短。')
     if assess_style:
         props['styleConfirmed'] = {'type': 'boolean'}
@@ -64,20 +68,52 @@ def source_result(output):
                 query=output['query'] if output['query'].strip() else name)
 
 
-def _compact_query(base, expanded):
-    """Compact only the validated suffix added by the kernel. Keep SKUs and ranges intact."""
-    if not base or not expanded.startswith(base + ' '):
-        return expanded
-    words = [base]
-    for part in re.split(r'[\s/／、，,；;]+', expanded[len(base):]):
-        part = re.sub(r'^(?:颜色分类|颜色|尺码|规格|尺寸|款式|型号|容量)[:：]', '', part)
-        if not part:
-            continue
-        # A size/model fragment inside another code is a distinct term (42 vs 142).
-        boundary = r'(?<![a-z0-9.+-])' + re.escape(part.casefold()) + r'(?![a-z0-9.+-])'
-        if not re.search(boundary, ' '.join(words).casefold()):
-            words.append(part)
-    return ' '.join(words)
+def product_query(query, selection):
+    """Drop selected options echoed in the short query, without altering the evidence."""
+    options = set()
+    item = selection['item'].strip()
+    for spec in selection['specs']:
+        label, _, value = spec.replace('：', ':').rpartition(':')
+        value = value.strip()
+        # Some option labels repeat the product model before the actual choice.
+        # A code in a colour label identifies the colourway, not the whole line.
+        if item and '色' not in label and item.casefold() in value.casefold():
+            value = re.sub(re.escape(item), ' ', value, flags=re.I).strip()
+        else:
+            options.add(spec.strip())
+        options.add(value)
+        for part in re.split(r'[\s/／、，,；;+＋]+', value):
+            options.add(part)
+            # A colour ID and its display name can be joined as "001-黑色".
+            options.add(re.sub(r'^\d+-(?=[一-鿿])', '', part))
+
+    def option_pattern(word):
+        if re.fullmatch(r'\d+(?:\.\d+)?(?:-\d+)?码?', word):
+            return re.escape(word.removesuffix('码')) + '码?'
+        storage = re.fullmatch(r'(?:(\d+)(?:GB?)?[+＋])?(\d+)([GT])B?', word, re.I)
+        if storage:
+            ram, size, unit = storage.groups()
+            return (ram + r'(?:GB?)?[+＋]' if ram else '') + size + unit + 'B?'
+        return re.escape(word)
+
+    # Match entire codes only. A size like 43 must not damage X143 or 43-405.
+    def clean(text):
+        for word in sorted(filter(None, options), key=lambda part: (-len(part), part)):
+            pattern = r'(?<![a-z0-9.+-])' + option_pattern(word) + r'(?![a-z0-9.+-])'
+            text = re.sub(pattern, ' ', text, flags=re.I)
+        return ' '.join(text.split()).strip(' /／、，,；;+＋')
+
+    short = clean(query)
+    if short:
+        return short
+    # If the model supplied only a variant, fall back to the validated product name.
+    for field in ('name', 'item'):
+        name = selection[field].strip()
+        if 2 <= len(name) <= 60 and not re.search(r'…|\.\.|[¥￥]|下单|支付|购买|领券|搜索|补贴|链接', name):
+            short = clean(name)
+            if short:
+                return short
+    return query.strip()
 
 
 def validate_selection(output, context, action, *, assess_style=False):
@@ -107,8 +143,12 @@ def validate_selection(output, context, action, *, assess_style=False):
         # Apply that rule locally, without changing the model's observation
         # count, making another request, or skipping any evidence checks.
         result = validate('selection', output, dict(context, secondLook=True))
-    if not result['modelKnown'] and base and original == (result['name'], result['item']):
-        result['query'] = _compact_query(base.strip(), result['query'])
+    # cart_identity may append specs on a second look. Keep its validated
+    # brand fallback for truncated identities, never the appended options.
+    if original != (result['name'], result['item']):
+        result['query'] = result['item']
+    else:
+        result['query'] = base.strip()
     if (style and not result['modelKnown'] and result['reason'].strip()
             and original == (result['name'], result['item']) and not re.search(r'…|\.\.', result['item'])):
         result['styleConfirmed'] = True

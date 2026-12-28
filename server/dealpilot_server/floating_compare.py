@@ -44,7 +44,7 @@ def detail_title_prompt(stage, prompt):
         prompt = prompt.replace('若有第三张图，它是同一行商品图和标题的补充近照。',
                                 '第三张图是从该购物车行进入的商品详情标题。')
         prompt = prompt.replace('仅普通详情模式可按最新选中项、页面默认项、图像特征推断的顺序使用资料。', '')
-        prompt += ('name 写完整商品名，item 和 query 保留能区分型号和代际的原文，不以截断的行标题覆盖完整型号。'
+        prompt += ('name 写完整商品名，item 保留能区分型号和代际的原文，不以截断的行标题覆盖完整型号。'
                    '型号缺证或与本行矛盾时 modelKnown=false，严禁根据部分数字补全型号。')
     else:
         prompt = prompt.replace('不采用详情页、默认选项', '不采用详情页规格、默认选项')
@@ -992,6 +992,7 @@ class CompareSession:
                     if stage == 'selection':
                         self.phase = 'target'
                         if self.cart_mode:
+                            result['query'] = cart_selection.product_query(result['query'], result)
                             self.source_selection = result
                             if self.instance:
                                 self.checkpoint.update(selection_summary(result))

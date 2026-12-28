@@ -125,10 +125,10 @@ internal class CompareTools(
         check()
     }
 
-    private suspend fun <T> visible(site: Store, p: ComparePage, cards:List<Listing>?=null, work: suspend ()->T): T {
+    private suspend fun <T> visible(site: Store, p: ComparePage, results:Boolean=false, work: suspend ()->T): T {
         var first=true
         fun unchanged(fresh:ComparePage):Boolean {
-            if (cards!=null) return p.sameResults(fresh,cards,query())
+            if (results) return p.sameResultPage(fresh,query())
             return p.identity==fresh.identity && p.selected==fresh.selected && p.qty==fresh.qty &&
                 p.cart==fresh.cart && p.sheet==fresh.sheet
         }
@@ -620,7 +620,9 @@ internal class CompareTools(
         n ?: return false
         if (old.pkg != site.pkg || op in setOf(ReadAction.RECOVER_SEARCH,ReadAction.RETURN_RESULTS)) return false
         return try {
-            visible(site,old) { dispatch(site,old,op,n,q,accepted) }
+            visible(site,old,results=op==ReadAction.FORWARD && q.isNotEmpty()) {
+                dispatch(site,old,op,n,q,accepted)
+            }
         } catch (hold:CompareHold) {
             // compareMask/rebind reported a switch before any action was sent.
             if (!observedSearch || hold.observation!="window_switch" ||
@@ -633,7 +635,7 @@ internal class CompareTools(
     override suspend fun dispatchVisit(site:Store,old:ComparePage,op:ReadAction,node:JSONObject,accepted:()->Unit):Boolean {
         require(op==ReadAction.DETAIL || op==ReadAction.PANEL)
         if (old.pkg!=site.pkg) return false
-        return visible(site,old) { dispatch(site,old,op,node,"",accepted) }
+        return visible(site,old,results=op==ReadAction.DETAIL) { dispatch(site,old,op,node,"",accepted) }
     }
 
     private suspend fun dispatch(site: Store, old: ComparePage, op: ReadAction, n: JSONObject, q: String,
@@ -691,13 +693,10 @@ internal class CompareTools(
                 }
                 CompareLive(verified,tree.views)
             } else tree
-            if (op==ReadAction.FORWARD && q.isNotEmpty() &&
-                !old.sameResults(current.page,old.listings(),q))
-                throw CompareHold("搜索列表已变化，未滑动","result_changed")
             val recovery=op==ReadAction.RECOVER_SEARCH || op==ReadAction.RETURN_RESULTS
-            if (op==ReadAction.DETAIL && site==Store.JD && query().isNotBlank() &&
-                current.page.resultQueryMatches(query())==false)
-                throw CompareHold("京东搜索词已变，未打开商品","query_unbound")
+            if (op==ReadAction.DETAIL && query().isNotBlank() &&
+                !old.sameResultPage(current.page,query()))
+                throw CompareHold("未确认本次搜索页，未打开商品","query_unbound")
             var refusal="node_or_role"
             val fresh = (if (recovery) SearchBinding.rebind(old,n,current.page,op)
                 else if (settling!=null) homeRefresh?.settled(old,n,settling,current.page)
@@ -717,8 +716,8 @@ internal class CompareTools(
                     }
                     trace("tb_search rejected cause=$cause reread="+(settling!=null))
                 }
-                if (op==ReadAction.DETAIL && site==Store.JD)
-                    throw CompareHold("京东商品卡正在刷新，未点击","jd_detail_rebind")
+                if (op==ReadAction.DETAIL)
+                    throw CompareHold("商品卡正在刷新，未点击","detail_rebind")
                 return false
             }
             val target=fresh.box()
@@ -848,9 +847,9 @@ internal class CompareTools(
     }
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
-                                    cards:List<Listing>?=null, searchWindow:Boolean=false, cartRow:Boolean=false,
+                                    resultFrame:((ComparePage)->Unit)?=null, searchWindow:Boolean=false, cartRow:Boolean=false,
                                     recoveryHeader:Boolean?=null,
-                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,cards) {
+                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,resultFrame!=null) {
         val cartRead=frames!=null
         fun verify(now:ComparePage) {
             if (recoveryHeader!=null) {
@@ -860,9 +859,12 @@ internal class CompareTools(
             }
             if (searchWindow && !SearchVision.available(store,now))
                 throw CompareHold("搜索入口已变化，请核对首页","navigation_changed")
-            if (cards!=null) {
-                if (!p.sameResults(now,cards,query()))
-                    throw CompareHold("搜索结果正在变化，请稍后继续","result_moving")
+            if (resultFrame!=null) {
+                if (!p.sameResultPage(now,query())) {
+                    trace("results context window="+now.window+" header="+now.resultsHeader+
+                        " query="+now.resultQueryMatches(query())+" sheet="+now.sheet+" global="+now.globalSearch)
+                    throw CompareHold("未确认本次搜索页，请核对后继续","result_context")
+                }
             } else if (p.identity!=now.identity || p.selected!=now.selected || p.qty!=now.qty ||
                 p.sheet!=now.sheet || p.isCartSurface()!=now.isCartSurface())
                 throw CompareHold("画面或所选商品变了，请确认后继续")
@@ -893,6 +895,7 @@ internal class CompareTools(
                 check()
                 validate(store,before)
                 verify(before)
+                resultFrame?.invoke(before)
             } else {
                 check()
                 validate(store,p)
@@ -933,6 +936,12 @@ internal class CompareTools(
             if (cartRow && store==Store.JD && frames!=null)
                 return@visible frames.decodeRow(p,changes,::decode,::trailing)
             val result=decode()
+            // Result crops were bound to the tree immediately after capture.
+            // A later animation cannot change the pixels already read.
+            if (resultFrame!=null) {
+                check()
+                return@visible result
+            }
             val latest=trailing(null)
             if (frames!=null) frames.complete(p,latest) else verify(latest)
             result
@@ -975,11 +984,15 @@ internal class CompareTools(
     }
 
     override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate> {
-        return capture(site,p,false,cards=cards) { image, _, mask ->
-            cards.map {
-                if (site==Store.JD) mask.requireJdCard(it.node.box(),"候选商品")
-                else mask.requireVisible(it.node.box(),"候选商品")
-                Candidate(it,CompareImages.crop(image,it.node.box(),p.cells))
+        var frame=p
+        return capture(site,p,false,resultFrame={ frame=it }) { image, _, mask ->
+            val regions=frame.resultRegions(cards)
+            trace("results frame="+frame.frame+" visible="+regions.size+" requested="+cards.size)
+            val words=p.cells+frame.cells
+            regions.map { (listing,box) ->
+                if (site==Store.JD) mask.requireJdCard(box,"候选商品")
+                else mask.requireVisible(box,"候选商品")
+                Candidate(listing,CompareImages.crop(image,box,words))
             }
         }
     }

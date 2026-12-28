@@ -189,7 +189,7 @@ class CompareTest(unittest.TestCase):
         self.assertFalse(self.vision('selection', dict(data, rowSpec='黑色'), product, 3)['ok'])
         again = self.vision('selection', data, product, 3)
         self.assertEqual(2, again['calls'])
-        self.assertEqual('小米 白色 12GB+512GB', again['result']['query'])
+        self.assertEqual('小米', again['result']['query'])
         self.assertFalse(again['result']['modelKnown'])
         self.assertTrue(self.ark.answer.call_args.args[0]['input']['secondLook'])
         self.assertTrue(self.control('target', 1)['ok'])

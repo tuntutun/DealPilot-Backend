@@ -44,6 +44,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     fun isCartSurface()=cart || headedCart || state.optBoolean("cartHeaderCandidate")
     val blocked = cells.any { limits.containsMatchIn(it.text) }
     val protected = GuidedSurface.protectedShop(state) || cells.any { gate.containsMatchIn(it.text) }
+    val resultsHeader = cells.any { it.y < height*.38 &&
+        Regex("^(综合|销量|筛选|价格排序|京东物流)$|显示模式[,，]|搜索栏内容").containsMatchIn(it.label) }
     private val specText = cells.any { heading.matches(it.label) } && cells.any {
         it.label.matches(Regex("数量|购买数量|已选.*|确定|加入购物车")) }
     // A detail can display size/color rows beside its ordinary cart toolbar.
@@ -61,8 +63,13 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             nodes.none { it!==n && descendant(it,n) && (it.optBoolean("clickable") ||
                 it.optBoolean("editable") || unsafe.containsMatchIn(label(it))) }
     }
-    // A detail with no safe expander can still expose inline options for reading.
-    val sheet = specText && !(inlineSpecs && nodes.any(::selector))
+    // A result filter ("颜色", "已选…") and an in-card add button can coexist.
+    // Keep real pickers, including a sheet drawn over a still-visible search bar.
+    val sheet = specText && !(inlineSpecs && nodes.any(::selector)) && (
+        !resultsHeader || cart || explicitSheet || cells.any {
+            it.label in setOf("数量","购买数量","确定","确认") ||
+                it.y>height*.8 && it.rect.width>=width*.2 && it.label in purchaseControls
+        })
     val explicitSheet get() = ComparePopup.modal(this) ||
         cells.any { it.label=="关闭规格" || it.label=="关闭规格面板" }
     val sheetCanClose get() = sheet && !inlineSpecs && !isCartSurface() && !resultsHeader &&
@@ -74,8 +81,6 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         old.options().map(old::label)==options().map(::label)
     val headedCart = CartSurface.hasHeading(state) && !sheet &&
         cells.none { it.y > height*.65 && it.label in setOf("加入购物车","立即购买") }
-    val resultsHeader = cells.any { it.y < height*.38 &&
-        Regex("^(综合|销量|筛选|价格排序|京东物流)$|显示模式[,，]|搜索栏内容").containsMatchIn(it.label) }
     val globalSearch = cells.none { it.y < height*.28 && localSearch.containsMatchIn(it.text) }
     val jdSearchHome get() = pkg==Store.JD.pkg && JdHomeSearch.entry(this)!=null
     val detail = sheet || !resultsHeader && cells.any { it.y > height*.65 &&
@@ -335,6 +340,11 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             if (!JdHomeSearch.stillHome(old,this)) return null
             val bound=find(op) ?: return null
             return bound.takeIf { BoundButton.same(n,bound) && old.jdEntryPoint(n)!=null && jdEntryPoint(bound)!=null }
+        }
+        if (op==ReadAction.FORWARD && query.isNotEmpty()) {
+            if (old.find(op)!==n || !old.sameResultPage(this,query)) return refuse("results_context")
+            // Scroll the current results container, even when the sticky header moved it.
+            return scrollNode(true)?.takeIf { it.optBoolean("enabled") && !it.optBoolean("editable") }
         }
         val live = if (op==ReadAction.TYPE || op==ReadAction.FOCUS || op==ReadAction.IME) {
             val field=searchField

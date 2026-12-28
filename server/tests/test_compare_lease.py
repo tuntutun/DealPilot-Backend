@@ -14,7 +14,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'server'), str(ROOT / 'kernel/DealPilot-Algorithm')]
-from dealpilot_server import compare_platform  # noqa: E402
+from dealpilot_server import cart_selection, compare_platform  # noqa: E402
 from dealpilot_server.floating_compare import CompareSession  # noqa: E402
 from dealpilot_server.worker import Worker  # noqa: E402
 
@@ -149,7 +149,7 @@ class LeaseTest(unittest.TestCase):
         product.update(name='小米 18 Pro 手机', item='小米 18 Pro', specs=row['selected'], unit='台',
                        reason='已选摘要为白色 12GB+512GB', query='小米 18 Pro 512GB')
         reply = self.vision('selection', 0, row, product, count=3)
-        self.assertEqual((1, product), (reply['calls'], reply['result']))
+        self.assertEqual((1, dict(product, query='小米 18 Pro')), (reply['calls'], reply['result']))
         request = self.ark.answer.call_args.args[0]
         self.assertEqual(3, len(request['images']))
         self.assertFalse(request['input']['secondLook'])
@@ -169,7 +169,7 @@ class LeaseTest(unittest.TestCase):
                        specs=['青竹色', '大号', '两条装'], nextAction='CONFIRM')
         reply = self.vision('selection', 0, row, product)
         self.assertEqual(('CONFIRM', 1, False), (reply['nextAction'], reply['calls'], reply['result']['modelKnown']))
-        self.assertEqual('棉质浴巾 青竹色 大号 两条装', reply['result']['query'])
+        self.assertEqual('棉质浴巾', reply['result']['query'])
         self.assertEqual('棉质浴巾', reply['result']['item'])
         self.assertEqual(product['specs'], reply['result']['specs'])
         self.assertNotIn('retrySelection', reply)
@@ -190,9 +190,38 @@ class LeaseTest(unittest.TestCase):
                        query=base, specs=specs)
         row.update(title=product['name'], rowSpec=' '.join(specs))
         reply = self.vision('selection', 0, row, product)
-        self.assertEqual(base + ' 001-黑色', reply['result']['query'])
+        self.assertEqual('卡骆驰 加绒洞洞鞋', reply['result']['query'])
         self.assertEqual(specs, reply['result']['specs'])
         self.assertEqual(reply['result'], self.session.source_selection)
+
+    def test_short_query_does_not_replace_the_source_sku_in_either_direction(self):
+        for source, target, query, item, specs, expected in (
+                ('tb', 'jd', '耐克 莫兰特4 低帮篮球鞋 IM4136-405', 'IM4136-405',
+                 ['颜色分类：绿黑 IM4136-405', '鞋码：43 尺码偏小建议拍大半码'], '耐克 莫兰特4 低帮篮球鞋'),
+                ('jd', 'tb', 'Nike HV1488-300 男士缓震运动鞋 44.5码', 'HV1488-300',
+                 ['颜色分类：HV1488-300', '鞋码：44.5'], 'Nike 男士缓震运动鞋')):
+            self.token['task'] = ('a' if source == 'tb' else 'b') * 32
+            self.assertTrue(self.admit(source=source, target=target)['ok'])
+            row, product = self.source()
+            row.update(title=expected, rowSpec=' '.join(specs))
+            product.update(name=expected, item=item, query=query, specs=specs)
+            result = self.vision('selection', 0, row, product)['result']
+            self.assertEqual(dict(product, query=expected), result)
+            self.assertEqual(result, self.session.source_selection)
+            prompt = self.ark.answer.call_args.args[0]['instructions']
+            self.assertNotIn('关键已选规格', prompt)
+            self.assertIn('不要带已选规格', prompt)
+            self.assertTrue(self.control('stop', 1)['ok'])
+
+    def test_short_search_keeps_model_numbers_separate_from_selected_sizes(self):
+        for item, query, specs, expected in (
+                ('小米 18 Pro', '小米 18 Pro 手机 512GB', ['版本：小米 18 Pro 12GB+512GB'], '小米 18 Pro 手机'),
+                ('小米 18 Pro', '小米 18 Pro 12+512G', ['存储容量：12GB+512GB'], '小米 18 Pro'),
+                ('iPhone 16 Pro', '苹果 iPhone 16 Pro 白色', ['型号：iPhone 16 Pro', '颜色：白色'], '苹果 iPhone 16 Pro'),
+                ('X143', '品牌 X143 43', ['鞋码：43码'], '品牌 X143'),
+                ('棉质浴巾', '青竹色 大号', ['青竹色', '大号'], '棉质浴巾')):
+            selection = dict(name=item, item=item, specs=specs)
+            self.assertEqual(expected, cart_selection.product_query(query, selection))
 
     def test_earlier_phone_confirm_is_not_overridden_by_unknown_model(self):
         self.admit()
@@ -202,7 +231,7 @@ class LeaseTest(unittest.TestCase):
         reply = self.vision('selection', 0, row, product)
         self.assertEqual('CONFIRM', reply['nextAction'])
         self.assertFalse(reply['result']['modelKnown'])
-        self.assertEqual('运动鞋 黑色', reply['result']['query'])
+        self.assertEqual('运动鞋', reply['result']['query'])
         self.assertEqual(1, self.ark.answer.call_count)
 
     def test_unplanned_cart_selection_does_not_require_a_model_number(self):
@@ -211,7 +240,7 @@ class LeaseTest(unittest.TestCase):
         row.update(title='运动鞋', rowSpec='黑色')
         product.update(item='运动鞋', query='运动鞋', modelKnown=False)
         reply = self.vision('selection', 0, row, product)
-        self.assertEqual(('运动鞋 黑色', False), (reply['result']['query'], reply['result']['modelKnown']))
+        self.assertEqual(('运动鞋', False), (reply['result']['query'], reply['result']['modelKnown']))
         self.assertEqual(1, self.ark.answer.call_count)
         self.assertIsNone(self.session.retry_row)
 
@@ -224,7 +253,7 @@ class LeaseTest(unittest.TestCase):
                        modelKnown=False, nextAction='CONFIRM', styleConfirmed=True)
         self.token.update(cartVision=1)
         reply = self.vision('selection', 0, row, product)
-        self.assertEqual(('小米 白色 512GB', False), (reply['result']['query'], reply['result']['modelKnown']))
+        self.assertEqual(('小米', False), (reply['result']['query'], reply['result']['modelKnown']))
         self.assertNotIn('styleConfirmed', reply['result'])
         self.assertEqual(1, self.ark.answer.call_count)
         self.assertIsNone(self.session.retry_row)

@@ -4,12 +4,18 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A batch only enters the task after the complete, guarded read succeeded. */
-internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int):List<Candidate> {
+/** Commit only the cards that were still visible at capture time. */
+internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int,attempt:Int):List<Candidate> {
     val batch=page.listings().filter { it.key !in run.cards && it.node.box().bottom<=page.height*.96 }
         .take(8-run.cards.size)
     if (batch.isEmpty()) return emptyList()
     val cards=ui.cards(run.target,page,batch)
+    if (cards.isEmpty()) {
+        // The entire viewport turned over mid-shot. Re-sample without another
+        // scroll. If we already have candidates, rank those when retries run out.
+        if (attempt<RESULT_READ_LIMIT) throw CompareHold("正在重读当前商品卡","result_resample")
+        if (run.cards.isEmpty()) throw CompareExit("未读到完整商品卡，未打开商品")
+    }
     cards.forEach {
         run.cards[it.listing.key]=it
         log(PlatformCandidates.collected(run.target,run.cards.size,screen,it.listing))
@@ -213,7 +219,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 val listings=page.listings()
                 if (!empty && listings.isEmpty())
                     throw CompareHold("搜索结果还没稳定，请查看列表后继续","result_moving")
-                page to session.readBatch(page,i+1)
+                page to session.readBatch(page,i+1,attempt)
             }
             // Keep the complete observed batch for ranking. A strong card only
             // ends pagination, it never changes the model's choice or permits a tap.
@@ -227,13 +233,20 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     if (!rank(true)) "inspect" else {
                         // The model round-trip may outlive the results window.
                         val fresh=ui.next(target)
-                        if (!p.sameResults(fresh,cards.map { it.listing },query))
-                            throw CompareHold("搜索列表已变化，未继续滑动","result_changed")
+                        if (!p.sameResultPage(fresh,query))
+                            throw CompareHold("未确认本次搜索页，未继续滑动","result_changed")
                         status("正在补看一屏搜索结果")
-                        if (!ui.act(target,fresh,ReadAction.FORWARD)) "scroll_rejected" else continue
+                        if (fresh.listings().none { it.key in run.cards }) {
+                            // This legacy route has no submitted-window receipt.
+                            // Require the query before taking a whole replacement screen.
+                            if (fresh.resultQueryMatches(query)!=true)
+                                throw CompareHold("未确认本次搜索词，未继续滑动","query_unbound")
+                            continue
+                        }
+                        if (!ui.act(target,fresh,ReadAction.FORWARD,q=query)) "scroll_rejected" else continue
                     }
                 }
-                !ui.act(target,p,ReadAction.FORWARD) -> "scroll_rejected"
+                !ui.act(target,p,ReadAction.FORWARD,q=query) -> "scroll_rejected"
                 else -> continue
             }
             log("collect stop=$reason count="+run.cards.size+" screens="+(i+1)+" ms="+(System.nanoTime()-started)/1_000_000)
@@ -533,11 +546,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             var refreshes=0
             suspend fun reread(reason:String):ComparePage {
                 if (refreshes++>=3 || visit.detailSent)
-                    throw CompareHold("京东列表仍在变化，未点击，请确认后继续","jd_results_unstable")
-                log("jd_candidate recheck=$refreshes reason=$reason window=${page.window}")
+                    throw CompareHold("未能定位目标商品，未点击，请确认后继续","results_unstable")
+                log("candidate recheck=$refreshes reason=$reason window=${page.window}")
                 val fresh=ui.next(target)
                 if (fresh.identity!=page.identity)
-                    throw CompareHold("京东窗口已切换，请确认搜索列表后继续","jd_results_window")
+                    throw CompareHold("窗口已切换，请确认搜索列表后继续","results_window")
                 return fresh
             }
             while (true) {
@@ -546,7 +559,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 if (page.resultQueryMatches(product.evidence().getString("query"))==false)
                     throw CompareHold("请回到刚才的搜索列表再继续")
                 if (cards.isEmpty()) {
-                    if (target!=Store.JD || page.isCartSurface() || page.blocked || page.protected ||
+                    if (page.isCartSurface() || page.blocked || page.protected ||
                         page.detail && !page.resultsHeader || page.suggestions)
                         throw CompareHold("请回到刚才的搜索列表再继续")
                     page=reread("list_loading")
@@ -560,13 +573,13 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                             log("candidate_dispatch $tag op=detail count=1")
                         }) throw CompareHold("商品卡片已变，未点击，请核对后继续")
                     } catch (e:CompareHold) {
-                        if (target!=Store.JD || visit.detailSent || e.observation!="jd_detail_rebind") throw e
+                        if (visit.detailSent || e.observation!="detail_rebind") throw e
                         page=reread("rebind")
                         continue
                     }
                     break
                 }
-                if (target==Store.JD && refreshes<2 && visit.moves==0) {
+                if (refreshes<2 && visit.moves==0) {
                     page=reread("candidate_missing")
                     continue
                 }

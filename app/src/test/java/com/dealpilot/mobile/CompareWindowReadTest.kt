@@ -133,7 +133,7 @@ class CompareWindowReadTest {
         }
     }
 
-    @Test fun headerOrCardChangesInvalidateTheFrameButAnUnrelatedBadgeDoesNot() {
+    @Test fun onlyTheReplacedCardIsDroppedAndAConflictingQueryStillStopsTheRead() {
         fun results(extra:JSONObject?=null):ComparePage {
             val state=recordedSearchState("jd-results-091")
             if (extra!=null) state.getJSONArray("targets").put(extra.put("ref","badge"))
@@ -144,23 +144,26 @@ class CompareWindowReadTest {
         assertTrue(cards.isNotEmpty())
         val badge=results(node("每日推荐",300,310).put("selected",true))
         assertNotEquals(original.selected,badge.selected)
-        assertTrue(original.sameResults(badge,cards,"小米手环"))
-        assertFalse(original.sameResults(badge,cards,"蓝牙耳机"))
-        assertFalse(original.sameResults(results(node("安全验证",0,0)),cards,"小米手环"))
+        assertTrue(original.sameResultPage(badge,"小米手环"))
+        assertEquals(cards.size,badge.resultRegions(cards).size)
+        assertFalse(original.sameResultPage(badge,"蓝牙耳机"))
+        assertFalse(original.sameResultPage(results(node("安全验证",0,0)),"小米手环"))
         val moved=results()
         val first=moved.listings().first()
         val card=first.node.box()
         first.node.getJSONObject("bounds").put("top",card.top+1).put("bottom",card.bottom+1)
         // Moving the parent alone clips the title. Only an intact card qualifies.
-        assertFalse(original.sameResults(moved,cards,"小米手环"))
+        assertTrue(original.sameResultPage(moved,"小米手环"))
+        assertEquals(cards.drop(1).map { it.key },moved.resultRegions(cards).map { it.first.key })
         for (child in moved.nodes.filter { it.optString("parentRef")==first.node.getString("ref") }) {
             val r=child.box()
             child.getJSONObject("bounds").put("top",r.top+1).put("bottom",r.bottom+1)
         }
-        assertTrue(original.sameResults(moved,cards,"小米手环"))
+        assertEquals(cards.size,moved.resultRegions(cards).size)
         assertNull(moved.rebind(original,cards.first().node,ReadAction.DETAIL,""))
         first.node.getJSONObject("bounds").put("top",card.top+10).put("bottom",card.bottom)
-        assertFalse(original.sameResults(moved,cards,"小米手环"))
+        assertTrue(original.sameResultPage(moved,"小米手环"))
+        assertNull(moved.rebind(original,cards.first().node,ReadAction.DETAIL,""))
     }
 
     @Test fun retryBudgetIsOnlyForTransientReads() = runBlocking {

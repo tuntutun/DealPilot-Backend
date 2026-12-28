@@ -90,7 +90,7 @@ class CandidateVisitTest {
             assertEquals(this.site,site)
             if (rebindFailures>0) {
                 rebindFailures--
-                throw CompareHold("卡片刷新","jd_detail_rebind")
+                throw CompareHold("卡片刷新","detail_rebind")
             }
             assertSame(if (op==ReadAction.DETAIL) old.listings().single().node else old.find(ReadAction.PANEL),node)
             actions+=op
@@ -376,6 +376,14 @@ class CandidateVisitTest {
             node(label,125,450,420,70).put("parentRef","n1"),
             node("关闭",x,350,60,60,true).put("parentRef","n1"))
 
+    @Test fun bothStoresRebindOnlyTheUnsentDetailAfterARowRefresh()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) {
+            val phone=Phone(site,ReadAction.DETAIL).apply { rebindFailures=2 }
+            phone.interrupted()
+            assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+        }
+    }
+
     @Test fun jdResultPopupGetsOneVerifiedCloseAndUnsentCardCanRebind()=runBlocking {
         val phone=Phone(Store.JD,ReadAction.DETAIL).apply {
             popup=modal("广告"); rebindFailures=2; planPopup("WAIT","DISMISS_AD")
@@ -401,7 +409,7 @@ class CandidateVisitTest {
             assertTrue(protected.actions.isEmpty())
         }
         val changing=Phone(Store.JD,ReadAction.DETAIL).apply { rebindFailures=6 }
-        assertEquals("jd_results_unstable",changing.resumeAndHold().observation)
+        assertEquals("results_unstable",changing.resumeAndHold().observation)
         assertTrue(changing.actions.isEmpty())
     }
 

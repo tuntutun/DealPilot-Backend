@@ -26,32 +26,38 @@ internal fun CompareMask.readRegion(box:Box, field:String, native:List<Cell>, wo
         requireVisible(box,field)
 }
 
-/** Only the current batch can justify accepting an animated results page. */
-internal fun ComparePage.sameResults(other:ComparePage, cards:List<Listing>, query:String):Boolean {
-    if (cards.isEmpty() || identity!=other.identity || other.protected || other.blocked ||
-        !other.state.optBoolean("screenReady") || !other.resultsHeader || other.suggestions ||
-        !other.globalSearch || other.isCartSurface() || other.detail || ComparePopup.modal(other)) return false
-    val match=resultQueryMatches(query)
-    if (match==false || match!=other.resultQueryMatches(query)) return false
-    val current=other.listings().associateBy { it.key }
-    return cards.all {
-        val box=current[it.key]?.node?.box() ?: return@all false
-        val old=it.node.box()
-        // The screen can settle by a pixel during capture. No click uses
-        // these rectangles. Dispatch independently binds a fresh live node.
-        old==box || pkg==Store.JD.pkg && old.width==box.width && old.height==box.height &&
-            old.left==box.left && kotlin.math.abs(old.top-box.top)==1
+/** A result window survives relayout and pagination. A conflicting query never does. */
+internal fun ComparePage.sameResultPage(other:ComparePage, query:String):Boolean =
+    resultsHeader && identity==other.identity && !other.protected && !other.blocked && other.state.optBoolean("screenReady") &&
+        other.resultsHeader && !other.suggestions && other.globalSearch && !other.isCartSurface() &&
+        !other.detail && !ComparePopup.modal(other) &&
+        resultQueryMatches(query)!=false && other.resultQueryMatches(query)!=false
+
+/** Crop only pixels belonging to this product on both sides of the screenshot.
+ * A recycled or clipped row cannot invalidate its neighbours. Never tap these boxes. */
+internal fun ComparePage.resultRegions(requested:List<Listing>):List<Pair<Listing,Box>> {
+    val current=listings().associateBy { it.key }
+    return requested.mapNotNull { old ->
+        val fresh=current[old.key] ?: return@mapNotNull null
+        val a=old.node.box()
+        val b=fresh.node.box()
+        val common=Box(maxOf(a.left,b.left),maxOf(a.top,b.top),minOf(a.right,b.right),minOf(a.bottom,b.bottom))
+        if (common.width*2<maxOf(a.width,b.width) || common.height*2<maxOf(a.height,b.height)) null
+        else fresh to common
     }
 }
 
+internal const val RESULT_READ_LIMIT=4
+
 /** Retry an observation only. Never include a scroll, a click or a model request in read(). */
 internal suspend fun <T> observeResults(log:(String)->Unit,read:suspend (Int)->T):T {
-    for (attempt in 1..4) {
+    for (attempt in 1..RESULT_READ_LIMIT) {
         try {
             return read(attempt).also { if (attempt>1) log("results recovered attempt=$attempt") }
         } catch (hold:CompareHold) {
-            if (hold.restart || hold.observation !in setOf("result_moving","window_switch","tree_timeout","window_moving") ||
-                attempt==4) throw hold
+            if (hold.restart || attempt==RESULT_READ_LIMIT || hold.observation !in setOf(
+                    "result_moving","result_resample","result_context","window_switch","tree_timeout","window_moving"))
+                throw hold
             log("results retry=$attempt reason="+hold.observation)
         }
     }
