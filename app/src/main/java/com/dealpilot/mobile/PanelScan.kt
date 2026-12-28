@@ -6,7 +6,7 @@ import kotlin.math.abs
 internal data class PanelMotion(val forward:Boolean=true, val alternate:Boolean=false, val expand:Cell?=null)
 
 internal class PanelView(val page:ComparePage, val area:Box, cells:List<Cell>, val anchor:String?=null,
-                         pixel:((Int,Int)->Int)?=null) {
+                         pixel:((Int,Int)->Int)?=null, private val shared:Boolean=false) {
     // Sparse WebViews sometimes repeat all labels as images scroll underneath.
     // Sample the already masked bitmap locally. Never retain the bitmap callback.
     private val samples=pixel?.let { read ->
@@ -48,6 +48,22 @@ internal class PanelView(val page:ComparePage, val area:Box, cells:List<Cell>, v
                 c.selected==it.selected && c.checked==it.checked
         } }
         return covers(marks,other.marks) && covers(other.marks,marks)
+    }
+    /** Whether a swipe left this view in place. A whole opened sheet (shared) also holds
+     * a rotating tip and a heading that slides under the sticky header and is OCR'd
+     * only sometimes: compare only the lines both captures share. Each of them must
+     * keep its place and state. Expansion checks keep the strict samePlace. */
+    fun unmoved(other:PanelView):Boolean {
+        if (!shared) return samePlace(other)
+        if (page.identity!=other.page.identity || anchor!=other.anchor ||
+            abs(area.bottom-other.area.bottom)>drift) return false
+        if (samples!=null && other.samples!=null &&
+            samples.indices.count { abs(samples[it]-other.samples[it])>45 }>samples.size/20) return false
+        val common=marks.filter { c -> other.marks.any { it.label==c.label } }
+        return common.map { it.label }.distinct().size>=2 && common.all { c -> other.marks.any {
+            c.label==it.label && abs(c.x-it.x)<=drift && abs(c.y-it.y)<=drift &&
+                c.selected==it.selected && c.checked==it.checked
+        } }
     }
     // Only a disclosure in a specification group. Generic "more", service, address,
     // promotion, checkout, and the fixed footer are never tap targets.
@@ -98,7 +114,7 @@ internal class PanelScan<T:Any>(
         var live=current
         for (alt in listOf(false,true)) {
             val next=step(live,PanelMotion(forward,alt))
-            if (!view(live).samePlace(view(next))) return next to true
+            if (!view(live).unmoved(view(next))) return next to true
             live=next
         }
         if (view(live).canContinue(forward)) PanelView.incomplete()
@@ -130,7 +146,7 @@ internal class PanelScan<T:Any>(
                 pages.clear()
                 continue
             }
-            if (pages.size>=MAX_PAGES || pages.any { view(it).samePlace(view(current)) }) PanelView.incomplete()
+            if (pages.size>=MAX_PAGES || pages.any { view(it).unmoved(view(current)) }) PanelView.incomplete()
             pages+=current
             log("panel_scan page="+pages.size)
             if (!observe(pages.toList())) return null

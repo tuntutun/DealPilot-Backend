@@ -1403,7 +1403,8 @@ internal class CompareTools(
                     if (inside.size<2) return@capture null
                     CartVisitRead(p,options=OptionsRead(selected,inside.map { it.text }.distinct().take(42),
                         if (whole) CompareImages.crop(image,box,words,1200,picker=true)
-                        else CompareImages.crop(image,box,words,limit=1024),PanelView(p,box,inside,pixel=image::getPixel)))
+                        else CompareImages.crop(image,box,words,limit=1024),
+                        PanelView(p,box,inside,pixel=image::getPixel,shared=whole)))
                 }
             }
             if (read==null) { prior=null; return@waitForCart null }
