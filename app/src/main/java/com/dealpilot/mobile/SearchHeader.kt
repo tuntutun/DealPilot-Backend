@@ -12,7 +12,7 @@ internal object SearchHeader {
         if (before.identity!=now.identity || !available(now,results)) return false
         if (results) return now.resultQueryMatches(query)!=false &&
             if (before.emptySearchResults) now.emptySearchResults && now.listings().isEmpty()
-            else before.sameResults(now,before.listings(),query)
+            else before.sameResultPage(now,query)
         val field=before.searchField ?: return false
         val fresh=now.searchField ?: return false
         return SearchInputGuard.sameField(field,fresh)

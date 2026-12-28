@@ -253,21 +253,81 @@ class CandidatePaginationTest {
         assertTrue(results.actions.isEmpty())
     }
 
-    @Test fun platformRefusesAChangedBatchEvenWithTheSameResultCaption()=runBlocking {
+    @Test fun newViewportDuringPlanningIsCollectedWithoutSkippingItOrScrollingAgain()=runBlocking {
         for (site in listOf(Store.JD,Store.TB)) {
             val r=submitted(site)
             val phone=Results(r.selection!!.getString("query"))
             val session=ComparisonSession(r,phone,{ _,req ->
                 assertEquals("platform",req.getString("stage"))
-                if (r.cards.isEmpty()) r.collectPlan("READ_RESULTS") else {
+                if (r.cards.size==2) {
                     phone.pageIndex++ // The list moved during the model request.
                     r.collectPlan("SCROLL","READ_RESULTS")
-                }
+                } else r.collectPlan("RANK")
             },{},{})
-            try { PlatformLoop(session).execute(); fail("unbound scroll") }
-            catch (hold:CompareHold) { assertEquals("result_changed",hold.observation) }
-            assertEquals(2,r.cards.size)
+            PlatformLoop(session).execute()
+            assertEquals(4,r.cards.size)
+            assertEquals(2,r.platformMemory.screens)
             assertTrue(phone.actions.isEmpty())
+        }
+    }
+
+    @Test fun filtersAndShiftedCardsDoNotBlockResultsButAnActualPickerStillDoes() {
+        for (site in listOf(Store.JD,Store.TB)) {
+            val query="品牌 跑鞋"
+            val results=Results(query)
+            val before=results.page(site)
+            val batch=before.listings()
+            val state=results.page(site).state
+            val rows=state.getJSONArray("targets")
+            rows.put(node("颜色",250,200).put("ref","color"))
+            rows.put(node("已选品牌",470,200).put("ref","filter"))
+            rows.put(node("加入购物车",670,610,120,60,true).put("ref","add"))
+            for (n in rows.objects()) {
+                val box=n.getJSONObject("bounds")
+                if (box.getInt("top")>=300) {
+                    box.put("top",box.getInt("top")+48).put("bottom",box.getInt("bottom")+48)
+                }
+                if (n.optString("text").contains("AB123-502")) n.put("text","其他款跑鞋 AB123-999")
+            }
+            val after=ComparePage(state,3)
+            assertFalse(after.sheet)
+            assertTrue(before.sameResultPage(after,query))
+            assertTrue(SearchHeader.same(before,after,true,query))
+            val (fresh,region)=after.resultRegions(batch).single()
+            assertEquals(batch.first().key,fresh.key)
+            assertEquals(Box(20,368,920,800),region)
+            val scroll=requireNotNull(before.scrollNode(true))
+            assertSame(after.scrollNode(true),after.rebind(before,scroll,ReadAction.FORWARD,query))
+            assertNull(after.rebind(before,scroll,ReadAction.FORWARD,"别的商品"))
+            assertNull(after.rebind(before,batch.last().node,ReadAction.DETAIL,""))
+            val other=Results("其他词").page(site)
+            assertFalse(before.sameResultPage(other,query))
+            assertFalse(before.sameResultPage(ComparePage(results.page(site).state.put("windowId",9876),4),query))
+            rows.put(node("确定",300,1720,500,150,true).put("ref","confirm"))
+            val picker=ComparePage(state,5)
+            assertTrue(picker.sheet)
+            assertFalse(before.sameResultPage(picker,query))
+            assertNull(picker.rebind(before,scroll,ReadAction.FORWARD,query))
+        }
+    }
+
+    @Test fun recycledViewportResamplesWithoutRepeatingAScrollOrDroppingTheFirstScreen()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) for (recover in listOf(true,false)) {
+            val r=submitted(site)
+            val results=Results(r.selection!!.getString("query"))
+            var retries=0
+            val phone=object:ComparePort by results {
+                override suspend fun cards(site:Store,p:ComparePage,cards:List<Listing>):List<Candidate> {
+                    if (results.pageIndex>0 && (++retries<3 || !recover)) return emptyList()
+                    return results.cards(site,p,cards)
+                }
+            }
+            PlatformLoop(ComparisonSession(r,phone,{ _,_ ->
+                r.collectPlan("SCROLL","READ_RESULTS","RANK")
+            },{},{})).execute()
+            assertEquals(if (recover) 4 else 2,r.cards.size)
+            assertEquals(if (recover) 3 else RESULT_READ_LIMIT,retries)
+            assertEquals(listOf(ReadAction.FORWARD),results.actions)
         }
     }
 
@@ -315,6 +375,22 @@ class CandidatePaginationTest {
             assertEquals(if (more) listOf(4,6) else listOf(4),counts)
             assertEquals(counts.last(),r.order.size)
             assertEquals(List(counts.size) { ReadAction.FORWARD },phone.actions)
+        }
+    }
+
+    @Test fun legacyMoreRequestReusesNewlyVisibleResultsWithAConfirmedQuery()=runBlocking {
+        for (site in listOf(Store.TB,Store.JD)) {
+            val r=planned(site)
+            val phone=Results(r.selection!!.getString("query"))
+            val session=ComparisonSession(r,phone,{ _,_ ->
+                phone.pageIndex++
+                JSONObject().put("calls",1).put("nextAction","MORE")
+            },{},{})
+            val agent=if (site==Store.JD) JdReproductionAgent(session) else TaobaoReproductionAgent(session)
+            agent.executeStep()
+            assertEquals(6,r.cards.size)
+            assertEquals(CompareStep.RANK,r.step)
+            assertEquals(listOf(ReadAction.FORWARD),phone.actions)
         }
     }
 

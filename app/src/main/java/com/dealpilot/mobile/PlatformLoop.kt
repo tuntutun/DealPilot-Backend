@@ -24,7 +24,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private var inspected:ComparePage?=null
     private var visual:SearchVisual?=null
     private var confirmedBar:JSONObject?=null
-    private var batch:Pair<ComparePage,List<Listing>>?=null
+    private var batch:ComparePage?=null
     private var finished=false
 
     private fun guard() {
@@ -113,11 +113,10 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 p.state.optBoolean("protectedShop") || p.blocked || p.protected)
                 throw CompareHold("请先核对"+target.title+"的页面或验证提示","plan_protected")
             state.arrival.observe(p)
-            // JD briefly mixes filter/variant labels with the result list. Never
-            // act on this frame. A real modal has already been handled above.
-            if (target==Store.JD && state.submitted && i<2 && p.resultsHeader &&
+            // A transient incomplete tree can appear just after submitting or scrolling.
+            if (state.submitted && i<2 && p.resultsHeader &&
                 !p.isCartSurface() && (!p.globalSearch || p.sheet) && p.resultQueryMatches(query)!=false) {
-                session.log("jd_results recheck=${i+1} global=${p.globalSearch} sheet=${p.sheet} window=${p.window}")
+                session.log("results recheck=${i+1} global=${p.globalSearch} sheet=${p.sheet} window=${p.window}")
                 return@repeat
             }
             if (state.assist.awaiting) {
@@ -244,7 +243,10 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 o.add(READ_RESULTS)
                 return o
             }
-            if (batch==null || memory.awaitingBatch) o.add(READ_RESULTS)
+            // The app may have advanced the list during ranking/planning. Read
+            // the newly visible screen before requesting another scroll.
+            if (batch==null || memory.awaitingBatch || cards.isNotEmpty() && cards.none { it.key in run.cards })
+                o.add(READ_RESULTS)
             else {
                 if (run.cards.isNotEmpty()) o.add(RANK)
                 o.facts.add(when(run.cards.size) { in 1..3 -> "ONE_TO_THREE"; 8 -> "EIGHT"; else -> "FOUR_TO_SEVEN" })
@@ -404,8 +406,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 }
             }
             SCROLL -> {
-                val (before,items)=batch ?: return false
-                if (!before.sameResults(p,items,query)) throw CompareHold("搜索列表已变化，未滑动","result_changed")
+                if (batch?.sameResultPage(p,query)!=true)
+                    throw CompareHold("未确认本次搜索页，未滑动","result_changed")
                 memory.scrolls++
                 memory.awaitingBatch=true
                 val sent=ui.act(target,p,ReadAction.FORWARD,q=query)
@@ -421,21 +423,21 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         session.status("正在看"+target.title+"的搜索结果")
         val (page,cards)=observeResults(session.log) { attempt ->
             val current=if (attempt==1) p else observe(false)
-            if (target==Store.JD && attempt>1 && current.identity==p.identity &&
+            if (attempt>1 && current.identity==p.identity &&
                 current.resultQueryMatches(query)!=false && !current.isCartSurface() && !current.detail &&
                 !current.suggestions && !ComparePopup.modal(current) && current.globalSearch &&
                 current.listings().isEmpty() && !current.emptySearchResults)
-                throw CompareHold("京东搜索结果仍在加载，请确认后继续","result_moving")
+                throw CompareHold("搜索结果仍在加载，请确认后继续","result_moving")
             val checked=describe(current)
             if (READ_RESULTS !in checked.tools || "SEARCH_HEADER" in checked.facts || current.identity!=p.identity)
                 throw CompareHold("本次搜索列表已变化","result_changed")
-            current to session.readBatch(current,memory.screens+1)
+            current to session.readBatch(current,memory.screens+1,attempt)
         }
         guard()
         memory.screens++
         memory.awaitingBatch=false
         val rows=cards.map { it.listing }
-        batch=page to rows
+        batch=page
         val strong=PlatformCandidates.enough(target,selection,rows)
         val outcome=when {
             cards.isEmpty() -> if (run.cards.isEmpty()) ToolOutcome.EMPTY else ToolOutcome.NO_PROGRESS
