@@ -68,6 +68,42 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         cornerRadius=dp(round).toFloat()
     }
 
+    private var shiftedFrom: Int? = null
+    private var runningOrb = false
+
+    fun pinnedRibbon(): PinnedRibbon? {
+        val root = window ?: return null
+        if (ribbonKey == null && !runningOrb) return null
+        if (!root.isAttachedToWindow || !root.isShown || !root.isLaidOut) return null
+        val id = runCatching { root.createAccessibilityNodeInfo()?.windowId }
+            .getOrNull()?.takeIf { it >= 0 } ?: return null
+        val xy = IntArray(2)
+        root.getLocationOnScreen(xy)
+        return PinnedRibbon(id, Box(xy[0], xy[1], xy[0] + root.width, xy[1] + root.height))
+    }
+
+    fun positionFor(target: Box?): Boolean {
+        val root = window ?: return false
+        // A first read can start in the same main-loop turn as addView. Allow
+        // layout to finish during the pre-capture wait, then verify the live ID.
+        if (target == null && (ribbonKey != null || runningOrb) && !root.isLaidOut) return true
+        val ribbon = pinnedRibbon() ?: return false
+        if (target == null || !ribbon.bounds.overlaps(target)) return true
+        val available = room().second - params.height - params.y
+        val offset = ribbon.offset(target, dp(4), available) ?: return false
+        shiftedFrom = params.y
+        params.y += offset
+        return runCatching { wm.updateViewLayout(root, params) }.isSuccess
+    }
+
+    fun restorePosition() {
+        val origin = shiftedFrom ?: return
+        shiftedFrom = null
+        val root = window ?: return
+        params.y = origin
+        if (root.isAttachedToWindow) runCatching { wm.updateViewLayout(root, params) }
+    }
+
     fun touching()=pressed
     suspend fun awaitRelease() {
         while (touching()) delay(32)
@@ -90,6 +126,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     }
 
     fun hide() {
+        shiftedFrom = null
         window?.let { old ->
             val id=runCatching { old.createAccessibilityNodeInfo()?.windowId }.getOrNull() ?: -1
             val now=SystemClock.elapsedRealtime()
@@ -98,6 +135,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
             runCatching { wm.removeViewImmediate(old) }
         }
         window=null
+        runningOrb=false
         ribbonKey=null
         ribbonTitle=null
         ribbonInfo=null
@@ -485,7 +523,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         if (!progress && !result) more=false
         val briefResult=result && !more && source!=null && target!=null && ribbon!=null
         val layoutKey="$actions/$width/$height/$allowed/$badge/$stage/$more/$source/$target/$ribbon"
-        val key="$title/$layoutKey"
+        val key=if (ball) "orb/$badge/$width/$height/$allowed" else "$title/$layoutKey"
         if (allowed && window?.isAttachedToWindow==true) {
             if (current==key) { afterTouch=null; return true }
             if (touching()) {
@@ -503,7 +541,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         if (!allowed) { hide(); return false }
         // Never remove the overlay for status, platform or progress updates.
         val mounted=if (compact && ribbonKey!=null)
-            (window as? LinearLayout)?.takeIf { it.isAttachedToWindow } else null
+            (window as? LinearLayout)?.takeIf { it.parent!=null } else null
         if (mounted==null) hide() else mounted.removeAllViews()
         val widthDp=if (compact || result || progress) 430 else 364
         params.width=if(ball) dp(56) else minOf(dp(widthDp),width-dp(20))
@@ -553,7 +591,11 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         params.x=if (ball) {
             if (prefs.getBoolean("dockRight",true)) right-edge else edge
         } else right/2
-        params.y=if (ball) prefs.getInt("orbTop",bottom/2).coerceIn(0,bottom) else minOf(dp(10),bottom)
+        params.y=when {
+            shiftedFrom!=null -> params.y.coerceIn(0,bottom)
+            ball -> prefs.getInt("orbTop",bottom/2).coerceIn(0,bottom)
+            else -> minOf(dp(10),bottom)
+        }
         params.flags=baseFlags
         if (!ball) params.flags=params.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         if (compact || "pause" in map || badge=="比价中")
@@ -561,6 +603,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         return runCatching {
             if (mounted==null) wm.addView(view,params) else wm.updateViewLayout(view,params)
             window=view
+            runningOrb=ball && badge=="比价中"
             current=key
             true
         }.onFailure { hide() }.getOrDefault(false)

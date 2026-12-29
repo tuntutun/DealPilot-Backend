@@ -162,6 +162,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val stack=windows
         val app=applicationRoot(stack)
         CompareForeground.verify(site,window,app?.windowId,app?.packageName?.toString())
+        val pinned=comparison?.pinnedRibbon()
         val active=stack.singleOrNull { it.id==window } ?: CompareForeground.switching()
         if (active.displayId!=Display.DEFAULT_DISPLAY) throw CompareHold("请回到手机主屏")
         val pane=Rect().also { active.getBoundsInScreen(it) }
@@ -174,7 +175,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             if (w.layer<=active.layer && w.type!=AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
             val source=when {
                 w.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD -> CoverSource.KEYBOARD
-                CompareWindow.wasOurs(w.id) || owner==packageName -> CoverSource.OWN
+                CompareWindow.wasOurs(w.id) || owner==packageName ||
+                    owner==null && pinned?.id==w.id -> CoverSource.OWN
                 w.type==AccessibilityWindowInfo.TYPE_SYSTEM && (owner==null || owner=="android" ||
                     owner=="com.android.systemui") -> CoverSource.SYSTEM
                 else -> CoverSource.OTHER
@@ -200,8 +202,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         return CompareMask(Box(pane.left,pane.top,pane.right,pane.bottom),layers)
     }
 
+    internal fun compareWindowReadMask(site: Store, window: Int) =
+        compareMask(site,window).excludingRibbon(comparison?.pinnedRibbon())
+
     internal fun compareTarget(site: Store, window: Int, box: Box, field: String, action:ReadAction?=null) {
-        val mask=compareMask(site,window)
+        val mask=compareMask(site,window).excludingRibbon(comparison?.pinnedRibbon(),box)
         if (!mask.pane.contains(box)) throw CompareHold("请让${field}完整显示")
         mask.requireIsolated()
         if (site==Store.JD && action==ReadAction.DETAIL) mask.requireJdCard(box,field)
@@ -211,9 +216,19 @@ class PhoneAccessibilityService : AccessibilityService() {
         else mask.requireVisible(box,field)
     }
 
+    // The final cart-control rechecks used a full-display image even when the
+    // preceding observation was window-scoped. Keep the same fallback on old devices.
+    private suspend fun cartControlShot(site: Store, current: ComparePage, guard: () -> Unit,
+                                        beforeDisplay: suspend () -> Unit): CompareShot {
+        val pinned = comparison?.pinnedRibbon() != null && android.os.Build.VERSION.SDK_INT >= 34
+        return compareImage(site,current.window,guard,page=if (pinned) current else null,
+            cartRead=pinned,beforeDisplay=beforeDisplay)
+    }
+
     /** The coordinate comes only from two independent local cart observations. No model coordinates. */
     internal suspend fun openCartSpec(site: Store, prior: ComparePage, current: ComparePage,
-                                      row: SkuRow, guard: () -> Unit, onDispatch: () -> Unit): Boolean {
+                                      row: SkuRow, guard: () -> Unit, onDispatch: () -> Unit,
+                                      beforeDisplay: suspend () -> Unit): Boolean {
         if (row.summaryOnly) return false
         val arrow=row.arrow
         fun allowed(p: ComparePage) = p.pkg==site.pkg && p.identity==prior.identity && !p.blocked && !p.protected &&
@@ -223,7 +238,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             p.cells.none { c -> c.rect.overlaps(arrow) && (c.checked!=null ||
                 Regex("领券|优惠|明细|结算|支付|下单|删除|移除|全选|加购|购买|增加数量|减少数量|确认|保存|^[+＋−-]$").containsMatchIn(c.label)) }
         if (!allowed(current)) return false
-        val shot=compareImage(site,current.window,guard)
+        val shot=cartControlShot(site,current,guard,beforeDisplay)
         val image=shot.bitmap
         try {
             shot.mask.requireVisible(arrow,"灰色规格箭头")
@@ -242,12 +257,12 @@ class PhoneAccessibilityService : AccessibilityService() {
     /** Open only a cart row's title. Verification may read another frame, never send a second tap. */
     internal suspend fun openCartTitle(site: Store, prior: ComparePage, current: ComparePage,
                                        previous: SkuRow, row: SkuRow, guard: () -> Unit,
-                                       onDispatch: () -> Unit): Boolean {
+                                       onDispatch: () -> Unit, beforeDisplay: suspend () -> Unit): Boolean {
         guard()
         val title=CartTitleGuard.target(site,prior,current,previous,row) ?: return false
         compareTarget(site,current.window,title,"购物车商品名称")
         if (compareCovered(current.state,title)) return false
-        val shot=compareImage(site,current.window,guard)
+        val shot=cartControlShot(site,current,guard,beforeDisplay)
         val fresh=try {
             shot.mask.requireVisible(title,"购物车商品名称")
             shot.mask.row(row,current.width,current.height)
@@ -262,7 +277,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val bound=CartTitleGuard.target(site,current,last,row,fresh) ?: return false
         if (!bound.contains(Box(title.x,title.y,title.x+1,title.y+1)) || compareCovered(last.state,title)) return false
         val mask=compareMask(site,last.window)
-        mask.requireIsolated()
+        mask.excludingRibbon(comparison?.pinnedRibbon(),bound).requireIsolated()
         if (!mask.pane.contains(title) || !mask.pane.contains(bound)) return false
         mask.row(fresh,last.width,last.height)
         mask.requireVisible(title,"购物车商品名称")
@@ -271,7 +286,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     internal suspend fun checkCompareRow(site: Store, p: ComparePage, mark: CartMark, guard: ()->Unit,
-                                         onDispatch: () -> Unit): Boolean {
+                                         beforeDisplay: suspend () -> Unit, onDispatch: () -> Unit): Boolean {
         val box=mark.box
         val row=mark.row
         fun safe(page: ComparePage) = page.pkg==site.pkg && page.identity==p.identity && !page.sheet &&
@@ -282,7 +297,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             page.cells.none { it.rect.overlaps(box) && (it.checked==true ||
                 Regex("店铺|全选|全店|领券|结算|支付|下单|删除|移除|数量|购买|确认|保存").containsMatchIn(it.label)) }
         if (!safe(p)) return false
-        val shot=compareImage(site,p.window,guard)
+        val shot=cartControlShot(site,p,guard,beforeDisplay)
         val image=shot.bitmap
         try {
             shot.mask.requireVisible(box,"商品勾选框")
@@ -401,7 +416,8 @@ class PhoneAccessibilityService : AccessibilityService() {
                                       trace: (String) -> Unit = { android.util.Log.d("DPCompare",it) },
                                       page: ComparePage?=null, mode:ShotMode=ShotMode.AUTO,
                                       marker:CompareProbe.Marker?=null, buffers:WindowBufferPolicy?=null,
-                                      cartRead:Boolean=false, jdLanding:Box?=null): CompareShot =
+                                      cartRead:Boolean=false, jdLanding:Box?=null,
+                                      beforeDisplay:suspend ()->Unit={}): CompareShot =
         captureWithRetry(trace) { attempt ->
             val requested=when {
                 jdLanding!=null -> {
@@ -415,6 +431,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             chooseCompareShot(requested,
                 android.os.Build.VERSION.SDK_INT,trace) { chosen ->
+                val byWindow=chosen==ShotMode.WINDOW
+                if (!byWindow) beforeDisplay()
                 val wait=350-(android.os.SystemClock.elapsedRealtime()-lastScreenshotAt)
                 if (wait>0) delay(wait)
                 guard()
@@ -427,11 +445,11 @@ class PhoneAccessibilityService : AccessibilityService() {
                     if (fresh.protected) throw CompareHold("请先完成登录或验证")
                     if (fresh.window!=window || page!=null && page.identity!=fresh.identity) CompareForeground.switching()
                 }
-                fun mask()=compareMask(site,window).let { marker?.mask(it) ?: it }
+                fun mask()=if (byWindow && marker==null) compareWindowReadMask(site,window)
+                    else compareMask(site,window).let { marker?.mask(it) ?: it }
                 val before=mask()
                 before.requireIsolated()
                 val start=android.os.SystemClock.elapsedRealtime()
-                val byWindow=chosen==ShotMode.WINDOW
                 var image=try {
                     screenshotOnce(mutable=true,windowId=if (byWindow) window else null)
                 } catch (e:ScreenshotFailure) {

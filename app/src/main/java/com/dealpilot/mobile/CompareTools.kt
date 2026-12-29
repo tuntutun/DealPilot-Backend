@@ -100,7 +100,7 @@ internal interface ComparePort : ReplayPort {
 internal class CompareTools(
     private val service: PhoneAccessibilityService,
     private val check: () -> Unit,
-    private val hide: (Boolean) -> Unit,
+    hide: (Boolean) -> Unit,
     private val expect: (ExpectedEvent) -> Unit,
     private val block: (Store) -> Unit,
     private val trace: (String) -> Unit,
@@ -114,10 +114,23 @@ internal class CompareTools(
     private val query:()->String={ "" },
     private val homeRefresh:TaobaoHomeRefresh?=null,
     private val cartArrival:CartArrival?=null,
-    private val activePicker:()->Int?={ null }
+    private val activePicker:()->Int?={ null },
+    private val overlay:CompareWindow?=null
 ) : ComparePort, CartReadPort {
     private val bridge get() = (service.application as MobileApplication).controller.bridge
     private val buffers=WindowBufferPolicy()
+    private val ribbon=RibbonVisibility({ target ->
+        val pinned=overlay?.positionFor(target)==true
+        if (overlay!=null && !pinned) trace("overlay fallback=unavailable_or_obstructed")
+        pinned
+    }, { overlay?.restorePosition() }, hide)
+    private suspend fun clearDisplay() {
+        if (ribbon.hideForDisplay()) {
+            trace("overlay fallback=display")
+            delay(150)
+            check()
+        }
+    }
     private val coverWait=CoverWait(SystemClock::elapsedRealtime, {
         changes.awaitChange()
         check()
@@ -309,17 +322,17 @@ internal class CompareTools(
         val display=if (page==null) service.jdLandingDisplay(window) else null
         return coverWait.read({ service.compareMask(site,window) }) {
             beforeInteraction()
-            hide(true)
+            ribbon.prepare()
             val shot=try {
                 delay(120)
                 val raw=service.compareImage(site,window,check,trace,page,mode=ShotMode.WINDOW,jdLanding=display)
                 try {
-                    raw.copy(mask=raw.mask.union(service.compareMask(site,window)))
+                    raw.copy(mask=raw.mask.union(service.compareWindowReadMask(site,window)))
                 } catch (e:Throwable) {
                     raw.bitmap.recycle()
                     throw e
                 }
-            } finally { hide(false) }
+            } finally { ribbon.finish() }
             val taken=SystemClock.elapsedRealtime()
             try {
                 val (fresh,lines)=coroutineScope {
@@ -345,7 +358,7 @@ internal class CompareTools(
                 // A late tree can disprove the home hypothesis. Never expose
                 // image data for a detail, payment screen or protected window.
                 if (!JdSearchEvidence.canRead(fresh)) return@read JdSearchRead(fresh,false)
-                val mask=shot.mask.union(service.compareMask(site,window))
+                val mask=shot.mask.union(service.compareWindowReadMask(site,window))
                 val visible=mask.visible(lines)
                 val main=JdHomeSearch.hasNavigation(fresh,visible)
                 var rejected="none"
@@ -367,7 +380,7 @@ internal class CompareTools(
         if (fresh.label!=label.label || !fresh.rect.overlaps(label.rect) ||
             kotlin.math.abs(fresh.x-label.x)>old.width/50 || kotlin.math.abs(fresh.y-label.y)>old.height/80) return false
         beforeInteraction()
-        hide(true)
+        ribbon.prepare(fresh.rect)
         try {
             delay(80)
             val current=live(site).page
@@ -384,7 +397,7 @@ internal class CompareTools(
                     SystemClock.elapsedRealtime()+1000,window=current.window))
             }
             return sent
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
     }
 
     override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
@@ -406,7 +419,7 @@ internal class CompareTools(
         val fold=action.expand?.let { view.rebindFold(it) ?: return false }
         val box=fold?.rect ?: view.track(action.alternate)
         beforeInteraction()
-        hide(true)
+        ribbon.prepare(box)
         try {
             delay(80)
             val current=live(site).page
@@ -423,7 +436,7 @@ internal class CompareTools(
                 }
             }
             return swipePanel(site,p,box,action.forward)
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
     }
 
     private suspend fun swipePanel(site:Store,p:ComparePage,track:Box,forward:Boolean):Boolean {
@@ -460,7 +473,7 @@ internal class CompareTools(
             }
         }
         beforeInteraction()
-        hide(true)
+        ribbon.prepare(target)
         try {
             delay(80)
             val current=live(site).page
@@ -480,7 +493,7 @@ internal class CompareTools(
             return service.tapSearchPoint(point,check) {
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,now+800,window=p.window))
             }
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
     }
 
     override suspend fun searchHeader(site:Store,p:ComparePage,results:Boolean,q:String):ByteArray? {
@@ -518,7 +531,7 @@ internal class CompareTools(
         }
         val verified=SystemClock.elapsedRealtime()
         beforeInteraction()
-        hide(true)
+        ribbon.prepare(bound.region)
         try {
             delay(80)
             val fresh=live(site).page
@@ -540,7 +553,7 @@ internal class CompareTools(
                     box=bound.region,window=fresh.window,tap=bound.point))
                 trace("visual_search dispatched window="+fresh.window)
             }
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
     }
 
     override suspend fun searchEvidence(site:Store,p:ComparePage,bar:JSONObject):Boolean {
@@ -562,7 +575,7 @@ internal class CompareTools(
 
     override suspend fun leaveJdDetail(old:ComparePage, returning:JdSearchReturn) {
         beforeInteraction()
-        hide(true)
+        ribbon.prepare()
         try {
             delay(150)
             check()
@@ -570,7 +583,7 @@ internal class CompareTools(
             check()
             if (!JdSearchLanding.stillDetail(old,fresh))
                 throw CompareHold("京东页面已变化，请确认后继续","jd_detail_changed")
-            val physical=service.compareMask(Store.JD,fresh.window)
+            val physical=service.compareWindowReadMask(Store.JD,fresh.window)
             physical.requireIsolated()
             if (physical.layers.any { it.box.overlaps(Box(0,fresh.height/10,fresh.width,fresh.height*93/100)) })
                 throw CompareHold("请处理京东页面上方的浮窗后继续","jd_detail_covered")
@@ -582,7 +595,7 @@ internal class CompareTools(
                 throw CompareHold("请手动返回京东首页","jd_back_failed")
             }
             trace("jd_back from="+fresh.window)
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
         delay(530)
     }
 
@@ -665,7 +678,7 @@ internal class CompareTools(
             }
             proof
         } else null
-        hide(true)
+        ribbon.prepare(old.actionHit(op,n)?.area ?: n.box())
         var motion:CompareScroll?=null
         val success = try {
             delay(80)
@@ -838,7 +851,7 @@ internal class CompareTools(
             } else motion?.failedDispatch()
             trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched")
             dispatched
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
         // ObservedSearch waits for the next frame itself. Preserve the detail flow's timing.
         if (success && motion!=null && op==ReadAction.FORWARD && old.resultsHeader) {
             val since=SystemClock.uptimeMillis()
@@ -881,20 +894,20 @@ internal class CompareTools(
                 p.sheet!=now.sheet || p.isCartSurface()!=now.isCartSurface())
                 throw CompareHold("画面或所选商品变了，请确认后继续")
         }
-        hide(true)
+        ribbon.prepare()
         val shot=try {
             delay(150)
             val image=service.compareImage(store,p.window,check,trace,p,buffers=buffers,cartRead=cartRead,
-                mode=if (searchWindow) ShotMode.WINDOW else ShotMode.AUTO)
+                mode=if (searchWindow) ShotMode.WINDOW else ShotMode.AUTO,beforeDisplay=::clearDisplay)
             // A window screenshot can see through another overlay. Do not
             // advertise a covered visual control as a possible action.
             if (!searchWindow) image else try {
-                image.copy(mask=image.mask.union(service.compareMask(store,p.window)))
+                image.copy(mask=image.mask.union(service.compareWindowReadMask(store,p.window)))
             } catch (e:Throwable) {
                 image.bitmap.recycle()
                 throw e
             }
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
         val bitmap=shot.bitmap
         val mask=shot.mask
         try {
@@ -1101,7 +1114,7 @@ internal class CompareTools(
             return sent
         }
         beforeInteraction()
-        hide(true)
+        ribbon.prepare(sheet.add)
         val sent=try {
             delay(90)
             val snapshot=live(site)
@@ -1127,7 +1140,7 @@ internal class CompareTools(
         } catch (cover: CompareObstruction) {
             trace("add blocked "+cover.diagnostic())
             return false
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
         delay(850)
         return sent
     }
@@ -1140,18 +1153,18 @@ internal class CompareTools(
             else CartScan(target).accept(slice(site,p)) ?: return false
         if (read.selected!=0 || read.mark!=mark) return false
         beforeInteraction()
-        hide(true)
+        ribbon.prepare(mark.box)
         val sent=try {
             delay(100)
             val fresh=live(site).page
             if (p.identity!=fresh.identity || p.selected!=fresh.selected) return false
-            service.checkCompareRow(site,fresh,mark,check) {
+            service.checkCompareRow(site,fresh,mark,check,::clearDisplay) {
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+900,mark.box,window=p.window))
             }
         } catch (cover: CompareObstruction) {
             trace("check blocked "+cover.diagnostic())
             return false
-        } finally { hide(false) }
+        } finally { ribbon.finish() }
         delay(800)
         return sent
     }
@@ -1316,7 +1329,7 @@ internal class CompareTools(
             }
             first=false
             beforeInteraction()
-            hide(true)
+            ribbon.prepare(box)
             try {
                 delay(120)
                 val latest=cartObservation(site,"rebind")
@@ -1330,10 +1343,10 @@ internal class CompareTools(
                         region,window=screen.window))
                     trace((if (title) "sku_title" else "sku_arrow")+" frame="+latest.frame)
                 }
-                val opened=if (title) service.openCartTitle(site,screen,latest,frame.prior,item,check,onDispatch)
-                    else service.openCartSpec(site,screen,latest,item,check,onDispatch)
+                val opened=if (title) service.openCartTitle(site,screen,latest,frame.prior,item,check,onDispatch,::clearDisplay)
+                    else service.openCartSpec(site,screen,latest,item,check,onDispatch,::clearDisplay)
                 if (!opened) throw CompareHold(label+"入口已变化，请让该商品完整显示")
-            } finally { hide(false) }
+            } finally { ribbon.finish() }
         }
     }
 
