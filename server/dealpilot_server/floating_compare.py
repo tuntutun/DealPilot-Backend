@@ -25,6 +25,11 @@ def search_link_enabled():
     return os.environ.get('DP_SEARCH_LINK', '1') == '1'
 
 
+def row_read_enabled():
+    """DP_ROW_READ=0 makes the source cart open the spec sheet whenever an arrow is present."""
+    return os.environ.get('DP_ROW_READ', '1') == '1'
+
+
 def sheet_actions_enabled():
     """DP_SHEET_ACTIONS=0 returns the source sheet read to the local page scan without a release."""
     return os.environ.get('DP_SHEET_ACTIONS', '1') == '1'
@@ -321,6 +326,8 @@ class CompareSession:
                            popupPlan=int(self.destination == 'jd'))
             if self.cart_flow and self.observing and sheet_actions_enabled():
                 receipt.update(sheetActions=1)
+            if self.cart_flow and self.observing and row_read_enabled():
+                receipt.update(rowRead=1)
             if search_link_enabled():
                 receipt.update(searchLink=1)
         return receipt
@@ -615,7 +622,9 @@ class CompareSession:
                         if not (self.phase == 'selection' and not self.on_target or
                                 self.phase == 'panel' and self.on_target and self.plan):
                             return denied('order')
-                        data, prompt, schema = compare_observe.cart(data, store)
+                        data, prompt, schema = compare_observe.cart(
+                            data, store, row_read=not self.on_target and self.cart_flow and self.observing
+                            and row_read_enabled())
                     else:
                         number = data.get('id')
                         if (self.phase != 'panel' or not self.on_target or self.issued or type(number) is not int
@@ -840,7 +849,7 @@ class CompareSession:
             if row_only:
                 prompt = prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照').replace(
                     '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
-                prompt += (' 当前没有可操作的规格箭头。最后一图仅是同一商品行的已选摘要近照。'
+                prompt += (' 本轮没有打开规格窗。最后一图仅是同一商品行的已选摘要近照。'
                            '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
             if sheet:
                 prompt, schema = compare_observe.sheet_contract(prompt, schema, sheet)

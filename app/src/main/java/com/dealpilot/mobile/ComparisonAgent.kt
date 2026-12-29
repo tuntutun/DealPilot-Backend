@@ -79,6 +79,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             return ui.cartEvidence(site,status,page)
         }
         val rev=run.revision
+        val rowRead=run.rowRead && site!=target
         var issue="unclear"
         for (attempt in 1..2) {
             if (run.calls>=run.callLimit-1) break
@@ -86,7 +87,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             run.cartRead.focus=null
             val look=run.observeCurrent(page) {
                 val scene=ui.cartScene(site,page)
-                scene to model("cart_locate",scene.context(attempt),listOf(ui.encode(scene.photo)))
+                scene to model("cart_locate",scene.context(attempt,rowRead),listOf(ui.encode(scene.photo)))
             }
             if (look==null) {
                 issue="scroll"
@@ -98,7 +99,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
                 scene.window!=page.window || scene.site!=site)
                 throw CompareHold("购物车已切换，请重新核对","focus_stale")
             val action=output.optString("action")
-            val focus=scene.choice(output)
+            val focus=scene.choice(output,rowRead)
             log("cart_vision attempt=$attempt action=$action bound="+(focus!=null)+" frame="+page.frame)
             if (action=="STOP") throw CompareHold("请只勾选本次要比的一行商品","cart_multiple")
             if (focus!=null) {

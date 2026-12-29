@@ -130,6 +130,29 @@ class CartVisionTest {
         assertNull(flow.focus)
     }
 
+    @Test fun completeSummaryCanBeReadBesideAnArrowOnlyWhenTheServerOffersIt() {
+        val p=sampleCart(Store.TB,1)
+        val s=scene(p)
+        assertFalse(s.context(1).has("rowRead"))
+        assertTrue(s.context(1,true).getBoolean("rowRead"))
+        // Older servers still require the arrow to be opened.
+        assertNull(s.choice(resolve(s,true)))
+        val focus=requireNotNull(s.choice(resolve(s,true),rowRead=true))
+        assertTrue(focus.readOnly)
+        val row=focus.bind(1000,2000,p.cells) { arrow }
+        assertTrue(row.summaryOnly)
+        // The summary itself is the evidence box. The arrow is never a dispatch target.
+        assertNotEquals(arrow,row.arrow)
+        assertTrue(p.cells.any { it.rect==row.arrow && it.text.contains("EU42") })
+        // OPEN_SPEC still needs an arrow, and an elided summary is never read.
+        assertNotNull(s.choice(resolve(s),rowRead=true))
+        val elided=sampleCart(Store.TB,2,sku="曜石黑 EU42…")
+        val e=scene(elided)
+        val cells=e.context(1).getJSONArray("cells").objects()
+        val decision=resolve(e,true).put("spec",cells.last { it.getString("text").contains("EU42") }.getInt("id"))
+        assertNull(e.choice(decision,rowRead=true))
+    }
+
     @Test fun passiveCartMotionOnlyInvalidatesAnInFlightReadAndNeverHidesInput() = runBlocking {
         val run=CompareRun(Store.JD,Store.TB,CompareClock { 0 },emptyList(),0,true)
         run.replay=CartReplay("same",true,object:ReplayJournal {

@@ -14,10 +14,19 @@ def _positive(value, maximum):
     return type(value) is int and 1 <= value <= maximum
 
 
-def cart(data, store, target=None):
+ROW_READ_RULE = (
+    '已选规格摘要在图上完整可见时选 READ_ROW，即使右侧有灰色箭头也不必打开：须无省略号或截断、文字清晰，'
+    '且摘要本身已列出该商品各组规格的实际选中值。spec 取该摘要编号，kind 可以是 text 或 arrow。'
+    '摘要有省略、被截断、模糊、像是只列出部分规格或无法确认是否完整时，选 OPEN_SPEC 并取 kind=arrow 的编号；'
+    '没有可用箭头又读不全时选 REOBSERVE。')
+
+
+def cart(data, store, target=None, *, row_read=False):
     cells = data.get('cells')
-    if (set(data) != {'cells', 'attempt'} or not isinstance(cells, list) or len(cells) > 80
-            or not _positive(data['attempt'], 2)):
+    # rowRead: the phone can read a complete row summary even when an arrow is present.
+    keys = {'cells', 'attempt', 'rowRead'} if row_read and not target and 'rowRead' in data else {'cells', 'attempt'}
+    if (set(data) != keys or not isinstance(cells, list) or len(cells) > 80
+            or not _positive(data['attempt'], 2) or 'rowRead' in data and data['rowRead'] is not True):
         raise ValueError('cart observation')
     kinds = ('text', 'checked', 'arrow', 'unchecked') if target else ('text', 'checked', 'arrow')
     for i, c in enumerate(cells, 1):
@@ -40,10 +49,11 @@ def cart(data, store, target=None):
         'x、y 是相对图片千分位，文本可能有 OCR 错误或混入补贴标签。'
         'mark 取该商品的 checked 编号，绝不选店铺、全选或另一件。title 取该商品名称的主要文字编号。'
         'spec 取该商品已选规格摘要编号。件数由手机单独读取，不识别、不返回件数。'
-        '能从该行打开灰色规格箭头时选 OPEN_SPEC，并取 kind=arrow 的规格文字编号。'
-        '仅当没有可用箭头且图上可完整读到已选规格摘要时选 READ_ROW。'
+        + (ROW_READ_RULE if data.get('rowRead') is True else
+           '能从该行打开灰色规格箭头时选 OPEN_SPEC，并取 kind=arrow 的规格文字编号。'
+           '仅当没有可用箭头且图上可完整读到已选规格摘要时选 READ_ROW。') + (
         '无法确认或没有对应编号选 REOBSERVE，勾选多行商品或相互冲突选 STOP。这两种情况三个编号均填 0。'
-        '此轮只读，不返回坐标，不做购买决定。')
+        '此轮只读，不返回坐标，不做购买决定。'))
     number = dict(type='integer')
     schema = _object(action=_enum('OPEN_SPEC', 'READ_ROW', 'REOBSERVE', 'STOP'),
                      mark=number, title=number, spec=number)
@@ -203,7 +213,8 @@ def validate(stage, data, output, *, allow_plain=False):
             not all(_positive(i, len(cells)) for i in ids)
             or len(set(ids)) != 3 or cells[ids[0]-1]['kind'] != 'checked'
             or cells[ids[1]-1]['kind'] == 'checked'
-            or cells[ids[2]-1]['kind'] != ('arrow' if action == 'OPEN_SPEC' else 'text')):
+            or cells[ids[2]-1]['kind'] not in (('arrow',) if action == 'OPEN_SPEC' else
+                                                ('text', 'arrow') if data.get('rowRead') is True else ('text',))):
         raise ValueError('unbound row')
     return output
 

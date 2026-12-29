@@ -112,6 +112,9 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         private set
     var searchLink=false
         private set
+    /** The source cart may read a complete row summary without opening the spec sheet. */
+    var rowRead=false
+        private set
     val platformMemory=PlatformMemory()
     var platformPlan=false
     var popupPlan=false
@@ -169,6 +172,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         cartRead.scanPanels=panelScan
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
         cartRead.sheetActions=sheetActions
+        rowRead=cartFlow && cartVision && reply.optInt("rowRead")==1
         pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
