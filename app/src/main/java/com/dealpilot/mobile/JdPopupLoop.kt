@@ -66,6 +66,12 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
         if (before.window in run.dismissedAds) o.facts.add("CLOSE_ATTEMPTED")
         else if (close!=null && run.dismissedAds.size<2) o.add(DISMISS_AD,"AD_CLOSE")
         if (sku!=null) o.add(READ_SKU,"SKU_OPTIONS")
+        val coupon=if (run.couponClaim && candidate>0 && run.visit.detailSent && sku==null) before.find(ReadAction.CLAIM_COUPON) else null
+        if (run.couponClaim && before.window in run.claimedCoupons) o.facts.add("CLAIM_ATTEMPTED")
+        else if (coupon!=null) o.add(CLAIM_COUPON,"COUPON_CLAIM")
+        // Local only: what the popup says, so a later run log shows which popup this was.
+        log(site.code+"_popup labels="+evidence.labels.take(12).joinToString("|") { it.take(16) }.take(170)+
+            " coupon="+(coupon!=null))
         status("正在判断"+site.title+"弹窗")
         val tool=planner.plan(o,null)?.singleOrNull()
         val fresh=observe()
@@ -97,6 +103,25 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
                 if (run.dismissedAds.size>=2 || !run.dismissedAds.add(fresh.window)) pending()
                 status("正在关闭"+site.title+"广告")
                 val sent=ui.act(site,fresh,ReadAction.DISMISS_AD,live)
+                record(tool,if (sent) SENT else REJECTED)
+                page=observe()
+                val result=ComparePopup.evidence(page)
+                if (result==null) {
+                    record(tool,VERIFIED)
+                    return page
+                }
+                record(tool,if (result==after) UNCHANGED else CHANGED)
+            }
+            CLAIM_COUPON -> {
+                val live=coupon?.let { fresh.rebind(before,it,ReadAction.CLAIM_COUPON,"") }
+                if (live==null) {
+                    record(tool,CHANGED)
+                    return@repeat
+                }
+                if (fresh.window in run.claimedCoupons) pending()
+                status("正在领取"+site.title+"优惠券")
+                // At most one claim per window, even if the dispatch is interrupted.
+                val sent=try { ui.act(site,fresh,ReadAction.CLAIM_COUPON,live) } finally { run.claimedCoupons.add(fresh.window) }
                 record(tool,if (sent) SENT else REJECTED)
                 page=observe()
                 val result=ComparePopup.evidence(page)

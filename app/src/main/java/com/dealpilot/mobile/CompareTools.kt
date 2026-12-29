@@ -764,6 +764,7 @@ internal class CompareTools(
             }
             val field=when (op) {
                 ReadAction.DISMISS_AD -> "广告关闭按钮"
+                ReadAction.CLAIM_COUPON -> "优惠券领取按钮"
                 ReadAction.TYPE,ReadAction.FOCUS,ReadAction.IME,ReadAction.SEARCH -> "搜索框"
                 ReadAction.SUBMIT -> "搜索按钮"
                 ReadAction.HOME -> "${site.title}首页按钮"

@@ -25,6 +25,11 @@ def search_link_enabled():
     return os.environ.get('DP_SEARCH_LINK', '1') == '1'
 
 
+def coupon_claim_enabled():
+    """DP_COUPON_CLAIM=0 stops offering JD product-page coupon claims without a release."""
+    return os.environ.get('DP_COUPON_CLAIM', '1') == '1'
+
+
 def row_read_enabled():
     """DP_ROW_READ=0 makes the source cart open the spec sheet whenever an arrow is present."""
     return os.environ.get('DP_ROW_READ', '1') == '1'
@@ -330,6 +335,8 @@ class CompareSession:
                 receipt.update(rowRead=1)
             if search_link_enabled():
                 receipt.update(searchLink=1)
+            if self.destination == 'jd' and coupon_claim_enabled():
+                receipt.update(couponClaim=1)
         return receipt
 
     sheet_turns = 0
@@ -443,7 +450,8 @@ class CompareSession:
                     platformPlan=int(self.replay), platformCalls=self.platform_calls,
                     identityPlan=int(self.replay and self.destination == 'jd'),
                     popupPlan=int(self.replay and self.destination == 'jd'),
-                    searchLink=int(self.replay and search_link_enabled()))
+                    searchLink=int(self.replay and search_link_enabled()),
+                    couponClaim=int(self.replay and self.destination == 'jd' and coupon_claim_enabled()))
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -719,7 +727,9 @@ class CompareSession:
             elif platform:
                 turns = compare_platform.MAX_TURNS - self.platform_calls
                 if popup:
-                    data, count = compare_platform.popup_observation(data, turns, self.stage_limit(stage) - self.count)
+                    data, count = compare_platform.popup_observation(
+                        data, turns, self.stage_limit(stage) - self.count,
+                        coupon=self.destination == 'jd' and coupon_claim_enabled())
                     data['site'] = self.destination
                     prompt, schema = compare_platform.popup_contract(data)
                 else:

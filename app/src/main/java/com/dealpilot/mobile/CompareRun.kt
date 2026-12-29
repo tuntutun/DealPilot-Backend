@@ -121,6 +121,10 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var observedSku:SkuDialogKey?=null
     var identityPlan=false
     val dismissedAds=mutableSetOf<Int>()
+    /** JD product windows whose coupon popup was already claimed once (user asked for auto-claim). */
+    val claimedCoupons=mutableSetOf<Int>()
+    var couponClaim=false
+        private set
     var navigationPlan=false
     var reviewPlan=false
     var secondOpinion:ReviewOpinion?=null
@@ -178,6 +182,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
         searchLink=platformPlan && reply.optInt("searchLink")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
+        couponClaim=popupPlan && target==Store.JD && reply.optInt("couponClaim")==1
         identityPlan=target==Store.JD && toolPlan && reply.optInt("identityPlan")==1
         alignPlatformTurns(reply)
         reviewPlan=toolPlan && reply.optInt("reviewPlan")==1
