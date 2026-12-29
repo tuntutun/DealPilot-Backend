@@ -110,7 +110,7 @@ internal class CompareTools(
     private val waiting: (String) -> Unit = {},
     private val cartFlow:CartReadFlow=CartReadFlow(),
     private val awaitLaunchWindow:suspend ()->Unit={},
-    private val launchSent:()->Unit={},
+    private val launchSent:(SearchLaunch)->Unit={},
     private val query:()->String={ "" },
     private val homeRefresh:TaobaoHomeRefresh?=null,
     private val cartArrival:CartArrival?=null,
@@ -295,7 +295,7 @@ internal class CompareTools(
             val sentAt=SystemClock.elapsedRealtime()
             runCatching { owner.startActivity(i.addFlags(if (link!=null) android.content.Intent.FLAG_ACTIVITY_NEW_TASK else ShopLaunch.flags(searchHome))) }
                 .getOrElse { throw CompareHold("请打开"+store.title+"后继续") }
-            if (searchHome) launchSent()
+            if (searchHome) launchSent(if (link!=null) SearchLaunch.LINK else SearchLaunch.HOME)
             trace("launch dispatched ms="+(SystemClock.elapsedRealtime()-sentAt))
         }
         if (searchHome && SearchHandoffActivity.needed(store,android.os.Build.MANUFACTURER)) {

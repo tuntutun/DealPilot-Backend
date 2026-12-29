@@ -28,20 +28,23 @@ internal class ObservationPulse(private val wait:suspend (Long)->Unit = { delay(
     }
 }
 
+/** The last Intent actually sent, even if the foreground wait was interrupted. */
+internal enum class SearchLaunch { NONE, LINK, HOME }
+
 /** Survives a pause. A dispatched search is never repeated on resume. */
 internal class SearchProgress {
-    // New searches must actually reach a global home entry. A resumed editor
-    // or result from the previous app session cannot satisfy a new request.
+    // The home route must reach a global entry. A direct link instead binds
+    // its own results before any old editor or list can be used.
     var recoveryDone=false
     var observedAgain=false
-    var launchSent=false
-    /** A results link was tried once for this task; a failure falls back to the home search. */
-    var linkTried=false
+    var dispatched=SearchLaunch.NONE
+    val launchSent get()=dispatched!=SearchLaunch.NONE
+    val pendingLink get()=dispatched==SearchLaunch.LINK && !requireHome && !submitted
     var awaitingForeground=false
     // A system notification during the DP-to-shop handoff is not a completed
     // switch. LaunchForeground still has to prove the target before SEARCH.
     fun transientLaunch(eventPackage:String,owner:String?,host:String,source:Store,target:Store):Boolean {
-        if (!awaitingForeground || !requireHome || entrySent || types!=0 || submitted) return false
+        if (!awaitingForeground || entrySent || types!=0 || submitted) return false
         if (owner==host || owner==source.pkg || owner==target.pkg) return true
         return owner==null && eventPackage in setOf("android","com.android.systemui")
     }

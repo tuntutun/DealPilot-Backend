@@ -38,60 +38,76 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             run.step=CompareStep.CART_TARGET
             return
         }
-        if (!run.searchState.launchSent && openResultsLink()) {
-            run.step=CompareStep.SEARCH
-            return
-        }
-        status("正在打开"+target.title+"首页")
-        run.searchState.requireHome=true
-        if (!run.searchState.launchSent) {
-            run.searchState.awaitingForeground=true
-            try {
-                ui.launchSearchHome(target)
-                // The phone also records this at dispatch, before waiting for foreground.
-                run.searchState.launchSent=true
-            } finally { run.searchState.awaitingForeground=false }
-        }
-        else log("launch already dispatched, observing foreground")
+        val state=run.searchState
+        state.awaitingForeground=true
+        try {
+            if (!openResultsLink()) {
+                // Commit to the fallback before dispatch. A pause during either
+                // launch must not send the link or the home Intent a second time.
+                state.requireHome=true
+                if (state.dispatched!=SearchLaunch.HOME) {
+                    status("正在打开"+target.title+"首页")
+                    ui.launchSearchHome(target)
+                    state.dispatched=SearchLaunch.HOME
+                } else log("search_home resume observing foreground")
+            }
+        } finally { state.awaitingForeground=false }
         run.step=CompareStep.SEARCH
     }
 
-    /** Land on this query's results without the home page. Any doubt returns false
-     * before a submission is recorded, so the home search runs exactly as before. */
+    /** A dispatched link survives cancellation. Re-observe the shop on resume,
+     * keeping the same task and query but never reusing a previous frame. */
     private suspend fun openResultsLink():Boolean {
         val state=run.searchState
-        if (!run.searchLink || !run.platformPlan || state.linkTried) return false
+        if (!run.searchLink || !run.platformPlan || state.requireHome || state.dispatched==SearchLaunch.HOME) return false
         val query=product.evidence().getString("query")
-        val url=SearchLink.url(target,query) ?: return false
-        state.linkTried=true
-        status("正在打开"+target.title+"搜索结果")
-        state.requireHome=false
-        state.awaitingForeground=true
-        val sent=try { ui.launchSearchLink(target,url) } finally { state.awaitingForeground=false }
-        if (!sent) {
-            log("search_link fallback reason=unresolved")
-            return false
+        if (state.dispatched==SearchLaunch.LINK) {
+            status("正在核对"+target.title+"搜索结果")
+            log("search_link resume observing foreground")
+        } else {
+            val url=SearchLink.url(target,query) ?: return false
+            status("正在打开"+target.title+"搜索结果")
+            if (!ui.launchSearchLink(target,url)) {
+                log("search_link fallback reason=unresolved")
+                return false
+            }
+            // The phone also records this immediately after startActivity.
+            state.dispatched=SearchLaunch.LINK
         }
-        for (attempt in 1..6) {
-            val page=try { ui.next(target) } catch (e:CompareHold) {
-                if (e.restart || e.observation !in setOf("window_switch","tree_timeout","window_moving","frame_changed")) throw e
+        val limit=6
+        for (attempt in 1..limit) {
+            if (attempt>1) delay(400)
+            val raw=try { ui.next(target) } catch (e:CompareHold) {
+                if (attempt==limit || e.restart || e.observation !in setOf("window_switch","tree_timeout","window_moving","frame_changed")) throw e
                 log("search_link wait issue="+e.observation)
-                kotlinx.coroutines.delay(400)
                 continue
             }
-            if (SearchLink.landed(page,target,query)) {
-                // Same receipt as a verified submit; the loop then reads these results.
-                state.launchSent=true
-                state.submitted=true
-                run.platformMemory.submission=product
-                log("search_link landed attempt=$attempt window="+page.window)
-                return true
+            if (raw.pkg!=target.pkg || raw.protected || raw.blocked || raw.state.optBoolean("protectedShop"))
+                throw CompareHold("请先核对"+target.title+"的页面或验证提示","plan_protected")
+            if (raw.window<0 || !raw.state.optBoolean("screenReady")) {
+                if (attempt==limit) throw CompareHold("请回到"+target.title+"搜索结果后继续","window_switch")
+                continue
             }
-            if (attempt==6) log("search_link fallback reason=landing results="+page.resultsHeader+
-                " match="+page.resultQueryMatches(query)+" window="+page.window)
-            else kotlinx.coroutines.delay(400)
+            val page=if (ComparePopup.modal(raw)) session.resolveJdPopup(raw) else raw
+            val landing=SearchLink.landing(page,target,query)
+            log("search_link landing=$landing attempt=$attempt window="+page.window)
+            when (landing) {
+                SearchLink.Landing.WAIT -> continue
+                SearchLink.Landing.OTHER -> if (attempt==limit) {
+                    log("search_link fallback reason=landing results="+page.resultsHeader+
+                        " match="+page.resultQueryMatches(query)+" window="+page.window)
+                    return false
+                }
+                SearchLink.Landing.EXACT, SearchLink.Landing.VERIFY_HEADER -> {
+                    // Record only the submission. PlatformLoop checks a fresh
+                    // query or header crop before it can collect any cards.
+                    state.submitted=true
+                    run.platformMemory.submission=product
+                    return true
+                }
+            }
         }
-        return false
+        throw CompareHold(target.title+"搜索结果仍在加载，请稍后继续","search_unstable")
     }
 
     suspend fun executeStep():String? {

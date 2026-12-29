@@ -67,6 +67,129 @@ class CompareHarnessTest {
         }
     }
 
+    private val linkRoutes=listOf(Store.TB to Store.JD, Store.JD to Store.TB)
+
+    @Test fun dispatchedLinkResumesOnTheCurrentResultsWithoutOpeningHomeOrResubmitting()=runBlocking {
+        for ((from,to) in linkRoutes) for (title in listOf("X201","")) {
+            val phone=Replay(from,to).apply { planner=true; present=true; marked=true }
+            val (run,harness)=phone.harness("off",false)
+            phone.onLink={
+                // startActivity returned, but the foreground wait was interrupted.
+                run.searchState.dispatched=SearchLaunch.LINK
+                throw CompareHold("切换页面","interrupted")
+            }
+            harness.confirm(run)
+            try { harness.execute(); fail("expected pause after dispatch") }
+            catch (e:CompareHold) { assertEquals("interrupted",e.observation) }
+            assertEquals(CompareStep.OPEN,run.step)
+            assertTrue(run.searchState.pendingLink)
+            assertFalse(run.searchState.awaitingForeground)
+            assertNull(run.platformMemory.submission)
+            run.revision++
+            phone.scene="list"
+            phone.header=title
+            assertEquals("两边购物车已核对",harness.execute())
+            assertSame(run.brief,run.platformMemory.submission)
+            assertEquals(1,phone.links)
+            assertEquals(0,phone.searchLaunches)
+            assertEquals(if (title.isEmpty()) listOf(true) else emptyList(),phone.headers)
+            assertEquals(if (title.isEmpty()) listOf("selection","platform","rank","panel","cart_match")
+                else listOf("selection","rank","panel","cart_match"),phone.calls)
+            assertEquals(ReadAction.DETAIL,phone.actions.first())
+            assertEquals(0,phone.adds+phone.checks)
+        }
+    }
+
+    @Test fun staleOrUnresolvedLinkActuallyLaunchesHomeOnceEvenIfPausedAgain()=runBlocking {
+        for ((from,to) in linkRoutes) for (sent in listOf(true,false)) {
+            val phone=Replay(from,to).apply { planner=true; present=true; marked=true }
+            val (run,harness)=phone.harness("off",false)
+            phone.onLink={
+                phone.header="X201 Pro"
+                phone.scene="list"
+                sent
+            }
+            phone.onHome={
+                assertTrue(run.searchState.requireHome)
+                assertFalse(run.searchState.submitted)
+                assertNull(run.platformMemory.submission)
+                assertTrue(run.cards.isEmpty() && phone.actions.isEmpty() && phone.headers.isEmpty())
+                run.searchState.dispatched=SearchLaunch.HOME
+                phone.header=""
+                throw CompareHold("暂停","after_home")
+            }
+            harness.confirm(run)
+            try { harness.execute(); fail("expected home fallback") }
+            catch (e:CompareHold) { assertEquals("after_home",e.observation) }
+            run.revision++
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(1,phone.links)
+            assertEquals(1,phone.searchLaunches)
+            assertEquals(listOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT),phone.actions.take(3))
+        }
+    }
+
+    @Test fun freshLinkWaitsThroughWindowSwitchAndRechecksResultsAfterAnAd()=runBlocking {
+        for ((from,to) in linkRoutes) {
+            val phone=Replay(from,to).apply {
+                planner=true; present=true; marked=true; popups=true; cartVision=true
+                onLink={ scene="ad"; header="X201"; true }
+                beforeLanding={ throw CompareHold("应用切换","window_switch") }
+            }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(1,phone.links)
+            assertEquals(0,phone.searchLaunches)
+            assertEquals(ReadAction.DISMISS_AD,phone.actions.first())
+            assertEquals(1,phone.actions.count { it==ReadAction.DISMISS_AD })
+            assertFalse(phone.actions.any { it in setOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT) })
+            assertTrue(phone.calls.indexOf("popup")<phone.calls.indexOf("rank"))
+        }
+    }
+
+    @Test fun verificationDuringLinkLandingPausesAndResumesWithoutSendingAnotherIntent()=runBlocking {
+        for ((from,to) in linkRoutes) {
+            val phone=Replay(from,to).apply {
+                planner=true; present=true; marked=true
+                onLink={ scene="verification"; true }
+            }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            try { harness.execute(); fail("protected shop") }
+            catch (e:CompareHold) { assertEquals("plan_protected",e.observation) }
+            assertTrue(run.searchState.pendingLink)
+            assertTrue(run.cards.isEmpty() && phone.actions.isEmpty())
+            assertEquals(listOf("selection"),phone.calls)
+            run.revision++
+            phone.scene="list"
+            phone.header="X201"
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(1,phone.links)
+            assertEquals(0,phone.searchLaunches)
+        }
+    }
+
+    @Test fun anUnreadableLinkHeaderCannotAuthorizeReadingCards()=runBlocking {
+        for ((from,to) in linkRoutes) {
+            val phone=Replay(from,to).apply {
+                planner=true; present=true; marked=true; unavailableHeaders=2
+                onLink={ scene="list"; true }
+            }
+            val (run,harness)=phone.harness("off",false)
+            harness.confirm(run)
+            try { harness.execute(); fail("unverified results") }
+            catch (e:CompareHold) { assertEquals("header_unreadable",e.observation) }
+            assertTrue(run.cards.isEmpty() && phone.actions.isEmpty())
+            assertEquals(listOf("selection"),phone.calls)
+            assertEquals(0,phone.searchLaunches)
+            run.revision++
+            phone.header="X201"
+            assertEquals("两边购物车已核对",harness.execute())
+            assertEquals(1,phone.links)
+        }
+    }
+
     // 517a744707. The first frames were from another tab. Android rejected
     // OPEN_SEARCH before dispatch. A later scroll interrupted the last plan.
     @Test fun taobaoResumesAfterWindowSwitchWithNoModelTurnsLeft()=runBlocking {
@@ -283,6 +406,24 @@ class CompareHarnessTest {
     private class Replay(val orig: Store, val dest: Store, val empty: Boolean = false) : ComparePort {
         var scene = "source"
         var searchLaunches=0
+        var links=0
+        var onLink:(()->Boolean)?=null
+        var onHome:(()->Unit)?=null
+        var beforeLanding:(()->Unit)?=null
+        override suspend fun launchSearchLink(store:Store,url:String):Boolean {
+            assertEquals(dest,store)
+            assertEquals(SearchLink.url(dest,"X201"),url)
+            links++
+            return requireNotNull(onLink).invoke()
+        }
+        override suspend fun next(store:Store):ComparePage {
+            if (links>0) {
+                val first=beforeLanding
+                beforeLanding=null
+                first?.invoke()
+            }
+            return page(store)
+        }
         var launchLanding="home"
         var otherTabFrames=0
         var rejectEntry=false
@@ -336,6 +477,7 @@ class CompareHarnessTest {
             assertEquals(dest,store)
             searchLaunches++
             scene=launchLanding
+            onHome?.invoke()
         }
         var standard = false
         var replay = false
@@ -448,6 +590,7 @@ class CompareHarnessTest {
         override fun page(store: Store): ComparePage {
             frame++
             return when (scene) {
+                "verification" -> screen(store,frame,node("安全验证",120,420))
                 "sheet" -> if (anonymousSheet) screen(store,frame,node("2",470,440,50,54,true))
                     else screen(store,frame,node("X201运动鞋",60,330),node("跑鞋旗舰店",100,412),
                     node("颜色",45,504),node("曜石黑",120,600,270,80,true).put("selected",color),
@@ -734,6 +877,7 @@ class CompareHarnessTest {
             if (name=="start_compare" && replay) assertEquals("cartReplay",payload.getString("mode"))
             if (planner && name=="start_compare") return JSONObject().put("ok",true)
                 .put("toolPlan",1).put("platformPlan",1).put("platformCalls",0)
+                .put("searchLink",if (onLink!=null) 1 else 0)
                 .put("identityPlan",if (identityEnabled) 1 else 0)
                 .put("cartVision",if (cartVision) 1 else 0)
                 .put("skuVision",if (skuVision) 1 else 0)

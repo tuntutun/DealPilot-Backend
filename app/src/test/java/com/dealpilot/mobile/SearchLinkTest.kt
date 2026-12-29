@@ -1,5 +1,6 @@
 package com.dealpilot.mobile
 
+import com.dealpilot.mobile.SearchLink.Landing.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -41,11 +42,30 @@ class SearchLinkTest {
 
     @Test fun onlyAResultsPageForExactlyThisQueryCountsAsLanded() {
         val p=ComparePage(recordedSearchState("jd-results-091"),1)
-        assertTrue(SearchLink.landed(p,Store.JD,"小米手环"))
+        assertEquals(EXACT,SearchLink.landing(p,Store.JD,"小米手环"))
         // Another, older search restored by the app never counts.
-        assertFalse(SearchLink.landed(p,Store.JD,"小米"))
-        assertFalse(SearchLink.landed(p,Store.TB,"小米手环"))
-        assertFalse(SearchLink.landed(ComparePage(recordedSearchState("jd-home-045"),1),Store.JD,"小米手环"))
-        assertFalse(SearchLink.landed(sampleCart(Store.JD,1),Store.JD,"小米手环"))
+        assertEquals(OTHER,SearchLink.landing(p,Store.JD,"小米"))
+        assertEquals(WAIT,SearchLink.landing(p,Store.TB,"小米手环"))
+        assertEquals(OTHER,SearchLink.landing(ComparePage(recordedSearchState("jd-home-045"),1),Store.JD,"小米手环"))
+        assertEquals(OTHER,SearchLink.landing(sampleCart(Store.JD,1),Store.JD,"小米手环"))
+        val capped=ComparePage(recordedSearchState("jd-results-091").put("truncated",true),2)
+        assertEquals(EXACT,SearchLink.landing(capped,Store.JD,"小米手环"))
+    }
+
+    @Test fun bothStoresDistinguishLoadingFromEmptyResultsAndClippedQueries() {
+        for (site in listOf(Store.TB,Store.JD)) {
+            val query="Nike HV1488-300 44.5"
+            fun page(title:String,vararg extra:JSONObject)=screen(site,1,node("综合",40,190),
+                node("搜索栏内容 "+title,100,100,650),*extra)
+            fun classify(p:ComparePage)=SearchLink.landing(p,site,query)
+            fun empty()=node("无搜索结果",120,450)
+            assertEquals(WAIT,classify(page(query)))
+            assertEquals(EXACT,classify(page(query,empty())))
+            assertEquals(VERIFY_HEADER,classify(page("Nike HV1488-300…",empty())))
+            val capped=page("Nike HV1488-300…",empty()).state.put("truncated",true)
+            assertEquals(WAIT,classify(ComparePage(capped,2)))
+            assertEquals(OTHER,classify(page("Nike HV1488-301…",empty())))
+            assertEquals(WAIT,classify(page(query,empty(),node("",20,330,900,1100).put("className","Dialog"))))
+        }
     }
 }

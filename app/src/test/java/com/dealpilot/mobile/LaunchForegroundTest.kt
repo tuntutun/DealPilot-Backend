@@ -13,13 +13,34 @@ class LaunchForegroundTest {
             s.awaitingForeground=true
             assertTrue(wait("dp"))
             assertTrue(wait(from.pkg))
-            s.launchSent=true
+            s.dispatched=SearchLaunch.HOME
             assertTrue(wait(null))
             assertTrue(wait(to.pkg))
             assertFalse(wait("other.app"))
             assertFalse(wait(null,"other.app"))
             s.awaitingForeground=false
             assertFalse(wait("dp"))
+        }
+    }
+
+    @Test fun linkHandoffAllowsSystemTransitionsAndStationaryRefreshOnlyWhileObserving() {
+        for ((from,to) in listOf(Store.TB to Store.JD, Store.JD to Store.TB)) {
+            val s=SearchProgress().apply { awaitingForeground=true; dispatched=SearchLaunch.LINK }
+            fun window(owner:String?,event:String="android")=s.transientLaunch(event,owner,"dp",from,to)
+            fun refresh(dy:Int=0,input:Boolean=false,active:Boolean=true)=
+                s.stationaryRefresh(CompareStep.OPEN,to,0,dy,input) { active }
+            assertTrue(window(from.pkg))
+            assertTrue(window(null,"com.android.systemui"))
+            assertTrue(window(to.pkg))
+            assertFalse(window("other.app"))
+            assertFalse(window(null,"other.app"))
+            assertTrue(refresh())
+            assertFalse(refresh(input=true))
+            assertFalse(refresh(active=false))
+            assertFalse(refresh(dy=120))
+            s.awaitingForeground=false
+            assertFalse(window(null))
+            assertFalse(refresh())
         }
     }
 

@@ -192,7 +192,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
             return
         }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==Store.TB && r.current==site &&
-            r.target==site && r.platformPlan && r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) && r.searchState.launchSent &&
+            r.target==site && r.platformPlan && r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) &&
+            r.searchState.dispatched==SearchLaunch.HOME &&
             r.searchState.requireHome && !r.searchState.entrySent && !r.searchState.submitted && r.searchState.types==0 &&
             (expected==null || expected?.home==true || expected?.type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) &&
             phone.compareSafety.current(r)==null && r.searchState.arrival.taobao.defer(e.windowId,
@@ -714,7 +715,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
         },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,overlay=window,
             activePicker={ r.visit.picker?.window.takeIf { r.panelScan } },homeRefresh=r.searchState.arrival.taobao,cartArrival=r.replay?.cartArrival,
-            awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.launchSent=true },query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
+            awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.dispatched=it },
+            query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
                 if (message.isNotEmpty()) r.event("waiting",message)
