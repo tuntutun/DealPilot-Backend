@@ -1281,6 +1281,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (hidden || !allowed()) { window.hide(); return }
         val r = active
         val done = last
+        var saving: CompareSavings? = null
         val actions = mutableListOf<Pair<String,String>>()
         val pending = prefs.getString("pending","").orEmpty()
         val title = when {
@@ -1339,10 +1340,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 actions += "history" to "回 DP 看详情"
                 actions += "adjust" to "再比一单"
                 val now=System.currentTimeMillis()
-                val difference=(done.first?.cents ?: 0L)-(done.second?.cents ?: 0L)
-                val lead=if (done.exact(now) && difference!=0L)
-                    (if (difference>0) done.target else done.source).title+"便宜 ¥"+CompareResult.money(kotlin.math.abs(difference))
-                    else if (done.first!=null && done.second!=null) done.headline(now) else finishNote
+                saving=CompareSavings.from(done,now)
+                val lead=saving?.headline ?: if (done.first!=null && done.second!=null) done.headline(now) else finishNote
                 listOf(lead,done.secondOpinion?.note.orEmpty(),done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
                     done.replay?.status().orEmpty(),"任务 "+done.id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
             }
@@ -1375,8 +1374,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
             done != null -> "结果"
             else -> "比价"
         }
-        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,r?.source ?: done?.source,r?.target ?: done?.target,
-                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) })) {
+        // The idle card only previews the direction. start() still checks both apps on tap.
+        val preview = if (actions.any { it.first=="read" || it.first=="begin" }) phone.compareStore() else null
+        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,
+                r?.source ?: done?.source ?: preview, r?.target ?: done?.target ?: preview?.let(::target),
+                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) },saving)) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
             if (r != null && r.pause.isEmpty()) hold("悬浮窗已关闭，请重新开启后继续")
