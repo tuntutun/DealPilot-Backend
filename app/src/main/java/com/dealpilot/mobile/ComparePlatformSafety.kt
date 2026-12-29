@@ -8,7 +8,7 @@ internal enum class ComparePlatformStop(val code:String, val hint:String) {
 
     fun rejectLanding(r:CompareRun) {
         if (r.current==Store.JD && r.candidate!=null && (r.step==CompareStep.NEXT || r.step==CompareStep.PANEL))
-            r.visit.block()
+            if (this==VERIFY) r.visit.blockForCheck() else r.visit.block()
     }
 
     // A scroll/timeout can win the event race by a few milliseconds. Correct

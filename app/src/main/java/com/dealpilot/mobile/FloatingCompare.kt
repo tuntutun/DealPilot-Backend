@@ -880,7 +880,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         if (e.observation.isNotEmpty()) trace(r,"hold "+e.observation)
                         shotReason=e.observation.substringBefore(' ').ifEmpty { "hold" }
                         if (r.candidate!=null && r.step in setOf(CompareStep.NEXT,CompareStep.PANEL) &&
-                            (e.hint.contains("登录") || e.hint.contains("验证"))) r.visit.block()
+                            (e.hint.contains("登录") || e.hint.contains("验证")))
+                            if (e.hint.contains("验证") && !e.hint.contains("登录")) r.visit.blockForCheck() else r.visit.block()
                         if (e.restart) r.cartRead.clear()
                         if (r.step == CompareStep.READ && e.hint.contains("变化") ||
                             r.step == CompareStep.CART_SOURCE_TOTAL && e.restart) needsRestart = true

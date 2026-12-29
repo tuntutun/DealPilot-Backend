@@ -562,10 +562,31 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         throw CompareHold("这件商品的规格入口还没确认，请停在本件详情后继续","entry_unresolved")
     }
 
+    /** Run d82fade8: JD asked for a check right after the candidate tap; the user passed it and the
+     * product page was open, yet the run kept refusing. Never tap again here. If the product page is
+     * now in front, continue read-only (the entry check still verifies it is this product); if the
+     * results list is in front instead, move on to the next candidate. */
+    private suspend fun resumeAfterCheck(tag:String) {
+        val visit=run.visit
+        if (target!=Store.JD || !visit.checkBlocked || !visit.detailSent || visit.panelSent) return
+        val page=ui.page(target)
+        if (page.pkg!=target.pkg || page.protected || page.blocked) return
+        when {
+            page.detail && !page.sheet && !page.isCartSurface() && !page.resultsHeader -> {
+                if (visit.passedCheck()) log("visit_resumed after_check $tag window="+page.window)
+            }
+            page.resultsHeader || page.listings().isNotEmpty() -> {
+                log("visit_skipped after_check $tag")
+                throw CompareNext("安全验证后没有进入这件商品，已跳到下一件")
+            }
+        }
+    }
+
     private suspend fun openCandidate(wanted:Listing) {
         val visit=run.visit
         val id=requireNotNull(run.candidate).getInt("id")
         val tag="id=$id rank="+(run.index+1)
+        if (visit.blocked) resumeAfterCheck(tag)
         visit.guard()
         val resuming=visit.detailSent
         visit.picker?.let { session ->

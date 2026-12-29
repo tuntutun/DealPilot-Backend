@@ -101,9 +101,16 @@ class CandidateVisitTest {
         }
 
         // Recreate the platform agent after each pause. Only the run survives.
+        var skips=0
         suspend fun nextStep() {
             task.pause=""
-            val session=ComparisonSession(task,this,{ fn,request ->
+            val session=ComparisonSession(task,this,serve@{ fn,request ->
+                if (fn=="compare_control") {
+                    assertEquals("skip",request.getString("action"))
+                    skips++
+                    return@serve JSONObject().put("protocol",2).put("ok",true).put("task",task.id)
+                        .put("revision",task.revision).put("calls",task.calls)
+                }
                 assertEquals("compare_vision",fn)
                 assertEquals("popup",request.getString("stage"))
                 assertEquals(0,request.getJSONArray("crops").length())
@@ -170,7 +177,8 @@ class CandidateVisitTest {
     }
 
     @Test fun b57e300bccBlockedCandidateStaysBlockedAfterUserReturnsToResults() = runBlocking {
-        for (activity in listOf("VideoLiveRoomActivity","JDRiskHandleActivity")) {
+        // A passed 安全验证 is no longer a permanent block (run d82fade8, tests below).
+        for (activity in listOf("VideoLiveRoomActivity")) {
             val phone=Phone(Store.JD,ReadAction.DETAIL)
             phone.interrupted()
             val safety=ComparePlatformSafety()
@@ -185,6 +193,48 @@ class CandidateVisitTest {
             assertEquals(listOf(ReadAction.DETAIL),phone.actions)
             assertEquals(1,phone.events.count { it.startsWith("candidate_dispatch id=7 rank=1 op=detail") })
         }
+    }
+
+    private suspend fun passedCheck(scene:Scene):Phone {
+        val phone=Phone(Store.JD,ReadAction.DETAIL,"男子运动训练篮球鞋 IM4136-501 43","超级店运动官方旗舰店")
+        phone.visibleTitle="篮球鞋新款 IM4136 501"
+        phone.visibleShop="运动官方旗舰店"
+        phone.interrupted()
+        val safety=ComparePlatformSafety()
+        requireNotNull(safety.changed(Store.JD.pkg,"JDRiskHandleActivity")).rejectLanding(phone.task)
+        assertTrue(phone.task.visit.checkBlocked)
+        // The user passed the check; resume is only offered once JD is back on a shopping page.
+        safety.changed(Store.JD.pkg,if (scene==Scene.DETAIL) "ProductDetailActivity" else "ProductListActivity")
+        assertNull(safety.current(Store.JD))
+        phone.scene=scene
+        return phone
+    }
+
+    @Test fun d82fade8PassedCheckOnTheProductPageContinuesWithoutTappingTheCardAgain() = runBlocking {
+        val phone=passedCheck(Scene.DETAIL)
+        phone.nextStep()
+        assertEquals(CompareStep.PANEL,phone.task.step)
+        assertEquals(listOf(ReadAction.DETAIL,ReadAction.PANEL),phone.actions)
+        assertEquals(1,phone.events.count { it.startsWith("candidate_dispatch id=7 rank=1 op=detail") })
+        assertTrue(phone.events.any { it.startsWith("visit_resumed after_check id=7") })
+        assertEquals(0,phone.skips)
+    }
+
+    @Test fun d82fade8PassedCheckBackOnTheListMovesToTheNextCandidate() = runBlocking {
+        for (scene in listOf(Scene.LIST,Scene.MOVED)) {
+            val phone=passedCheck(scene)
+            phone.nextStep()
+            assertEquals(1,phone.skips)
+            assertEquals(1,phone.task.index)
+            assertEquals(listOf(ReadAction.DETAIL),phone.actions)
+            assertTrue(phone.events.any { it.startsWith("visit_skipped after_check id=7") })
+        }
+    }
+
+    @Test fun d82fade8AnOpenSheetAfterTheCheckStaysBlocked() = runBlocking {
+        val phone=passedCheck(Scene.SHEET)
+        assertEquals("visit_blocked",phone.resumeAndHold().observation)
+        assertEquals(listOf(ReadAction.DETAIL),phone.actions)
     }
 
     @Test fun interruptedDetailOrPanelCanOnlyResumeByReadingTheMatchingSheet() = runBlocking {

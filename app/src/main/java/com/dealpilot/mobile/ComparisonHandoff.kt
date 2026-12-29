@@ -50,9 +50,25 @@ internal class CandidateVisit {
     var moves=0
     var picker:PickerSession?=null
     var soughtSpecs=false
+    /** Set only when a platform check (JD 安全验证) interrupted this candidate's own tap. */
+    var checkBlocked=false
+        private set
     fun block() {
         cancelLanding()
         blocked=true
+        checkBlocked=false
+    }
+    fun blockForCheck() {
+        block()
+        checkBlocked=true
+    }
+    /** After the user passed the check: allow a read-only continuation of the tap already sent.
+     * Never a permission to tap again; a block for any other reason stays. */
+    fun passedCheck():Boolean {
+        if (!blocked || !checkBlocked || !detailSent || panelSent) return false
+        blocked=false
+        checkBlocked=false
+        return true
     }
     fun reset() {
         cancelLanding()
@@ -60,6 +76,7 @@ internal class CandidateVisit {
         detailSent=false
         panelSent=false
         blocked=false
+        checkBlocked=false
         moves=0
         picker=null
         soughtSpecs=false
