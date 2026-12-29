@@ -19,6 +19,8 @@ internal sealed class SheetStep {
     /** Leave the sheet without a selection; the caller identifies it as before. */
     object Fallback:SheetStep()
     data class Stop(val hint:String, val code:String):SheetStep()
+    /** Row read only: the model asked to open the row's own spec arrow. */
+    object OpenSheet:SheetStep()
 }
 internal const val MAX_SHEET_SCROLLS=2
 internal const val MAX_SHEET_WAITS=2
@@ -48,6 +50,8 @@ internal class CartReadFlow(private val target:Store?=null) {
     var judge:(suspend (CartEvidence, List<String>) -> SheetStep)?=null
     var pause:suspend (Long)->Unit={ kotlinx.coroutines.delay(it) }
     val judging get()=sheetActions && judge!=null
+    /** Admitted by the server (rowRead=1): the model judges the row before any sheet is opened. */
+    var rowJudge:(suspend (CartEvidence, List<String>) -> SheetStep)?=null
     fun scanArea(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds
     /** The cart window in which the reader tapped the current row's spec arrow. */
     fun visitOrigin(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.frame?.page?.window
@@ -104,7 +108,7 @@ internal class CartReadFlow(private val target:Store?=null) {
                 }
                 when (val step=ask(evidence(pages),choices)) {
                     is SheetStep.Done -> { active.selection=step.selection; break }
-                    SheetStep.Fallback -> break
+                    SheetStep.Fallback, SheetStep.OpenSheet -> break
                     is SheetStep.Stop -> throw CompareHold(step.hint,step.code)
                     SheetStep.Scroll -> {
                         if (scrolls>=MAX_SHEET_SCROLLS) throw CompareHold("规格面板太长，请手动核对已选规格后继续","sheet_scroll_limit")
@@ -147,8 +151,25 @@ internal class CartReadFlow(private val target:Store?=null) {
             val fresh=ui.stableRow(site,frame.row)
             if (!frame.row.sameProduct(fresh.row) || !fresh.row.summaryOnly || fresh.photo.isEmpty())
                 throw CompareHold("已选摘要正在变化，请重新核对","row_changed",true)
-            return CartEvidence(frame.row,frame.photo,fresh.photo,listOf(frame.row.sku),
+            val seen=CartEvidence(frame.row,frame.photo,fresh.photo,listOf(frame.row.sku),
                 listOf(fresh.row.sku),frame.titles)
+            val ask=rowJudge ?: return seen
+            val chosen=requireNotNull(focused(site))
+            val choices=buildList { add("DONE"); if (chosen.openable) add("OPEN_SPEC"); add("UNCLEAR") }
+            when (val step=ask(seen,choices)) {
+                is SheetStep.Done -> return seen.copy(selection=step.selection)
+                is SheetStep.Stop -> throw CompareHold(step.hint,step.code)
+                SheetStep.OpenSheet -> {
+                    if (!chosen.openable) throw CompareHold("这一行没有可点开的规格，请核对后继续","row_unclear")
+                    // Rebind from a fresh frame; the arrow box comes only from local evidence.
+                    focus=chosen.copy(readOnly=false)
+                    val opened=ui.stableRow(site,null,entry)
+                    if (opened.row.summaryOnly || !frame.row.sameProduct(opened.row))
+                        throw CompareHold("勾选的商品、规格或件数已变化，请重新核对","row_changed",true)
+                    frame=opened
+                }
+                else -> return seen
+            }
         }
         // Source evidence is always the selected row and its own options sheet.
         // Only a target-cart verification may need to disambiguate a truncated title.

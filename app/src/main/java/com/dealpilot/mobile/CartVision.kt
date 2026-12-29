@@ -54,8 +54,9 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
         if (mark.checked!=true || title.checked!=null || spec.cell.checked!=null ||
             title==spec.cell || !read && spec.arrow==null || read && spec.arrow!=null && !rowRead ||
             !CartFocus.plausible(title,spec.cell,mark,w) || !CartSku.specLine(spec.cell,w,h)) return null
-        if (read && (spec.cell.text.contains("…") || spec.cell.text.contains(".."))) return null
-        return CartFocus(site,window,title.text,spec.cell.text,read)
+        // Without an arrow nothing can be opened later, so an elided summary is never read.
+        if (read && spec.arrow==null && (spec.cell.text.contains("…") || spec.cell.text.contains(".."))) return null
+        return CartFocus(site,window,title.text,spec.cell.text,read,openable=spec.arrow!=null)
     }
 
     companion object {
@@ -137,7 +138,7 @@ internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,v
 /** Rebind the model's semantic choice from fresh evidence, including after a scroll.
  * Don't cache the old position, a bitmap or a price. */
 internal data class CartFocus(val site:Store, val window:Int, val title:String, val summary:String,
-                              val readOnly:Boolean) {
+                              val readOnly:Boolean, val openable:Boolean=false) {
     companion object {
         fun plausible(name:Cell,spec:Cell,mark:Cell,w:Int):Boolean =
             name.text.count { it.isLetterOrDigit() }>=2 && name.rect.left>w/5 && spec.y>name.y &&

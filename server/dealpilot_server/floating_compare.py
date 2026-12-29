@@ -295,7 +295,7 @@ class CompareSession:
         self.replay = mode == 'cartReplay'
         self.observing = self.replay and (bool(instance) or req.get('observeCart') is True)
         self.retry_row = None
-        self.sheet_turns = 0
+        self.sheet_turns = self.row_turns = 0
         self.add, self.check = req.get('add', 'off'), req.get('check', False)
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
@@ -333,6 +333,7 @@ class CompareSession:
         return receipt
 
     sheet_turns = 0
+    row_turns = 0
 
     @property
     def call_limit(self):
@@ -423,7 +424,7 @@ class CompareSession:
         self.deadline += now - self.paused
         self.on_target = False
         self.paused = self.retry_row = self.source_selection = None
-        self.sheet_turns = 0
+        self.sheet_turns = self.row_turns = 0
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
         self.add, self.check = 'off', False
@@ -505,7 +506,7 @@ class CompareSession:
             self.looked = set()
             self.navigation = self.checked_cart = None
             self.retry_row = None
-            self.sheet_turns = 0
+            self.sheet_turns = self.row_turns = 0
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
@@ -767,6 +768,17 @@ class CompareSession:
                 if self.sheet_turns >= compare_observe.MAX_SHEET_TURNS:
                     choices = [c for c in choices if c not in ('SCROLL', 'WAIT')]
                 sheet = tuple(choices)
+            row = None
+            if stage == 'selection' and 'rowActions' in data:
+                # Read from the source row first; only the model asks to open its own arrow.
+                choices = data.get('rowChoices')
+                if (data['rowActions'] is not True or not row_only or not self.cart_mode or not self.observing
+                        or not vision or has_detail or not row_read_enabled() or not isinstance(choices, list)
+                        or 'DONE' not in choices or len(set(choices)) != len(choices)
+                        or any(c not in compare_observe.ROW_ACTIONS for c in choices)
+                        or self.row_turns >= compare_observe.MAX_ROW_TURNS):
+                    return denied('selection')
+                row = tuple(choices)
             if stage == 'rank':
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
@@ -853,6 +865,8 @@ class CompareSession:
                            '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
             if sheet:
                 prompt, schema = compare_observe.sheet_contract(prompt, schema, sheet)
+            if row:
+                prompt, schema = compare_observe.row_contract(prompt, schema, row)
             if vision and stage == 'panel':
                 prompt, schema = compare_observe.panel_contract(prompt, schema, correction)
                 if data.get('optionsChanged') is True:
@@ -961,6 +975,12 @@ class CompareSession:
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
+                            if row:
+                                step, why = compare_observe.row_action(output, row)
+                                if step != 'DONE':
+                                    self.row_turns += 1
+                                    return dict(self._receipt(), requestId=key, providerMs=provider_ms,
+                                                result=dict(rowAction=step, rowReason=why))
                             if sheet:
                                 step, why = compare_observe.sheet_action(output, sheet)
                                 if step != 'DONE':
@@ -1013,7 +1033,7 @@ class CompareSession:
                     except json.JSONDecodeError:
                         issue = 'invalid_json'
                     except (KeyError, TypeError, ValueError) as exc:
-                        issue = {'invalid action': 'action', 'invalid sheet action': 'sheet_action',
+                        issue = {'invalid action': 'action', 'invalid sheet action': 'sheet_action', 'invalid row action': 'row_action',
                                  'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
                                  'invalid dimensions': 'dimensions', 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')

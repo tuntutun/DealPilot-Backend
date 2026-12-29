@@ -144,13 +144,17 @@ class CartVisionTest {
         // The summary itself is the evidence box. The arrow is never a dispatch target.
         assertNotEquals(arrow,row.arrow)
         assertTrue(p.cells.any { it.rect==row.arrow && it.text.contains("EU42") })
-        // OPEN_SPEC still needs an arrow, and an elided summary is never read.
+        assertTrue(focus.openable)
+        // OPEN_SPEC still needs an arrow.
         assertNotNull(s.choice(resolve(s),rowRead=true))
+        // An elided summary may be tried only while its arrow can still be opened afterwards.
         val elided=sampleCart(Store.TB,2,sku="曜石黑 EU42…")
-        val e=scene(elided)
-        val cells=e.context(1).getJSONArray("cells").objects()
-        val decision=resolve(e,true).put("spec",cells.last { it.getString("text").contains("EU42") }.getInt("id"))
-        assertNull(e.choice(decision,rowRead=true))
+        for ((hasArrow,read) in listOf(true to true,false to false)) {
+            val e=scene(elided,hasArrow)
+            val cells=e.context(1).getJSONArray("cells").objects()
+            val decision=resolve(e,true).put("spec",cells.last { it.getString("text").contains("EU42") }.getInt("id"))
+            assertEquals(read,e.choice(decision,rowRead=true)!=null)
+        }
     }
 
     @Test fun passiveCartMotionOnlyInvalidatesAnInFlightReadAndNeverHidesInput() = runBlocking {

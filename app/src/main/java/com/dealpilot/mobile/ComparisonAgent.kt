@@ -180,6 +180,28 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         }
     }
 
+    /** One selection turn on the source row before any sheet is opened. Only DONE is a selection. */
+    protected suspend fun judgeRow(evidence:CartEvidence, choices:List<String>):SheetStep {
+        run.reference=ui.encode(evidence.rowPhoto)
+        val context=cartContext(evidence).put("rowActions",true).put("rowChoices",JSONArray(choices))
+        status("正在看"+source.title+"购物车行内规格 · 底部结算"+evidence.row.qty+"件")
+        val decision=turn("selection",context,listOf(run.reference)+panelImages(evidence),null)
+        if (decision.readAgain) {
+            log("row_action fallback")
+            return SheetStep.Fallback
+        }
+        val result=decision.result
+        val action=result.optString("rowAction")
+        log("row_action action="+action.ifBlank { "DONE" }+" choices="+choices.joinToString("/")+
+            " reason="+result.optString("rowReason").take(60))
+        return when (action) {
+            "" -> SheetStep.Done(result)
+            "OPEN_SPEC" -> if ("OPEN_SPEC" in choices) SheetStep.OpenSheet
+                else SheetStep.Stop("没能从购物车行读清已选规格，请核对后继续","row_unclear")
+            else -> SheetStep.Stop("没能从购物车行读清已选规格，请核对后继续","row_unclear")
+        }
+    }
+
     protected fun panelImages(evidence:CartEvidence)=
         evidence.panelPhotos.ifEmpty { listOf(evidence.sheetPhoto) }.map(ui::encode)
 

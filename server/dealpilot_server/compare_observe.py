@@ -15,10 +15,9 @@ def _positive(value, maximum):
 
 
 ROW_READ_RULE = (
-    '已选规格摘要在图上完整可见时选 READ_ROW，即使右侧有灰色箭头也不必打开：须无省略号或截断、文字清晰，'
-    '且摘要本身已列出该商品各组规格的实际选中值。spec 取该摘要编号，kind 可以是 text 或 arrow。'
-    '摘要有省略、被截断、模糊、像是只列出部分规格或无法确认是否完整时，选 OPEN_SPEC 并取 kind=arrow 的编号；'
-    '没有可用箭头又读不全时选 REOBSERVE。')
+    '你来决定先怎么读规格：觉得这一行的已选规格摘要可能已经够用，就选 READ_ROW（右侧有灰色箭头也可以，'
+    'spec 取该摘要编号）；手机会先单独拍这一行给你看，那时觉得不够仍可改为点开规格窗。'
+    '一眼就能看出需要点开才能读清时，选 OPEN_SPEC 并取 kind=arrow 的编号。')
 
 
 def cart(data, store, target=None, *, row_read=False):
@@ -236,6 +235,8 @@ def panel_pages(prompt, stage, count):
 
 
 SHEET_ACTIONS = ('DONE', 'SCROLL', 'WAIT', 'NOT_SHEET', 'UNCLEAR')
+ROW_ACTIONS = ('DONE', 'OPEN_SPEC', 'UNCLEAR')
+MAX_ROW_TURNS = 2
 MAX_SHEET_TURNS = 4
 
 
@@ -261,6 +262,34 @@ def sheet_contract(prompt, schema, choices):
     props = dict(schema['properties'], sheetAction=dict(type='string', enum=allowed),
                  sheetReason=dict(type='string', maxLength=80))
     return prompt, _object(**props)
+
+
+def row_contract(prompt, schema, choices):
+    """The source cart row before any sheet is opened: the model judges whether it is enough.
+
+    The phone only opens the row's own spec arrow on OPEN_SPEC. Nothing but DONE is a selection.
+    """
+    allowed = [a for a in ROW_ACTIONS if a in choices]
+    prompt += (' 规格窗还没有打开。先判断这一行够不够，填 rowAction：'
+               'DONE=仅凭这一行已能确定该商品当前选中的规格，并照常填写结果；'
+               'OPEN_SPEC=需要点开规格窗再看，例如摘要可能不全、被省略或看不清；'
+               'UNCLEAR=这一行本身有矛盾或不是勾选的那件商品。'
+               'rowReason 用一句话写出依据。非 DONE 时其余字段照常填写，但不会被采用。')
+    if 'OPEN_SPEC' not in allowed:
+        prompt += ' 这一行没有可点开的规格箭头，读不清就选 UNCLEAR。'
+    props = dict(schema['properties'], rowAction=dict(type='string', enum=allowed),
+                 rowReason=dict(type='string', maxLength=80))
+    return prompt, _object(**props)
+
+
+def row_action(output, choices):
+    if not isinstance(output, dict):
+        raise ValueError('invalid row action')
+    action = output.pop('rowAction', None)
+    reason = output.pop('rowReason', '')
+    if action not in ROW_ACTIONS or action not in choices or not isinstance(reason, str):
+        raise ValueError('invalid row action')
+    return action, reason.strip()[:80]
 
 
 def sheet_action(output, choices):

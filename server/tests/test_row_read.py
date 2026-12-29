@@ -54,8 +54,7 @@ class RowReadTest(unittest.TestCase):
         self.assertEqual(1, self.admit()['rowRead'])
         reply = self.locate(self.read, rowRead=True)
         self.assertEqual(self.read, reply['result'])
-        self.assertIn('即使右侧有灰色箭头也不必打开', self.sent()['instructions'])
-        self.assertIn('省略', self.sent()['instructions'])
+        self.assertIn('右侧有灰色箭头也可以', self.sent()['instructions'])
         # An arrow is still required to open the sheet.
         opened = self.locate(dict(self.read, action='OPEN_SPEC'), rowRead=True)
         self.assertEqual('OPEN_SPEC', opened['result']['action'])
@@ -71,21 +70,50 @@ class RowReadTest(unittest.TestCase):
             self.assertNotIn('rowRead', self.admit())
             self.assertFalse(self.locate(self.read, rowRead=True)['ok'])
 
-    def test_row_only_selection_no_longer_claims_the_arrow_is_absent(self):
-        self.admit()
-        self.locate(self.read, rowRead=True)
+    def row_turn(self, answer, choices=('DONE', 'OPEN_SPEC', 'UNCLEAR'), **extra):
         spec = '【耐高温版】智能饮水机MAX2'
         row = dict(mode='cartSku', qty=1, title='小佩可沸水清洁饮水机MAX2', shop='小佩宠物用品旗舰店',
-                   rowSpec=spec, selected=[spec], visible=[spec], titleEvidence=[], rowOnly=True)
-        product = dict(name='小佩可沸水清洁饮水机MAX2', item='可沸水清洁饮水机MAX2', shop='小佩宠物用品旗舰店',
-                       specs=[spec], unit='台', reason='行内摘要完整', modelKnown=True, origin='selected',
-                       query='小佩 饮水机 MAX2 耐高温版', styleConfirmed=False, missingSpec='')
-        self.ark.answer.return_value = dict(ok=True, content=json.dumps(product))
-        reply = self.session.call('compare_vision', dict(self.token, stage='selection', revision=0,
-                                                         context=row, crops=[self.image]*2))
-        self.assertTrue(reply['ok'], reply)
-        self.assertIn('本轮没有打开规格窗', self.sent()['instructions'])
-        self.assertNotIn('当前没有可操作的规格箭头', self.sent()['instructions'])
+                   rowSpec=spec, selected=[spec], visible=[spec], titleEvidence=[], rowOnly=True,
+                   rowActions=True, rowChoices=list(choices), **extra)
+        self.ark.answer.return_value = dict(ok=True, content=json.dumps(answer))
+        return self.session.call('compare_vision', dict(self.token, stage='selection', revision=0,
+                                                        context=row, crops=[self.image]*2))
+
+    def product(self, **extra):
+        spec = '【耐高温版】智能饮水机MAX2'
+        return dict(name='小佩可沸水清洁饮水机MAX2', item='可沸水清洁饮水机MAX2', shop='小佩宠物用品旗舰店',
+                    specs=[spec], unit='台', reason='行内摘要', modelKnown=True, origin='selected',
+                    query='小佩 饮水机 MAX2 耐高温版', styleConfirmed=False, missingSpec='', **extra)
+
+    def test_model_judges_the_row_and_only_done_selects(self):
+        self.admit()
+        self.locate(self.read, rowRead=True)
+        opened = self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='摘要可能只列了颜色'))
+        self.assertEqual(dict(rowAction='OPEN_SPEC', rowReason='摘要可能只列了颜色'), opened['result'])
+        self.assertIsNone(self.session.source_selection)
+        sent = self.sent()
+        self.assertIn('规格窗还没有打开', sent['instructions'])
+        self.assertNotIn('当前没有可操作的规格箭头', sent['instructions'])
+        self.assertEqual(['DONE', 'OPEN_SPEC', 'UNCLEAR'], sent['schema']['properties']['rowAction']['enum'])
+        done = self.row_turn(self.product(rowAction='DONE', rowReason='一组规格已写全'))
+        self.assertTrue(done['ok'], done)
+        self.assertNotIn('rowAction', done['result'])
+        self.assertEqual(['【耐高温版】智能饮水机MAX2'], done['result']['specs'])
+
+    def test_row_turns_are_bounded_and_need_the_row_only_mode(self):
+        self.admit()
+        # DONE must always be offered.
+        self.assertFalse(self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='x'),
+                                       choices=('OPEN_SPEC',))['ok'])
+        for _ in range(2):
+            self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='x'))
+        self.assertFalse(self.row_turn(self.product(rowAction='DONE', rowReason='x'))['ok'])
+
+    def test_no_arrow_row_cannot_be_asked_to_open(self):
+        self.admit()
+        reply = self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='x'), choices=('DONE', 'UNCLEAR'))
+        self.assertNotIn('rowAction', reply.get('result', {}))
+        self.assertIn('没有可点开的规格箭头', self.sent()['instructions'])
 
 
 if __name__ == '__main__':
