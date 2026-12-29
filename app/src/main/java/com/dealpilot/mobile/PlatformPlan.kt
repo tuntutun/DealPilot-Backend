@@ -7,7 +7,7 @@ import org.json.JSONObject
  * text, package launch, permission or shopping mutation primitive. */
 internal enum class PlatformTool {
     WAIT, HOME, DISMISS_AD, RETURN, LEAVE_DETAIL, OPEN_SEARCH, INSPECT_SEARCH, OPEN_VISUAL,
-    FOCUS, TYPE, SUBMIT, IME, READ_RESULTS, SCROLL, RANK, STOP, READ_SKU
+    FOCUS, TYPE, SUBMIT, IME, READ_RESULTS, SCROLL, RANK, STOP, READ_SKU, CLAIM_COUPON
 }
 
 internal enum class ToolOutcome {
@@ -129,7 +129,7 @@ internal class PlatformPlanner(private val session:ComparisonSession) {
         val plan=(0 until list.length()).map { index ->
             PlatformTool.entries.singleOrNull { it.name==list.opt(index) } ?: reject()
         }
-        if (!popup && PlatformTool.READ_SKU in plan ||
+        if (!popup && (PlatformTool.READ_SKU in plan || PlatformTool.CLAIM_COUPON in plan) ||
             plan.first() !in observation.tools || plan.distinct().size!=plan.size ||
             PlatformTool.STOP in plan && plan.size!=1 ||
             (assessment=="STOP")!=(plan.first()==PlatformTool.STOP) ||

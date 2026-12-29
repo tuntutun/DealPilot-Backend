@@ -57,6 +57,30 @@ internal object ComparePopup {
         false
     }
 
+    private val claimLabel=Regex("^(?:立即|马上|一键|全部)?(?:领取|领券)(?:全部|优惠券)?$|^领取优惠券$|^立即领取优惠券$")
+    private val couponOnly=Regex("会员|开通|付款|支付|下单|结算|订阅|分期|借款|贷|保险|授权|登录|验证|手机号|地址|PLUS|plus|签约|充值|红包")
+
+    /** Run d82fade8 follow-up: the user asked JD product-page coupons to be claimed automatically.
+     * Only one free claim control inside a single coupon popup on a product page. Never a red
+     * packet, membership, payment, login or anything else; the caller claims a window once. */
+    fun claim(p:ComparePage):JSONObject? {
+        if (p.pkg!=Store.JD.pkg || !p.detail || p.resultsHeader || p.sheet || p.isCartSurface() ||
+            !p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") ||
+            p.state.optBoolean("protectedShop") || p.protected || p.blocked) return null
+        val group=p.nodes.singleOrNull { body(p,it) } ?: return null
+        val members=members(p,group)
+        val labels=(listOf(group)+members).map(p::label).filter { it.isNotBlank() }
+        if (members.any { it.optBoolean("editable") } || labels.none { it.contains("券") } ||
+            labels.any { sensitive.containsMatchIn(it) || couponOnly.containsMatchIn(it) || ad.matches(it) }) return null
+        val claim=members.singleOrNull { p.label(it).replace(" ","").let(claimLabel::matches) && it.optBoolean("clickable") } ?: return null
+        val b=claim.box()
+        if (!claim.optBoolean("enabled") || !claim.isNull("checked") || claim.optBoolean("selected") ||
+            claim.optBoolean("scrollable") || b.width !in 1..p.width*80/100 || b.height !in 1..p.height*12/100 ||
+            !group.box().contains(b) || !Box(0,0,p.width,p.height).contains(b)) return null
+        if (members.any { it!==claim && it.optBoolean("clickable") && it.box().overlaps(b) }) return null
+        return claim
+    }
+
     fun close(p:ComparePage):JSONObject? {
         val product=p.pkg in setOf(Store.JD.pkg,Store.TB.pkg,Store.TM.pkg) && (p.resultsHeader || p.detail)
         if (!p.state.optBoolean("screenReady") || p.state.optBoolean("truncated") ||

@@ -50,9 +50,25 @@ internal class CandidateVisit {
     var moves=0
     var picker:PickerSession?=null
     var soughtSpecs=false
+    /** Set only when a platform check (JD 安全验证) interrupted this candidate's own tap. */
+    var checkBlocked=false
+        private set
     fun block() {
         cancelLanding()
         blocked=true
+        checkBlocked=false
+    }
+    fun blockForCheck() {
+        block()
+        checkBlocked=true
+    }
+    /** After the user passed the check: allow a read-only continuation of the tap already sent.
+     * Never a permission to tap again; a block for any other reason stays. */
+    fun passedCheck():Boolean {
+        if (!blocked || !checkBlocked || !detailSent || panelSent) return false
+        blocked=false
+        checkBlocked=false
+        return true
     }
     fun reset() {
         cancelLanding()
@@ -60,6 +76,7 @@ internal class CandidateVisit {
         detailSent=false
         panelSent=false
         blocked=false
+        checkBlocked=false
         moves=0
         picker=null
         soughtSpecs=false
@@ -259,6 +276,9 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         requireSite(site)
         if (op==ReadAction.DETAIL || op==ReadAction.PANEL && run.step==CompareStep.NEXT)
             error("Candidate taps require a receipt")
+        if (op==ReadAction.CLAIM_COUPON && (!run.couponClaim || site!=Store.JD || run.target!=Store.JD ||
+                run.candidate==null || !run.visit.detailSent || run.written || old.window in run.claimedCoupons ||
+                run.step !in setOf(CompareStep.NEXT,CompareStep.PANEL))) return false
         if (op==ReadAction.PANEL && n!=null && ComparePage.unsafe.containsMatchIn(SkuEntry.caption(old,n)) &&
             (!run.cartVision || site!=run.target || run.step!=CompareStep.RESTORE || run.replay?.viaPicker!=true ||
                 run.replay?.locked!=false || run.written || SkuEntry.picker(old)!==n)) return false

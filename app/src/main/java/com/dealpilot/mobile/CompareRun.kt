@@ -112,12 +112,19 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         private set
     var searchLink=false
         private set
+    /** The source cart may read a complete row summary without opening the spec sheet. */
+    var rowRead=false
+        private set
     val platformMemory=PlatformMemory()
     var platformPlan=false
     var popupPlan=false
     var observedSku:SkuDialogKey?=null
     var identityPlan=false
     val dismissedAds=mutableSetOf<Int>()
+    /** JD product windows whose coupon popup was already claimed once (user asked for auto-claim). */
+    val claimedCoupons=mutableSetOf<Int>()
+    var couponClaim=false
+        private set
     var navigationPlan=false
     var reviewPlan=false
     var secondOpinion:ReviewOpinion?=null
@@ -169,11 +176,13 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         cartRead.scanPanels=panelScan
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
         cartRead.sheetActions=sheetActions
+        rowRead=cartFlow && cartVision && reply.optInt("rowRead")==1
         pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
         searchLink=platformPlan && reply.optInt("searchLink")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
+        couponClaim=popupPlan && target==Store.JD && reply.optInt("couponClaim")==1
         identityPlan=target==Store.JD && toolPlan && reply.optInt("identityPlan")==1
         alignPlatformTurns(reply)
         reviewPlan=toolPlan && reply.optInt("reviewPlan")==1

@@ -38,7 +38,8 @@ internal class MainComparisonAgent(run:CompareRun, ui:ComparePort, request:suspe
             }
             CompareStep.CART_SOURCE -> {
                 run.cartRead.judge = if (run.sheetActions) this::judgeSheet else null
-                var evidence = try { cartSelection(source) } finally { run.cartRead.judge = null }
+                run.cartRead.rowJudge = if (run.rowRead) this::judgeRow else null
+                var evidence = try { cartSelection(source) } finally { run.cartRead.judge = null; run.cartRead.rowJudge = null }
                 val row = evidence.row
                 suspend fun identify():JSONObject {
                     run.reference = ui.encode(evidence.rowPhoto)

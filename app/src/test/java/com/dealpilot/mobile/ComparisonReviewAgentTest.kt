@@ -30,8 +30,23 @@ class ComparisonReviewAgentTest {
 
     private fun reject(r: CompareRun, at: Long = now) {
         assertFalse(review.exact(r,at))
+        assertNull(CompareSavings.from(r,at))
         assertFalse(review.headline(r,at).contains("便宜"))
         assertFalse(review.result(r,"核对完成",at).contains("便宜"))
+    }
+
+    @Test fun receiptHighlightsOnlyAnExistingVerifiedSaving() {
+        for ((a,b) in listOf(Store.TB to Store.JD, Store.JD to Store.TB, Store.TM to Store.JD)) {
+            val run=sample(a,b)
+            assertEquals(CompareSavings(b,"¥30"),CompareSavings.from(run,now))
+            run.second=Quote(other,49900,now)
+            assertNull(CompareSavings.from(run,now))
+            run.second=Quote(other,49901,now)
+            assertEquals(a.title+"便宜 ¥0.01",CompareSavings.from(run,now)?.headline)
+            assertNull(CompareSavings.from(run,now+600000))
+            run.first=null
+            assertNull(CompareSavings.from(run,now))
+        }
     }
 
     @Test fun secondOpinionCanOnlyDowngradeAndNeverCrossTasks() {

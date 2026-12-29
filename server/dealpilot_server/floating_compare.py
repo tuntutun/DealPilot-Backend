@@ -25,6 +25,16 @@ def search_link_enabled():
     return os.environ.get('DP_SEARCH_LINK', '1') == '1'
 
 
+def coupon_claim_enabled():
+    """DP_COUPON_CLAIM=0 stops offering JD product-page coupon claims without a release."""
+    return os.environ.get('DP_COUPON_CLAIM', '1') == '1'
+
+
+def row_read_enabled():
+    """DP_ROW_READ=0 makes the source cart open the spec sheet whenever an arrow is present."""
+    return os.environ.get('DP_ROW_READ', '1') == '1'
+
+
 def sheet_actions_enabled():
     """DP_SHEET_ACTIONS=0 returns the source sheet read to the local page scan without a release."""
     return os.environ.get('DP_SHEET_ACTIONS', '1') == '1'
@@ -290,7 +300,7 @@ class CompareSession:
         self.replay = mode == 'cartReplay'
         self.observing = self.replay and (bool(instance) or req.get('observeCart') is True)
         self.retry_row = None
-        self.sheet_turns = 0
+        self.sheet_turns = self.row_turns = 0
         self.add, self.check = req.get('add', 'off'), req.get('check', False)
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
@@ -321,11 +331,16 @@ class CompareSession:
                            popupPlan=int(self.destination == 'jd'))
             if self.cart_flow and self.observing and sheet_actions_enabled():
                 receipt.update(sheetActions=1)
+            if self.cart_flow and self.observing and row_read_enabled():
+                receipt.update(rowRead=1)
             if search_link_enabled():
                 receipt.update(searchLink=1)
+            if self.destination == 'jd' and coupon_claim_enabled():
+                receipt.update(couponClaim=1)
         return receipt
 
     sheet_turns = 0
+    row_turns = 0
 
     @property
     def call_limit(self):
@@ -416,7 +431,7 @@ class CompareSession:
         self.deadline += now - self.paused
         self.on_target = False
         self.paused = self.retry_row = self.source_selection = None
-        self.sheet_turns = 0
+        self.sheet_turns = self.row_turns = 0
         self.plan = self.audit = self.chosen = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
         self.add, self.check = 'off', False
@@ -435,7 +450,8 @@ class CompareSession:
                     platformPlan=int(self.replay), platformCalls=self.platform_calls,
                     identityPlan=int(self.replay and self.destination == 'jd'),
                     popupPlan=int(self.replay and self.destination == 'jd'),
-                    searchLink=int(self.replay and search_link_enabled()))
+                    searchLink=int(self.replay and search_link_enabled()),
+                    couponClaim=int(self.replay and self.destination == 'jd' and coupon_claim_enabled()))
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -498,7 +514,7 @@ class CompareSession:
             self.looked = set()
             self.navigation = self.checked_cart = None
             self.retry_row = None
-            self.sheet_turns = 0
+            self.sheet_turns = self.row_turns = 0
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
@@ -615,7 +631,9 @@ class CompareSession:
                         if not (self.phase == 'selection' and not self.on_target or
                                 self.phase == 'panel' and self.on_target and self.plan):
                             return denied('order')
-                        data, prompt, schema = compare_observe.cart(data, store)
+                        data, prompt, schema = compare_observe.cart(
+                            data, store, row_read=not self.on_target and self.cart_flow and self.observing
+                            and row_read_enabled())
                     else:
                         number = data.get('id')
                         if (self.phase != 'panel' or not self.on_target or self.issued or type(number) is not int
@@ -709,7 +727,9 @@ class CompareSession:
             elif platform:
                 turns = compare_platform.MAX_TURNS - self.platform_calls
                 if popup:
-                    data, count = compare_platform.popup_observation(data, turns, self.stage_limit(stage) - self.count)
+                    data, count = compare_platform.popup_observation(
+                        data, turns, self.stage_limit(stage) - self.count,
+                        coupon=self.destination == 'jd' and coupon_claim_enabled())
                     data['site'] = self.destination
                     prompt, schema = compare_platform.popup_contract(data)
                 else:
@@ -758,6 +778,17 @@ class CompareSession:
                 if self.sheet_turns >= compare_observe.MAX_SHEET_TURNS:
                     choices = [c for c in choices if c not in ('SCROLL', 'WAIT')]
                 sheet = tuple(choices)
+            row = None
+            if stage == 'selection' and 'rowActions' in data:
+                # Read from the source row first; only the model asks to open its own arrow.
+                choices = data.get('rowChoices')
+                if (data['rowActions'] is not True or not row_only or not self.cart_mode or not self.observing
+                        or not vision or has_detail or not row_read_enabled() or not isinstance(choices, list)
+                        or 'DONE' not in choices or len(set(choices)) != len(choices)
+                        or any(c not in compare_observe.ROW_ACTIONS for c in choices)
+                        or self.row_turns >= compare_observe.MAX_ROW_TURNS):
+                    return denied('selection')
+                row = tuple(choices)
             if stage == 'rank':
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
@@ -840,10 +871,12 @@ class CompareSession:
             if row_only:
                 prompt = prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照').replace(
                     '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
-                prompt += (' 当前没有可操作的规格箭头。最后一图仅是同一商品行的已选摘要近照。'
+                prompt += (' 本轮没有打开规格窗。最后一图仅是同一商品行的已选摘要近照。'
                            '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
             if sheet:
                 prompt, schema = compare_observe.sheet_contract(prompt, schema, sheet)
+            if row:
+                prompt, schema = compare_observe.row_contract(prompt, schema, row)
             if vision and stage == 'panel':
                 prompt, schema = compare_observe.panel_contract(prompt, schema, correction)
                 if data.get('optionsChanged') is True:
@@ -952,6 +985,12 @@ class CompareSession:
                     try:
                         if response.get('ok'):
                             output = json.loads(response['content'])
+                            if row:
+                                step, why = compare_observe.row_action(output, row)
+                                if step != 'DONE':
+                                    self.row_turns += 1
+                                    return dict(self._receipt(), requestId=key, providerMs=provider_ms,
+                                                result=dict(rowAction=step, rowReason=why))
                             if sheet:
                                 step, why = compare_observe.sheet_action(output, sheet)
                                 if step != 'DONE':
@@ -1004,7 +1043,7 @@ class CompareSession:
                     except json.JSONDecodeError:
                         issue = 'invalid_json'
                     except (KeyError, TypeError, ValueError) as exc:
-                        issue = {'invalid action': 'action', 'invalid sheet action': 'sheet_action',
+                        issue = {'invalid action': 'action', 'invalid sheet action': 'sheet_action', 'invalid row action': 'row_action',
                                  'unconfirmed cart specification': 'missing_specs',
                                  'incomplete or changed selection': 'incomplete_or_qty',
                                  'invalid dimensions': 'dimensions', 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')

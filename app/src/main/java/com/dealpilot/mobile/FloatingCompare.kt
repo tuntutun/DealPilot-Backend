@@ -112,6 +112,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         stop.rejectLanding(r)
         trace(r,"platform_stop reason="+stop.code+" window="+windowId+" id="+(r.candidate?.optInt("id") ?: 0))
         if (r.pause.isEmpty()) {
+            shotReason=stop.code
             hold(stop.hint)
             return
         }
@@ -349,6 +350,22 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (phone.comparison === this) phone.comparison = null
     }
 
+    private val snapshots by lazy { CompareSnapshots(File(service.filesDir,"compare-runs"),BuildConfig.DEBUG) }
+    private var shotReason=""
+
+    /** Keep the pictures behind a pause or stop (debug builds only, local files). */
+    private fun failureShot(r:CompareRun, reason:String, note:String) {
+        if (!BuildConfig.DEBUG) return
+        val code=reason
+        scope.launch {
+            val screen=runCatching { phone.failureScreen() }.getOrNull()
+            val dir=withContext(Dispatchers.IO) {
+                runCatching { snapshots.dump(r.id,code,note,screen).also { snapshots.prune() } }.getOrNull()
+            }
+            if (dir!=null) trace(r,"snapshot reason=$code dir=$dir screen="+(screen!=null))
+        }
+    }
+
     private fun trace(r: CompareRun, detail: String) {
         val line = JSONObject().put("ts",System.currentTimeMillis()).put("task",r.id).put("epoch",r.revision)
             .put("step",r.step.name).put("site",r.current.code).put("candidate",r.index+1).put("event",detail.take(180))
@@ -581,6 +598,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.clock.pause()
             r.pause=note
             r.event("interrupt",note)
+            failureShot(r,"interrupt",note)
             CompareHistory.save(service,r)
         }
         expanded=true
@@ -657,7 +675,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
         prefs.edit().putString("last",r.result(note,now)).putLong("saved",now).apply()
     }
 
-    private fun hold(note: String) {
+    /** shot=false for a pause the user asked for; those are not failures. */
+    private fun hold(note: String, shot:Boolean=true) {
+        val reason=shotReason.ifEmpty { "pause" }
+        shotReason=""
         val r = active ?: return
         if (r.pause.isNotEmpty()) return
         if (!r.accepted) { interrupt(r,note); return }
@@ -672,6 +693,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         r.pause = note
         trace(r,if (r.step==CompareStep.CONFIRM_SOURCE) "await_source_confirmation" else "pause "+note)
         r.event("pause",note)
+        if (shot && r.step!=CompareStep.CONFIRM_SOURCE) failureShot(r,reason,note)
         CompareHistory.save(service,r)
         minimized=false
         cancelRemote(r,"pause")
@@ -687,7 +709,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             r.clock.switch()
             r.revision++
             drive(r,"target")
-        } else finish("时间到了，保留已核结果")
+        } else {
+            failureShot(r,"timeout","时间到了")
+            finish("时间到了，保留已核结果")
+        }
     }
 
     private fun drive(r: CompareRun, control: String? = null) {
@@ -738,6 +763,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             val answer = withContext(Dispatchers.IO) {
                 controller.server.call(fn,data,timeoutMs=timeout.coerceAtLeast(1))
             }
+            if (fn=="compare_vision") snapshots.sent(r.id,data.optString("stage"),answer.optString("requestId"),data.optJSONArray("crops"))
             guard()
             if (answer.has("calls")) r.calls = maxOf(r.calls,answer.getInt("calls"))
             // A rejected platform plan may carry an authenticated, counted
@@ -854,8 +880,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     r.clock.remaining<=0 -> timeout(r)
                     e is CompareHold -> {
                         if (e.observation.isNotEmpty()) trace(r,"hold "+e.observation)
+                        shotReason=e.observation.substringBefore(' ').ifEmpty { "hold" }
                         if (r.candidate!=null && r.step in setOf(CompareStep.NEXT,CompareStep.PANEL) &&
-                            (e.hint.contains("登录") || e.hint.contains("验证"))) r.visit.block()
+                            (e.hint.contains("登录") || e.hint.contains("验证")))
+                            if (e.hint.contains("验证") && !e.hint.contains("登录")) r.visit.blockForCheck() else r.visit.block()
                         if (e.restart) r.cartRead.clear()
                         if (r.step == CompareStep.READ && e.hint.contains("变化") ||
                             r.step == CompareStep.CART_SOURCE_TOTAL && e.restart) needsRestart = true
@@ -866,7 +894,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         }
                         hold(e.hint)
                     }
-                    e is CompareExit -> finish(e.hint)
+                    e is CompareExit -> {
+                        failureShot(r,"exit",e.hint)
+                        finish(e.hint)
+                    }
                     e is java.io.IOException -> {
                         val failure=overdue(r)
                         if (failure!=null && failure.causeCode=="main_delayed") expired(r,failure)
@@ -875,7 +906,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                             interrupt(r,"连接或读写失败，保留已核结果，请检查连接后继续")
                         }
                     }
-                    else -> finish("暂时读不到这一页，请检查"+r.current.title+"当前页面")
+                    else -> {
+                        failureShot(r,"error_"+e.javaClass.simpleName,e.javaClass.simpleName)
+                        finish("暂时读不到这一页，请检查"+r.current.title+"当前页面")
+                    }
                 }
             }
         }
@@ -883,11 +917,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
 
     fun pauseFromNotification():Boolean {
         if (active==null || busy) return false
-        hold("通知栏已暂停比价")
+        hold("通知栏已暂停比价",shot=false)
         return true
     }
     fun onDpHome() {
-        if (active?.pause?.isEmpty()==true) hold("已回到 DP，继续时请先回到购物平台")
+        if (active?.pause?.isEmpty()==true) hold("已回到 DP，继续时请先回到购物平台",shot=false)
     }
     fun control(command:String,id:String):Boolean {
         val r=active?.takeIf { it.id==id } ?: return false
@@ -1105,7 +1139,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             "probe" -> measureScreens()
             "jdEntryProbe" -> testJdEntry()
             "detail" -> start(false)
-            "pause" -> hold("已暂停，你可以接手")
+            "pause" -> hold("已暂停，你可以接手",shot=false)
             "stop" -> finish("已结束",true)
             "assist" -> r?.let { openPaused(it.target) }
             "confirm","resume" -> if (r != null && r.pause.isNotEmpty() && allowed()) {
@@ -1249,6 +1283,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (hidden || !allowed()) { window.hide(); return }
         val r = active
         val done = last
+        var saving: CompareSavings? = null
         val actions = mutableListOf<Pair<String,String>>()
         val pending = prefs.getString("pending","").orEmpty()
         val title = when {
@@ -1307,10 +1342,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 actions += "history" to "回 DP 看详情"
                 actions += "adjust" to "再比一单"
                 val now=System.currentTimeMillis()
-                val difference=(done.first?.cents ?: 0L)-(done.second?.cents ?: 0L)
-                val lead=if (done.exact(now) && difference!=0L)
-                    (if (difference>0) done.target else done.source).title+"便宜 ¥"+CompareResult.money(kotlin.math.abs(difference))
-                    else if (done.first!=null && done.second!=null) done.headline(now) else finishNote
+                saving=CompareSavings.from(done,now)
+                val lead=saving?.headline ?: if (done.first!=null && done.second!=null) done.headline(now) else finishNote
                 listOf(lead,done.secondOpinion?.note.orEmpty(),done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
                     done.replay?.status().orEmpty(),"任务 "+done.id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
             }
@@ -1343,8 +1376,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
             done != null -> "结果"
             else -> "比价"
         }
-        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,r?.source ?: done?.source,r?.target ?: done?.target,
-                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) })) {
+        // The idle card only previews the direction. start() still checks both apps on tap.
+        val preview = if (actions.any { it.first=="read" || it.first=="begin" }) phone.compareStore() else null
+        if (!window.show(title,actions,badge,r?.step?.stage ?: -1,
+                r?.source ?: done?.source ?: preview, r?.target ?: done?.target ?: preview?.let(::target),
+                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) },saving)) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
             if (r != null && r.pause.isEmpty()) hold("悬浮窗已关闭，请重新开启后继续")
