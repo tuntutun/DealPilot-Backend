@@ -100,6 +100,54 @@ class CompareHarnessTest {
         }
     }
 
+    @Test fun interruptedJdLinkSurvivesASecondPauseAndALateDetailFrame()=runBlocking {
+        val phone=Replay(Store.TB,Store.JD).apply { planner=true; present=true; marked=true }
+        val (run,harness)=phone.harness("off",false)
+        phone.onLink={
+            run.searchState.dispatched=SearchLaunch.LINK
+            throw CompareHold("切换窗口","interrupted")
+        }
+        harness.confirm(run)
+        suspend fun pause(reason:String) {
+            try { harness.execute(); fail("expected pause: $reason") }
+            catch (e:CompareHold) { assertEquals(reason,e.observation) }
+            assertEquals(CompareStep.OPEN,run.step)
+            assertTrue(run.searchState.pendingLink)
+            assertNull(run.platformMemory.submission)
+            assertTrue(run.cards.isEmpty() && phone.actions.isEmpty())
+            run.revision++
+        }
+        pause("interrupted")
+        phone.beforeLanding={
+            assertTrue(run.searchState.stationaryRefresh(CompareStep.OPEN,Store.JD,0,0,false) { true })
+            phone.scene="detail"
+            throw CompareHold("检测到点击","click")
+        }
+        pause("click")
+        // On return the tree can lag behind the visible results. A single
+        // detail frame at the old retry limit must not launch the home page.
+        var reads=0
+        fun scheduleFrame() {
+            phone.beforeLanding={
+                if (++reads<=6) scheduleFrame()
+                when (reads) {
+                    in 1..5 -> throw CompareHold("窗口切换","window_switch")
+                    6 -> phone.scene="detail"
+                    else -> { phone.header="X201"; phone.scene="list" }
+                }
+            }
+        }
+        scheduleFrame()
+        phone.onHome={ fail("returned to home instead of observing the result link") }
+        assertEquals("两边购物车已核对",harness.execute())
+        assertEquals(1,phone.links)
+        assertEquals(0,phone.searchLaunches)
+        assertSame(run.brief,run.platformMemory.submission)
+        assertEquals(ReadAction.DETAIL,phone.actions.first())
+        assertFalse(phone.actions.any { it in setOf(ReadAction.SEARCH,ReadAction.TYPE,ReadAction.SUBMIT) })
+        assertEquals(0,phone.adds+phone.checks)
+    }
+
     @Test fun staleOrUnresolvedLinkActuallyLaunchesHomeOnceEvenIfPausedAgain()=runBlocking {
         for ((from,to) in linkRoutes) for (sent in listOf(true,false)) {
             val phone=Replay(from,to).apply { planner=true; present=true; marked=true }

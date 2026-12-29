@@ -75,28 +75,36 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             state.dispatched=SearchLaunch.LINK
         }
         val limit=6
-        for (attempt in 1..limit) {
+        var otherWindow:Int?=null
+        // Allow one extra read only when the first clear mismatch arrives
+        // at the limit. A lone old detail tree cannot undo a dispatched link.
+        for (attempt in 1..limit+1) {
             if (attempt>1) delay(400)
+            val previousOther=otherWindow
+            otherWindow=null
             val raw=try { ui.next(target) } catch (e:CompareHold) {
-                if (attempt==limit || e.restart || e.observation !in setOf("window_switch","tree_timeout","window_moving","frame_changed")) throw e
+                if (attempt>=limit || e.restart || e.observation !in setOf("window_switch","tree_timeout","window_moving","frame_changed")) throw e
                 log("search_link wait issue="+e.observation)
                 continue
             }
             if (raw.pkg!=target.pkg || raw.protected || raw.blocked || raw.state.optBoolean("protectedShop"))
                 throw CompareHold("请先核对"+target.title+"的页面或验证提示","plan_protected")
             if (raw.window<0 || !raw.state.optBoolean("screenReady")) {
-                if (attempt==limit) throw CompareHold("请回到"+target.title+"搜索结果后继续","window_switch")
+                if (attempt>=limit) throw CompareHold("请回到"+target.title+"搜索结果后继续","window_switch")
                 continue
             }
             val page=if (ComparePopup.modal(raw)) session.resolveJdPopup(raw) else raw
             val landing=SearchLink.landing(page,target,query)
             log("search_link landing=$landing attempt=$attempt window="+page.window)
             when (landing) {
-                SearchLink.Landing.WAIT -> continue
-                SearchLink.Landing.OTHER -> if (attempt==limit) {
-                    log("search_link fallback reason=landing results="+page.resultsHeader+
-                        " match="+page.resultQueryMatches(query)+" window="+page.window)
-                    return false
+                SearchLink.Landing.WAIT -> if (attempt>=limit) break
+                SearchLink.Landing.OTHER -> {
+                    if (attempt>=limit && previousOther==page.window) {
+                        log("search_link fallback reason=stable_other results="+page.resultsHeader+
+                            " match="+page.resultQueryMatches(query)+" window="+page.window)
+                        return false
+                    }
+                    otherWindow=page.window
                 }
                 SearchLink.Landing.EXACT, SearchLink.Landing.VERIFY_HEADER -> {
                     // Record only the submission. PlatformLoop checks a fresh

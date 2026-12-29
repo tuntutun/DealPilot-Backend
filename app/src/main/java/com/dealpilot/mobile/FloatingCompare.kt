@@ -173,7 +173,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
             if (site==Store.JD && r.current==Store.JD && r.step==CompareStep.SEARCH)
                 r.searchState.jdReturn.destination(e.windowId)
             if (site==null && phone.compareLaunching(r,pkg)) {
-                trace(r,"launch window transient dispatched="+r.searchState.launchSent)
+                trace(r,"launch window transient route="+r.searchState.dispatched)
                 r.changes.signal()
                 return
             }

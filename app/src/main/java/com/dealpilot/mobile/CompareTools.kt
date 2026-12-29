@@ -306,7 +306,7 @@ internal class CompareTools(
             }
         } else dispatchFrom(service)
         val probe=LaunchForeground(SystemClock::elapsedRealtime)
-        val ready=probe.await(changes,check) {
+        val ready=probe.await(changes,check,resultLink=link!=null) {
             withContext(Dispatchers.IO) { service.launchForeground(store,probe) }
         }
         trace("foreground "+store.code+" ms="+(SystemClock.elapsedRealtime()-start)+" ready=$ready "+probe.summary())

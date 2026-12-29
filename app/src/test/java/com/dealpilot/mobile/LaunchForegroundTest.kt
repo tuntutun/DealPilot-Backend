@@ -127,6 +127,35 @@ class LaunchForegroundTest {
         assertEquals("polls=2 waitMs=500 windowMs=12 rootMs=20 dispatchMs=400 stale=1",probe.summary())
     }
 
+    @Test fun coldResultLinkCanTakeThreeSecondsEvenWithFrequentWindowEvents()=runBlocking {
+        var time=0L
+        val changes=ObservationPulse { time+=it }
+        val probe=LaunchForeground { time }
+        changes.signal()
+        val ready=probe.await(changes,{},resultLink=true) {
+            changes.signal()
+            // The handoff lost focus before JD's results gained it at ~3.1s.
+            probe.sample(Store.JD,{ if (time<3128) null else 7 },{ it }) { it to Store.JD.pkg }
+        }
+        assertTrue(ready)
+        assertTrue(time in 3128L..3250L)
+    }
+
+    @Test fun coldLinkObservationStillHasABoundAndFastLinksReturnImmediately()=runBlocking {
+        for (available in listOf(true,false)) {
+            var time=0L
+            val pulse=ObservationPulse { time+=it }
+            val probe=LaunchForeground { time }
+            pulse.signal()
+            val ready=probe.await(pulse,{},resultLink=true) {
+                pulse.signal()
+                probe.sample(Store.TB,{ if (available) 7 else null },{ it }) { it to Store.TB.pkg }
+            }
+            assertEquals(available,ready)
+            if (available) assertEquals(120L,time) else assertTrue(time in 4000L..4120L)
+        }
+    }
+
     @Test fun noWindowDoesNotReadRootsOrRetryForever() = runBlocking {
         val probe=LaunchForeground { 0L }
         var calls=0
