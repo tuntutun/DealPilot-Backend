@@ -79,6 +79,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             return ui.cartEvidence(site,status,page)
         }
         val rev=run.revision
+        val rowRead=run.rowRead && site!=target
         var issue="unclear"
         for (attempt in 1..2) {
             if (run.calls>=run.callLimit-1) break
@@ -86,7 +87,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             run.cartRead.focus=null
             val look=run.observeCurrent(page) {
                 val scene=ui.cartScene(site,page)
-                scene to model("cart_locate",scene.context(attempt),listOf(ui.encode(scene.photo)))
+                scene to model("cart_locate",scene.context(attempt,rowRead),listOf(ui.encode(scene.photo)))
             }
             if (look==null) {
                 issue="scroll"
@@ -98,7 +99,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
                 scene.window!=page.window || scene.site!=site)
                 throw CompareHold("购物车已切换，请重新核对","focus_stale")
             val action=output.optString("action")
-            val focus=scene.choice(output)
+            val focus=scene.choice(output,rowRead)
             log("cart_vision attempt=$attempt action=$action bound="+(focus!=null)+" frame="+page.frame)
             if (action=="STOP") throw CompareHold("请只勾选本次要比的一行商品","cart_multiple")
             if (focus!=null) {
@@ -176,6 +177,28 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             "WAIT" -> if ("WAIT" in choices) SheetStep.Wait else SheetStep.Stop("规格面板一直没有加载好，请核对后继续","sheet_wait_limit")
             "NOT_SHEET" -> SheetStep.Stop("当前不是该商品的规格面板，请核对后继续","sheet_not_found")
             else -> SheetStep.Stop("没能看清已选规格，请核对规格面板后继续","sheet_unclear")
+        }
+    }
+
+    /** One selection turn on the source row before any sheet is opened. Only DONE is a selection. */
+    protected suspend fun judgeRow(evidence:CartEvidence, choices:List<String>):SheetStep {
+        run.reference=ui.encode(evidence.rowPhoto)
+        val context=cartContext(evidence).put("rowActions",true).put("rowChoices",JSONArray(choices))
+        status("正在看"+source.title+"购物车行内规格 · 底部结算"+evidence.row.qty+"件")
+        val decision=turn("selection",context,listOf(run.reference)+panelImages(evidence),null)
+        if (decision.readAgain) {
+            log("row_action fallback")
+            return SheetStep.Fallback
+        }
+        val result=decision.result
+        val action=result.optString("rowAction")
+        log("row_action action="+action.ifBlank { "DONE" }+" choices="+choices.joinToString("/")+
+            " reason="+result.optString("rowReason").take(60))
+        return when (action) {
+            "" -> SheetStep.Done(result)
+            "OPEN_SPEC" -> if ("OPEN_SPEC" in choices) SheetStep.OpenSheet
+                else SheetStep.Stop("没能从购物车行读清已选规格，请核对后继续","row_unclear")
+            else -> SheetStep.Stop("没能从购物车行读清已选规格，请核对后继续","row_unclear")
         }
     }
 

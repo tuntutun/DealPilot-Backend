@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:Int, val area:Box,
                              val parts:List<Part>, val photo:ByteArray) {
     data class Part(val cell:Cell, val arrow:Box?)
-    fun context(attempt:Int):JSONObject {
+    fun context(attempt:Int,rowRead:Boolean=false):JSONObject {
         val items=parts.mapIndexed { i,part ->
             val c=part.cell
             val mark=c.checked!=null
@@ -21,7 +21,8 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
                 })
                 .put("x",(c.x-area.left)*1000/area.width).put("y",(c.y-area.top)*1000/area.height)
         }
-        return JSONObject().put("attempt",attempt).put("cells",JSONArray(items))
+        val context=JSONObject().put("attempt",attempt).put("cells",JSONArray(items))
+        return if (rowRead) context.put("rowRead",true) else context
     }
 
     fun targetChoice(result:JSONObject,target:CartTarget):CartRowFocus? {
@@ -38,7 +39,8 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
         return CartRowFocus(site,window,shop.text,title.text,spec.text)
     }
 
-    fun choice(decision:JSONObject):CartFocus? {
+    /** rowRead lets the model skip an available arrow when the row summary is complete. */
+    fun choice(decision:JSONObject,rowRead:Boolean=false):CartFocus? {
         val read=when (decision.optString("action")) {
             "OPEN_SPEC" -> false
             "READ_ROW" -> true
@@ -50,10 +52,11 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
         val spec=part("spec") ?: return null
         if (decision.has("qty")) return null
         if (mark.checked!=true || title.checked!=null || spec.cell.checked!=null ||
-            title==spec.cell || read!=(spec.arrow==null) ||
+            title==spec.cell || !read && spec.arrow==null || read && spec.arrow!=null && !rowRead ||
             !CartFocus.plausible(title,spec.cell,mark,w) || !CartSku.specLine(spec.cell,w,h)) return null
-        if (read && (spec.cell.text.contains("…") || spec.cell.text.contains(".."))) return null
-        return CartFocus(site,window,title.text,spec.cell.text,read)
+        // Without an arrow nothing can be opened later, so an elided summary is never read.
+        if (read && spec.arrow==null && (spec.cell.text.contains("…") || spec.cell.text.contains(".."))) return null
+        return CartFocus(site,window,title.text,spec.cell.text,read,openable=spec.arrow!=null)
     }
 
     companion object {
@@ -135,7 +138,7 @@ internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,v
 /** Rebind the model's semantic choice from fresh evidence, including after a scroll.
  * Don't cache the old position, a bitmap or a price. */
 internal data class CartFocus(val site:Store, val window:Int, val title:String, val summary:String,
-                              val readOnly:Boolean) {
+                              val readOnly:Boolean, val openable:Boolean=false) {
     companion object {
         fun plausible(name:Cell,spec:Cell,mark:Cell,w:Int):Boolean =
             name.text.count { it.isLetterOrDigit() }>=2 && name.rect.left>w/5 && spec.y>name.y &&
