@@ -992,6 +992,20 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     private class ScreenshotFailure(val code: Int) : IllegalStateException("系统截图暂不可用（$code）")
 
+    /** Debug evidence after a pause or stop: the whole display, downscaled JPEG. Never sent anywhere. */
+    internal suspend fun failureScreen():ByteArray {
+        val full=screenshot()
+        try {
+            val width=minOf(540,full.width)
+            val small=Bitmap.createScaledBitmap(full,width,full.height*width/full.width,true)
+            try {
+                val out=java.io.ByteArrayOutputStream()
+                small.compress(Bitmap.CompressFormat.JPEG,70,out)
+                return out.toByteArray()
+            } finally { if (small!==full) small.recycle() }
+        } finally { full.recycle() }
+    }
+
     // Android rate-limits accessibility screenshots (about one per 333 ms).
     private suspend fun screenshot(): Bitmap {
         val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
