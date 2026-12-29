@@ -43,6 +43,10 @@ internal fun passiveSearchRefresh(step:CompareStep, site:Store?, dx:Int, dy:Int)
     site!=null && dx==0 && dy==0 && (step==CompareStep.SEARCH || step==CompareStep.COLLECT)
 
 internal fun SearchProgress.stationaryRefresh(step:CompareStep,site:Store?,dx:Int,dy:Int,
-                                              input:Boolean,foreground:()->Boolean):Boolean =
-    !input && passiveSearchRefresh(step,site,dx,dy) &&
+                                              input:Boolean,foreground:()->Boolean):Boolean {
+    if (input) return false
+    if (step==CompareStep.OPEN)
+        return pendingLink && awaitingForeground && site!=null && dx==0 && dy==0 && foreground()
+    return passiveSearchRefresh(step,site,dx,dy) &&
         (site==Store.JD || !requireHome && (entrySent || types>0 || submitted)) && foreground()
+}

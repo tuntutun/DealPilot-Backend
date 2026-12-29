@@ -415,7 +415,7 @@ class CandidatePaginationTest {
     @Test fun resumeAfterLaunchOnlyObserves()=runBlocking {
         val r=planned(Store.JD)
         r.step=CompareStep.OPEN
-        r.searchState.launchSent=true
+        r.searchState.dispatched=SearchLaunch.HOME
         JdReproductionAgent(ComparisonSession(r,Results(),{ _,_ -> error("request") },{},{})).start()
         assertTrue(r.searchState.requireHome)
         assertEquals(CompareStep.SEARCH,r.step)

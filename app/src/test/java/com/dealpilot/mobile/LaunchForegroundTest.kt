@@ -13,13 +13,34 @@ class LaunchForegroundTest {
             s.awaitingForeground=true
             assertTrue(wait("dp"))
             assertTrue(wait(from.pkg))
-            s.launchSent=true
+            s.dispatched=SearchLaunch.HOME
             assertTrue(wait(null))
             assertTrue(wait(to.pkg))
             assertFalse(wait("other.app"))
             assertFalse(wait(null,"other.app"))
             s.awaitingForeground=false
             assertFalse(wait("dp"))
+        }
+    }
+
+    @Test fun linkHandoffAllowsSystemTransitionsAndStationaryRefreshOnlyWhileObserving() {
+        for ((from,to) in listOf(Store.TB to Store.JD, Store.JD to Store.TB)) {
+            val s=SearchProgress().apply { awaitingForeground=true; dispatched=SearchLaunch.LINK }
+            fun window(owner:String?,event:String="android")=s.transientLaunch(event,owner,"dp",from,to)
+            fun refresh(dy:Int=0,input:Boolean=false,active:Boolean=true)=
+                s.stationaryRefresh(CompareStep.OPEN,to,0,dy,input) { active }
+            assertTrue(window(from.pkg))
+            assertTrue(window(null,"com.android.systemui"))
+            assertTrue(window(to.pkg))
+            assertFalse(window("other.app"))
+            assertFalse(window(null,"other.app"))
+            assertTrue(refresh())
+            assertFalse(refresh(input=true))
+            assertFalse(refresh(active=false))
+            assertFalse(refresh(dy=120))
+            s.awaitingForeground=false
+            assertFalse(window(null))
+            assertFalse(refresh())
         }
     }
 
@@ -104,6 +125,35 @@ class LaunchForegroundTest {
         assertEquals(2,rounds)
         assertEquals(4,checks)
         assertEquals("polls=2 waitMs=500 windowMs=12 rootMs=20 dispatchMs=400 stale=1",probe.summary())
+    }
+
+    @Test fun coldResultLinkCanTakeThreeSecondsEvenWithFrequentWindowEvents()=runBlocking {
+        var time=0L
+        val changes=ObservationPulse { time+=it }
+        val probe=LaunchForeground { time }
+        changes.signal()
+        val ready=probe.await(changes,{},resultLink=true) {
+            changes.signal()
+            // The handoff lost focus before JD's results gained it at ~3.1s.
+            probe.sample(Store.JD,{ if (time<3128) null else 7 },{ it }) { it to Store.JD.pkg }
+        }
+        assertTrue(ready)
+        assertTrue(time in 3128L..3250L)
+    }
+
+    @Test fun coldLinkObservationStillHasABoundAndFastLinksReturnImmediately()=runBlocking {
+        for (available in listOf(true,false)) {
+            var time=0L
+            val pulse=ObservationPulse { time+=it }
+            val probe=LaunchForeground { time }
+            pulse.signal()
+            val ready=probe.await(pulse,{},resultLink=true) {
+                pulse.signal()
+                probe.sample(Store.TB,{ if (available) 7 else null },{ it }) { it to Store.TB.pkg }
+            }
+            assertEquals(available,ready)
+            if (available) assertEquals(120L,time) else assertTrue(time in 4000L..4120L)
+        }
     }
 
     @Test fun noWindowDoesNotReadRootsOrRetryForever() = runBlocking {

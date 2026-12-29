@@ -586,7 +586,7 @@ class ObservedSearchReplayTest {
 
     @Test fun unboundJdScreenshotWaitsForNativeControlWithoutSpendingPlannerTurns()=runBlocking {
         val r=planned()
-        r.searchState.launchSent=true
+        r.searchState.dispatched=SearchLaunch.HOME
         val phone=Phone(HOME_CARDS,progress=r.searchState)
         val page=screen(Store.JD,1,node("推荐",30,240))
         phone.firstFrames=listOf(page,page)

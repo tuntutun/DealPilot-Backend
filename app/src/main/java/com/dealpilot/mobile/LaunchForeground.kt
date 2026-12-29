@@ -27,8 +27,14 @@ internal class LaunchForeground(private val now:()->Long) {
         return fresh!=null && id(fresh)==id(first)
     }
 
-    suspend fun await(changes:ObservationPulse, guard:()->Unit, foreground:suspend ()->Boolean):Boolean {
-        repeat(22) {
+    suspend fun await(changes:ObservationPulse, guard:()->Unit, resultLink:Boolean=false,
+                      foreground:suspend ()->Boolean):Boolean {
+        // Window events can exhaust 22 polls in 2.64s, before a cold JD
+        // result activity has focus. Only extend that fast path, never sleep
+        // through an already verified window or prolong a slow IPC sequence.
+        val started=now()
+        repeat(if (resultLink) 34 else 22) { index ->
+            if (index>=22 && now()-started>=4000L) return false
             val start=now()
             changes.awaitChange()
             waitMs+=now()-start
