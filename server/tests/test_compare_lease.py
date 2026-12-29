@@ -2,12 +2,14 @@
 import base64
 import io
 import json
+import os
 import sys
 import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 from unittest.mock import Mock
 
 from PIL import Image
@@ -622,6 +624,45 @@ class LeaseTest(unittest.TestCase):
         self.assertIsNone(self.session.plan)
         self.assertFalse(self.session.issued)
         self.assertFalse(compare_platform.valid_plan(read, ['READ_SKU']))
+
+    def test_jd_product_coupon_is_claimed_once_only_when_offered(self):
+        self.assertEqual(1, self.admit()['couponClaim'])
+        source = self.vision('selection', 0, *self.source())['result']
+        self.control('target', 1)
+        cards = [dict(id=1, title='X201跑鞋', shop='官方旗舰店')]
+        ranked = dict(items=[dict(id=1, match='near', reason='配色待核', evidence='X201', needsEvidence=True)])
+        self.assertTrue(self.vision('rank', 1, dict(source=source, cards=cards), ranked)['ok'])
+        coupon = dict(surface='POPUP', candidate=1, facts=['PRODUCT', 'CLOSE_LABEL', 'COUPON_CLAIM'],
+                      tools=['WAIT', 'CLAIM_COUPON', 'STOP'], history=[])
+        claim = dict(assessment='RECOVER', plan=['CLAIM_COUPON'])
+        self.ark.answer.reset_mock()
+        for changed in (dict(candidate=0), dict(facts=['RESULTS', 'CLOSE_LABEL', 'COUPON_CLAIM']),
+                        dict(facts=['PRODUCT', 'CLOSE_LABEL']), dict(tools=['WAIT', 'STOP']),
+                        dict(facts=coupon['facts']+['CLAIM_ATTEMPTED']), dict(facts=coupon['facts']+['MULTIPLE'])):
+            ctx = dict(coupon, **changed)
+            if 'CLAIM_COUPON' not in ctx['tools'] and 'COUPON_CLAIM' not in ctx['facts']:
+                continue
+            self.assertFalse(self.vision('popup', 1, ctx, claim, 0)['ok'])
+        self.ark.answer.assert_not_called()
+        reply = self.vision('popup', 1, coupon, claim, 0)
+        self.assertEqual(['CLAIM_COUPON'], reply['plan'])
+        self.assertIn('用户已同意自动领取', self.ark.answer.call_args.args[0]['instructions'])
+        after = dict(coupon, facts=['PRODUCT', 'CLOSE_LABEL', 'CLAIM_ATTEMPTED'], tools=['WAIT', 'STOP'],
+                     history=[dict(tool='CLAIM_COUPON', outcome='SENT')])
+        self.assertEqual(['WAIT'], self.vision('popup', 1, after, dict(assessment='REOBSERVE', plan=['WAIT']), 0)['plan'])
+        self.assertNotIn('用户已同意自动领取', self.ark.answer.call_args.args[0]['instructions'])
+
+    def test_coupon_claim_switch_withdraws_the_tool(self):
+        with mock.patch.dict(os.environ, {'DP_COUPON_CLAIM': '0'}):
+            self.assertNotIn('couponClaim', self.admit())
+            source = self.vision('selection', 0, *self.source())['result']
+            self.control('target', 1)
+            cards = [dict(id=1, title='X201跑鞋', shop='官方旗舰店')]
+            ranked = dict(items=[dict(id=1, match='near', reason='配色待核', evidence='X201', needsEvidence=True)])
+            self.vision('rank', 1, dict(source=source, cards=cards), ranked)
+            coupon = dict(surface='POPUP', candidate=1, facts=['PRODUCT', 'COUPON_CLAIM'],
+                          tools=['CLAIM_COUPON', 'STOP'], history=[])
+            self.assertFalse(self.vision('popup', 1, coupon, dict(assessment='RECOVER', plan=['CLAIM_COUPON']), 0)['ok'])
 
     def test_taobao_popup_uses_the_admitted_site_and_no_raw_screen_text(self):
         self.admit(source='jd', target='tb')

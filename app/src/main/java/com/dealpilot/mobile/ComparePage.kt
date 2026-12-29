@@ -11,7 +11,7 @@ internal class CompareNext(val hint: String) : Exception(hint)
 internal fun JSONObject.box() = getJSONObject("bounds").let {
     Box(it.getInt("left"), it.getInt("top"), it.getInt("right"), it.getInt("bottom"))
 }
-internal enum class ReadAction { RECOVER_SEARCH, RETURN_RESULTS, DISMISS_AD, HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
+internal enum class ReadAction { RECOVER_SEARCH, RETURN_RESULTS, DISMISS_AD, CLAIM_COUPON, HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
 
 internal data class Listing(val shop: String, val title: String, val node: JSONObject) {
     val key = shop.keyText() + "|" + title.keyText()
@@ -292,6 +292,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
 
     fun find(op: ReadAction): JSONObject? = when (op) {
         ReadAction.DISMISS_AD -> ComparePopup.close(this)
+        ReadAction.CLAIM_COUPON -> ComparePopup.claim(this)
         ReadAction.FORWARD, ReadAction.BACKWARD -> scrollNode(op == ReadAction.FORWARD)
         ReadAction.FOCUS, ReadAction.TYPE -> searchField
         ReadAction.IME -> searchField?.takeIf { it.optBoolean("imeEnter") && it.optBoolean("focused") }
@@ -357,7 +358,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             ?: return null
         if (cart && op !in setOf(ReadAction.HOME,ReadAction.FORWARD,ReadAction.BACKWARD)) return null
         val allowed = when (op) {
-            ReadAction.DISMISS_AD -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty &&
+            ReadAction.DISMISS_AD, ReadAction.CLAIM_COUPON -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty &&
                 ComparePopup.evidence(old)==ComparePopup.evidence(this)
             ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
                 listings().count { it.key == item.key && it.node === live } == 1

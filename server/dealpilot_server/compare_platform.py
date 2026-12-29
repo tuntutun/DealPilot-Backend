@@ -8,9 +8,9 @@ SURFACES = ('HOME', 'OTHER_TAB', 'DETAIL', 'OLD_RESULTS', 'EDITOR', 'RESULTS', '
 ASSESSMENTS = ('NAVIGATE', 'SEARCH', 'VERIFY', 'REOBSERVE', 'RECOVER', 'COLLECT', 'STOP')
 TOOLS = ('WAIT', 'HOME', 'DISMISS_AD', 'RETURN', 'LEAVE_DETAIL', 'OPEN_SEARCH', 'INSPECT_SEARCH',
          'OPEN_VISUAL', 'FOCUS', 'TYPE', 'SUBMIT', 'IME', 'READ_RESULTS', 'SCROLL', 'RANK', 'STOP')
-POPUP_TOOLS = ('WAIT', 'DISMISS_AD', 'READ_SKU', 'STOP')
+POPUP_TOOLS = ('WAIT', 'DISMISS_AD', 'READ_SKU', 'CLAIM_COUPON', 'STOP')
 POPUP_FACTS = ('SEARCH', 'RESULTS', 'PRODUCT', 'AD_LABEL', 'AD_CLOSE', 'CLOSE_LABEL',
-               'MULTIPLE', 'SKU_OPTIONS', 'CLOSE_ATTEMPTED')
+               'MULTIPLE', 'SKU_OPTIONS', 'CLOSE_ATTEMPTED', 'COUPON_CLAIM', 'CLAIM_ATTEMPTED')
 POPUP_ASSESSMENTS = ('REOBSERVE', 'RECOVER', 'VERIFY', 'STOP')
 FACTS = ('HOME_SELECTED', 'NAVIGATION', 'ENTRY', 'BACK', 'FIELD', 'EMPTY', 'FOCUSED', 'ECHO_MATCH',
          'SUBMIT_BUTTON', 'IME', 'SUGGESTIONS', 'RESULT_CARDS', 'EMPTY_RESULTS', 'QUERY_MATCH',
@@ -52,7 +52,7 @@ def _validate(context, popup=False):
                                    or context['planError'] not in CORRECTIONS):
         raise ValueError('platform correction')
     surface, facts, tools, history = (context[k] for k in ('surface', 'facts', 'tools', 'history'))
-    receipts = TOOLS + ('READ_SKU',) if popup else TOOLS
+    receipts = TOOLS + ('READ_SKU', 'CLAIM_COUPON') if popup else TOOLS
     if (surface not in SURFACES or not _symbols(facts, POPUP_FACTS if popup else FACTS)
             or not tools or not _symbols(tools, POPUP_TOOLS if popup else TOOLS)
             or not isinstance(history, list) or len(history) > 8
@@ -62,9 +62,17 @@ def _validate(context, popup=False):
     return surface, facts, tools, history
 
 
-def popup_observation(context, turns_left, calls_left):
-    """A modal is an interruption. No generic platform plan, images or text on this turn."""
+def popup_observation(context, turns_left, calls_left, *, coupon=False):
+    """A modal is an interruption. No generic platform plan, images or text on this turn.
+
+    coupon: the user asked for JD product-page coupons to be claimed. The phone offers
+    CLAIM_COUPON only for one verified free claim control, once per window.
+    """
     surface, facts, tools, history = _validate(context, popup=True)
+    if (('CLAIM_COUPON' in tools) != ('COUPON_CLAIM' in facts)
+            or 'CLAIM_COUPON' in tools and (not coupon or not context['candidate'] or 'PRODUCT' not in facts
+                                            or {'MULTIPLE', 'SKU_OPTIONS', 'CLAIM_ATTEMPTED'}.intersection(facts))):
+        raise ValueError('popup observation')
     if (surface != 'POPUP' or 'STOP' not in tools
             or len({'SEARCH', 'RESULTS', 'PRODUCT'}.intersection(facts)) != 1
             or ('DISMISS_AD' in tools) != ('AD_CLOSE' in facts)
@@ -93,6 +101,10 @@ def popup_contract(data):
         'SENT 只表示发出，VERIFIED 才表示弹窗已消失。CLOSE_ATTEMPTED 表示本窗口已尝试，不能再关闭。'
         '等待后仍 UNCHANGED 且没有安全操作时 STOP。只选当前 tools 提供的工具，不能点坐标、返回、搜索或操作购物车。'
         'assessment 可选 REOBSERVE、RECOVER、VERIFY、STOP，停止时两处均为 STOP。')
+    if 'CLAIM_COUPON' in data['tools']:
+        prompt += ('COUPON_CLAIM 表示商品页弹出的优惠券，手机已核实其中只有一个免费领取按钮，且与会员、付款、登录无关。'
+                   '用户已同意自动领取这类优惠券，应选 CLAIM_COUPON 领取一次，不会下单或付款。'
+                   'CLAIM_ATTEMPTED 表示本窗口已领过，不能再领；领后仍有结果弹窗时按上面的规则关闭或 WAIT。')
     if 'planError' in data:
         prompt += '前次计划未执行，请按最新观察只选一步。' + (
             '计划只允许一步。' if data['planError'] == 'LENGTH' else CORRECTIONS[data['planError']])
