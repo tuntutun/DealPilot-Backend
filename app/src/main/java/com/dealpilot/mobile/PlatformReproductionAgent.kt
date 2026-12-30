@@ -987,8 +987,9 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         }
         val refreshed=ui.readPicker(target,ui.next(target))
         if (refreshed==null || !frame.samePanel(refreshed)) throw CompareHold("已选规格变化，未确认加购")
-        val changed=!frame.sameView(refreshed)
-        if (run.panelScan && (changed || !frame.viewport.samePlace(refreshed.viewport))) PanelView.incomplete()
+        // A changed selection is asked about again below; unrelated drift is not "not seen".
+        val changed=if (run.panelScan) !frame.sameChoice(refreshed) else !frame.sameView(refreshed)
+        if (run.panelScan && !changed && !frame.sameView(refreshed)) log("panel_drift ignored "+frame.drift(refreshed))
         if (changed && !run.cartFlow) throw CompareHold("已选规格变化，未确认加购")
         if (changed || decision==null || decision.readAgain) {
             if (!retry || run.calls>=run.stageLimit("panel")) throw CompareHold("本件规格仍未核清，请核对后继续","panel_unresolved")

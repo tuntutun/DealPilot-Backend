@@ -203,7 +203,8 @@ def picker(data, listing, store, source):
                      allSelected=dict(type='boolean'), noExtras=dict(type='boolean'))
         prompt += (' 你来判断规格组是否已经看全：图中已出现最后一个规格组，其下只剩数量、服务、保障、推荐或确定按钮时，'
                    '填 allGroupsVisible=true；这时目标各组都已选中、可买，就直接 READY，不必再往下滑。'
-                   '下方明显还有未显示的规格组才填 false 并 SCROLL。selectedQty 读实际件数，不明填0。'
+                   '下方明显还有未显示的规格组才填 false 并 SCROLL。首图须能看到商品头部（价格、编号或数量）'
+                   '紧接着第一个规格组，看不到顶部衔接说明上方可能还有组，也填 false。selectedQty 读实际件数，不明填0。'
                    '目标代际、套装、款式均已确认才填 allSelected=true，确认未选附加服务才填 noExtras=true。'
                    'READY 必须给出末图中实际选中行的 option 编号。')
     return data, prompt, _object(action=_enum('PICK', 'SCROLL', 'READY', 'OUT', 'OTHER', 'REOBSERVE'),

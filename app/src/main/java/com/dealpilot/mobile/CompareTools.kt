@@ -499,7 +499,8 @@ internal class CompareTools(
         val verified=SystemClock.elapsedRealtime()
         if (!old.samePanel(fresh)) return refused("panel")
         if (!submit && move.motion!=null) {
-            if (move.label!=null || !old.sameView(fresh)) return refused("options")
+            if (move.label!=null || !old.sameChoice(fresh)) return refused("options")
+            if (!old.sameView(fresh)) trace("panel_drift motion "+old.drift(fresh))
             val stable=if (move.motion.expand==null) old.sameScrollPosition(fresh)
                 else old.viewport.samePlace(fresh.viewport)
             if (!stable) return refused("position")
