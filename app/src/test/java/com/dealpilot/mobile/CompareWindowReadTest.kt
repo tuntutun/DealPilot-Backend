@@ -117,29 +117,73 @@ class CompareWindowReadTest {
         assertThrows(CompareObstruction::class.java) { mask.copy(layers=listOf(left.copy(box=display))).requireIsolated() }
     }
 
-    @Test fun jdOwnLiveWindowOverTheGalleryIsReadAroundButStillBlocksTaps() {
+    @Test fun jdOwnLiveWindowIsReadAroundOnlyAfterTheModelChoseIt() {
         // Run 12-30 15:33 (975b8519): 采销直播中 at 832,357-1052,742 over a 1080x2340 detail page.
         val screen=Box(0,0,1080,2340)
         val gallery=Box(0,180,1080,880)
         val title=Cell("小佩宠物无线饮水机MAX2 锂电款猫咪饮水机",Box(40,600,700,660))
         val live=CompareLayer(817,1,CoverSource.OTHER,Box(832,357,1052,742),sameApp=true)
         val mask=CompareMask(screen,listOf(live))
-        mask.readRegion(gallery,"商品主图",emptyList(),listOf(title),false)
+        // No geometric exemption any more: without the model's READ_AROUND it is a cover.
+        assertThrows(CompareObstruction::class.java) { mask.readRegion(gallery,"商品主图",emptyList(),listOf(title),false) }
+        mask.readRegion(gallery,"商品主图",emptyList(),listOf(title),false,readAround=setOf(817))
         // Still a blocker for a tap under it, and for a selection it hides.
         assertThrows(CompareObstruction::class.java) { mask.requireVisible(Box(900,400,960,460),"点击位置") }
         val chosen=Cell("已选 白色",Box(860,500,1000,540))
         assertThrows(CompareObstruction::class.java) {
-            mask.readRegion(gallery,"商品主图",listOf(chosen),listOf(title),false)
+            mask.readRegion(gallery,"商品主图",listOf(chosen),listOf(title),false,readAround=setOf(817))
         }
-        // Another app's window, a large or a central same-app window keep the old rule.
-        for (layer in listOf(live.copy(sameApp=false),live.copy(box=Box(500,200,1052,900)),
-                live.copy(box=Box(430,357,650,742)))) {
-            assertThrows(CompareObstruction::class.java) {
-                CompareMask(screen,listOf(layer)).readRegion(gallery,"商品主图",emptyList(),listOf(title),false)
+        // Another app's window can never be read around, whatever was allowed.
+        assertThrows(CompareObstruction::class.java) {
+            CompareMask(screen,listOf(live.copy(sameApp=false))).readRegion(gallery,"商品主图",emptyList(),listOf(title),false,readAround=setOf(817))
+        }
+        // Nothing readable in the visible part: nothing to read around it.
+        assertThrows(CompareObstruction::class.java) {
+            mask.readRegion(gallery,"商品主图",emptyList(),emptyList(),false,readAround=setOf(817))
+        }
+    }
+
+    @Test fun coverWaitAsksTheModelOnlyForTheShoppingAppsOwnWindowOverARead() = kotlinx.coroutines.runBlocking {
+        val live=CompareLayer(817,1,CoverSource.OTHER,Box(832,357,1052,742),sameApp=true)
+        val screen=Box(0,0,1080,2340)
+        var clock=0L
+        val wait=CoverWait({ clock },{ clock+=11_000 },{},{})
+        var reads=0
+        val asked=mutableListOf<Pair<String,Int>>()
+        var around=false
+        val result=wait.read({ CompareMask(screen,listOf(live)) },{ cover,attempt ->
+            asked+=cover.field to attempt
+            around=true
+            CoverStep.READ_AROUND
+        }) {
+            reads++
+            if (!around) throw CompareObstruction(live,Box(0,180,1080,880),"商品主图",1080)
+            "read"
+        }
+        assertEquals("read",result)
+        assertEquals(listOf("商品主图" to 1),asked)
+        assertEquals(2,reads)
+        // A tap field, another app or ASK_USER keep the old wait-then-ask-the-user path.
+        for ((layer,field) in listOf(live to "候选商品卡",live.copy(sameApp=false) to "商品主图")) {
+            var judged=0
+            assertThrows(CompareHold::class.java) {
+                kotlinx.coroutines.runBlocking {
+                    wait.read({ CompareMask(screen,listOf(layer)) },{ _,_ -> judged++; CoverStep.READ_AROUND }) {
+                        throw CompareObstruction(layer,Box(0,180,1080,880),field,1080)
+                    }
+                }
+            }
+            assertEquals(0,judged)
+        }
+        var judged=0
+        assertThrows(CompareHold::class.java) {
+            kotlinx.coroutines.runBlocking {
+                wait.read({ CompareMask(screen,listOf(live)) },{ _,_ -> judged++; CoverStep.ASK_USER }) {
+                    throw CompareObstruction(live,Box(0,180,1080,880),"商品主图",1080)
+                }
             }
         }
-        // Without readable text in the visible part there is nothing to read around it.
-        assertThrows(CompareObstruction::class.java) { mask.readRegion(gallery,"商品主图",emptyList(),emptyList(),false) }
+        assertEquals(1,judged)
     }
 
     @Test fun edgeObstructionNeedsReadableEvidenceAndCannotHideSelection() {

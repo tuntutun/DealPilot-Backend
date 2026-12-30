@@ -3,7 +3,7 @@ package com.dealpilot.mobile
 /** Inspect only pixels this particular capture actually contains. A masked display
  * may still have all its selections. A hit test must never use this exemption. */
 internal fun CompareMask.readRegion(box:Box, field:String, native:List<Cell>, words:List<Cell>,
-                                    panel:Boolean, rowSpec:String="") {
+                                    panel:Boolean, rowSpec:String="", readAround:Set<Int> = emptySet()) {
     if (!covers(box)) return
     fun important(c:Cell) = c.selected || c.checked==true || c.label.startsWith("已选") ||
         c.label.startsWith("数量") || c.label.startsWith("购买数量")
@@ -21,17 +21,15 @@ internal fun CompareMask.readRegion(box:Box, field:String, native:List<Cell>, wo
         maxOf(0,minOf(box.right,b.right)-maxOf(box.left,b.left)).toLong() *
             maxOf(0,minOf(box.bottom,b.bottom)-maxOf(box.top,b.top))
     }
-    // Run 12-30 15:33: JD's own 采销直播 window floats over the right of the gallery and cannot
-    // be moved by the user. Its pixels are masked out of this capture; read around it while
-    // most of the region and its text stay visible. Selections under it are checked above.
-    val floating=layers.filter { l -> l.sameApp && l.box.overlaps(box) &&
-        l.box.width<=pane.width*3/10 && l.box.height<=pane.height/4 &&
-        (l.box.left>=pane.left+pane.width*2/3 || l.box.right<=pane.left+pane.width/3) }
-    val others=layers-floating.toSet()
-    val whole=box.width.toLong()*box.height
-    if (!enough || area(others)*10>whole || area(floating)*4>whole || others.any {
+    // A window of the shopping app itself that the model judged (CoverStep.READ_AROUND) as not
+    // hiding anything needed. Its pixels stay masked in this capture; text must still be readable.
+    // Selections and counts under it are checked above and never exempt.
+    val around=layers.filter { it.sameApp && it.id in readAround }
+    val others=layers-around.toSet()
+    if (!enough && around.isNotEmpty()) requireVisible(box,field)
+    if (!enough || area(others)*10>box.width.toLong()*box.height || others.any {
             it.box.overlaps(box) && (it.source==CoverSource.KEYBOARD || it.type==ForegroundWindowPolicy.APPLICATION_WINDOW) })
-        requireVisible(box,field)
+        CompareMask(pane,others).requireVisible(box,field)
 }
 
 /** A result window survives relayout and pagination. A conflicting query never does. */

@@ -984,6 +984,40 @@ class LeaseTest(unittest.TestCase):
                            dict(items=[dict(pick, id=c['id']) for c in cards]))
         return dict(source=item, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
 
+    def test_covered_product_read_is_judged_by_the_model_and_only_names_a_step(self):
+        # Run 12-30 15:33: JD's own 采销直播 window over the gallery; the user could not move it.
+        self.visual_candidate()
+        self.assertEqual(1, self.session._admission()['coverPlan'])
+        ask = dict(field='商品主图', overlay=[770, 152, 974, 317], closable=True,
+                   choices=['READ_AROUND', 'CLOSE', 'WAIT', 'ASK_USER'], attempt=1)
+        answer = dict(action='READ_AROUND', reason='左侧主图和标题完整')
+        reply = self.vision('cover', 1, ask, answer, 1)
+        self.assertEqual(answer, reply['result'])
+        request = self.ark.answer.call_args.args[0]
+        self.assertEqual(ask['choices'], request['schema']['properties']['action']['enum'])
+        self.assertIn('不返回坐标', request['instructions'])
+        self.assertIsNone(self.session.plan)
+        self.assertFalse(self.session.issued)
+        # A close step only for a verified close control; ASK_USER is always offered.
+        for bad in (dict(ask, closable=False), dict(ask, choices=['READ_AROUND', 'CLOSE']),
+                    dict(ask, field='购物车'), dict(ask, overlay=[0, 0, 0, 0]), dict(ask, x=1)):
+            self.assertFalse(self.vision('cover', 1, bad, answer, 1)['ok'])
+        self.assertEqual(dict(action='REOBSERVE'),
+                         self.vision('cover', 1, ask, dict(action='TAP', reason='x'), 1)['result'])
+        self.assertEqual('CLOSE', self.vision('cover', 1, ask, dict(action='CLOSE', reason='直播小窗'), 1)['result']['action'])
+        self.assertTrue(self.vision('cover', 1, ask, answer, 1)['ok'])
+        # Bounded per candidate.
+        self.assertFalse(self.vision('cover', 1, ask, answer, 1)['ok'])
+
+    def test_cover_steps_need_the_target_page_and_the_switch(self):
+        self.admit()
+        self.token.update(cartVision=1)
+        ask = dict(field='商品主图', overlay=[770, 152, 974, 317], closable=False,
+                   choices=['READ_AROUND', 'WAIT', 'ASK_USER'], attempt=1)
+        self.assertFalse(self.vision('cover', 0, ask, dict(action='READ_AROUND', reason='x'), 1)['ok'])
+        with mock.patch.dict(os.environ, {'DP_COVER_PLAN': '0'}):
+            self.assertNotIn('coverPlan', self.session._admission())
+
     def test_picker_allowance_is_earned_only_by_admitted_reads_and_survives_resume(self):
         for bad in (True, '4', 5, -1):
             self.assertFalse(self.admit(pickerReadBudget=bad)['ok'])

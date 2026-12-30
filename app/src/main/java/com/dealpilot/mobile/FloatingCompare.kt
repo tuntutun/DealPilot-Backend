@@ -829,6 +829,18 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             return answer
         }
+        ui.coverJudge={ q ->
+            if (!r.coverPlan || r.current!=r.target) null else try {
+                val answer=request("compare_vision",r.token().put("stage","cover").put("cartVision",1)
+                    .put("context",q.context()).put("crops",org.json.JSONArray(listOf(CompareImages.encoded(q.photo)))))
+                r.calls=maxOf(r.calls,answer.optInt("calls"))
+                trace(r,"model cover "+answer.optString("requestId")+" calls="+r.calls)
+                answer.optJSONObject("result")?.optString("action")?.takeIf { it in q.choices }
+            } catch (e:CompareExit) {
+                trace(r,"model cover unavailable")
+                null
+            }
+        }
         job = scope.launch {
             try {
                 if (control != null) {

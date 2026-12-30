@@ -25,6 +25,11 @@ def search_link_enabled():
     return os.environ.get('DP_SEARCH_LINK', '1') == '1'
 
 
+def cover_plan_enabled():
+    """DP_COVER_PLAN=0 returns a covered product read to waiting for the user to move the window."""
+    return os.environ.get('DP_COVER_PLAN', '1') == '1'
+
+
 def coupon_claim_enabled():
     """DP_COUPON_CLAIM=0 stops offering JD product-page coupon claims without a release."""
     return os.environ.get('DP_COUPON_CLAIM', '1') == '1'
@@ -300,7 +305,7 @@ class CompareSession:
         self.replay = mode == 'cartReplay'
         self.observing = self.replay and (bool(instance) or req.get('observeCart') is True)
         self.retry_row = None
-        self.sheet_turns = self.row_turns = 0
+        self.sheet_turns = self.row_turns = self.cover_turns = 0
         self.add, self.check = req.get('add', 'off'), req.get('check', False)
         self.recovered = False
         self.task, self.revision = req['task'], 0
@@ -339,10 +344,13 @@ class CompareSession:
                 receipt.update(searchLink=1)
             if self.destination == 'jd' and coupon_claim_enabled():
                 receipt.update(couponClaim=1)
+            if cover_plan_enabled():
+                receipt.update(coverPlan=1)
         return receipt
 
     sheet_turns = 0
     row_turns = 0
+    cover_turns = 0
     # Set by an explicit cold resume, which always turns cart writes off.
     recovered = False
     # (revision, candidate, field) of the one schema retry allowed for the final pre-add audit.
@@ -437,7 +445,7 @@ class CompareSession:
         self.deadline += now - self.paused
         self.on_target = False
         self.paused = self.retry_row = self.source_selection = None
-        self.sheet_turns = self.row_turns = 0
+        self.sheet_turns = self.row_turns = self.cover_turns = 0
         self.plan = self.audit = self.chosen = None
         self.refined_article = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
@@ -459,7 +467,8 @@ class CompareSession:
                     identityPlan=int(self.replay and self.destination == 'jd'),
                     popupPlan=int(self.replay and self.destination == 'jd'),
                     searchLink=int(self.replay and search_link_enabled()),
-                    couponClaim=int(self.replay and self.destination == 'jd' and coupon_claim_enabled()))
+                    couponClaim=int(self.replay and self.destination == 'jd' and coupon_claim_enabled()),
+                    coverPlan=int(self.replay and cover_plan_enabled()))
 
     def _control(self, req, now):
         cmd = req.get('action')
@@ -499,6 +508,7 @@ class CompareSession:
             self.audit = None
             if cmd in ('skip', 'reselect'):
                 self.plan = self.chosen = self.checked_cart = None
+                self.cover_turns = 0
         if cmd == 'target' and self.phase != 'target':
             return denied('order')
         # Run 12-30 (water fountain): after a cold resume the user re-checked the product and
@@ -531,7 +541,7 @@ class CompareSession:
             self.looked = set()
             self.navigation = self.checked_cart = None
             self.retry_row = None
-            self.sheet_turns = self.row_turns = 0
+            self.sheet_turns = self.row_turns = self.cover_turns = 0
             self.source_selection = None
             self.phase = 'selection'
             self.candidates.clear()
@@ -638,7 +648,7 @@ class CompareSession:
             if scan and stage in ('selection', 'cart_match', 'sku_view', 'panel', 'preadd') and not pages:
                 if stage not in ('selection', 'cart_match') or not isinstance(data, dict) or data.get('rowOnly') is not True:
                     return denied('images')
-            observe = stage in ('cart_locate', 'cart_row', 'sku_entry', 'sku_view')
+            observe = stage in ('cart_locate', 'cart_row', 'sku_entry', 'sku_view', 'cover')
             vision = req.get('cartVision') == 1 and self.replay and bool(self.instance)
             if observe:
                 if (not vision or fn != 'compare_vision' or 'toolPlan' in req or not isinstance(data, dict)
@@ -646,7 +656,13 @@ class CompareSession:
                     return denied('scope')
                 store = {'jd': '京东', 'tb': '淘宝', 'tm': '天猫'}[self.destination if self.on_target else self.origin]
                 try:
-                    if stage == 'cart_row':
+                    if stage == 'cover':
+                        if (not cover_plan_enabled() or not self.on_target or self.phase != 'panel' or self.issued
+                                or self.cover_turns >= compare_observe.MAX_COVER_TURNS):
+                            return denied('order')
+                        data, prompt, schema = compare_observe.cover(data, store)
+                        self.cover_turns += 1
+                    elif stage == 'cart_row':
                         if not (self.cart_flow and self.phase == 'panel' and self.on_target and self.plan):
                             return denied('order')
                         data, prompt, schema = compare_observe.cart(data, store, self.plan)
