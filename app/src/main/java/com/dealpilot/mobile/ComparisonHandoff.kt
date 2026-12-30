@@ -325,7 +325,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         val state=run.searchState
         if (site!=run.target || p.pkg!=site.pkg || !run.platformPlan || state.requireHome ||
             run.step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT) || results!=state.submitted ||
-            q!=run.brief?.evidence()?.optString("query") || run.written || run.replay?.locked!=false ||
+            q!=run.activeQuery || run.written || run.replay?.locked!=false ||
             !run.replay?.pending.isNullOrEmpty()) throw CompareHold("搜索状态已变化","visual_stale")
         return port.searchHeader(site,p,results,q)
     }
@@ -333,7 +333,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
     override suspend fun submitSearch(site:Store,page:ComparePage,op:ReadAction,q:String,accepted:()->Unit):Boolean {
         requireSite(site)
         check(site==run.target && run.step==CompareStep.SEARCH && run.searchState.readBack &&
-            op in setOf(ReadAction.SUBMIT,ReadAction.IME) && q==run.brief?.evidence()?.optString("query"))
+            op in setOf(ReadAction.SUBMIT,ReadAction.IME) && q==run.activeQuery)
         return port.submitSearch(site,page,op,q,accepted)
     }
 

@@ -599,6 +599,7 @@ class CompareHarnessTest {
         var inventoryReads=0
         var cartFlow=false
         var scan=false
+        var numberedGroup=false
         var ocrAdd=false
         var ocrTaps=0
         val scans=mutableListOf<Pair<Int,Boolean>>()
@@ -867,6 +868,10 @@ class CompareHarnessTest {
                 Cell("颜色（21）",Box(44,550,219,610)),Cell("曜石黑",Box(90,660,210,705)),
                 Cell("加入购物车",Box(326,1780,671,1840)))
             if (scrolled) lines+=listOf(Cell("尺码",Box(40,800,141,845)),Cell("EU42",Box(90,912,226,970)))
+            if (numberedGroup) {
+                lines[1]=lines[1].copy(text="规格（2）")
+                if (scrolled) lines+=Cell("优选服务",Box(50,1200,280,1280))
+            }
             if (otherUnavailable) lines+=Cell("无货",Box(711,912,812,970))
             if (size && outOfStock) {
                 if (movingStock) {
@@ -932,6 +937,7 @@ class CompareHarnessTest {
                 .put("detailPicker",if (detailPicker) 1 else 0)
                 .put("visualPicker",if (anonymousSheet || cartFlow) 1 else 0)
                 .put("panelScan",if (scan) payload.getInt("panelScan") else 0)
+                .put("pickerGroups",if (numberedGroup) 1 else 0)
                 .put("calls",0).put("pickerReadBudget",if (scan) 18 else if (negotiate) 4 else 0).put("pickerReads",0)
                 .put("cartFlow",if (cartFlow) payload.getInt("cartFlow") else 0)
                 .put("popupPlan",if (popups) 1 else 0)
@@ -1054,7 +1060,12 @@ class CompareHarnessTest {
                         outOfStock -> "OUT"
                         else -> "READY"
                     }
-                    if (missingInPicker) JSONObject().put("action","MISSING").put("missingSpec","尺码")
+                    if (numberedGroup && scrolled) {
+                        assertEquals(2,payload.getJSONObject("context").getInt("groupCount"))
+                        assertFalse(finalCheck)
+                        finalCheck=true
+                        JSONObject().put("action","READY").put("option",2).put("groupVerified",true)
+                    } else if (missingInPicker) JSONObject().put("action","MISSING").put("missingSpec","尺码")
                     else JSONObject().put("action",action).put("option",if (action=="PICK") 2 else 0)
                 }
                 "sku_entry" -> {
@@ -1461,6 +1472,20 @@ class CompareHarnessTest {
             assertTrue(phone.order.indexOf("preadd")<phone.order.indexOf("add"))
             assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
         }
+    }
+
+    @Test fun completeNumberedGroupSkipsServiceSweepButStillAuditsAndAddsOnce() = runBlocking {
+        val phone=visualReplay(Store.TB,Store.JD).apply {
+            cartFlow=true; scan=true; ordinary=true; size=true; needScroll=true; numberedGroup=true
+        }
+        val (run,h)=phone.harness()
+        h.confirm(run)
+        assertEquals("两边购物车已核对",h.execute())
+        assertEquals(listOf(1 to false,2 to false),phone.scans)
+        assertEquals(1,phone.adds)
+        assertEquals(1,phone.checks)
+        assertTrue(phone.order.indexOf("preadd") in 0 until phone.order.indexOf("add"))
+        assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
     }
 
     @Test fun pausedAuditRescansSameSheetWithoutAnotherEntryTap() = runBlocking {

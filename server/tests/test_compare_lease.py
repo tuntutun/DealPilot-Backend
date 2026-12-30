@@ -1311,6 +1311,52 @@ class LeaseTest(unittest.TestCase):
             self.assertFalse(cart_selection.validate_match('preadd', dict(verify, **bad), data)['confirmed'])
         self.assertEqual(['曜石黑', 'EU43'], plan['specs'])
 
+    def test_numbered_group_requires_independent_visual_evidence_and_preserves_preadd(self):
+        ctx, mapping = self.style_candidate(flow=1, scan=1)
+        self.assertEqual(1, self.status()['pickerGroups'])
+        picker = dict(id=1, visible=[], options=['EU43'], picked=[], panelPages=2, atBottom=False, groupCount=9)
+        ready = dict(action='READY', option=1, missingSpec='', coveredCount=9, allSelected=True,
+                     selectedQty=1, noExtras=True)
+        for bad in (dict(groupCount=True), dict(groupCount=61), dict(atBottom=True)):
+            self.assertFalse(self.vision('sku_view', 1, dict(picker, **bad), ready, 2)['ok'])
+        ctx.update(panelPages=2)
+        result = dict(mapping, optionIds=[1], equivalent=True, item=ctx['title'], shop=ctx['shop'])
+        for bad in (dict(coveredCount=8), dict(allSelected=False), dict(selectedQty=True),
+                    dict(noExtras=False), dict(selectedQty=2), dict(option=0)):
+            reply = self.vision('sku_view', 1, picker, dict(ready, **bad), 2)['result']
+            self.assertNotIn('groupVerified', reply)
+            self.assertFalse(self.vision('panel', 1, ctx, result, 3)['ok'])
+        self.assertTrue(self.vision('sku_view', 1, picker, ready, 2)['result']['groupVerified'])
+        self.assertFalse(self.vision('panel', 1, dict(ctx, panelPages=1), result, 2)['ok'])
+        self.assertTrue(self.vision('panel', 1, ctx, result, 3)['ok'])
+        self.assertIsNone(self.session.audit)
+
+    def test_article_retry_discards_old_ids_once_and_wrong_colour_stock_never_advances(self):
+        self.assertTrue(self.admit(pickerReadBudget=4, cartFlow=1, panelScan=1)['ok'])
+        self.token.update(cartVision=1)
+        row = dict(mode='cartSku', qty=1, title='君王紫跑鞋', shop='鞋店', rowSpec='IM4136-501 39')
+        product = dict(name=row['title'], item=row['title'], shop=row['shop'], specs=['IM4136-501', '39'],
+                       unit='双', reason='君王紫39码已选', modelKnown=True, missingSpec='',
+                       origin='selected', query=row['title'], styleConfirmed=True)
+        selection = self.vision('selection', 0, dict(row, panelPages=2), product, 3)['result']
+        self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))['ok'])
+        cards = dict(source=selection, cards=[dict(id=1, title='跑鞋', shop='旗舰店')])
+        rank = dict(items=[dict(id=1, match='near', needsEvidence=True, evidence='同系列', reason='款号待核')])
+        marked = dict(cards, refineArticle='IM4136-501')
+        self.assertFalse(self.vision('rank', 1, dict(cards, refineArticle='IM4136-100'), rank)['ok'])
+        self.assertEqual({'refineArticle': 'IM4136-501'}, self.vision('rank', 1, marked, rank)['result'])
+        self.assertFalse(self.session.candidates)
+        self.assertFalse(self.vision('rank', 1, marked, rank)['ok'])
+        self.assertTrue(self.vision('rank', 1, cards, rank)['ok'])
+        panel = dict(id=1, visible=[], options=['39'], picked=[], panelPages=2, atBottom=True,
+                     targetArticle='IM4136-501')
+        for action in ('OUT', 'READY'):
+            wrong = dict(action=action, option=0, missingSpec='', selectedArticle='IM4136-100')
+            self.assertEqual('REOBSERVE', self.vision('sku_view', 1, panel, wrong)['result']['action'])
+            self.assertIsNone(self.session.panel_ready)
+        correct = dict(wrong, action='READY', option=1, selectedArticle='IM4136-501')
+        self.assertEqual('IM4136-501', self.vision('sku_view', 1, panel, correct)['result']['verifiedArticle'])
+
     def test_scan_binds_completed_pages_to_both_plan_and_final_audit(self):
         self.assertFalse(self.admit(panelScan=1, pickerReadBudget=4)['ok'])
         self.assertFalse(self.admit(panelScan=True, cartFlow=1, pickerReadBudget=4)['ok'])

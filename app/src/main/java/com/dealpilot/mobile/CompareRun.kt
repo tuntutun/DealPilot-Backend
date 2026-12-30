@@ -115,7 +115,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     /** The source cart may read a complete row summary without opening the spec sheet. */
     var rowRead=false
         private set
-    val platformMemory=PlatformMemory()
+    var platformMemory=PlatformMemory()
+        private set
     var platformPlan=false
     var popupPlan=false
     var observedSku:SkuDialogKey?=null
@@ -130,6 +131,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var secondOpinion:ReviewOpinion?=null
     private var pickerBudget=0
     private var pickerReads=0
+    var groupChecks=false
+        private set
     val panelScan get() = cartFlow && pickerBudget==SCAN_READ_BUDGET
     val stockRecheck get()=pickerBudget>0
     var cartFlow=false
@@ -173,6 +176,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         val budget=if (reply.optInt("panelScan")==1) SCAN_READ_BUDGET else PICKER_READ_BUDGET
         pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==budget) budget else 0
         cartFlow=pickerBudget>0 && reply.optInt("cartFlow")==1
+        groupChecks=panelScan && reply.optInt("pickerGroups")==1
         cartRead.scanPanels=panelScan
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
         cartRead.sheetActions=sheetActions
@@ -196,7 +200,28 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         platformMemory.turns=used
     }
     val observations=mutableSetOf<Pair<String,Int>>()
-    val searchState = SearchProgress()
+    var searchState = SearchProgress()
+        private set
+    var refinedArticle:String?=null
+        private set
+    val activeQuery get()=refinedArticle ?: brief?.evidence()?.optString("query") ?: selection?.optString("query").orEmpty()
+
+    /** One new results pass, never a new task, selection, permission or call budget. */
+    fun refineSearch(article:String) {
+        val sourceProduct=brief ?: throw CompareHold("请重新核实原商品")
+        if (step!=CompareStep.RANK || refinedArticle!=null || written || candidate!=null ||
+            interrupted || pause.isNotBlank() || replay?.locked!=false || replay?.pending?.isNotEmpty()==true ||
+            PickerEvidence.article(sourceProduct)!=article || article.equals(activeQuery,true))
+            throw CompareHold("搜索条件已变化，未补搜","query_unbound")
+        refinedArticle=article
+        val used=platformMemory.turns
+        platformMemory=PlatformMemory().also { it.turns=used }
+        searchState=SearchProgress()
+        cards.clear()
+        order=emptyList()
+        index=0
+        step=CompareStep.OPEN
+    }
     val cartRead = CartReadFlow(target)
     val changes = ObservationPulse()
     val canSkip get() = candidate!=null && replay?.locked!=true && replay?.pickerPending!=true

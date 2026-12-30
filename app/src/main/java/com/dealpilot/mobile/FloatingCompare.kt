@@ -741,7 +741,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         },::blockToday,{ trace(r,it) },r.changes,observedSearch=true,cartFlow=r.cartRead,overlay=window,
             activePicker={ r.visit.picker?.window.takeIf { r.panelScan } },homeRefresh=r.searchState.arrival.taobao,cartArrival=r.replay?.cartArrival,
             awaitLaunchWindow=window::awaitLaunchWindow,launchSent={ r.searchState.dispatched=it },
-            query={r.selection?.optString("query").orEmpty()},awaitRelease=window::awaitRelease,waiting={ message ->
+            query={r.activeQuery},awaitRelease=window::awaitRelease,waiting={ message ->
             if (owner==generation) {
                 waiting=message
                 if (message.isNotEmpty()) r.event("waiting",message)

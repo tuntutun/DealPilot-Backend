@@ -21,7 +21,7 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
                                 val detailTitles: List<String> = emptyList(),
                                 val panelPhotos:List<ByteArray> = emptyList(),
                                 val selection: JSONObject? = null)
-internal data class Candidate(val listing: Listing, val photo: ByteArray)
+internal data class Candidate(val listing: Listing, val photo: ByteArray, val placeholder:Boolean=false)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null, val window: Int? = null,
                                   val tap: Box? = null, val scroll:CompareScroll? = null,
@@ -1018,7 +1018,7 @@ internal class CompareTools(
             regions.map { (listing,box) ->
                 if (site==Store.JD) mask.requireJdCard(box,"候选商品")
                 else mask.requireVisible(box,"候选商品")
-                Candidate(listing,CompareImages.crop(image,box,words))
+                Candidate(listing,CompareImages.crop(image,box,words),PickerEvidence.placeholder(box,image::getPixel))
             }
         }
     }

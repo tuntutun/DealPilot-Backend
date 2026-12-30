@@ -8,7 +8,7 @@ internal data class PickerFrame(
     val footer:Cell?, val sku:String?, val unavailable:Boolean, val panel:Boolean,
     val highlights:List<Int>, val modelSelection:String?=null,
     val viewport:PanelView=PanelView(page,VisualPicker.body(page),options,sku),
-    val earlierSelections:List<String> = emptyList()
+    val earlierSelections:List<String> = emptyList(), val group:GroupFrame=GroupFrame()
 ) {
     fun option(id:Int)=options.getOrNull(id-1)
     fun samePanel(next:PickerFrame)=panel && next.panel && page.identity==next.page.identity &&
@@ -56,7 +56,7 @@ internal object VisualPicker {
         val w=p.width
         val footer=rows.singleOrNull { it.y>h*.81 && SkuEntry.isAdd(it.label) }
         val headings=rows.filter { (ComparePage.heading.matches(it.label.replace(" ","")) ||
-            CartSku.specHeader.matches(it.label)) && it.y<h*.88 }
+            CartSku.specHeader.matches(it.label) || PickerEvidence.heading(it.label)) && it.y<h*.88 }
         val sku=rows.firstNotNullOfOrNull { serial.find(it.label)?.groupValues?.get(1) }
         val stop=rows.any { it.label.contains("加入购物车成功") || it.label.contains("已加入购物车") ||
             it.label in setOf("去结算","支付","确认购买","提交订单","去支付","同意并继续") }
@@ -71,12 +71,15 @@ internal object VisualPicker {
             (headings.isNotEmpty() || sku!=null || continuing) && (footer!=null || unavailable ||
                 rows.any { it.y>h*.81 && it.label in setOf("确定","确认") }) &&
                 rows.none { it.y>h*.81 && GuidedSurface.namedCartControl(it.label) })
-        val choices=rows.filter { c ->
-            c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
+        val serviceTop=rows.firstOrNull { PickerEvidence.service(it.label) }?.rect?.top ?: h
+        val choices=rows.filter { it.rect.bottom<=serviceTop }.mapNotNull { raw ->
+            val c=PickerEvidence.option(raw)
+            val eligible=c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
                 (headings.any { it.y<c.rect.top } || continuing && headings.isEmpty() && c.rect.top>h*.32) && c !in headings && c.label.length in 1..48 &&
                 safe(c.label) && !c.label.startsWith("展开") && !c.label.startsWith("查看") && !excluded.containsMatchIn(c.label) && !stockAction.matches(c.label) &&
-                c.label.any(Char::isLetterOrDigit) && rows.none { it!==c && it.rect.overlaps(c.rect) &&
+                c.label.any(Char::isLetterOrDigit) && rows.none { it!==raw && it.rect.overlaps(c.rect) &&
                     (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label)) }
+            c.takeIf { eligible }
         }.take(60)
         // Compare chip emphasis across fresh frames, not advertisements or countdown pixels.
         val highlights=choices.mapIndexedNotNull { i,c ->
@@ -87,11 +90,11 @@ internal object VisualPicker {
                     val rgb=pixel(x,y)
                     if ((rgb shr 16 and 255)-(rgb shr 8 and 255)>75) accent++
                 }
-            i.takeIf { accent>10 || p.chosen(c.label) }
+            i.takeIf { accent>10 || c.selected || c.checked==true || p.chosen(c.label) }
         }
         return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
             choices,footer,sku,unavailable,panel,highlights,
-            viewport=PanelView(p,body(p),rows,sku,pixel))
+            viewport=PanelView(p,body(p),rows,sku,pixel),group=PickerEvidence.group(rows,choices))
     }
     fun rebound(old:PickerFrame,fresh:PickerFrame,label:String):Cell? {
         if (!old.samePanel(fresh)) return null
