@@ -836,10 +836,18 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     lastContact=0
                     val payload=r.token().put("action",control)
                     if (control=="target") payload.put("checkpoint",r.checkpoint())
+                    val allowAdd=control=="resume" && r.allowAddRequested
+                    r.allowAddRequested=false
+                    if (allowAdd) payload.put("allowAdd",true).put("checkpoint",r.checkpoint())
                     if (control=="recover") payload.put("add","off").put("check",false)
                     val reply=request("compare_control",payload)
                     if (control=="recover") r.capabilities(reply)
                     if (control=="resume") r.alignPlatformTurns(reply)
+                    if (allowAdd && reply.optInt("addAllowed")==1 && r.canReallowAdd) {
+                        r.replay?.reauthorize()
+                        trace(r,"allow_add granted")
+                        r.event("resume","已按你的确认重新允许自动加购")
+                    }
                     if (control=="reselect") r.observations.clear()
                     if (control !in setOf("skip","target")) pulse(r)
                 }
@@ -892,6 +900,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     r.clock.remaining<=0 -> timeout(r)
                     e is CompareHold -> {
                         if (e.observation.isNotEmpty()) trace(r,"hold "+e.observation)
+                        r.holdCode=e.observation.substringBefore(' ')
                         shotReason=e.observation.substringBefore(' ').ifEmpty { "hold" }
                         if (r.candidate!=null && r.step in setOf(CompareStep.NEXT,CompareStep.PANEL) &&
                             (e.hint.contains("登录") || e.hint.contains("验证")))
@@ -1118,7 +1127,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
 
     private fun action(command: String) {
         val r = active
-        if (r!=null && command in setOf("confirm","resume","assist","skip","platform","restart") &&
+        if (r!=null && command in setOf("confirm","resume","allowAdd","assist","skip","platform","restart") &&
             refusePlatform(phone.compareSafety.current(r))) return
         when (command) {
             "menu","expand" -> {
@@ -1154,7 +1163,12 @@ internal class FloatingCompare(private val service: MobileService, private val p
             "pause" -> hold("已暂停，你可以接手",shot=false)
             "stop" -> finish("已结束",true)
             "assist" -> r?.let { openPaused(it.target) }
-            "confirm","resume" -> if (r != null && r.pause.isNotEmpty() && allowed()) {
+            "confirm","resume","allowAdd" -> if (r != null && r.pause.isNotEmpty() && allowed()) {
+                if (command=="allowAdd") {
+                    if (r.holdCode!="add_off_after_resume" || !r.canReallowAdd) return
+                    r.allowAddRequested=true
+                    trace(r,"allow_add requested")
+                }
                 if (command=="confirm") {
                     if (r.clock.expiredPause()) { finish("暂停已超过 5 分钟"); return }
                     if (!r.confirmSource()) return
@@ -1181,6 +1195,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 if (needsRestart && !r.clock.onTarget) { restart(); return }
                 invalidate()
                 r.pause = ""
+                r.holdCode = ""
                 r.clock.resume()
                 if (r.step==CompareStep.SEARCH && r.current==Store.JD) r.searchState.assist.resume()
                 if (r.step in setOf(CompareStep.OPEN,CompareStep.SEARCH) && r.current==Store.TB && r.platformPlan && r.searchState.requireHome)
@@ -1324,6 +1339,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         // Ending is the only safe operation without the original page/receipt.
                     }
                     else if (confirm) actions += "confirm" to "确认并搜索"
+                    else if (r.holdCode=="add_off_after_resume" && r.canReallowAdd) {
+                        actions += "allowAdd" to "允许自动加购并继续"
+                        actions += "resume" to "不加购，继续"
+                    }
                     else actions += "resume" to when {
                         r.interrupted -> "继续上次"
                         r.cartRead.pending(r.current) -> "继续读取"

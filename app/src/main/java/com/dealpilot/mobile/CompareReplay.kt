@@ -9,8 +9,18 @@ internal interface ReplayJournal {
     fun clear(operation: String)
 }
 
-internal class CartReplay(val add: String, val check: Boolean, val journal: ReplayJournal, val reviewed: String = "",
+internal class CartReplay(add: String, check: Boolean, val journal: ReplayJournal, val reviewed: String = "",
                           val oneTap: Boolean = false) {
+    var add=add
+        private set
+    var check=check
+        private set
+    /** Only after the server confirmed the user's own tap on 「允许自动加购」 after a cold resume. */
+    fun reauthorize() {
+        require(add=="off")
+        add="near"
+        check=true
+    }
     companion object {
         // Only a fresh tap on the labelled start action opts into this policy.
         fun start(journal: ReplayJournal, reviewed: String) =
@@ -479,6 +489,10 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             current=ui.page(site)
             if (current.qty!=expected || !current.sheet || replay.labels.any { !current.chosen(it) })
                 throw CompareHold("请核对当前规格和件数")
+        }
+        if (!replay.canAdd && r.canReallowAdd && replay.verified) {
+            log("add blocked scope=off reason=resume")
+            throw CompareHold("断线恢复后自动加购已关闭。规格和件数已选好，确认无误可点「允许自动加购并继续」","add_off_after_resume")
         }
         if (!replay.canAdd) {
             log("add blocked scope="+replay.add+" near="+replay.near+" verified="+replay.verified)
