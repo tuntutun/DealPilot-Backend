@@ -52,9 +52,11 @@ internal data class PickerFrame(
 internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null)
 // Retain progress only after the model and the live window have confirmed
 // the same sheet. Resumption always takes a new screenshot before acting.
-internal class PickerSession(val detail:ComparePage,val window:Int,val moves:MutableList<PickerMove>,
+internal class PickerSession(val detail:ComparePage,var window:Int,val moves:MutableList<PickerMove>,
                              val progress:JdPickerProgress=JdPickerProgress()) {
     var rescans=0
+    /** Reported closed to the user; only a sheet they reopen themselves may rebind the window. */
+    var closed=false
 }
 internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val chosen:PickerFrame,
                            val pages:List<PickerFrame> = emptyList(),val revision:Int=-1) {
