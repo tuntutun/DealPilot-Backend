@@ -881,6 +881,46 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.control('target', 3)['ok'])
         self.assertEqual(155000, self.status()['sideMs'])
 
+    def test_user_can_reallow_add_once_after_cold_resume_on_the_target_side(self):
+        # Run 12-30 (water fountain): auto-add stayed off after the resume with no way back.
+        self.admit(add='near', check=True)
+        self.clock = 10
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))['ok'])
+        self.clock = 20
+        self.reset()
+        self.clock = 30
+        self.token['instance'] = '2'*32
+        self.assertEqual('off', self.control('recover', 2, add='near', check=True)['add'])
+        self.assertEqual('off', self.session.add)
+        quote = dict(step='OPEN', seq=2, firstCents=5000, firstAt=31)
+        # Not on the source side, before the product was checked again.
+        self.assertTrue(self.control('pause', 3)['ok'])
+        self.assertFalse(self.control('resume', 4, allowAdd=True, checkpoint=quote)['ok'])
+        self.assertTrue(self.control('resume', 4)['ok'])
+        self.assertTrue(self.vision('selection', 4, *self.source())['ok'])
+        self.assertTrue(self.control('target', 5, checkpoint=quote)['ok'])
+        self.assertTrue(self.control('pause', 6)['ok'])
+        # Needs a verified source price.
+        self.assertFalse(self.control('resume', 7, allowAdd=True, checkpoint=dict(quote, firstCents=0))['ok'])
+        granted = self.control('resume', 7, allowAdd=True, checkpoint=quote)
+        self.assertEqual(1, granted['addAllowed'])
+        self.assertEqual(('near', True), (self.session.add, self.session.check))
+        # Only once, and a plain resume never grants it.
+        self.assertTrue(self.control('pause', 8)['ok'])
+        self.assertNotIn('addAllowed', self.control('resume', 9))
+        self.assertTrue(self.control('pause', 10)['ok'])
+        self.assertFalse(self.control('resume', 11, allowAdd=True, checkpoint=quote)['ok'])
+
+    def test_allow_add_is_never_accepted_without_a_cold_resume(self):
+        self.admit(add='off', check=False)
+        self.assertTrue(self.vision('selection', 0, *self.source())['ok'])
+        quote = dict(step='OPEN', seq=1, firstCents=5000, firstAt=1)
+        self.assertTrue(self.control('target', 1, checkpoint=quote)['ok'])
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertFalse(self.control('resume', 3, allowAdd=True, checkpoint=quote)['ok'])
+        self.assertEqual('off', self.session.add)
+
     def test_confirm_source_before_search_in_both_directions(self):
         for i, (origin, destination) in enumerate([('jd', 'tb'), ('tb', 'jd')]):
             self.token['task'] = '%032x' % (i+10)

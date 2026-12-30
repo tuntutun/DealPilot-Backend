@@ -548,6 +548,13 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             else SkuEntry.choices(p,run.visit.panelSent,attempt>=2,seek,
                 canRetrySeek=run.detailPicker && attempt==2)
             val options=choices(page)
+            if (run.panelScan && "OPEN_ADD_PICKER" !in options && !run.allowPlainPicker) {
+                // Run 12-30: the button was there; auto-add was off after a cold resume.
+                log("sku_add $tag attempt=$attempt unavailable=permission add="+run.replay?.add)
+                if (run.canReallowAdd)
+                    throw CompareHold("断线恢复后自动加购已关闭。商品和件数已重新核对，确认无误可点「允许自动加购并继续」","add_off_after_resume")
+                throw CompareHold("本次未授权自动加购，请手动加购后继续","add_not_allowed")
+            }
             if (run.panelScan && "OPEN_ADD_PICKER" !in options) {
                 log("sku_add $tag attempt=$attempt unavailable="+probe.reason)
                 if (attempt==1) { delay(350); page=session.resolveJdPopup(ui.next(target)); continue }

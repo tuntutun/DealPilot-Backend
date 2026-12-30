@@ -302,6 +302,7 @@ class CompareSession:
         self.retry_row = None
         self.sheet_turns = self.row_turns = 0
         self.add, self.check = req.get('add', 'off'), req.get('check', False)
+        self.recovered = False
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
@@ -342,6 +343,8 @@ class CompareSession:
 
     sheet_turns = 0
     row_turns = 0
+    # Set by an explicit cold resume, which always turns cart writes off.
+    recovered = False
     # (revision, candidate, field) of the one schema retry allowed for the final pre-add audit.
     preadd_retry = None
 
@@ -439,6 +442,7 @@ class CompareSession:
         self.refined_article = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
         self.add, self.check = 'off', False
+        self.recovered = True
         if self.instance != req['instance']:
             self.retired.add(self.instance)
         self.instance, self.revision = req['instance'], req['revision']
@@ -497,6 +501,15 @@ class CompareSession:
                 self.plan = self.chosen = self.checked_cart = None
         if cmd == 'target' and self.phase != 'target':
             return denied('order')
+        # Run 12-30 (water fountain): after a cold resume the user re-checked the product and
+        # count but auto-add stayed off with no way back. Only the user's own tap on the
+        # labelled button, on the target side, before any write, with a verified source price.
+        allow_add = cmd == 'resume' and req.get('allowAdd') is True
+        if allow_add:
+            quote = safe_checkpoint(req.get('checkpoint', {}))
+            if not (self.replay and self.recovered and self.on_target and self.add == 'off' and not self.issued
+                    and self.source_selection and quote.get('firstCents') and quote.get('firstAt')):
+                return denied('scope')
         self.ark.cancel('compare-' + self.task)
         self.pending = None
         self.revision = req['revision']
@@ -529,8 +542,11 @@ class CompareSession:
             if cmd == 'target':
                 return self._status(instance=self.instance)
             if cmd == 'resume' and self.replay:
+                if allow_add:
+                    self.add, self.check, self.recovered = 'near', True, False
+                    self._save()
                 # A pause can cancel the client just before or after model admission.
-                return dict(self._receipt(), platformCalls=self.platform_calls)
+                return dict(self._receipt(), platformCalls=self.platform_calls, **({'addAllowed': 1} if allow_add else {}))
         return self._receipt()
 
     def call(self, fn, req, busy=False):

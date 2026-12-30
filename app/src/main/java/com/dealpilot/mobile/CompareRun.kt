@@ -242,6 +242,13 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var calls = 0
     var selection: JSONObject? = null
     var reselected = false
+    /** Observation code of the current pause, e.g. add_off_after_resume. Cleared on resume. */
+    var holdCode = ""
+    /** The user tapped 「允许自动加购并继续」; sent once with the next resume. */
+    var allowAddRequested = false
+    /** A cold resume turned cart writes off; the user may re-allow them once on the target side. */
+    val canReallowAdd get() = reselected && accepted && !written && clock.onTarget &&
+        replay?.add=="off" && replay?.priceVerified==true && replay?.locked!=true
     var sourceShop = ""
     var reference = ""
     val cards = linkedMapOf<String,Candidate>()
