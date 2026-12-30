@@ -311,6 +311,7 @@ class CompareSession:
         self.plan_correction = self.panel_correction = None
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
+        self.refined_article = None
         self.ranked, self.listings = {}, {}
         self.issued = set()
         self.source_selection = None
@@ -361,7 +362,7 @@ class CompareSession:
         if self.cart_flow:
             result.update(cartFlow=self.cart_flow)
         if self.picker_budget == SCAN_READ_BUDGET:
-            result.update(panelScan=1)
+            result.update(panelScan=1, pickerGroups=1)
         return result
 
     def _receipt(self):
@@ -433,6 +434,7 @@ class CompareSession:
         self.paused = self.retry_row = self.source_selection = None
         self.sheet_turns = self.row_turns = 0
         self.plan = self.audit = self.chosen = None
+        self.refined_article = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
         self.add, self.check = 'off', False
         if self.instance != req['instance']:
@@ -734,7 +736,7 @@ class CompareSession:
                     prompt, schema = compare_platform.popup_contract(data)
                 else:
                     data, count = compare_platform.observation(
-                        self.destination, self.source_selection['query'], data, turns, self.stage_limit(stage) - self.count)
+                        self.destination, self.refined_article or self.source_selection['query'], data, turns, self.stage_limit(stage) - self.count)
                     prompt, schema = compare_platform.contract(data)
                 if ('planError' in data and
                         self.plan_correction != (self.revision, self.count, stage, data.get('candidate'), data['planError'])):
@@ -789,7 +791,15 @@ class CompareSession:
                         or self.row_turns >= compare_observe.MAX_ROW_TURNS):
                     return denied('selection')
                 row = tuple(choices)
+            refine = None
             if stage == 'rank':
+                if 'refineArticle' in data:
+                    data = data.copy()
+                    refine = data.pop('refineArticle')
+                    if (not scan or not self.cart_flow or not self.source_selection or self.refined_article
+                            or not compare_observe.source_article(self.source_selection, refine)
+                            or refine == self.source_selection['query'].upper()):
+                        return denied('scope')
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
                     return denied('candidate')
@@ -882,8 +892,11 @@ class CompareSession:
                 if data.get('optionsChanged') is True:
                     prompt += (' 选项发生联动，请按当前控件重新对照原规格，包含已经选对及仍需选择的编号。'
                                '无法核实或所需规格不可用则明确说明，不能改选替代品。')
+            if stage == 'rank' and self.cart_flow:
+                prompt += (' 对照原商品品牌、商品名、货号、代际、实物图和套装组成。主图灰色占位或仅标题近似不能证明同款。'
+                           '明确货号相符优先，冲突和待查项写入 reason。详情 MATCH 仅证明打开了对应候选卡。')
             if pages:
-                prompt = compare_observe.panel_pages(prompt, stage, pages)
+                prompt = compare_observe.panel_pages(prompt, stage, pages, 'groupCount' in data)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -978,7 +991,8 @@ class CompareSession:
                                 allow_plain=stage == 'sku_entry' and allow_plain)
                         except (KeyError, TypeError, ValueError):
                             return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
-                        if scan and stage == 'sku_view' and data['atBottom'] and value['action'] == 'READY':
+                        if (scan and stage == 'sku_view' and value['action'] == 'READY'
+                                and (data['atBottom'] or value.get('groupVerified') is True)):
                             self.panel_ready = proof
                         return dict(receipt, result=value)
                     result, issue, output = None, 'provider', None
@@ -1082,6 +1096,14 @@ class CompareSession:
                                 self.checkpoint.update(selection_summary(result))
                                 self._save()
                     elif stage == 'rank':
+                        # Do not issue any IDs from the discarded list. Preserve the source,
+                        # platform turn counter and the original task-wide call limits.
+                        if (refine and result['items'] and all(r['match'] == 'near' for r in result['items'])
+                                and self.platform_calls < compare_platform.MAX_TURNS - 1
+                                and self.count + 1 < self.stage_limit('rank')):
+                            self.refined_article = refine
+                            self.listings.clear()
+                            return dict(receipt, result=dict(refineArticle=refine))
                         self.candidates = {r['id'] for r in result['items'] if r['match'] != 'skip'}
                         self.ranked = {r['id']: r for r in result['items']}
                         self.phase = 'panel'

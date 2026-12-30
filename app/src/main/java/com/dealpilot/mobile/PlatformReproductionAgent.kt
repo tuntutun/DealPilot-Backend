@@ -10,6 +10,12 @@ internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int,att
         .take(8-run.cards.size)
     if (batch.isEmpty()) return emptyList()
     val cards=ui.cards(run.target,page,batch)
+    if (attempt==1 && cards.any { it.placeholder }) {
+        // Reacquire the visible listing and mask together, without scrolling.
+        log("results incomplete_image count="+cards.count { it.placeholder })
+        delay(350)
+        throw CompareHold("商品主图正在加载","result_resample")
+    }
     if (cards.isEmpty()) {
         // The entire viewport turned over mid-shot. Re-sample without another
         // scroll. If we already have candidates, rank those when retries run out.
@@ -60,7 +66,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     private suspend fun openResultsLink():Boolean {
         val state=run.searchState
         if (!run.searchLink || !run.platformPlan || state.requireHome || state.dispatched==SearchLaunch.HOME) return false
-        val query=product.evidence().getString("query")
+        val query=run.activeQuery
         if (state.dispatched==SearchLaunch.LINK) {
             status("正在核对"+target.title+"搜索结果")
             log("search_link resume observing foreground")
@@ -166,7 +172,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 return if (run.first==null || run.second==null) "两边规格已核对，价格未核全" else "两边购物车已核对"
             }
             CompareStep.SEARCH -> {
-                val q = product.evidence().getString("query")
+                val q = run.activeQuery
                 status("${target.title}全站搜索“$q”")
                 ObservedSearch(target,ui,run.searchState,status,log,SearchRecovery(session)).execute(q)
                 run.step = CompareStep.COLLECT
@@ -179,7 +185,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             }
             CompareStep.RANK -> {
                 rank(false)
-                run.step = CompareStep.NEXT
+                if (run.step==CompareStep.RANK) run.step = CompareStep.NEXT
             }
             CompareStep.NEXT -> {
                 val decision = run.order.getOrNull(run.index) ?: return "已看完候选，未核到另一边价格"
@@ -261,9 +267,21 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             }
         }
         log("rank packMs="+(System.nanoTime()-packing)/1_000_000+" cards="+cards.size+" pairs="+pairs.size)
-        val decision=turn("rank",JSONObject().put("source",product.evidence()).put("cards",input),
-            listOf(product.reference)+pairs,allowMore)
+        val context=JSONObject().put("source",product.evidence()).put("cards",input)
+        val article=PickerEvidence.article(product)?.takeIf {
+            run.step==CompareStep.RANK && run.groupChecks && run.searchLink && run.refinedArticle==null &&
+                run.platformMemory.turns<4 && run.calls+2<run.stageLimit("rank") && run.clock.remaining>35000 &&
+                !it.equals(run.activeQuery,true) && SearchLink.url(target,it)!=null
+        }
+        if (article!=null) context.put("refineArticle",article)
+        val decision=turn("rank",context,listOf(product.reference)+pairs,allowMore)
         if (decision.readAgain) return true
+        if (article!=null && decision.result.optString("refineArticle")==article) {
+            run.refineSearch(article)
+            status("候选均为近似款，按原商品货号补搜一次")
+            log("rank refine_article=true")
+            return false
+        }
         run.order=decision.result.getJSONArray("items").objects()
         run.order.forEachIndexed { index, row ->
             log(PlatformCandidates.ranked(this.target,row.getInt("id"),index+1,row))
@@ -274,7 +292,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     private suspend fun collect() {
         val started=System.nanoTime()
         val selection=product.evidence()
-        val query=selection.getString("query")
+        val query=run.activeQuery
         for (i in 0..6) {
             val (p,cards)=observeResults(log) { attempt ->
                 val page=if (i==0 && attempt==1) ui.page(target) else ui.next(target)
@@ -643,7 +661,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             while (true) {
                 page=session.resolveJdPopup(page)
                 val cards=page.listings()
-                if (page.resultQueryMatches(product.evidence().getString("query"))==false)
+                if (page.resultQueryMatches(run.activeQuery)==false)
                     throw CompareHold("请回到刚才的搜索列表再继续")
                 if (cards.isEmpty()) {
                     if (page.isCartSurface() || page.blocked || page.protected ||

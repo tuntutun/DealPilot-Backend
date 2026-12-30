@@ -11,7 +11,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
     private val target=run.target
     private val source=requireNotNull(run.brief)
     private val selection=source.evidence()
-    private val query=selection.getString("query")
+    private val query=run.activeQuery
     private val revision=run.revision
     private val state=run.searchState
     private val memory=run.platformMemory

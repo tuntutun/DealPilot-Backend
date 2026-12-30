@@ -134,12 +134,31 @@ def entry(data, listing, store, *, allow_plain=False, add_only=False):
         action=_enum(*options), verdict=_enum('MATCH', 'DIFFERENT', 'UNKNOWN'))
 
 
+def source_article(source, article):
+    pattern = r'(?<![A-Z0-9])[A-Z]{1,4}[0-9]{3,7}-[0-9]{2,4}(?![A-Z0-9])'
+    if not isinstance(article, str):
+        return False
+    marks = re.findall(pattern, ' '.join(source.get('specs', [])).upper())
+    if not marks:
+        marks = re.findall(pattern, (source.get('name', '') + ' ' + source.get('item', '')).upper())
+    return set(marks) == {article}
+
+
 def picker(data, listing, store, source):
     fields = {'id', 'visible', 'options', 'picked'}
     if 'panelPages' in data:
         fields.update(('panelPages', 'atBottom'))
         if type(data.get('atBottom')) is not bool:
             raise ValueError('picker progress')
+    if 'groupCount' in data:
+        if data.get('atBottom') is not False or not _positive(data['groupCount'], 60):
+            raise ValueError('group coverage')
+        fields.add('groupCount')
+    if 'targetArticle' in data:
+        article = data['targetArticle']
+        if 'panelPages' not in data or not source_article(source, article):
+            raise ValueError('source article')
+        fields.add('targetArticle')
     if (set(data) - {'stockConflict'} != fields
             or type(data.get('stockConflict', False)) is not bool):
         raise ValueError('picker fields')
@@ -161,8 +180,20 @@ def picker(data, listing, store, source):
         prompt += ('本次库存提示有冲突，请只看最新截图中当前选中目标规格对应的库存和按钮重新判断。'
                    '忽略未选项、默认款、其他款和旧画面的缺货文字。已选目标明确可买才 READY，明确无货才 OUT。'
                    '尚未选中目标时先按可选项 PICK 或 SCROLL。证据不清或相互矛盾选 REOBSERVE。')
+    extra = {}
+    if 'targetArticle' in data:
+        extra['selectedArticle'] = dict(type='string', maxLength=24)
+        prompt += (' selectedArticle 只抄本轮截图中实际选中的货号，看不清填空串。不能从目标或搜索标题推测。'
+                   '先核对更多系列、图片款号与高亮，有目标货号但未选中时优先 PICK 它。'
+                   '切换后等待尺码刷新。未确认货号时不能把其他款的库存判为目标库存。')
+    if 'groupCount' in data:
+        extra.update(coveredCount=dict(type='integer'), selectedQty=dict(type='integer'),
+                     allSelected=dict(type='boolean'), noExtras=dict(type='boolean'))
+        prompt += (' 独立按图读取最后规格组去重后的项数 coveredCount 和实际件数 selectedQty，不明填0。'
+                   '所有必选组已展开且目标代际、套装、款式及库存均已确认才填 allSelected=true。'
+                   '确认未选任何附加服务才填 noExtras=true。READY 必须给出末图中实际选中行的 option 编号。')
     return data, prompt, _object(action=_enum('PICK', 'SCROLL', 'READY', 'OUT', 'OTHER', 'REOBSERVE'),
-                                 option=dict(type='integer'))
+                                 option=dict(type='integer'), **extra)
 
 
 def validate(stage, data, output, *, allow_plain=False):
@@ -180,12 +211,26 @@ def validate(stage, data, output, *, allow_plain=False):
             raise ValueError('unbound target')
         return output
     if stage == 'sku_view':
+        output = output.copy()
+        selected = output.pop('selectedArticle', None) if 'targetArticle' in data else None
+        verified = False
+        if 'groupCount' in data:
+            count, qty = output.pop('coveredCount'), output.pop('selectedQty')
+            complete, plain = output.pop('allSelected'), output.pop('noExtras')
+            verified = (type(count) is int and count == data['groupCount'] and type(qty) is int
+                        and qty == data['source'].get('qty') and complete is True and plain is True)
         option = output.get('option')
         if (set(output) != {'action', 'option'} or type(option) is not int or
                 action not in ('PICK', 'SCROLL', 'READY', 'OUT', 'OTHER', 'REOBSERVE') or
                 not (1 <= option <= len(data['options']) if action == 'PICK' else
                      0 <= option <= len(data['options']) if action == 'READY' else option == 0)):
             raise ValueError('picker action')
+        if action in ('READY', 'OUT') and 'targetArticle' in data:
+            if selected != data['targetArticle']:
+                return dict(action='REOBSERVE', option=0, articleConflict=True)
+            output['verifiedArticle'] = selected
+        if verified and action == 'READY' and option > 0:
+            output['groupVerified'] = True
         return output
     if stage == 'sku_entry':
         # Older models sometimes echo INSPECT for an inline summary even
@@ -218,7 +263,7 @@ def validate(stage, data, output, *, allow_plain=False):
     return output
 
 
-def panel_pages(prompt, stage, count):
+def panel_pages(prompt, stage, count, group_check=False):
     start = {'selection': 2, 'cart_match': 3, 'sku_view': 1, 'panel': 2, 'preadd': 2}[stage]
     prompt = prompt.replace('只在两张图对应', '只在商品行和面板对应').replace(
         '仍须看第二张图', '仍须看全部规格图')
@@ -227,8 +272,9 @@ def panel_pages(prompt, stage, count):
                '只凭本轮图片判定当前选中状态，发现相互矛盾或未展开的必选组不能确认。')
     if stage == 'sku_view':
         prompt += (' options 只对应末图，只能 PICK 末图可见的目标选项。picked 是操作历史，可能因联动已失效。'
-                   'atBottom=false 时可先选当前需要改的值，其余继续 SCROLL，不提前判断缺项或缺货。'
-                   'atBottom=true 时已到底，用全部图核实后再判定 READY、OUT 或缺项，不再 SCROLL。')
+                   + ('必选组与最后规格组证据完整，库存、数量及服务均清晰可提前 READY。其余继续 PICK 或 SCROLL。'
+                      if group_check else 'atBottom=false 时可先选当前需要改的值，其余继续 SCROLL，不提前判断缺项或缺货。')
+                   + 'atBottom=true 时已到底，用全部图核实后再判定 READY、OUT 或缺项，不再 SCROLL。')
     elif stage == 'panel':
         prompt += ' controls 只对应末图。前面各屏已选项仍计入规格，禁止编造控件编号。'
     return prompt
