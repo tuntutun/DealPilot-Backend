@@ -512,9 +512,29 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             context.put("panelPages",route.pages.size)
             route.pages.dropLast(1).map { ui.encode(it.crop) }
         } else emptyList()
-        val answer=request("compare_vision",r.token().put("stage","preadd").put("context",context)
-            .put("crops",JSONArray(listOf(r.reference)+prior+ui.encode(product.crop))))
+        val payload=r.token().put("stage","preadd").put("context",context)
+            .put("crops",JSONArray(listOf(r.reference)+prior+ui.encode(product.crop)))
+        var answer=request("compare_vision",payload)
         r.calls=answer.getInt("calls")
+        if (answer.has("retryPreadd")) {
+            // A malformed final audit is a model error, not a mismatch. Keep the open sheet and
+            // the chosen specs; ask once more only if nothing on the sheet changed meanwhile.
+            val retry=answer.optBoolean("retryPreadd")
+            log("preadd_invalid issue="+answer.optString("issue").take(20)+" field="+
+                answer.optString("field").takeIf { it.matches(Regex("[A-Za-z_]{1,32}")) }.orEmpty()+" retry=$retry")
+            fun hold():Nothing=throw CompareHold("加购前复核结果格式有误，已保留选好的规格，未加购。请点继续再复核一次","preadd_model")
+            if (!retry || r.calls>=minOf(r.callLimit,r.stageLimit("preadd")+1) || r.clock.remaining<10000) hold()
+            val again=ui.page(site)
+            val same=if (sheet.visual==null) again.binding(wanted,replay.labels,replay.proof,sheet.fromPicker)==sheet
+                else ui.readPicker(site,again)?.let(sheet.visual::sameButton)==true
+            if (!same) throw CompareHold("复核期间选择已变，未加购")
+            answer=request("compare_vision",payload)
+            r.calls=answer.getInt("calls")
+            if (answer.has("retryPreadd")) {
+                log("preadd_invalid issue="+answer.optString("issue").take(20)+" retry=false")
+                hold()
+            }
+        }
         val audit=answer.getString("requestId")
         log("model preadd $audit calls=${r.calls}")
         val result=answer.getJSONObject("result")

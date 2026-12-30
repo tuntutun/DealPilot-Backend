@@ -1384,6 +1384,52 @@ class LeaseTest(unittest.TestCase):
             self.assertFalse(cart_selection.validate_match('preadd', dict(verify, **bad), data)['confirmed'])
         self.assertEqual(['曜石黑', 'EU43'], plan['specs'])
 
+    def _preadd_ready(self):
+        self.assertTrue(self.admit(source='tb', target='jd', add='same', pickerReadBudget=4, cartFlow=1)['ok'])
+        self.token.update(cartVision=1)
+        row, product = self.source()
+        original = ['IM4136-501君王紫', '39']
+        row.update(title='莫兰特4 IM4136-501', rowSpec=' '.join(original))
+        product.update(name='莫兰特4', item=row['title'], specs=original, query='耐克 莫兰特4',
+                       styleConfirmed=False, missingSpec='')
+        source = self.vision('selection', 0, row, product)['result']
+        self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))['ok'])
+        card = dict(title=row['title'], shop='运动旗舰店')
+        pick = dict(id=1, match='near', needsEvidence=True, evidence='同款号', reason='待核')
+        rank = self.vision('rank', 1, dict(source=source, cards=[dict(id=1, **card)]), dict(items=[pick]))
+        ctx = dict(source=source, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+        pairs = [dict(sourceIndex=i, targetIndex=i, verdict='equal', evidence='已选标记清晰') for i in (1, 2)]
+        mapping = dict(identity='same', match='same', specs=['IM4136-501君王紫', '39'],
+                       evidence='同款号', reason='颜色尺码一致', dimensions=pairs)
+        plan = self.vision('panel', 1, ctx, dict(mapping, optionIds=[], equivalent=True, item=card['title'],
+                                                 shop=card['shop']))['result']
+        data = dict(source=source, plan=plan, qty=1, selected=plan['specs'], candidate=1)
+        audit = dict(mapping, qty=1, confirmed=True, missingSpec='', alreadyInCart=False)
+        op = dict(kind='add', operation='f'*32, candidate=1, target='jd', qty=1)
+        return data, audit, op
+
+    def test_preadd_format_error_keeps_the_plan_and_retries_once(self):
+        data, audit, op = self._preadd_ready()
+        broken = {k: v for k, v in audit.items() if k != 'confirmed'}
+        first = self.vision('preadd', 1, data, broken)
+        self.assertEqual((True, True), (first['ok'], first['retryPreadd']))
+        self.assertNotIn('result', first)
+        self.assertTrue(first['field'])
+        self.assertIsNotNone(self.session.plan)
+        self.assertFalse(self.control('prepare', 1, **op, audit=first['requestId'])['ok'])
+        second = self.vision('preadd', 1, data, audit)
+        self.assertIn('上一次复核输出不符合格式', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertTrue(second['result']['confirmed'])
+        self.assertTrue(self.control('prepare', 1, **op, audit=second['requestId'])['ok'])
+
+    def test_preadd_format_error_twice_never_permits_an_add(self):
+        data, audit, op = self._preadd_ready()
+        broken = dict(audit, dimensions='x')
+        self.assertTrue(self.vision('preadd', 1, data, broken)['retryPreadd'])
+        again = self.vision('preadd', 1, data, broken)
+        self.assertFalse(again['retryPreadd'])
+        self.assertFalse(self.control('prepare', 1, **op, audit=again['requestId'])['ok'])
+
     def test_numbered_group_requires_independent_visual_evidence_and_preserves_preadd(self):
         ctx, mapping = self.style_candidate(flow=1, scan=1)
         self.assertEqual(1, self.status()['pickerGroups'])
