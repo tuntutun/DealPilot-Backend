@@ -342,6 +342,8 @@ class CompareSession:
 
     sheet_turns = 0
     row_turns = 0
+    # (revision, candidate, field) of the one schema retry allowed for the final pre-add audit.
+    preadd_retry = None
 
     @property
     def call_limit(self):
@@ -604,7 +606,10 @@ class CompareSession:
             if self.count >= self.call_limit or now >= self.deadline:
                 return denied('budget')
             stage, data = req['stage'], req['context']
-            if not isinstance(stage, str) or self.count >= self.stage_limit(stage):
+            # The one pre-add format retry may use a call of the post-add reservation.
+            extra = int(stage == 'preadd' and self.preadd_retry is not None
+                        and isinstance(data, dict) and self.preadd_retry[:2] == (self.revision, data.get('candidate')))
+            if not isinstance(stage, str) or self.count >= self.stage_limit(stage) + extra:
                 return denied('budget')
             scan = self.picker_budget == SCAN_READ_BUDGET
             pages = 0
@@ -901,6 +906,10 @@ class CompareSession:
             check_specs = self.cart_flow and stage in ('selection', 'sku_view', 'preadd')
             if check_specs:
                 prompt, schema = compare_observe.required_specs(stage, prompt, schema)
+            if (stage == 'preadd' and self.preadd_retry
+                    and self.preadd_retry[:2] == (self.revision, data.get('candidate'))):
+                prompt += (' 上一次复核输出不符合格式（字段 %s），未被采用。规格窗和已选项未变，'
+                           '请按 schema 完整重新输出，每个来源规格都要给出对应项。' % self.preadd_retry[2])
             if row_only:
                 prompt = compare_observe.summary_prompt(prompt)
             if sheet:
@@ -1109,6 +1118,21 @@ class CompareSession:
                                 self.panel_correction = (self.revision, self.count, number, field)
                             # Never return a partial option list, issue a plan or advance the phase.
                             return dict(receipt, retryPanel=retry, issue=issue, field=field)
+                        if self.replay and stage == 'preadd' and issue in ('schema', 'invalid_json', 'dimensions'):
+                            # Run 12-30 (shoe): the final audit failed once on format and the task
+                            # ended with the right SKU selected. Keep the plan and the open sheet;
+                            # allow one more audit, never a cart write without a valid one.
+                            try:
+                                field = ('json' if issue == 'invalid_json' else 'dimensions' if issue == 'dimensions'
+                                         else cart_selection.field_error(output, schema))
+                            except (KeyError, TypeError, ValueError):
+                                field = 'structure'
+                            turn = (self.revision, data.get('candidate'))
+                            retry = ((self.preadd_retry or (None, None))[:2] != turn
+                                     and self.count < self.call_limit and self.deadline - self.clock() > 2)
+                            if retry:
+                                self.preadd_retry = turn + (field,)
+                            return dict(receipt, retryPreadd=retry, issue=issue, field=field)
                         if selecting and issue == 'schema':
                             receipt['field'] = cart_selection.field_error(output, schema)
                         if (self.observing and stage == 'selection' and self.retry_row is None
