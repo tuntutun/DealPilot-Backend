@@ -1309,6 +1309,51 @@ class LeaseTest(unittest.TestCase):
                                    dict(sourceIndex=2, targetIndex=2, verdict='equal', evidence='同尺码表')])
         return context, mapping
 
+    def test_taobao_article_and_colour_in_one_value_map_to_two_jd_groups(self):
+        # Run 12-30: Taobao "IM4136-501君王紫" + "39"; JD shows 货号, 颜色 and 尺码 separately.
+        self.assertTrue(self.admit(source='tb', target='jd', add='same', pickerReadBudget=4, cartFlow=1)['ok'])
+        self.token.update(cartVision=1)
+        row, product = self.source()
+        original = ['IM4136-501君王紫', '39']
+        row.update(title='莫兰特4 IM4136-501', rowSpec=' '.join(original))
+        product.update(name='莫兰特4', item=row['title'], specs=original, query='耐克 莫兰特4',
+                       styleConfirmed=False, missingSpec='')
+        source = self.vision('selection', 0, row, product)['result']
+        self.assertTrue(self.control('target', 1, checkpoint=dict(step='OPEN', seq=1, firstCents=5000, firstAt=1))['ok'])
+        card = dict(title=row['title'], shop='运动旗舰店')
+        pick = dict(id=1, match='near', needsEvidence=True, evidence='同款号', reason='待核')
+        rank = self.vision('rank', 1, dict(source=source, cards=[dict(id=1, **card)]), dict(items=[pick]))
+        ctx = dict(source=source, candidate=rank['result']['items'][0], controls=[dict(id=1)], **card)
+        jd = ['IM4136-501', '君王紫', '39']
+        base = dict(identity='same', match='same', specs=jd, evidence='同款号', reason='货号颜色尺码一致',
+                    optionIds=[], equivalent=True, item=card['title'], shop=card['shop'])
+        one_only = [dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='货号一致'),
+                    dict(sourceIndex=2, targetIndex=3, verdict='equal', evidence='同尺码')]
+        # Before: the colour group had no counterpart, so the exact SKU stayed "待核".
+        old = self.vision('panel', 1, ctx, dict(base, dimensions=one_only))['result']
+        self.assertTrue(old['needsEvidence'])
+        self.assertIn('alsoTargetIndex', self.ark.answer.call_args.args[0]['instructions'])
+        split = [dict(one_only[0], alsoTargetIndex=2), dict(one_only[1], alsoTargetIndex=0)]
+        plan = self.vision('panel', 1, ctx, dict(base, dimensions=split))['result']
+        self.assertEqual(('same', False), (plan['match'], plan['needsEvidence']))
+        # Each visible value is still checked on the sheet one by one.
+        self.assertEqual(jd, plan['specs'])
+        self.assertEqual(jd, self.session.plan['specs'])
+        data = dict(source=source, plan=plan, qty=1, selected=jd, candidate=1)
+        audit = dict(base, dimensions=split, qty=1, confirmed=True, missingSpec='', alreadyInCart=False)
+        for key in ('optionIds', 'equivalent', 'item', 'shop'):
+            audit.pop(key)
+        ok = self.vision('preadd', 1, data, audit)
+        self.assertTrue(ok['result']['confirmed'], ok)
+        self.assertEqual(jd, ok['result']['specs'])
+        # A different colour in the second group is still a mismatch.
+        wrong = dict(audit, specs=['IM4136-501', '绿黑', '39'],
+                     dimensions=[dict(split[0], verdict='different', evidence='颜色不同'), split[1]])
+        self.assertFalse(self.vision('preadd', 1, data, wrong)['result']['confirmed'])
+        # The same target twice is not a split.
+        bad = [dict(one_only[0], alsoTargetIndex=1), split[1]]
+        self.assertNotIn('result', self.vision('preadd', 1, data, dict(audit, dimensions=bad)))
+
     def test_numbered_specs_compare_actual_size_not_the_purchase_hint_in_both_directions(self):
         for origin, target in [('tb', 'jd'), ('jd', 'tb')]:
             with self.subTest(origin=origin):
@@ -1333,7 +1378,7 @@ class LeaseTest(unittest.TestCase):
                 plan = self.vision('panel', 1, ctx, panel)['result']
                 request = self.ark.answer.call_args.args[0]
                 props = request['schema']['properties']['dimensions']['items']['properties']
-                self.assertEqual({'sourceIndex', 'targetIndex', 'verdict', 'evidence'}, set(props))
+                self.assertEqual({'sourceIndex', 'targetIndex', 'alsoTargetIndex', 'verdict', 'evidence'}, set(props))
                 self.assertNotIn('照抄原规格', request['instructions'])
                 self.assertNotIn('原样抄录原规格', request['instructions'])
                 self.assertEqual(('same', False), (plan['match'], plan['needsEvidence']))

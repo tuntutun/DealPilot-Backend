@@ -428,8 +428,8 @@ def panel_field(output, schema, controls):
         if kind == 'array':
             return isinstance(x, list) and len(x) <= 8 and all(valid(v, rule['items']) for v in x)
         if kind == 'object':
-            return (isinstance(x, dict) and x.keys() == rule['properties'].keys() and
-                    all(valid(x[k], v) for k, v in rule['properties'].items()))
+            return (isinstance(x, dict) and set(rule.get('required', rule['properties'])) <= x.keys()
+                    <= rule['properties'].keys() and all(valid(x[k], rule['properties'][k]) for k in x))
         return type(x) is (int if kind == 'integer' else bool)
     if isinstance(output, dict):
         for key, rule in schema['properties'].items():
