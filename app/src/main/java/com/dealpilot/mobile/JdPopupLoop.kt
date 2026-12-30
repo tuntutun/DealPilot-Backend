@@ -22,6 +22,7 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
     val planner=PlatformPlanner(this)
     fun guard(p:ComparePage) {
         run.visit.guard()
+        val rankRefresh=run.checkRankOcclusion && run.rankObscured
         val linkLanding=step==CompareStep.OPEN && run.searchState.pendingLink &&
             run.searchState.awaitingForeground && candidate==0 && run.order.isEmpty()
         if (run.revision!=revision || run.step!=step || (run.candidate?.optInt("id") ?: 0)!=candidate ||
@@ -29,7 +30,7 @@ internal suspend fun ComparisonSession.resolveJdPopup(first:ComparePage):Compare
             p.state.optBoolean("protectedShop") || p.state.optBoolean("truncated") || p.isCartSurface() ||
             run.written || run.replay?.locked!=false || !run.replay?.pending.isNullOrEmpty() ||
             run.current!=site || run.pause.isNotEmpty() || run.interrupted ||
-            !linkLanding && step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT,CompareStep.NEXT,CompareStep.PANEL))
+            !linkLanding && !rankRefresh && step !in setOf(CompareStep.SEARCH,CompareStep.COLLECT,CompareStep.NEXT,CompareStep.PANEL))
             throw CompareHold("请核对"+site.title+"当前窗口或验证提示后继续","jd_popup_changed")
     }
     fun pending():Nothing=throw CompareHold(site.title+"弹窗仍在，请处理弹窗后继续","jd_popup_pending")

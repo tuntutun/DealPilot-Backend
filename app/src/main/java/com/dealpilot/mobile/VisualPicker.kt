@@ -17,6 +17,28 @@ internal data class PickerFrame(
     fun evidence()=(earlierSelections+selected+listOfNotNull(modelSelection)).distinct()
     fun sameView(next:PickerFrame)=samePanel(next) && selected==next.selected &&
         options.map { it.label }.sorted()==next.options.map { it.label }.sorted()
+    // Only a scroll may ignore a changing delivery/gift banner above the series.
+    // Keep every option, highlight, heading and the sticky SKU/quantity bound.
+    fun sameScrollPosition(next:PickerFrame):Boolean {
+        if (!sameView(next)) return false
+        if (page.pkg!=Store.JD.pkg) return viewport.samePlace(next.viewport)
+        val a=jd ?: return false
+        val b=next.jd ?: return false
+        if (a.quantity!=b.quantity || page.qty!=next.page.qty || page.selected!=next.page.selected) return false
+        if (viewport.samePlace(next.viewport)) return true
+        if (sku==null || a.quantity==null || a.series==null || a.colors==null || footer==null ||
+            unavailable || group.blocked || group.ended || group!=next.group ||
+            viewport.fold()!=null || next.viewport.fold()!=null ||
+            a.copy(seriesY=b.seriesY,colorY=b.colorY)!=b) return false
+        val drift=maxOf(3,page.height/250)
+        if (abs((a.seriesY ?: return false)-(b.seriesY ?: return false))>drift ||
+            abs((a.colorY ?: return false)-(b.colorY ?: return false))>drift) return false
+        return options.any { it.y>a.colorY && PickerEvidence.codes(it.label).isNotEmpty() } &&
+            options.zip(next.options).all { (x,y) ->
+                x.label==y.label && x.selected==y.selected && x.checked==y.checked &&
+                    abs(x.x-y.x)<=drift && abs(x.y-y.y)<=drift
+            }
+    }
     fun sameButton(next:PickerFrame):Boolean {
         val a=footer ?: return false
         val b=next.footer ?: return false

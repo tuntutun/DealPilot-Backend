@@ -131,7 +131,7 @@ class CompareSession:
         self.picker_budget = self.picker_reads = 0
         self.cart_flow = 0
         self.plan_correction = None
-        self.panel_correction = None
+        self.panel_correction = self.rank_correction = None
         self.deadline = 0
         self.instance = ''
         self.retired = set()
@@ -308,7 +308,7 @@ class CompareSession:
         self.panel_ready = None
         self.picker_budget, self.picker_reads = picker_budget, 0
         self.cart_flow = flow
-        self.plan_correction = self.panel_correction = None
+        self.plan_correction = self.panel_correction = self.rank_correction = None
         self.cart_mode = mode in ('cartSku', 'cartReplay')
         self.plan = self.audit = self.chosen = None
         self.refined_article = None
@@ -792,7 +792,14 @@ class CompareSession:
                     return denied('selection')
                 row = tuple(choices)
             refine = None
+            check_occlusion = False
             if stage == 'rank':
+                if 'checkOcclusion' in data:
+                    data = data.copy()
+                    if (data.pop('checkOcclusion') is not True or self.destination != 'jd' or not vision
+                            or not planning or req['allowRead'] or self.candidates or self.issued):
+                        return denied('scope')
+                    check_occlusion = True
                 if 'refineArticle' in data:
                     data = data.copy()
                     refine = data.pop('refineArticle')
@@ -845,6 +852,16 @@ class CompareSession:
                 proof = (self.revision, number, pages, tuple(hashlib.sha256(raw.encode()).digest() for raw in prefix))
                 if stage != 'sku_view' and self.panel_ready != proof:
                     return denied('order')
+            # A malformed rank can be corrected on the same batch only. Both
+            # requests consume the ordinary lease budget, neither issues a tap.
+            rank_key = None
+            retry_rank = False
+            if stage == 'rank' and vision and planning and self.destination == 'tb':
+                if any(not isinstance(raw, str) or len(raw) > 1600000 for raw in req['crops']):
+                    return denied('images')
+                rank_key = (self.revision, json.dumps(data, sort_keys=True), refine,
+                            tuple(hashlib.sha256(raw.encode()).digest() for raw in req['crops']))
+                retry_rank = self.rank_correction == (self.count, rank_key)
             mapped = bool(self.instance and self.replay)
             if planning:
                 turn = (stage, data['candidate']['id'] if stage == 'panel' else 0)
@@ -869,6 +886,12 @@ class CompareSession:
                         prompt = cart_selection.match_prompt(prompt)
             if planning:
                 prompt, schema, choices = observation_contract(stage, prompt, schema, allow_read)
+                if check_occlusion:
+                    # observation_contract created this enum for this turn only.
+                    choices.append('RECAPTURE')
+                    prompt += (' 先核对京东候选图。如弹窗、浮层或蒙层确实盖住候选主图或商品名，'
+                               '返回 nextAction=RECAPTURE、items=[]，不要猜测被挡内容。'
+                               '普通角标、没有展示尺码、款式不符都不属于遮挡，正常排序。')
             if has_detail:
                 prompt = detail_title_prompt(stage, prompt)
             if selecting:
@@ -879,10 +902,7 @@ class CompareSession:
             if check_specs:
                 prompt, schema = compare_observe.required_specs(stage, prompt, schema)
             if row_only:
-                prompt = prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照').replace(
-                    '点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
-                prompt += (' 本轮没有打开规格窗。最后一图仅是同一商品行的已选摘要近照。'
-                           '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
+                prompt = compare_observe.summary_prompt(prompt)
             if sheet:
                 prompt, schema = compare_observe.sheet_contract(prompt, schema, sheet)
             if row:
@@ -892,6 +912,10 @@ class CompareSession:
                 if data.get('optionsChanged') is True:
                     prompt += (' 选项发生联动，请按当前控件重新对照原规格，包含已经选对及仍需选择的编号。'
                                '无法核实或所需规格不可用则明确说明，不能改选替代品。')
+            if retry_rank:
+                prompt += (f' 上次排序未通过校验。重新按图核对，items 恰好 {len(cards)} 项，'
+                           f'编号 1 到 {len(cards)} 各一次，不要省略 skip 项。每项的 id 为整数，'
+                           'needsEvidence 为布尔值，reason 和 evidence 均写明非空依据，按要求返回 nextAction。')
             if stage == 'rank' and self.cart_flow:
                 prompt += (' 对照原商品品牌、商品名、货号、代际、实物图和套装组成。主图灰色占位或仅标题近似不能证明同款。'
                            '明确货号相符优先，冲突和待查项写入 reason。详情 MATCH 仅证明打开了对应候选卡。')
@@ -934,7 +958,7 @@ class CompareSession:
                         self.navigation = 'STOP'  # consume before I/O, even if cancelled
                     # Only the immediately following admitted turn may consume
                     # a correction. A rejected provider reply still costs one call.
-                    self.plan_correction = self.panel_correction = None
+                    self.plan_correction = self.panel_correction = self.rank_correction = None
                     if platform:
                         self.platform_calls += 1
                     if stage == 'sku_view' and self.picker_reads < self.picker_budget:
@@ -1037,6 +1061,14 @@ class CompareSession:
                                 return dict(self._receipt(), requestId=key, providerMs=provider_ms, nextAction=action)
                             if planning:
                                 action = output.pop('nextAction', None) if isinstance(output, dict) else None
+                                if check_occlusion and action == 'RECAPTURE':
+                                    # A blocked crop is never a ranked candidate. No popup
+                                    # action is issued here. The live planner still owns it.
+                                    if output != {'items': []} or ('rank_refresh', 0) in self.looked:
+                                        return dict(self._receipt(), ok=False, error='model', issue='occluded')
+                                    self.looked.add(('rank_refresh', 0))
+                                    self.listings.clear()
+                                    return dict(self._receipt(), requestId=key, providerMs=provider_ms, nextAction=action)
                                 if action not in choices:
                                     if vision and stage == 'panel':
                                         raise ValueError('invalid action')
@@ -1063,6 +1095,12 @@ class CompareSession:
                                  'invalid dimensions': 'dimensions', 'unsafe text': 'unsafe_text'}.get(str(exc), 'schema')
                     receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                     if result is None:
+                        if rank_key is not None and issue in ('schema', 'invalid_json'):
+                            retry = (not retry_rank and self.count < self.stage_limit('rank')
+                                     and self.deadline - self.clock() > 2)
+                            if retry:
+                                self.rank_correction = (self.count, rank_key)
+                            return dict(receipt, ok=False, error='model', issue=issue, retryRank=retry)
                         if vision and stage == 'panel' and planning and issue in ('schema', 'invalid_json', 'action', 'dimensions'):
                             field = ('nextAction' if issue == 'action' else 'dimensions' if issue == 'dimensions' else
                                      compare_observe.panel_field(output, schema, data['controls']))

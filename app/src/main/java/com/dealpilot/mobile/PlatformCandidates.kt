@@ -13,7 +13,7 @@ internal object PlatformCandidates {
         """(?:^|_)(?:live_?(?:room|entry|card)|(?:short_?)?video_?(?:play|entry|card)|enter_?live)(?:_|$)""",
         RegexOption.IGNORE_CASE)
 
-    private fun mediaLabel(site:Store,label:String):Boolean {
+    fun mediaLabel(site:Store,label:String):Boolean {
         if (mediaAction.containsMatchIn(label) || mediaBadge.matches(label)) return true
         return when (site) {
             Store.JD -> label=="京东直播" || label=="京东视频"

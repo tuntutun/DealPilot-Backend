@@ -607,6 +607,8 @@ class CompareHarnessTest {
         var ocrTaps=0
         val scans=mutableListOf<Pair<Int,Boolean>>()
         var refuseSwipe=false
+        var rejectInitialSwipe=false
+        var changeAfterReject=false
         var finalCheck=false
         var pauseScan=false
         var unreadableRows=false
@@ -872,6 +874,8 @@ class CompareHarnessTest {
                 Cell("加入购物车",Box(326,1780,671,1840)))
             if (scrolled) lines+=listOf(Cell("尺码",Box(40,800,141,845)),Cell("EU42",Box(90,912,226,970)))
             if (longShoe) {
+                if (changeAfterReject && pickerSteps.isNotEmpty())
+                    lines[0]=lines[0].copy(text="编号：10227198014999")
                 lines+=Cell("数量 2",Box(500,413,650,479))
                 lines[2]=lines[2].copy(text="AB1234-300黑色",selected=true)
                 if (!scrolled) {
@@ -902,7 +906,8 @@ class CompareHarnessTest {
             assertTrue(anonymousSheet && scene=="sheet" && permissions.isEmpty())
             if (longShoe) {
                 pickerSteps+=move.label ?: if (move.motion?.forward==true) "next" else "back"
-                middle=pickerSteps.size==1
+                if (rejectInitialSwipe && pickerSteps.size==1) return false
+                middle=!rejectInitialSwipe && pickerSteps.size==1
                 if (middle) {
                     scrolled=true
                     throw CompareHold("interrupted","test_pause")
@@ -1510,6 +1515,32 @@ class CompareHarnessTest {
         assertEquals(1,phone.checks)
         assertTrue(phone.order.indexOf("preadd") in 0 until phone.order.indexOf("add"))
         assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
+    }
+
+    @Test fun jdRejectedOpeningSwipeReobservesAndRetriesForwardWithoutReopening() = runBlocking {
+        for (case in listOf("recover","stuck","changed")) {
+            val phone=visualReplay(Store.TB,Store.JD).apply {
+                cartFlow=true; scan=true; ordinary=true; needScroll=true; longShoe=true
+                rejectInitialSwipe=true; refuseSwipe=case=="stuck"; changeAfterReject=case=="changed"
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            if (case=="recover") {
+                assertEquals("两边购物车已核对",h.execute())
+                assertEquals(listOf("next","next","EU42"),phone.pickerSteps.take(3))
+                assertEquals(1,phone.adds)
+                assertEquals(1,phone.visualClicks)
+            } else {
+                try { h.execute(); fail(case) }
+                catch (e:CompareHold) {
+                    assertEquals(if (case=="stuck") "panel_incomplete" else "picker_changed",e.observation)
+                }
+                assertEquals(List(if (case=="stuck") 2 else 1) { "next" },phone.pickerSteps)
+                assertEquals(0,phone.adds)
+                assertTrue(phone.permissions.isEmpty())
+            }
+            assertEquals(1,phone.pickerReceipts.size)
+        }
     }
 
     @Test fun sameJdColorResumesForwardUntilSizeThenRechecksTheWholeSelectionOnce() = runBlocking {

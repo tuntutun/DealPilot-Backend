@@ -444,7 +444,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         memory.taobaoScrollWindow=null
         val rows=cards.map { it.listing }
         batch=page
-        val strong=PlatformCandidates.enough(target,selection,rows)
+        val strong=PlatformCandidates.enough(target,selection,rows) ||
+            target==Store.TB && memory.screens==1 && TaobaoResults.prioritize(selection,query,cards)
         val outcome=when {
             cards.isEmpty() -> if (run.cards.isEmpty()) ToolOutcome.EMPTY else ToolOutcome.NO_PROGRESS
             strong -> ToolOutcome.STRONG_CARD
@@ -542,14 +543,16 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             if (inspected!=null && inspected?.identity!=page.identity) discardInspection()
             // On resume we no longer own a verified header. One bounded scroll may
             // reveal it, but only on the very list whose forward scroll was interrupted.
-            if (target==Store.TB && page.collapsedTaobaoResults && resultWindow!=page.window &&
-                page.resultQueryMatches(query)==null) {
+            if (target==Store.TB && page.collapsedTaobaoResults && page.resultQueryMatches(query)==null &&
+                (resultWindow!=page.window || memory.awaitingBatch && page.listings().isEmpty())) {
                 if (run.step!=CompareStep.COLLECT || !state.submitted || state.requireHome ||
                     memory.submission!==source || !memory.awaitingBatch || memory.revealedTaobaoHeader ||
                     memory.taobaoScrollWindow!=page.window || run.cards.isEmpty() ||
-                    !page.sameResultPage(page,query) || page.listings().isEmpty() || page.scrollNode(false)==null)
+                    !page.sameResultPage(page,query) || page.scrollNode(false)==null)
                     throw CompareHold("请回到淘宝列表顶部，露出本次搜索词后继续","taobao_header_hidden")
                 memory.revealedTaobaoHeader=true
+                resultWindow=null
+                plan.clear()
                 session.status("正在核对淘宝搜索词")
                 session.log("tb_results reveal_header window="+page.window)
                 if (!ui.act(target,page,ReadAction.BACKWARD,q=query))

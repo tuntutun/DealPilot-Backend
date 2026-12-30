@@ -11,6 +11,188 @@ class CandidatePaginationTest {
         .put("modelKnown",true).put("query","AB123-405 绿黑").put("qty",1)
         .put("specs",JSONArray(listOf("AB123-405绿黑",size)))
 
+    private val sleepQuery="智梦可 AI睡眠超充系统"
+    private val sleepShop="dreamok智梦可旗舰店"
+    private val sleepTitle="智梦可AI睡眠超充垫智能深睡系统"
+
+    @Test fun taobaoBadgesDoNotBecomeTitlesOrJustifySkippingPagination() {
+        val box=Box(20,320,920,800)
+        val words=listOf("入选薄床垫热销榜","入选电动床垫品牌榜","￥8499","官方立减300元",sleepShop)
+        val sparse=requireNotNull(TaobaoResults.listing(words,sleepShop,JSONObject()))
+        assertEquals("",sparse.title)
+        assertNotNull(sparse.visualAnchor)
+        assertNull(TaobaoResults.listing(words+"￥8999",sleepShop,JSONObject()))
+        assertEquals(sleepTitle,TaobaoResults.listing(words+sleepTitle,sleepShop,JSONObject())?.title)
+        val beside=listOf(Cell("其他商品的完整标题",Box(390,240,850,309)),
+            Cell("商品主图促销文案",Box(29,338,312,398)),Cell(words.first(),Box(400,333,785,375)),
+            Cell("￥8499",Box(412,501,700,535)),Cell("店铺下方另一件商品",Box(390,554,760,598)))
+        assertNull(TaobaoResults.imageTitle(box,beside,sleepShop))
+        val lines=beside+listOf(Cell("百亿补贴 智梦可AI睡眠超充垫智能",Box(362,389,850,433)),
+            Cell("深睡系统",Box(362,442,740,487)))
+        assertEquals(sleepTitle,TaobaoResults.imageTitle(box,lines,sleepShop))
+        val source=JSONObject().put("name",sleepQuery).put("origin","selected")
+        fun early(title:String,shop:String=sleepShop,blank:Boolean=false)=
+            TaobaoResults.prioritize(source,sleepQuery,listOf(Candidate(sparse.copy(shop=shop,title=title),byteArrayOf(1),blank)))
+        assertTrue(early(sleepTitle))
+        assertFalse(early(sleepTitle,blank=true))
+        assertFalse(early(sleepTitle,"另一家旗舰店"))
+        assertFalse(early(sleepTitle+"适用保护套"))
+        assertFalse(early(words.first()))
+        source.put("needsEvidence",true)
+        assertFalse(early(sleepTitle))
+    }
+
+    @Test fun taobaoCorrectsOnlyTheSameFirstScreenOnceBeforeOpeningTheVerifiedItem()=runBlocking {
+        for (case in listOf("recover","invalid","stale","changed","denied")) {
+            val r=submitted(Store.TB).apply {
+                capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("platformPlan",1).put("platformCalls",0))
+                selection=source().put("name",sleepQuery).put("item",sleepQuery).put("query",sleepQuery)
+                    .put("modelKnown",false).put("specs",JSONArray(listOf("床垫")))
+                brief=SourceProduct.from(this)
+                platformMemory.submission=brief
+            }
+            val results=Results(sleepQuery)
+            var reads=0
+            val phone=object:ComparePort by results {
+                override fun page(store:Store):ComparePage {
+                    val p=results.page(store)
+                    val nodes=p.nodes.map {
+                        val text=it.optString("text")
+                        when {
+                            text.startsWith("测试跑鞋") -> it.put("text","入选薄床垫热销榜")
+                            text=="测试专营店" && it.box().top>1000 -> it.put("text",sleepShop)
+                            else -> it
+                        }
+                    }
+                    return screen(store,p.frame,*nodes.toTypedArray())
+                }
+                override suspend fun searchFrame(store:Store,immediate:Boolean)=page(store)
+                override suspend fun next(store:Store)=page(store)
+                override suspend fun cards(site:Store,p:ComparePage,cards:List<Listing>):List<Candidate> {
+                    reads++
+                    return cards.mapIndexed { i,c ->
+                        assertTrue(c.title.isBlank() && c.visualAnchor!=null)
+                        val title=if (c.shop!=sleepShop || reads>1 && case=="changed") "另一款智能床垫" else sleepTitle
+                        Candidate(c.copy(title=title),byteArrayOf((i+1).toByte()))
+                    }
+                }
+            }
+            val payloads=mutableListOf<String>()
+            val session=ComparisonSession(r,phone,{ _,req ->
+                assertEquals("rank",req.getString("stage"))
+                assertTrue(results.actions.isEmpty())
+                assertTrue(sleepTitle in req.toString())
+                payloads+=req.toString()
+                val reply=r.token().put("calls",r.calls+1).put("requestId","rank"+payloads.size)
+                if (case=="stale") r.revision++
+                if (payloads.size==1 || case=="invalid")
+                    reply.put("ok",false).put("error","model").put("issue","schema").put("retryRank",case!="denied")
+                else {
+                    val items=listOf(2,1).map { JSONObject().put("id",it).put("match","near") }
+                    reply.put("ok",true).put("nextAction","INSPECT").put("result",JSONObject().put("items",JSONArray(items)))
+                }
+            },{},{})
+            val agent=TaobaoReproductionAgent(session)
+            assertNull(agent.executeStep())
+            assertEquals(CompareStep.RANK,r.step)
+            assertEquals(2,r.cards.size)
+            assertTrue(results.actions.isEmpty())
+            try {
+                agent.executeStep()
+                assertEquals(CompareStep.NEXT,r.step)
+                agent.executeStep()
+                fail(case)
+            } catch (e:CompareHold) {
+                when (case) {
+                    "stale" -> assertEquals("decision_changed",e.observation)
+                    "changed" -> assertEquals("detail_title_changed",e.observation)
+                    "recover" -> assertEquals("end of replay",e.hint)
+                    else -> throw e
+                }
+            } catch (e:CompareExit) { assertTrue(case=="invalid" || case=="denied") }
+            assertEquals(if (case=="stale" || case=="denied") 1 else 2,payloads.size)
+            assertEquals(1,payloads.distinct().size)
+            assertEquals(2,r.cards.size)
+            if (case=="recover") assertEquals(listOf(ReadAction.DETAIL),results.actions)
+            else assertTrue(results.actions.isEmpty())
+        }
+    }
+
+    @Test fun jdCoveredRankRebindsTheLiveAdAndReplacesThePhotosOnceWithoutPaging()=runBlocking {
+        for (case in listOf("recover","vanished","moved","repeated","window")) {
+            val r=submitted(Store.JD).apply {
+                capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("platformPlan",1).put("platformCalls",0))
+                step=CompareStep.RANK
+            }
+            val results=Results(r.activeQuery)
+            var ad=case!="vanished"
+            var samples=0
+            val phone=object:ComparePort by results {
+                override suspend fun next(store:Store):ComparePage {
+                    if (case=="window") return ComparePage(results.page(store).state.put("windowId",22),2)
+                    if (ad) return screen(store,1,node("综合",30,100),
+                        node("",50,300,900,1050).put("className","Dialog"),
+                        node("广告",125,450,420,70).put("parentRef","n1"),
+                        node("关闭",780,350,60,60,true).put("parentRef","n1"))
+                    if (case=="moved") results.pageIndex=1
+                    return results.page(store)
+                }
+                override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
+                    assertTrue(ad)
+                    assertEquals(ReadAction.DISMISS_AD,op)
+                    assertNotNull(n)
+                    results.actions+=op
+                    ad=false
+                    return true
+                }
+                override suspend fun cards(site:Store,p:ComparePage,cards:List<Listing>):List<Candidate> {
+                    samples++
+                    return cards.map { Candidate(it,byteArrayOf(samples.toByte())) }
+                }
+                override fun pair(images:List<ByteArray>,first:Int)="photo-"+images.first().single()
+            }
+            val requests=mutableListOf<String>()
+            val session=ComparisonSession(r,phone,{ _,req ->
+                val stage=req.getString("stage")
+                val data=req.getJSONObject("context")
+                requests+=stage
+                assertTrue(r.order.isEmpty())
+                assertNull(r.candidate)
+                val reply=r.token().put("ok",true).put("calls",r.calls+1)
+                if (stage=="popup") {
+                    assertEquals(0,data.getInt("candidate"))
+                    assertTrue(data.getJSONArray("tools").toString().contains("DISMISS_AD"))
+                    assertFalse(data.getJSONArray("tools").toString().contains("CLAIM_COUPON"))
+                    reply.put("assessment","RECOVER").put("platformCalls",r.platformMemory.turns)
+                        .put("plan",JSONArray(listOf("DISMISS_AD")))
+                } else {
+                    assertEquals("rank",stage)
+                    assertTrue(data.getBoolean("checkOcclusion"))
+                    assertEquals("photo-"+requests.count { it=="rank" },req.getJSONArray("crops").getString(1))
+                    if (requests.size==1 || case=="repeated") reply.put("nextAction","RECAPTURE")
+                    else reply.put("nextAction","INSPECT").put("result",JSONObject().put("items",
+                        JSONArray(listOf(2,1).map { JSONObject().put("id",it).put("match","near") })))
+                }
+            },{},{})
+            session.readBatch(results.page(Store.JD),1,1)
+            try {
+                JdReproductionAgent(session).executeStep()
+                assertTrue(case=="recover" || case=="vanished")
+                assertEquals(CompareStep.NEXT,r.step)
+                assertEquals(2,r.order.first().getInt("id"))
+                assertEquals(2,samples)
+            } catch (e:CompareHold) {
+                val cause=mapOf("window" to "results_window","moved" to "rank_refresh_changed","repeated" to "decision_changed")
+                assertEquals(cause[case],e.observation)
+                assertEquals(CompareStep.RANK,r.step)
+                assertTrue(r.order.isEmpty())
+            }
+            assertTrue(requests.count { it=="rank" }<=2 && samples<=2)
+            if (case=="vanished" || case=="window") assertTrue(results.actions.isEmpty())
+            else assertEquals(listOf(ReadAction.DISMISS_AD),results.actions)
+        }
+    }
+
     @Test fun millimetresRemainSeparateFromShoeSizeAndOtherDigits() {
         for (site in Store.entries) {
             fun found(title:String,size:String="43")=PlatformCandidates.enough(site,source(size),
@@ -520,13 +702,16 @@ class CandidatePaginationTest {
     }
 
     @Test fun taobaoPausedAfterScrollRevealsHeaderOnceAndNeverSubmitsAgain()=runBlocking {
-        for (case in listOf("same","changed","stillHidden","unbound")) {
+        for (case in listOf("same","noRows","changed","stillHidden","unbound")) {
             val r=submitted(Store.TB)
             val results=Results(if(case=="changed") "另一个词" else r.activeQuery)
             var hidden=true
             val phone=object:ComparePort by results {
                 override suspend fun searchFrame(store:Store,immediate:Boolean)=
-                    if (hidden) collapsed(results,store) else results.page(store)
+                    if (hidden && case=="noRows") screen(store,1,
+                        node("全部",65,115),node("天猫",410,115),node("店铺",750,115),
+                        node("",0,310,1000,1600).put("verticalScroll",true).put("scrollBackward",true))
+                    else if (hidden) collapsed(results,store) else results.page(store)
                 override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
                     assertEquals(ReadAction.BACKWARD,op)
                     assertEquals(r.activeQuery,q)
@@ -546,7 +731,7 @@ class CandidatePaginationTest {
                 taobaoScrollWindow=if (case=="unbound") 99 else 1
             }
             val agent=TaobaoReproductionAgent(session)
-            try { agent.executeStep();assertEquals("same",case);assertEquals(CompareStep.RANK,r.step) }
+            try { agent.executeStep();assertTrue(case=="same" || case=="noRows");assertEquals(CompareStep.RANK,r.step) }
             catch (e:CompareHold) {
                 assertTrue(case in setOf("unbound","stillHidden"))
                 assertEquals("taobao_header_hidden",e.observation)

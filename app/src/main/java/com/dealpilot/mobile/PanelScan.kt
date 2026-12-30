@@ -119,6 +119,7 @@ internal class PanelScan<T:Any>(
         var live=current
         for (alt in listOf(false,true)) {
             val next=step(live,PanelMotion(forward,alt))
+            if (!forward && knownTop(next)) return next to true
             if (!view(live).unmoved(view(next))) return next to true
             live=next
         }

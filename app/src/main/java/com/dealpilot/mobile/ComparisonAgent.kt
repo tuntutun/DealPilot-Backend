@@ -39,7 +39,22 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         val payload=run.token().put("stage",stage).put("context",context).put("crops",JSONArray(images))
         if (run.cartVision) payload.put("cartVision",1)
         if (planned) payload.put("toolPlan",1).put("allowRead",offered)
-        val answer = request("compare_vision",payload)
+        val priorCalls=run.calls
+        var answer=request("compare_vision",payload)
+        if (stage=="rank" && target==Store.TB && planned && run.cartVision && TaobaoResults.rankFailure(answer)) {
+            // No page action or candidate ID is consumed by a format correction.
+            ui.validateDecision(key,step,revision,"INSPECT",false,false)
+            val used=answer.getInt("calls")
+            if (used!=priorCalls+1 || used<run.calls || used>=limit || run.clock.remaining<=24000 ||
+                !answer.getBoolean("retryRank"))
+                throw CompareExit("淘宝候选排序未通过校验，未打开商品")
+            run.calls=used
+            log("rank_invalid issue="+answer.optString("issue")+" retry=1")
+            status("正在重新核对淘宝候选商品")
+            answer=request("compare_vision",payload)
+            if (answer.optInt("calls")!=used+1 || answer.opt("ok")!=true || answer.has("retryRank"))
+                throw CompareExit("淘宝候选排序仍不完整，未打开商品")
+        }
         run.calls = answer.getInt("calls")
         if (stage=="sku_view") run.recordPickerRead(answer)
         val elapsed=(System.nanoTime()-started)/1_000_000
@@ -57,6 +72,9 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         val retry=stage=="selection" && answer.optBoolean("retrySelection")
         if (planned) {
             val action=answer.optString("nextAction")
+            if (action=="RECAPTURE" && (context.opt("checkOcclusion")!=true ||
+                    answer.opt("ok")!=true || answer.has("result") || run.calls!=priorCalls+1))
+                throw CompareHold("京东商品遮挡状态未确认，未打开商品","rank_obscured")
             val again=ui.validateDecision(key,step,revision,action,offered,retry)
             log("decision stage=$stage id="+key.second+" action="+action.ifBlank { "retry" }+" revision=$revision")
             if (again || retry) {

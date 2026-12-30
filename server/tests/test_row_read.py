@@ -74,7 +74,8 @@ class RowReadTest(unittest.TestCase):
         spec = '【耐高温版】智能饮水机MAX2'
         row = dict(mode='cartSku', qty=1, title='小佩可沸水清洁饮水机MAX2', shop='小佩宠物用品旗舰店',
                    rowSpec=spec, selected=[spec], visible=[spec], titleEvidence=[], rowOnly=True,
-                   rowActions=True, rowChoices=list(choices), **extra)
+                   rowActions=True, rowChoices=list(choices))
+        row.update(extra)
         self.ark.answer.return_value = dict(ok=True, content=json.dumps(answer))
         return self.session.call('compare_vision', dict(self.token, stage='selection', revision=0,
                                                         context=row, crops=[self.image]*2))
@@ -88,8 +89,8 @@ class RowReadTest(unittest.TestCase):
     def test_model_judges_the_row_and_only_done_selects(self):
         self.admit()
         self.locate(self.read, rowRead=True)
-        opened = self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='摘要可能只列了颜色'))
-        self.assertEqual(dict(rowAction='OPEN_SPEC', rowReason='摘要可能只列了颜色'), opened['result'])
+        opened = self.row_turn(self.product(rowAction='OPEN_SPEC', rowGap='MISSING', rowReason='缺少容量'))
+        self.assertEqual(dict(rowAction='OPEN_SPEC', rowReason='缺少容量'), opened['result'])
         self.assertIsNone(self.session.source_selection)
         sent = self.sent()
         self.assertIn('规格窗还没有打开', sent['instructions'])
@@ -100,13 +101,36 @@ class RowReadTest(unittest.TestCase):
         self.assertNotIn('rowAction', done['result'])
         self.assertEqual(['【耐高温版】智能饮水机MAX2'], done['result']['specs'])
 
+    def test_complete_bundle_does_not_need_a_picker_highlight(self):
+        self.admit()
+        self.locate(self.read, rowRead=True)
+        spec = '双子星可视喂食器2+饮水机MAX2'
+        answer = self.product(rowAction='DONE', rowGap='NONE', rowReason='两件套型号清楚')
+        answer.update(name='小佩喂食器饮水机套装', item='双子星可视喂食器2', specs=[spec], query='小佩 喂食器')
+        reply = self.row_turn(answer, title=answer['name'], rowSpec=spec, selected=[spec], visible=[spec])
+        self.assertEqual([spec], reply['result']['specs'])
+        self.assertEqual('target', self.session.phase)
+        prompt = self.sent()['instructions']
+        self.assertNotIn('以面板中有选中框', prompt)
+        self.assertNotIn('第二张图的选中框', prompt)
+        self.assertIn('保留完整组合及代际', prompt)
+        self.assertIn('本身不能成为展开理由', prompt)
+
+    def test_unopened_panel_alone_never_issues_an_open_or_a_selection(self):
+        self.admit()
+        self.locate(self.read, rowRead=True)
+        reply = self.row_turn(self.product(rowAction='OPEN_SPEC', rowGap='NONE', rowReason='未见规格面板'))
+        self.assertNotIn('result', reply)
+        self.assertTrue(reply['retrySelection'])
+        self.assertIsNone(self.session.source_selection)
+
     def test_row_turns_are_bounded_and_need_the_row_only_mode(self):
         self.admit()
         # DONE must always be offered.
         self.assertFalse(self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='x'),
                                        choices=('OPEN_SPEC',))['ok'])
         for _ in range(2):
-            self.row_turn(self.product(rowAction='OPEN_SPEC', rowReason='x'))
+            self.row_turn(self.product(rowAction='OPEN_SPEC', rowGap='TRUNCATED', rowReason='末尾被省略'))
         self.assertFalse(self.row_turn(self.product(rowAction='DONE', rowReason='x'))['ok'])
 
     def test_no_arrow_row_cannot_be_asked_to_open(self):

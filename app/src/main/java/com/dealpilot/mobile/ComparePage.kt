@@ -13,8 +13,9 @@ internal fun JSONObject.box() = getJSONObject("bounds").let {
 }
 internal enum class ReadAction { RECOVER_SEARCH, RETURN_RESULTS, DISMISS_AD, CLAIM_COUPON, HOME, SEARCH, FOCUS, TYPE, SUBMIT, IME, DETAIL, PANEL, OPTION, MORE, LESS, CART, FORWARD, BACKWARD }
 
-internal data class Listing(val shop: String, val title: String, val node: JSONObject) {
-    val key = shop.keyText() + "|" + title.keyText()
+internal data class Listing(val shop: String, val title: String, val node: JSONObject,
+                            val visualAnchor:String?=null) {
+    val key = shop.keyText() + "|" + (visualAnchor?.let { "image:$it" } ?: title.keyText())
 }
 
 internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFrame:Boolean=false,
@@ -161,7 +162,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     fun listings(): List<Listing> {
         if (cart || detail || !globalSearch || suggestions || !resultsHeader) return emptyList()
         val site=Store.entries.firstOrNull { it.pkg==pkg } ?: return emptyList()
-        return nodes.mapNotNull { n ->
+        val found=nodes.mapNotNull { n ->
             val r = n.box()
             if (!clickable(n) || r.top < height*.095 || r.height !in height/10..height*59/100 ||
                 r.width < width*.34 || n.optString("className").endsWith("Button") ||
@@ -171,6 +172,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             val words = parts.map(::label).filter { it.isNotBlank() }
             if (words.none { Regex("[¥￥]\\s*\\d|\\d+(?:\\.\\d+)?元").containsMatchIn(it) }) return@mapNotNull null
             val shop = words.firstOrNull { shopName.matches(it) && safeText(it) }.orEmpty().removePrefix("逛过的店")
+            if (site==Store.TB) return@mapNotNull TaobaoResults.listing(words,shop,n)
             val title = words.map { word ->
                 word.substringBefore('｜').substringBefore('￥').substringBefore('¥')
                     .substringBefore("新人到手价").substringBefore("已售").take(110).trim()
@@ -178,7 +180,9 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 .maxByOrNull { it.length } ?: return@mapNotNull null
             if (title.length < 4) return@mapNotNull null
             Listing(shop,title,n)
-        }.sortedBy { it.node.box().top }.distinctBy { it.key }
+        }.sortedBy { it.node.box().top }
+        return found.filter { row -> row.visualAnchor==null || found.count { it.key==row.key }==1 }
+            .distinctBy { it.key }
     }
 
     fun scrollNode(forward: Boolean) = nodes.filter { it.optBoolean("verticalScroll") &&

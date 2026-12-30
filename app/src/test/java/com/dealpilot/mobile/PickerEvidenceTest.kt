@@ -10,6 +10,31 @@ class PickerEvidenceTest {
     private val add=text("加入购物车",1790)
     private fun frame(vararg rows:Cell)=VisualPicker.frame(screen(Store.JD,1),rows.toList()+add,
         byteArrayOf(4),true) { _,_ ->0 }
+    @Test fun jdSeriesPositionIgnoresOnlyTheBannerForSwipesAndRecognizesTheOpeningOffset() {
+        fun top(banner:String,y:Int=860,qty:Int=1,chosen:Boolean=true,back:Boolean=false):PickerFrame {
+            val p=screen(Store.JD,1,node("",0,500,1000,1220)
+                .put("verticalScroll",true).put("scrollBackward",back))
+            val rows=listOf(text("编号：12345678900",357),text("数量 $qty",535),text(banner,677),
+                text("更多系列",y),text("系列A",y+120,chosen),text("颜色 (23)",y+380),
+                text("AB1234-100",y+488),add)
+            return VisualPicker.frame(p,rows,byteArrayOf(4),true) { _,_ ->0 }
+        }
+        val first=top("赠品甲")
+        val live=top("赠品乙",back=true)
+        assertTrue(live.viewport.canGoUp)
+        assertFalse(first.viewport.samePlace(live.viewport))
+        assertTrue(first.sameScrollPosition(live))
+        val progress=JdPickerProgress()
+        assertFalse(progress.atStart(live))
+        progress.rememberFirst(first)
+        assertTrue(progress.atStart(live))
+        for (changed in listOf(top("赠品乙",y=742),top("赠品乙",qty=2),top("赠品乙",chosen=false),
+            live.copy(sku="22222222"))) {
+            assertFalse(first.sameScrollPosition(changed))
+            assertFalse(progress.atStart(changed))
+        }
+    }
+
     @Test fun jdResumeRequiresSameSkuQuantityWindowAndLiveSelection() {
         val serial=text("编号：12345678900",357)
         val one=Cell("1",Box(430,550,495,605))
