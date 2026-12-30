@@ -196,7 +196,8 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             for (r in areas) {
                 if (!r.intersect(pane)) continue
-                layers+=CompareLayer(w.id,w.type,source,Box(r.left,r.top,r.right,r.bottom))
+                layers+=CompareLayer(w.id,w.type,source,Box(r.left,r.top,r.right,r.bottom),
+                    sameApp=source==CoverSource.OTHER && owner==site.pkg)
             }
         }
         return CompareMask(Box(pane.left,pane.top,pane.right,pane.bottom),layers)
