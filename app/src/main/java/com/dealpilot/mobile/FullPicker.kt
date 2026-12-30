@@ -125,6 +125,19 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             val step=if (action.expand!=null) "expand" else if (action.forward) "forward" else "rewind"
             log("panel_scan incomplete=gesture_rejected step=$step")
             if (target!=Store.JD || action.expand!=null) PanelView.incomplete()
+            if (!action.forward) {
+                // Run 12-30 16:42: the sheet was already at its top; the rewind kept being refused and
+                // every resume held with 没看全. Read from what is visible; the model's end check
+                // (endCheck) must still see the top of the groups before it can call them complete.
+                delay(200)
+                val live=read()
+                guard()
+                if (!old.samePanel(live) || old.jd?.quantity!=live.jd?.quantity)
+                    throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
+                log("panel_scan rewind=skipped reason=gesture_rejected")
+                run.visit.picker?.rewindRefused=true
+                return live
+            }
             // A rejected gesture says nothing about either edge. Rebind the
             // same page once before proceeding. Never reverse on a rejection.
             rejectedSwipe=true
@@ -188,7 +201,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
     }
 
     suspend fun inspect(detail:ComparePage) {
-        var rewind=window!=null
+        var rewind=window!=null && picker?.rewindRefused!=true
         var initial=read()
         window=initial.page.window
         replay.sheetSeen()

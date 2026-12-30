@@ -17,6 +17,16 @@ internal data class PickerFrame(
     fun evidence()=(earlierSelections+selected+listOfNotNull(modelSelection)).distinct()
     fun sameView(next:PickerFrame)=samePanel(next) && selected==next.selected &&
         options.map { it.label }.sorted()==next.options.map { it.label }.sorted()
+    /** What a decision depends on: the same sheet, selection, SKU number and quantity. Run 12-30
+     * 16:42: a rotating 破损包退换/7天无理由退货 tip changed the OCR'd rows between two captures. */
+    fun sameChoice(next:PickerFrame)=samePanel(next) && selected==next.selected &&
+        page.qty==next.page.qty && jd?.quantity==next.jd?.quantity
+    /** Diagnostics only: how many option labels appeared or disappeared. */
+    fun drift(next:PickerFrame):String {
+        val a=options.map { it.label }.toSet()
+        val b=next.options.map { it.label }.toSet()
+        return "added="+(b-a).size+" removed="+(a-b).size+" place="+viewport.samePlace(next.viewport)
+    }
     // Only a scroll may ignore a changing delivery/gift banner above the series.
     // Keep every option, highlight, heading and the sticky SKU/quantity bound.
     fun sameScrollPosition(next:PickerFrame):Boolean {
@@ -55,6 +65,8 @@ internal data class PickerMove(val before:PickerFrame,val label:String?,val alte
 internal class PickerSession(val detail:ComparePage,var window:Int,val moves:MutableList<PickerMove>,
                              val progress:JdPickerProgress=JdPickerProgress()) {
     var rescans=0
+    /** A rewind was refused once in this sheet; later resumes read from where it is. */
+    var rewindRefused=false
     /** Reported closed to the user; only a sheet they reopen themselves may rebind the window. */
     var closed=false
 }

@@ -403,7 +403,9 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             (observed.sku!=null || replay.inPlace && observed.sameView(route.chosen)) && observed.sku==route.chosen.sku &&
                 observed.options.singleOrNull { it.label==name }!=null
         }
-        if (r.panelScan && !route.chosen.viewport.samePlace(observed.viewport)) PanelView.incomplete()
+        if (r.panelScan && !route.chosen.sameChoice(observed))
+            throw CompareHold("规格选择有变化，未加购，请核对后点继续重新核对","picker_changed")
+        if (r.panelScan && !route.chosen.viewport.samePlace(observed.viewport)) log("panel_drift ignored "+route.chosen.drift(observed))
         val fresh=observed.copy(modelSelection=label,earlierSelections=route.chosen.earlierSelections)
         if (fresh.unavailable) throw CompareHold("目标规格库存提示变化，未加购，请核对本件后继续","stock_unresolved")
         if (route.chosen.sku!=null && fresh.sku!=route.chosen.sku)
