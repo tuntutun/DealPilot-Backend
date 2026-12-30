@@ -49,25 +49,30 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     private var afterTouch: (() -> Unit)?=null
     private var more=false
     private val prefs=context.getSharedPreferences("dp_compare_read",Context.MODE_PRIVATE)
-    private val coral=0xFFC93D33.toInt()
-    private val ink=0xFF302320.toInt()
-    private val dim=0xFF745F59.toInt()
-    private val warn=0xFF913E30.toInt()
-    private val soft=0xFFFFEDE7.toInt()
-    private val faint=0xD9FFFFFF.toInt()
-    private val track=0xFFF8DCD3.toInt()
-    private val outline=0x35AB513A
+    // Same deep jade and mint as the in-app comparison receipt. Keep the
+    // merchant's images out of the text backdrop, including on unblurred devices.
+    private val mint=0xFFB8F8DC.toInt()
+    private val deep=0xFF102E29.toInt()
+    private val ink=Color.WHITE
+    private val dim=0xFFD1E9E2.toInt()
+    private val soft=0x21FFFFFF
+    private val faint=0x12FFFFFF
+    private val track=0x38FFFFFF
+    private val outline=0x28FFFFFF
+    private val ripple=0x2BB8F8DC
     private val transparent=Color.TRANSPARENT
 
-    // An opaque base keeps text legible over merchant photos without requesting cross-window blur.
-    private fun pearl(radius: Int) = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-        intArrayOf(Color.WHITE,0xFFFFFCFA.toInt(),0xFFFFEAE1.toInt())).apply {
+    private fun jade(radius:Int)=GradientDrawable(GradientDrawable.Orientation.TR_BL,
+        intArrayOf(0xFF326B5D.toInt(),0xFF10372F.toInt(),deep)).apply {
         cornerRadius=dp(radius).toFloat()
-        setStroke(maxOf(1,dp(1)),0xFFF4D9CF.toInt())
+        setStroke(maxOf(1,dp(1)),0x54D7FFF1)
     }
 
-    private fun primary() = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-        intArrayOf(0xFFD64A3E.toInt(),coral)).apply { cornerRadius=dp(15).toFloat() }
+    private fun primary()=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        intArrayOf(0xFFD0FFEB.toInt(),mint,0xFF99E9C7.toInt())).apply {
+        cornerRadius=dp(15).toFloat()
+        setStroke(maxOf(1,dp(1)),0x82FFFFFF.toInt())
+    }
 
     private fun tag() = ImageView(context).apply {
         setImageResource(R.drawable.ic_dew_tag)
@@ -76,9 +81,10 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
 
     private fun foldButton() = ImageView(context).apply {
         setImageResource(R.drawable.ic_dealpilot)
+        setColorFilter(mint)
         setPadding(dp(6),dp(6),dp(6),dp(6))
-        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x20C93D33),
-            bg(Color.WHITE,24).apply { setStroke(dp(2),coral) },null)
+        background=RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),
+            bg(faint,24).apply { setStroke(dp(2),mint) },null)
         contentDescription="收起为悬浮球"
         setOnClickListener { act("fold") }
     }
@@ -242,8 +248,8 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         minimumHeight=0; minHeight=0
         gravity=Gravity.CENTER
         setPadding(dp(4),dp(3),dp(4),dp(3))
-        background=RippleDrawable(android.content.res.ColorStateList.valueOf(0x20C93D33),
-            if (fill==coral) primary() else bg(fill,15),bg(ink,15))
+        background=RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),
+            if (fill==mint) primary() else bg(fill,15),bg(ink,15))
         stateListAnimator=null
         setOnClickListener { act(cmd) }
         // The secure overlay is obscured in screen captures. Expose only
@@ -287,7 +293,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     }
 
     private fun orb(badge: String): View {
-        val tint=if (badge in setOf("接管","暂停","待处理","待确认")) warn else coral
+        val tint=if (badge in setOf("接管","暂停","待处理","待确认")) ink else mint
         val running=badge=="比价中"
         val sign=when {
             running -> "◌"
@@ -299,7 +305,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         return root(true).apply {
             orientation=LinearLayout.VERTICAL
             gravity=Gravity.CENTER
-            background=pearl(28)
+            background=jade(28)
             contentDescription="DP 悬浮比价，$badge，点按展开，拖动贴边"
             setOnClickListener { act("menu") }
             moveHandle(this,"orb")
@@ -316,14 +322,14 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
             maxLines=1
             ellipsize=TextUtils.TruncateAt.END
         },0,36,1f)
-        put(if (collapse) button("收起详情","compact",soft,coral,12f)
-            else button("↘  收起","fold",soft,coral,12f),72,34,gap=6)
+        put(if (collapse) button("收起详情","compact",soft,mint,12f)
+            else button("↘  收起","fold",soft,mint,12f),72,34,gap=6)
     }
 
     private fun LinearLayout.site(value: String) {
         val name=listOf("淘宝","京东").firstOrNull { it in value }
         if (name!=null) {
-            val brand=if (name=="京东") Color.rgb(231,42,51) else Color.rgb(255,88,0)
+            val brand=if (name=="京东") Color.rgb(233,39,48) else Color.rgb(255,91,8)
             put(label(if (name=="京东") "JD" else name.take(1),10f,Color.WHITE,true).apply {
                 gravity=Gravity.CENTER
                 background=bg(brand,5)
@@ -351,7 +357,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                     },gap=6)
                 } else put(label("购物车比价",12f,dim),gap=5)
             },0,-2,1f,6)
-            put(button(actions.getValue(cmd)+" ›",cmd,coral,Color.WHITE,14f).apply {
+            put(button(actions.getValue(cmd)+" ›",cmd,mint,deep,14f).apply {
                 contentDescription=actions.getValue(cmd)
                 isSingleLine=true
                 setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP)
@@ -377,7 +383,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         if (stage !in 0..4) return
         val bar=line().apply { background=bg(track,2) }
         repeat(5) { i ->
-            bar.put(View(context).apply { background=bg(if(i<=stage) coral else track,2) },
+            bar.put(View(context).apply { background=bg(if(i<=stage) mint else transparent,2) },
                 0,3,1f)
         }
         bar.contentDescription="第${stage+1}步，共5步"
@@ -456,13 +462,13 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 setOnClickListener { act("expand") }
             },0,-2,1f,9)
             if (params.width>=dp(355) && context.resources.configuration.fontScale<=1.15f) {
-                put(label("已核 "+ribbon.count,13f,coral,true),-2,gap=3)
+                put(label("已核 "+ribbon.count,13f,mint,true),-2,gap=3)
             }
             actions["pause"]?.let {
-                put(button("Ⅱ","pause",soft,coral,16f).apply { contentDescription=it },40,40,gap=6)
+                put(button("Ⅱ","pause",soft,mint,16f).apply { contentDescription=it },40,40,gap=6)
             }
             actions["stop"]?.let {
-                put(button("■","stop",soft,coral,15f).apply { contentDescription=it },40,40,gap=5)
+                put(button("■","stop",soft,mint,15f).apply { contentDescription=it },40,40,gap=5)
             }
         })
         updateRibbon(title,current)
@@ -472,9 +478,9 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
     private fun LinearLayout.progress(title: String, actions: Map<String,String>, stage: Int, refresh: ()->Unit) {
         val paused="confirm" in actions || "resume" in actions || "assist" in actions
         val lines=title.lines()
-        put(label(lines.first(),15f,if(paused) warn else ink,true),gap=2)
+        put(label(lines.first(),15f,if(paused) mint else ink,true),gap=2)
         for (msg in lines.drop(1).filter { it.isNotBlank() }) {
-            put(label(msg,12.5f,if ("已核 ¥" in msg) coral else dim),gap=5)
+            put(label(msg,12.5f,if ("已核 ¥" in msg) mint else dim),gap=5)
         }
         steps(stage,12)
         val primary=listOf("confirm","assist","resume","pause").firstOrNull { it in actions }
@@ -482,7 +488,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         put(line().apply {
             if (primary!=null) {
                 val text=actions.getValue(primary)
-                put(button(text,primary,if(paused) coral else soft,if(paused) Color.WHITE else coral,13f),0,40,1f)
+                put(button(text,primary,if(paused) mint else soft,if(paused) deep else mint,13f),0,40,1f)
             }
             actions["stop"]?.let { put(button(it,"stop",soft,ink,13f),74,40,gap=7) }
             if (extras.isNotEmpty()) put(button("⋯","",soft,ink,19f).apply {
@@ -499,7 +505,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         put(line().apply {
             put(foldButton(),40,40)
             put(label(if (saving!=null) "比价完成" else "比价结果",16f,ink,true),0,42,1f,10)
-            put(button("展开 ﹀","",soft,coral,12f).apply {
+            put(button("展开 ﹀","",soft,mint,12f).apply {
                 contentDescription="展开比价结果"
                 setOnClickListener { expand() }
             },72,40)
@@ -511,7 +517,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 put(line().apply {
                     put(column().apply {
                         put(label(saving.store.title+"便宜",15f,ink,true))
-                        put(label(saving.amount,44f,coral,true).apply {
+                        put(label(saving.amount,44f,mint,true).apply {
                             isSingleLine=true
                             setAutoSizeTextTypeUniformWithConfiguration(18,44,1,android.util.TypedValue.COMPLEX_UNIT_SP)
                         },h=58)
@@ -530,11 +536,11 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                     put(line().apply {
                         put(platformLogo(store,state,mini=true),19,19)
                         put(label(store.title,13f,ink,true),-2,gap=7)
-                        if (lower) put(label("更低",11f,coral,true).apply {
+                        if (lower) put(label("更低",11f,mint,true).apply {
                             gravity=Gravity.CENTER
                             background=bg(soft,5)
                         },35,21,gap=6)
-                        put(label(value.removePrefix(store.title).trim(),16f,if(lower) coral else ink,true).apply {
+                        put(label(value.removePrefix(store.title).trim(),16f,if(lower) mint else ink,true).apply {
                             gravity=Gravity.END or Gravity.CENTER_VERTICAL
                             isSingleLine=true
                             setAutoSizeTextTypeUniformWithConfiguration(10,17,1,android.util.TypedValue.COMPLEX_UNIT_SP)
@@ -549,12 +555,12 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 price("target",target,ribbon.target)
             },gap=12)
             put(line().apply {
-                put(button("核价明细","history",soft,coral),0,44,1f)
+                put(button("核价明细","history",soft,mint),0,44,1f)
                 if (saving!=null) {
                     val cmd=if (saving.store==source) "source" else "target"
-                    put(button("去"+saving.store.title+"购物车 ↗",cmd,coral,Color.WHITE),0,44,1.35f,9)
+                    put(button("去"+saving.store.title+"购物车 ↗",cmd,mint,deep),0,44,1.35f,9)
                 } else {
-                    put(button(actions.getValue("adjust"),"adjust",coral,Color.WHITE),0,44,1.35f,9)
+                    put(button(actions.getValue("adjust"),"adjust",mint,deep),0,44,1.35f,9)
                 }
             },gap=13)
         }
@@ -563,7 +569,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
 
     private fun LinearLayout.result(title: String, actions: Map<String,String>) {
         val lines=title.lines().filter { it.isNotBlank() }
-        put(label(lines.firstOrNull().orEmpty(),22f,coral,true),gap=3)
+        put(label(lines.firstOrNull().orEmpty(),22f,mint,true),gap=3)
         val note=lines.drop(1).joinToString("\n")
         if (note.isNotBlank()) put(label(note,12.5f,dim),gap=6)
         for (cmd in listOf("source","target")) {
@@ -579,7 +585,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
                 put(line().apply {
                     site(name)
                     put(label(summary.substringBefore('¥').trim().drop(2).trim(),11f,dim),0,-2,1f,6)
-                    put(label(amount,16f,if(cheaper) coral else ink,true),-2)
+                    put(label(amount,16f,if(cheaper) mint else ink,true),-2)
                     put(label("›",17f),-2,gap=6)
                 })
                 if (spec.isNotEmpty()) put(label(spec,11.5f,dim),gap=5)
@@ -590,7 +596,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         }
         put(line().apply {
             actions["history"]?.let { put(button(it,"history",soft,ink,13f),0,42,1f) }
-            actions["adjust"]?.let { put(button(it,"adjust",coral,Color.WHITE,14f),0,42,1f,8) }
+            actions["adjust"]?.let { put(button(it,"adjust",mint,deep,14f),0,42,1f,8) }
         },gap=14)
     }
 
@@ -633,7 +639,7 @@ internal class CompareWindow(service: Context, private val act: (String) -> Unit
         val view=if(ball) orb(badge) else (mounted ?: root(false)).apply {
             orientation=LinearLayout.VERTICAL
             val side=if (width<dp(355)) 11 else 14
-            background=pearl(24)
+            background=jade(24)
             setPadding(dp(side),dp(if(compact || briefResult || offer) 12 else 6),dp(side),dp(if(offer) 4 else 12))
             val name=when {
                 compact -> title.lineSequence().first()+"  ›"
