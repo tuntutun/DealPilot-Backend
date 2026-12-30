@@ -160,6 +160,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 e.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) rememberSelection(site,e.windowId)
             return
         }
+        // Invalidate navigation landmarks even if the user switches or
+        // edits options while paused. A later read must start afresh.
+        if (state || e.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            e.eventType==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED ||
+            e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+                (e.action!=0 || window.touching() || r.pause.isNotEmpty()))
+            r.visit.picker?.progress?.clear()
         if (r.pause.isNotEmpty()) return
         if (site==r.current) r.changes.signal()
         if (state) {
@@ -269,7 +276,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             Box(b.left,b.top,b.right,b.bottom)
         }
         if (expected?.accepts(pkg,e.eventType,SystemClock.elapsedRealtime(),region,e.text.firstOrNull()?.toString().orEmpty(),
-                e.windowId,e.eventTime,received,e.scrollDeltaX,e.scrollDeltaY,touching=window.touching()) == true) {
+                e.windowId,e.eventTime,received,e.scrollDeltaX,e.scrollDeltaY,
+                touching=window.touching() || expected?.scroll!=null && e.action!=0 &&
+                    r.visit.picker!=null) == true) {
             expected?.takeIf { it.scroll!=null && SystemClock.elapsedRealtime()>it.until }?.let {
                 trace(r,"scroll tail window="+e.windowId+" dy="+e.scrollDeltaY+" callbackMs="+(received-e.eventTime))
             }

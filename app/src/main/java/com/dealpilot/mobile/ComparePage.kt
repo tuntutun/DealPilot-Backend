@@ -44,13 +44,40 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     fun isCartSurface()=cart || headedCart || state.optBoolean("cartHeaderCandidate")
     val blocked = cells.any { limits.containsMatchIn(it.text) }
     val protected = GuidedSurface.protectedShop(state) || cells.any { gate.containsMatchIn(it.text) }
-    val resultsHeader = cells.any { it.y < height*.38 &&
+    private val sortHeader = cells.any { it.y < height*.38 &&
         Regex("^(综合|销量|筛选|价格排序|京东物流)$|显示模式[,，]|搜索栏内容").containsMatchIn(it.label) }
-    private val specText = cells.any { heading.matches(it.label) } && cells.any {
+    val collapsedTaobaoResults = !sortHeader && pkg==Store.TB.pkg && TaobaoResults.collapsed(cells,width,height)
+    val resultsHeader = sortHeader || collapsedTaobaoResults
+    // JD's gallery has its own 尺码 tab between 图集 and 口碑. Exclude just
+    // this heading, only alongside a separate, intact product toolbar.
+    private fun gallerySizeTab():Boolean {
+        if (pkg!=Store.JD.pkg) return false
+        return cells.any { size ->
+            if (size.label!="尺码" || size.y !in height/5..height*2/3 || size.rect.width>width/4) return@any false
+            val tabs=cells.filter { kotlin.math.abs(it.y-size.y)<height/45 }
+            tabs.any { it.x<size.x && album.matches(it.label) } &&
+                tabs.any { it.x>size.x && it.label in setOf("口碑","推荐") }
+        }
+    }
+    private val galleryTab=gallerySizeTab()
+    private fun galleryDetail():Boolean {
+        if (resultsHeader || cart || protected || blocked || explicitSheet || !state.optBoolean("screenReady") ||
+            state.optBoolean("truncated") || cells.count { heading.matches(it.label) }!=1 ||
+            cells.any { it.label in sheetControls || it.text in setOf("+","＋","−","－","-") ||
+                sheetMarker.containsMatchIn(it.label) || it.checked==true }) return false
+        val footer=cells.filter { it.rect.top>height*.81 && it.rect.bottom<=height }
+        val add=footer.singleOrNull { SkuEntry.isAdd(it.label) } ?: return false
+        val cartIcon=footer.singleOrNull { GuidedSurface.namedCartControl(it.label) } ?: return false
+        return cartIcon.x<add.x && cartIcon.rect.width<width*.22 && add.rect.width<width*.55 &&
+            footer.any { it.x<cartIcon.x && it.label in setOf("店铺","客服","联系客服") } &&
+            footer.any { it.x>add.x && !it.rect.overlaps(add.rect) && it.label.endsWith("立即购买") }
+    }
+    private val jdGallery = galleryTab && galleryDetail()
+    private val specText = !jdGallery && cells.any { heading.matches(it.label) } && cells.any {
         it.label.matches(Regex("数量|购买数量|已选.*|确定|加入购物车")) }
     // A detail can display size/color rows beside its ordinary cart toolbar.
     // Those words and an add button alone are not evidence of an overlay.
-    val inlineSpecs = specText && !cart && !protected && !blocked && !ComparePopup.modal(this) &&
+    val inlineSpecs = specText && !galleryTab && !cart && !protected && !blocked && !ComparePopup.modal(this) &&
         !state.optBoolean("truncated") && cells.none { it.label in sheetControls } && cells.any {
             it.rect.top>height*.75 && it.rect.width>=width*.2 && it.label in purchaseControls
         } && cells.any {
@@ -342,10 +369,12 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             val bound=find(op) ?: return null
             return bound.takeIf { BoundButton.same(n,bound) && old.jdEntryPoint(n)!=null && jdEntryPoint(bound)!=null }
         }
-        if (op==ReadAction.FORWARD && query.isNotEmpty()) {
+        if (query.isNotEmpty() && (op==ReadAction.FORWARD ||
+                op==ReadAction.BACKWARD && old.collapsedTaobaoResults)) {
+            if (op==ReadAction.BACKWARD && !collapsedTaobaoResults) return refuse("header_visible")
             if (old.find(op)!==n || !old.sameResultPage(this,query)) return refuse("results_context")
             // Scroll the current results container, even when the sticky header moved it.
-            return scrollNode(true)?.takeIf { it.optBoolean("enabled") && !it.optBoolean("editable") }
+            return scrollNode(op==ReadAction.FORWARD)?.takeIf { it.optBoolean("enabled") && !it.optBoolean("editable") }
         }
         val live = if (op==ReadAction.TYPE || op==ReadAction.FOCUS || op==ReadAction.IME) {
             val field=searchField
@@ -360,6 +389,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         val allowed = when (op) {
             ReadAction.DISMISS_AD, ReadAction.CLAIM_COUPON -> old.find(op)===n && find(op)===live && old.selected==selected && old.qty==qty &&
                 ComparePopup.evidence(old)==ComparePopup.evidence(this)
+            ReadAction.CART -> old.find(op)===n && find(op)===live &&
+                (!old.jdGallery || jdGallery && CandidateBinding.sameEntryProduct(old,this))
             ReadAction.DETAIL -> old.listings().singleOrNull { it.node === n }?.let { item ->
                 listings().count { it.key == item.key && it.node === live } == 1
             } == true
@@ -405,6 +436,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         internal val localSearch = Regex("店内|搜本店|搜店铺|外卖搜索|秒送搜索|小时达搜索|附近门店搜索|搜索本店|店铺内搜索")
         private val quantity = Regex("(?:购买)?数量[:：]?([1-9][0-9]{0,2})(?:件|双|个)?")
         private val panelLabel = Regex("^(?:选规格|选择(?:商品规格|规格|颜色|尺码|款式|版本|容量|套餐|型号|尺寸|分类)|已选(?:择|规格)?|规格)(?:[:： ，,].*)?$")
+        private val album = Regex("""图集(?:\s*\d+\s*/\s*\d+)?""")
+        private val sheetMarker = Regex("^(?:已选|(?:购买|增加|减少)?数量|关闭|增值服务|保障服务|优选服务|确认订单|提交订单|立即支付)")
         private val purchaseControls = setOf("加入购物车","添加到购物车","加购物车","加入购物袋","立即购买")
         private val sheetControls = setOf("确定","确认","关闭","关闭规格","关闭规格面板","×","✕","✖")
         private val searchBarId=Regex("(?:(?:tb|tmall|home|header)_)*search(?:_?(?:box|bar|view|layout|container|entry))+",RegexOption.IGNORE_CASE)

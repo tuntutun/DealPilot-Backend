@@ -456,4 +456,106 @@ class CandidatePaginationTest {
             }
         }
     }
+
+    @Test fun jdOutOfStockReturnFindsNextRankOnTheFollowingScreen()=runBlocking {
+        val r=submitted(Store.JD)
+        val phone=Results(r.activeQuery)
+        val session=ComparisonSession(r,phone,{ _,_-> error("no search or write") },{},{})
+        session.readBatch(phone.page(Store.JD),1,1)
+        phone.pageIndex=1
+        session.readBatch(phone.page(Store.JD),2,1)
+        assertEquals(listOf(1,1,2,2),r.cards.values.map { it.screen })
+        // Rank 1 was a first-screen visit. JD returned there after its 39 was out of stock.
+        phone.pageIndex=0
+        r.order=listOf(2,4).map { JSONObject().put("id",it).put("match","near") }
+        r.candidate=r.order.first()
+        r.skip("39 当前无货或不可选")
+        try { JdReproductionAgent(session).executeStep(); fail("expected fresh detail dispatch") }
+        catch (e:CompareHold) { assertEquals("end of replay",e.hint) }
+        assertEquals(listOf(ReadAction.FORWARD,ReadAction.DETAIL),phone.actions)
+        assertEquals(4,r.candidate!!.getInt("id"))
+        assertFalse(r.written)
+    }
+
+    @Test fun jdChangedQueryNeverUsesRecordedScreenAsClickAuthority()=runBlocking {
+        val r=submitted(Store.JD)
+        val phone=Results("新商品")
+        val session=ComparisonSession(r,phone,{ _,_-> error("no search") },{},{})
+        val original=Results(r.activeQuery)
+        session.readBatch(original.page(Store.JD),1,1)
+        original.pageIndex=1
+        session.readBatch(original.page(Store.JD),2,1)
+        r.step=CompareStep.NEXT
+        r.order=listOf(JSONObject().put("id",4).put("match","near"))
+        try { JdReproductionAgent(session).executeStep(); fail("wrong search") }
+        catch (e:CompareHold) { assertTrue(e.hint.contains("搜索列表")) }
+        assertTrue(phone.actions.isEmpty())
+    }
+
+    private fun collapsed(phone:Results,store:Store,otherTab:Boolean=false):ComparePage {
+        val origin=phone.page(store)
+        val tiles=origin.nodes.filterNot { it.optString("text")=="综合" || it.optString("text").startsWith("搜索栏内容") }
+        val row=listOf(node("全部",65,115), node("天猫",410,115).put("selected",otherTab),node("店铺",750,115))
+        // Preserve the original parent references by appending tabs and hiding the old header.
+        val keep=origin.nodes.map { if (it in tiles) it else node("",0,0) }
+        return screen(store,origin.frame,*(keep+row).toTypedArray())
+    }
+
+    @Test fun taobaoScrollWithoutSortBarStillReadsTheSecondScreen()=runBlocking {
+        val r=submitted(Store.TB)
+        val results=Results(r.activeQuery)
+        val phone=object:ComparePort by results {
+            override suspend fun searchFrame(store:Store,immediate:Boolean)=
+                if (results.pageIndex==0) results.page(store) else collapsed(results,store)
+        }
+        val session=ComparisonSession(r,phone,{ _,_->r.collectPlan("SCROLL","RANK") },{},{})
+        TaobaoReproductionAgent(session).executeStep()
+        assertEquals(CompareStep.RANK,r.step)
+        assertEquals(4,r.cards.size)
+        assertEquals(listOf(ReadAction.FORWARD),results.actions)
+        assertFalse(r.platformMemory.awaitingBatch)
+        assertFalse(collapsed(results,Store.JD).resultsHeader)
+        assertFalse(collapsed(results,Store.TB,true).resultsHeader)
+        assertFalse(SearchHeader.available(collapsed(results,Store.TB),true))
+    }
+
+    @Test fun taobaoPausedAfterScrollRevealsHeaderOnceAndNeverSubmitsAgain()=runBlocking {
+        for (case in listOf("same","changed","stillHidden","unbound")) {
+            val r=submitted(Store.TB)
+            val results=Results(if(case=="changed") "另一个词" else r.activeQuery)
+            var hidden=true
+            val phone=object:ComparePort by results {
+                override suspend fun searchFrame(store:Store,immediate:Boolean)=
+                    if (hidden) collapsed(results,store) else results.page(store)
+                override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
+                    assertEquals(ReadAction.BACKWARD,op)
+                    assertEquals(r.activeQuery,q)
+                    assertNotNull(old.rebind(old,requireNotNull(n),op,q))
+                    results.actions+=op
+                    hidden=case=="stillHidden"
+                    return true
+                }
+            }
+            val session=ComparisonSession(r,phone,{ _,_->error("no new search or blind planning") },{},{})
+            session.readBatch(Results(r.activeQuery).page(Store.TB),1,1)
+            r.step=CompareStep.COLLECT
+            r.platformMemory.apply {
+                scrolls=1
+                screens=1
+                awaitingBatch=true
+                taobaoScrollWindow=if (case=="unbound") 99 else 1
+            }
+            val agent=TaobaoReproductionAgent(session)
+            try { agent.executeStep();assertEquals("same",case);assertEquals(CompareStep.RANK,r.step) }
+            catch (e:CompareHold) {
+                assertTrue(case in setOf("unbound","stillHidden"))
+                assertEquals("taobao_header_hidden",e.observation)
+                try { agent.executeStep();fail("did not preserve reveal limit") }
+                catch (again:CompareHold) { assertEquals("taobao_header_hidden",again.observation) }
+            }
+            catch (e:CompareExit) { assertEquals("changed",case) }
+            assertEquals(if (case=="unbound") emptyList() else listOf(ReadAction.BACKWARD),results.actions)
+            assertEquals(2,r.cards.size)
+        }
+    }
 }

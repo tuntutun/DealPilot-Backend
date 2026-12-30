@@ -98,8 +98,13 @@ internal class PanelView(val page:ComparePage, val area:Box, cells:List<Cell>, v
 internal class PanelScan<T:Any>(
     private val view:(T)->PanelView,
     private val move:suspend (T,PanelMotion)->T,
-    private val log:(String)->Unit
+    private val log:(String)->Unit,
+    private val knownTop:(T)->Boolean={ false }
 ) {
+    private fun incomplete(reason:String):Nothing {
+        log("panel_scan incomplete=$reason")
+        PanelView.incomplete()
+    }
     private suspend fun step(current:T,action:PanelMotion):T {
         val last=view(current)
         val result=move(current,action)
@@ -117,17 +122,21 @@ internal class PanelScan<T:Any>(
             if (!view(live).unmoved(view(next))) return next to true
             live=next
         }
-        if (view(live).canContinue(forward)) PanelView.incomplete()
+        if (view(live).canContinue(forward)) incomplete(if (forward) "forward_stalled" else "rewind_stalled")
         return live to false
     }
     private suspend fun top(start:T):T {
         var current=start
         repeat(MAX_PAGES) {
+            if (knownTop(current)) {
+                log("panel_scan top=matched")
+                return current
+            }
             val (fresh,moved)=advance(current,false)
             if (!moved) return fresh
             current=fresh
         }
-        PanelView.incomplete()
+        incomplete("rewind_limit")
     }
     /** Returning false from observe means a selection was made. Never reuse pages from that pass. */
     suspend fun read(start:T,rewind:Boolean=false,observe:suspend (List<T>)->Boolean={ true }):List<T>? {
@@ -137,7 +146,7 @@ internal class PanelScan<T:Any>(
         while (true) {
             val fold=view(current).fold()
             if (fold!=null) {
-                if (++expanded>6) PanelView.incomplete()
+                if (++expanded>6) incomplete("fold_limit")
                 val fresh=step(current,PanelMotion(expand=fold))
                 if (view(fresh).samePlace(view(current)) || view(fresh).rebindFold(fold)!=null)
                     throw CompareHold("规格组未能展开，未重复点击","panel_fold")
@@ -146,7 +155,8 @@ internal class PanelScan<T:Any>(
                 pages.clear()
                 continue
             }
-            if (pages.size>=MAX_PAGES || pages.any { view(it).unmoved(view(current)) }) PanelView.incomplete()
+            if (pages.size>=MAX_PAGES) incomplete("page_limit")
+            if (pages.any { view(it).unmoved(view(current)) }) incomplete("repeated_page")
             pages+=current
             log("panel_scan page="+pages.size)
             if (!observe(pages.toList())) return null

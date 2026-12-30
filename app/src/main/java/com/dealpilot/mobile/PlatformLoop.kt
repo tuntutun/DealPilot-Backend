@@ -233,7 +233,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 throw CompareExit("当前搜索词与本次商品不符，已停止，未再次提交")
             }
             if (empty) o.facts.add("EMPTY_RESULTS") else o.facts.add("RESULT_CARDS")
-            if (match==true || justSubmitted) {
+            if (match==true || justSubmitted && !p.collapsedTaobaoResults) {
                 resultWindow=p.window
                 justSubmitted=false
             }
@@ -410,8 +410,13 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     throw CompareHold("未确认本次搜索页，未滑动","result_changed")
                 memory.scrolls++
                 memory.awaitingBatch=true
+                if (target==Store.TB) memory.taobaoScrollWindow=p.window
                 val sent=ui.act(target,p,ReadAction.FORWARD,q=query)
-                if (!sent) { memory.blockedScroll=true; memory.awaitingBatch=false }
+                if (!sent) {
+                    memory.blockedScroll=true
+                    memory.awaitingBatch=false
+                    memory.taobaoScrollWindow=null
+                }
                 sent
             }
             else -> error("not a dispatch tool")
@@ -436,6 +441,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         guard()
         memory.screens++
         memory.awaitingBatch=false
+        memory.taobaoScrollWindow=null
         val rows=cards.map { it.listing }
         batch=page
         val strong=PlatformCandidates.enough(target,selection,rows)
@@ -534,6 +540,25 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         while (!finished) {
             guard()
             if (inspected!=null && inspected?.identity!=page.identity) discardInspection()
+            // On resume we no longer own a verified header. One bounded scroll may
+            // reveal it, but only on the very list whose forward scroll was interrupted.
+            if (target==Store.TB && page.collapsedTaobaoResults && resultWindow!=page.window &&
+                page.resultQueryMatches(query)==null) {
+                if (run.step!=CompareStep.COLLECT || !state.submitted || state.requireHome ||
+                    memory.submission!==source || !memory.awaitingBatch || memory.revealedTaobaoHeader ||
+                    memory.taobaoScrollWindow!=page.window || run.cards.isEmpty() ||
+                    !page.sameResultPage(page,query) || page.listings().isEmpty() || page.scrollNode(false)==null)
+                    throw CompareHold("请回到淘宝列表顶部，露出本次搜索词后继续","taobao_header_hidden")
+                memory.revealedTaobaoHeader=true
+                session.status("正在核对淘宝搜索词")
+                session.log("tb_results reveal_header window="+page.window)
+                if (!ui.act(target,page,ReadAction.BACKWARD,q=query))
+                    throw CompareHold("请回到淘宝列表顶部，露出搜索词后继续","taobao_header_hidden")
+                page=observe(false)
+                if (page.window!=memory.taobaoScrollWindow)
+                    throw CompareHold("搜索窗口已变化，请核对后继续","results_window")
+                continue
+            }
             var observation=describe(page)
             // Missing home evidence is an observation problem. Complete the
             // read before the first model decision, even if STOP is an option.
@@ -626,6 +651,15 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             }
             val tool=plan.removeFirst()
             if (tool==STOP) stop(page,"plan_stop")
+            // A validated SCROLL,RANK on Taobao still has to read the new
+            // viewport. Do not discard RANK and ask the planner to swipe again.
+            if (target==Store.TB && tool==RANK && memory.awaitingBatch &&
+                memory.taobaoScrollWindow==page.window && resultWindow==page.window &&
+                READ_RESULTS in observation.tools && "SEARCH_HEADER" !in observation.facts) {
+                readResults(page)
+                record(RANK,ToolOutcome.VERIFIED)
+                return
+            }
             if (tool !in observation.tools) {
                 record(tool,ToolOutcome.UNAVAILABLE)
                 plan.clear()

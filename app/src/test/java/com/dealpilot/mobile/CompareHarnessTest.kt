@@ -600,6 +600,9 @@ class CompareHarnessTest {
         var cartFlow=false
         var scan=false
         var numberedGroup=false
+        var longShoe=false
+        var middle=false
+        val pickerSteps=mutableListOf<String>()
         var ocrAdd=false
         var ocrTaps=0
         val scans=mutableListOf<Pair<Int,Boolean>>()
@@ -868,6 +871,18 @@ class CompareHarnessTest {
                 Cell("颜色（21）",Box(44,550,219,610)),Cell("曜石黑",Box(90,660,210,705)),
                 Cell("加入购物车",Box(326,1780,671,1840)))
             if (scrolled) lines+=listOf(Cell("尺码",Box(40,800,141,845)),Cell("EU42",Box(90,912,226,970)))
+            if (longShoe) {
+                lines+=Cell("数量 2",Box(500,413,650,479))
+                lines[2]=lines[2].copy(text="AB1234-300黑色",selected=true)
+                if (!scrolled) {
+                    lines[1]=Cell("更多系列",Box(55,542,238,600))
+                    lines[2]=Cell("运动系列",Box(50,635,318,695),selected=true)
+                    lines+=Cell("颜色（23）",Box(50,810,262,870))
+                } else if (middle) {
+                    lines[1]=lines[1].copy(text="颜色（23）")
+                    lines.removeAll { it.label=="尺码" || it.label=="EU42" }
+                } else lines.removeAt(1)
+            }
             if (numberedGroup) {
                 lines[1]=lines[1].copy(text="规格（2）")
                 if (scrolled) lines+=Cell("优选服务",Box(50,1200,280,1280))
@@ -881,10 +896,18 @@ class CompareHarnessTest {
                     }
                 } else lines+=Cell("该商品在该地区无货",Box(120,458,815,508))
             }
-            return VisualPicker.frame(p,lines,byteArrayOf(6)) { _,y -> if (size && y>900) 0xff0000 else 0 }
+            return VisualPicker.frame(p,lines,byteArrayOf(6),longShoe) { _,y -> if (size && y>900) 0xff0000 else 0 }
         }
         override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
             assertTrue(anonymousSheet && scene=="sheet" && permissions.isEmpty())
+            if (longShoe) {
+                pickerSteps+=move.label ?: if (move.motion?.forward==true) "next" else "back"
+                middle=pickerSteps.size==1
+                if (middle) {
+                    scrolled=true
+                    throw CompareHold("interrupted","test_pause")
+                }
+            }
             when (move.label) {
                 null -> {
                     if (scan && refuseSwipe) return false
@@ -937,7 +960,7 @@ class CompareHarnessTest {
                 .put("detailPicker",if (detailPicker) 1 else 0)
                 .put("visualPicker",if (anonymousSheet || cartFlow) 1 else 0)
                 .put("panelScan",if (scan) payload.getInt("panelScan") else 0)
-                .put("pickerGroups",if (numberedGroup) 1 else 0)
+                .put("pickerGroups",if (numberedGroup || longShoe) 1 else 0)
                 .put("calls",0).put("pickerReadBudget",if (scan) 18 else if (negotiate) 4 else 0).put("pickerReads",0)
                 .put("cartFlow",if (cartFlow) payload.getInt("cartFlow") else 0)
                 .put("popupPlan",if (popups) 1 else 0)
@@ -1124,6 +1147,7 @@ class CompareHarnessTest {
                     .put("equivalent",true).put("optionIds",if (replay) JSONArray(listOf(1,2)) else JSONArray()).put("reason","尺码对应").put("evidence","款号和颜色一致")
                 else -> error("unexpected model")
             }
+            if (longShoe && stage=="selection") value.put("name","运动鞋 AB1234-300")
             if (skip && stage=="cart_match") value.put("match","skip").put("equivalent",false)
             if (missing && stage=="selection") value.put("specs",JSONArray())
             return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
@@ -1488,6 +1512,27 @@ class CompareHarnessTest {
         assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
     }
 
+    @Test fun sameJdColorResumesForwardUntilSizeThenRechecksTheWholeSelectionOnce() = runBlocking {
+        val phone=visualReplay(Store.TB,Store.JD).apply {
+            cartFlow=true; scan=true; ordinary=true; needScroll=true; longShoe=true
+        }
+        val (run,h)=phone.harness()
+        h.confirm(run)
+        try { h.execute(); fail("expected interrupted swipe") }
+        catch (e:CompareHold) { assertEquals("test_pause",e.observation) }
+        assertTrue(phone.permissions.isEmpty())
+        run.revision+=2
+        assertEquals("两边购物车已核对",h.execute())
+        assertTrue(run.groupChecks)
+        assertEquals("AB1234-300",PickerEvidence.article(requireNotNull(run.brief)))
+        assertEquals(listOf("next","next","EU42","back"),phone.pickerSteps.take(4))
+        assertEquals(1,phone.pickerReceipts.size)
+        assertEquals(1,phone.visualClicks)
+        assertEquals(1,phone.adds)
+        assertEquals(1,phone.scans.count { it.second })
+        assertTrue(phone.order.indexOf("preadd") in 0 until phone.order.indexOf("add"))
+    }
+
     @Test fun pausedAuditRescansSameSheetWithoutAnotherEntryTap() = runBlocking {
         val phone=visualReplay(Store.TB,Store.JD).apply {
             cartFlow=true; scan=true; ordinary=true; pauseScan=true; size=true
@@ -1503,6 +1548,26 @@ class CompareHarnessTest {
         assertEquals(2,phone.scans.count { it.second })
         assertEquals(1,phone.pickerReceipts.size)
         assertEquals(1,phone.adds)
+    }
+
+    @Test fun automaticJdRescansAreBoundedAcrossResumesOfTheSamePicker() = runBlocking {
+        val phone=visualReplay(Store.TB,Store.JD).apply {
+            cartFlow=true; scan=true; ordinary=true; refuseSwipe=true; longShoe=true
+        }
+        val (run,h)=phone.harness()
+        h.confirm(run)
+        repeat(3) {
+            try { h.execute(); fail("rejected swipe") }
+            catch (e:CompareHold) { assertEquals(if (it==0) "test_pause" else "panel_incomplete",e.observation) }
+            run.revision+=2
+        }
+        assertEquals(2,run.visit.picker!!.rescans)
+        val attempts=phone.pickerSteps.size
+        try { h.execute(); fail("still unable to scroll") }
+        catch (e:CompareHold) { assertEquals("panel_incomplete",e.observation) }
+        assertEquals(attempts+1,phone.pickerSteps.size)
+        assertEquals(1,phone.pickerReceipts.size)
+        assertTrue(phone.permissions.isEmpty())
     }
 
     @Test fun rejectedSwipeIsNotProofOfBottomOrPermissionToSubmit() = runBlocking {

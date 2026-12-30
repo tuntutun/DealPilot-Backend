@@ -11,6 +11,49 @@ class SkuEntryTest {
             node("购物车",60,1770,120,80,true),node(label,240,1750,320,95,true)
                 .put("skuPopup",popup).put("skuExpand",expand),node("立即购买",580,1750,340,95,true))
 
+    private fun gallery(extra:org.json.JSONObject=node("",0,0),site:Store=Store.JD,
+                        title:String="运动鞋 AB1234-405 42.5",tab:String="图集1/5") =
+        screen(site,2,node("商品",110,120),node("测评",255,120),
+            node(tab,535,845,124),node("尺码",685,845,65),node("口碑",780,845,76),
+            node(title,45,1240,850),node("店铺",25,1830,70),node("客服",120,1830,70),
+            node("购物车2",218,1810,102,95,true),node("加入购物车",398,1810,195,95,true),
+            node("券后价¥500 立即购买",661,1810,319,95,true),extra)
+
+    @Test fun jdGalleryIsNeitherAnOpenPickerNorEvidenceOfTheSelectedSize() {
+        val p=gallery().forPicker(true)
+        assertTrue(p.detail)
+        assertFalse(p.sheet || p.inlineSpecs || SkuEntry.opened(p))
+        assertFalse(p.chosen("43") || p.chosen("42.5"))
+        assertNull(p.addButton())
+        assertNull(SkuEntry.picker(gallery()))
+        val open=requireNotNull(SkuEntry.picker(p))
+        assertEquals("加入购物车",p.label(open))
+        assertNotNull(gallery().rebind(p,open,ReadAction.PANEL,""))
+        val cart=requireNotNull(p.find(ReadAction.CART))
+        assertEquals("购物车2",p.label(cart))
+        assertNotNull(gallery().rebind(p,cart,ReadAction.CART,""))
+        for (changed in listOf(gallery(title="运动鞋 AB1234-501 43"),gallery(node("关闭",805,391)),
+            gallery().let { ComparePage(it.state.put("windowId",2),3) })) {
+            assertNull(changed.rebind(p,open,ReadAction.PANEL,""))
+            assertNull(changed.rebind(p,cart,ReadAction.CART,""))
+        }
+    }
+
+    @Test fun galleryBehindRealSheetsOrIncompleteToolbarsCannotAuthorizeAnEntry() {
+        assertTrue(gallery(site=Store.TB).sheet)
+        assertTrue(gallery(tab="页面").sheet)
+        for (p in listOf(
+            gallery(node("",0,250,1000,1600).put("className","SkuDialog")),
+            gallery(node("数量",415,612)),gallery(node("+",520,611)),
+            gallery(node("已选 42.5",80,580)),gallery(node("优选服务",50,830)),
+            gallery(node("确定",392,1740)),gallery(node("颜色",45,620)),
+            gallery().let { ComparePage(it.state.put("truncated",true),3) })) {
+            assertTrue(p.sheet)
+            assertNull(SkuEntry.picker(p.forPicker(true)))
+            assertNull(p.find(ReadAction.CART))
+        }
+    }
+
     @Test fun addTextAloneIsNotAReadAction() {
         for (site in listOf(Store.TB,Store.JD)) {
             val page=item(site)

@@ -5,7 +5,7 @@ internal object SearchHeader {
     fun available(p:ComparePage,results:Boolean):Boolean =
         p.globalSearch && !p.isCartSurface() && !p.detail && !p.sheet && !p.protected && !p.blocked &&
             !p.state.optBoolean("truncated") && p.state.optBoolean("screenReady") && !ComparePopup.modal(p) &&
-            if (results) !p.suggestions && (p.resultsHeader || p.emptySearchResults)
+            if (results) !p.collapsedTaobaoResults && !p.suggestions && (p.resultsHeader || p.emptySearchResults)
             else !p.resultsHeader && p.searchField!=null && p.nodes.count { it.optBoolean("editable") }==1
 
     fun same(before:ComparePage,now:ComparePage,results:Boolean,query:String):Boolean {
