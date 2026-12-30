@@ -8,7 +8,7 @@ internal data class PickerFrame(
     val footer:Cell?, val sku:String?, val unavailable:Boolean, val panel:Boolean,
     val highlights:List<Int>, val modelSelection:String?=null,
     val viewport:PanelView=PanelView(page,VisualPicker.body(page),options,sku),
-    val earlierSelections:List<String> = emptyList(), val group:GroupFrame=GroupFrame()
+    val earlierSelections:List<String> = emptyList(), val group:GroupFrame=GroupFrame(),val jd:JdGroups?=null
 ) {
     fun option(id:Int)=options.getOrNull(id-1)
     fun samePanel(next:PickerFrame)=panel && next.panel && page.identity==next.page.identity &&
@@ -30,7 +30,10 @@ internal data class PickerFrame(
 internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null)
 // Retain progress only after the model and the live window have confirmed
 // the same sheet. Resumption always takes a new screenshot before acting.
-internal class PickerSession(val detail:ComparePage,val window:Int,val moves:MutableList<PickerMove>)
+internal class PickerSession(val detail:ComparePage,val window:Int,val moves:MutableList<PickerMove>,
+                             val progress:JdPickerProgress=JdPickerProgress()) {
+    var rescans=0
+}
 internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val chosen:PickerFrame,
                            val pages:List<PickerFrame> = emptyList(),val revision:Int=-1) {
     fun photos(live:PickerFrame)=pages.dropLast(1).map { it.crop }+live.crop
@@ -75,7 +78,8 @@ internal object VisualPicker {
         val choices=rows.filter { it.rect.bottom<=serviceTop }.mapNotNull { raw ->
             val c=PickerEvidence.option(raw)
             val eligible=c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
-                (headings.any { it.y<c.rect.top } || continuing && headings.isEmpty() && c.rect.top>h*.32) && c !in headings && c.label.length in 1..48 &&
+                (headings.any { it.y<c.rect.top } || continuing && c.rect.top>h*.32 &&
+                    (headings.isEmpty() || p.pkg==Store.JD.pkg && PickerEvidence.codes(c.label).isNotEmpty())) && c !in headings && c.label.length in 1..48 &&
                 safe(c.label) && !c.label.startsWith("展开") && !c.label.startsWith("查看") && !excluded.containsMatchIn(c.label) && !stockAction.matches(c.label) &&
                 c.label.any(Char::isLetterOrDigit) && rows.none { it!==raw && it.rect.overlaps(c.rect) &&
                     (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label)) }
@@ -94,7 +98,8 @@ internal object VisualPicker {
         }
         return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
             choices,footer,sku,unavailable,panel,highlights,
-            viewport=PanelView(p,body(p),rows,sku,pixel),group=PickerEvidence.group(rows,choices))
+            viewport=PanelView(p,body(p),rows,sku,pixel),group=PickerEvidence.group(rows,choices),
+            jd=if (p.pkg==Store.JD.pkg) JdGroups.read(p,rows,choices,highlights) else null)
     }
     fun rebound(old:PickerFrame,fresh:PickerFrame,label:String):Cell? {
         if (!old.samePanel(fresh)) return null

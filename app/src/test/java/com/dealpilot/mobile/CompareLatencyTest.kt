@@ -36,6 +36,25 @@ class CompareLatencyTest {
         }
     }
 
+    @Test fun onlyOneShortDeceleratingJdPickerTailCanArriveAfter1150ms() {
+        fun swipe()=CompareScroll(1000,true,900,jdPicker=true)
+        val motion=swipe()
+        assertFalse(motion.accept(2133,2238,0,44))
+        assertTrue(motion.accept(2010,2115,0,55))
+        assertFalse(motion.accept(2133,2238,0,44,touching=true))
+        assertFalse(motion.accept(2133,2238,0,-44))
+        assertFalse(motion.accept(2133,2238,0,56))
+        assertFalse(motion.accept(2133,2238,1,44))
+        assertTrue(motion.accept(2133,2238,0,44))
+        assertFalse(motion.accept(2150,2249,0,5))
+        val late=swipe()
+        assertTrue(late.accept(2001,2110,0,55))
+        assertFalse(late.accept(2222,2310,0,44))
+        assertFalse(late.accept(4000,4049,0,652))
+        late.failedDispatch()
+        assertFalse(late.accept(2133,2238,0,44))
+    }
+
     @Test fun ownTailAt830And844MsMatchesOnlyTheOriginalScroll() {
         for (site in listOf(Store.JD,Store.TB)) {
             val e=backward(site)
@@ -129,5 +148,29 @@ class CompareLatencyTest {
         try { assist.ready(idle); fail("nonempty") } catch (_:CompareHold) {}
         assist.cancel()
         assertFalse(click())
+    }
+
+    @Test fun taobaoResultCallbackSurvivesStickyHeaderResizeOnlyForOurDispatch() {
+        fun ok(box:Box?,dy:Int=1260,window:Int=9039,site:Store=Store.TB,at:Long=1336,
+               dx:Int=0,touching:Boolean=false,tracked:Boolean=true):Boolean {
+            val e=ExpectedEvent(site,4096,1800,list,window=9039,scroll=CompareScroll(1000,true),taobaoResults=tracked)
+            return e.accepts(site.pkg,4096,at,box,"",window,at,at,dx,dy,touching)
+        }
+        val resized=list.copy(top=152)
+        val motion=ExpectedEvent(Store.TB,4096,1800,list,window=9039,
+            scroll=CompareScroll(1000,true),taobaoResults=true)
+        assertTrue(motion.accepts(Store.TB.pkg,4096,1336,null,"",9039,1321,1336,0,1260))
+        assertFalse(motion.accepts(Store.TB.pkg,4096,1410,resized,"",9039,1400,1410,0,1260))
+        assertTrue(ok(resized))
+        assertTrue(ok(null))
+        assertFalse(ok(null,tracked=false))
+        assertFalse(ok(resized,site=Store.JD))
+        assertFalse(ok(resized,window=9040))
+        assertFalse(ok(resized,dx=38))
+        assertFalse(ok(resized,dy=-1260))
+        assertFalse(ok(resized,dy=2800))
+        assertFalse(ok(resized,at=1801))
+        assertFalse(ok(resized,touching=true))
+        assertFalse(ok(Box(25,250,400,700)))
     }
 }

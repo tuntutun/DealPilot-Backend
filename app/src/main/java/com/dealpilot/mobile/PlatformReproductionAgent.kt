@@ -23,7 +23,7 @@ internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int,att
         if (run.cards.isEmpty()) throw CompareExit("未读到完整商品卡，未打开商品")
     }
     cards.forEach {
-        run.cards[it.listing.key]=it
+        run.cards[it.listing.key]=it.copy(screen=screen,resultWindow=page.window)
         log(PlatformCandidates.collected(run.target,run.cards.size,screen,it.listing))
     }
     return cards
@@ -36,6 +36,9 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     private var pickerOrigin:ComparePage?=null
     protected val product get()=requireNotNull(run.brief)
     protected abstract fun canInspectDetail(p:ComparePage):Boolean
+
+    protected open fun seekDirection(page:ComparePage, wanted:Listing, visible:List<Listing>) =
+        ReadAction.BACKWARD
 
     suspend fun start() {
         if (run.cartMode && run.replay==null) {
@@ -243,7 +246,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             pickerOrigin=null
             run.skip(e.hint)
             log("skip "+run.lastSkip)
-            status(run.lastSkip)
+            val next=run.order.drop(run.index).any { it.optString("match")!="skip" }
+            status(if (next && e.hint.endsWith("当前无货或不可选")) "该规格不可选，换一家核对" else run.lastSkip)
             request("compare_control",run.token().put("action","skip"))
             delay(650)
         }
@@ -499,6 +503,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             if (run.panelScan && "OPEN_ADD_PICKER" !in options) {
                 log("sku_add $tag attempt=$attempt unavailable="+probe.reason)
                 if (attempt==1) { delay(350); page=session.resolveJdPopup(ui.next(target)); continue }
+                if (probe.reason=="sheet")
+                    throw CompareHold("无法区分详情底栏和规格窗，请确认是否已展开规格，未点击加购","add_entry_sheet")
                 throw CompareHold("没有定位到可用的「加入购物车」，请露出详情页底栏","add_entry_missing")
             }
             if (probe.reason=="unavailable") log("sku_block $tag reason="+SkuEntry.blockedBy(page))
@@ -684,14 +690,23 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     }
                     break
                 }
-                if (refreshes<2 && visit.moves==0) {
+                val direction=seekDirection(page,wanted,cards)
+                val forward=direction==ReadAction.FORWARD
+                if (!forward && refreshes<2 && visit.moves==0) {
                     page=reread("candidate_missing")
                     continue
                 }
-                if (visit.moves>=2 || page.scrollNode(false)==null) throw CompareHold("原商品卡片已变化，请回到搜索列表后继续")
+                if (visit.moves>=2 || page.scrollNode(forward)==null)
+                    throw CompareHold("没有找到第 ${run.index+1} 件的原商品卡，请核对列表后继续")
                 visit.moves++
-                if (!ui.act(target,page,ReadAction.BACKWARD)) throw CompareHold("原商品卡片已变化，请回到搜索列表后继续")
-                page=ui.next(target)
+                if (forward) status("正在往下找第 ${run.index+1} 件商品")
+                log("candidate_seek $tag direction=$direction attempt="+visit.moves)
+                if (!ui.act(target,page,direction,q=if (forward) run.activeQuery else ""))
+                    throw CompareHold("商品列表已更新，未点击，请核对后继续")
+                val fresh=ui.next(target)
+                if (fresh.identity!=page.identity)
+                    throw CompareHold("窗口已切换，请确认搜索列表后继续","results_window")
+                page=fresh
             }
             waitDetail()
         } else {
@@ -1036,6 +1051,19 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
 }
 
 internal class JdReproductionAgent(session:ComparisonSession):PlatformReproductionAgent(session) {
+    // JD restores the last visited card, which may precede the next ranked shop.
+    // Screen numbers choose a direction only. A fresh listing still has to bind before any tap.
+    override fun seekDirection(page:ComparePage, wanted:Listing, visible:List<Listing>):ReadAction {
+        val goal=run.cards[wanted.key] ?: return ReadAction.BACKWARD
+        if (goal.screen<=0 || goal.resultWindow!=page.window || !page.sameResultPage(page,run.activeQuery))
+            return ReadAction.BACKWARD
+        val screens=visible.mapNotNull { row ->
+            run.cards[row.key]?.takeIf { it.resultWindow==page.window && it.screen>0 }?.screen
+        }
+        if (screens.isNotEmpty() && screens.all { it<goal.screen }) return ReadAction.FORWARD
+        return ReadAction.BACKWARD
+    }
+
     override fun canInspectDetail(p:ComparePage)=p.pkg==Store.JD.pkg && p.detail &&
         !p.isCartSurface() && !p.protected && !p.blocked && !p.resultsHeader &&
         !p.jdSearchHome && !p.jdMainFrame

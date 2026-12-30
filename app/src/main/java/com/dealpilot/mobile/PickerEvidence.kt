@@ -56,13 +56,21 @@ internal object PickerEvidence {
 
     // If the series selector is on screen, never follow a size instruction for a different series.
     fun series(pages:List<PickerFrame>,goal:String):Boolean? {
+        var unresolved=false
         for (page in pages.asReversed()) {
             val visible=page.options.flatMap { codes(it.label) }.distinct()
             if (visible.size<2 && goal !in visible) continue
             val selection=page.selected.flatMap { codes(it) }.distinct()
+            // A long JD colour list can continue below the highlighted row.
+            // Only look back within this read if the same SKU remains bound.
+            if (selection.isEmpty() && goal !in visible && page.jd!=null && page.sku!=null &&
+                pages.all { it.samePanel(page) }) {
+                unresolved=true
+                continue
+            }
             if (visible.size>=2 || selection.isNotEmpty()) return selection.singleOrNull()==goal
         }
-        return null
+        return false.takeIf { unresolved }
     }
 
     /** A nearly uniform thumbnail warrants one fresh observation, never a product verdict. */

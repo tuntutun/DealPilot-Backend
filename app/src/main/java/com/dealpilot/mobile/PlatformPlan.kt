@@ -24,6 +24,9 @@ internal class PlatformMemory {
     var screens=0
     var scrolls=0
     var awaitingBatch=false
+    // Only a scroll receipt survives a pause. Never reuse the previous header verdict.
+    var taobaoScrollWindow:Int?=null
+    var revealedTaobaoHeader=false
     var homeSent=false
     var backSent=false
     var focused=false

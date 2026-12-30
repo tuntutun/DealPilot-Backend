@@ -21,19 +21,26 @@ internal data class CartEvidence(val row: SkuRow, val rowPhoto: ByteArray, val s
                                 val detailTitles: List<String> = emptyList(),
                                 val panelPhotos:List<ByteArray> = emptyList(),
                                 val selection: JSONObject? = null)
-internal data class Candidate(val listing: Listing, val photo: ByteArray, val placeholder:Boolean=false)
+internal data class Candidate(val listing: Listing, val photo: ByteArray, val placeholder:Boolean=false,
+                              val screen:Int=0, val resultWindow:Int=-1)
 internal data class ExpectedEvent(val site: Store, val type: Int, val until: Long,
                                   val box: Box? = null, val value: String? = null, val window: Int? = null,
                                   val tap: Box? = null, val scroll:CompareScroll? = null,
-                                  val cart:CartArrival?=null,val home:Boolean=false) {
+                                  val cart:CartArrival?=null,val home:Boolean=false,
+                                  val taobaoResults:Boolean=false) {
     fun accepts(pkg: String, kind: Int, at: Long, region: Box?, text: String, windowId: Int? = null,
                 eventAt:Long=0, received:Long=0, dx:Int=0, dy:Int=0,touching:Boolean=false): Boolean =
-        pkg == site.pkg && type == kind && (scroll!=null || at <= until) && (window==null || windowId==window) &&
-            (box == null || region == box || tap!=null && region!=null && box.contains(region) && region.contains(tap) ||
+        pkg == site.pkg && type == kind && (!taobaoResults || !touching) &&
+            (scroll!=null || at <= until) && (window==null || windowId==window) &&
+            (box == null || region == box ||
+                taobaoResults && site==Store.TB && window!=null && scroll!=null &&
+                    at<=until && TaobaoResults.sameList(box,region,dy) ||
+                tap!=null && region!=null && box.contains(region) && region.contains(tap) ||
                 !touching && kind==AccessibilityEvent.TYPE_VIEW_CLICKED &&
                     cart?.callback(site,windowId,box,region,eventAt,received)==true) &&
             (value == null || value == text) &&
-            (scroll==null || scroll.accept(eventAt,received,dx,dy,touching))
+            (scroll==null || scroll.accept(eventAt,received,dx,dy,touching,
+                resizedHeight=box?.height?.takeIf { taobaoResults && region!=box }))
 }
 
 internal data class JdSearchRead(val page:ComparePage,val main:Boolean,val visual:SearchVisual?=null,
@@ -440,7 +447,8 @@ internal class CompareTools(
     }
 
     private suspend fun swipePanel(site:Store,p:ComparePage,track:Box,forward:Boolean):Boolean {
-        val motion=CompareScroll(SystemClock.uptimeMillis(),forward,track.height)
+        val motion=CompareScroll(SystemClock.uptimeMillis(),forward,track.height,
+            jdPicker=site==Store.JD && activePicker()==p.window)
         val sent=service.scrollPicker(track,forward,check) {
             expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_SCROLLED,SystemClock.elapsedRealtime()+1100,
                 window=p.window,scroll=motion))
@@ -645,7 +653,7 @@ internal class CompareTools(
         n ?: return false
         if (old.pkg != site.pkg || op in setOf(ReadAction.RECOVER_SEARCH,ReadAction.RETURN_RESULTS)) return false
         return try {
-            visible(site,old,results=op==ReadAction.FORWARD && q.isNotEmpty()) {
+            visible(site,old,results=op in setOf(ReadAction.FORWARD,ReadAction.BACKWARD) && q.isNotEmpty()) {
                 dispatch(site,old,op,n,q,accepted)
             }
         } catch (hold:CompareHold) {
@@ -843,7 +851,8 @@ internal class CompareTools(
                 motion=CompareScroll(SystemClock.uptimeMillis(),op==ReadAction.FORWARD)
             expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
                 old.window,scroll=motion,cart=cartArrival.takeIf { op==ReadAction.CART },
-                home=site==Store.TB && op==ReadAction.HOME))
+                home=site==Store.TB && op==ReadAction.HOME,
+                taobaoResults=site==Store.TB && motion!=null && q.isNotEmpty() && q==query() && old.resultsHeader))
             val dispatched=if (action==null) view.setEditorText(q) else view.performAction(action)
             // Commit before the animation wait. Cancellation cannot undo a dispatched tap.
             if (dispatched) {
