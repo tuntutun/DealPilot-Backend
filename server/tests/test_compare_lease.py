@@ -1569,6 +1569,34 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.vision('panel', 1, ctx, result, 3)['ok'])
         self.assertIsNone(self.session.audit)
 
+    def test_model_can_see_the_last_group_without_scrolling_when_the_phone_cannot_count_it(self):
+        # Run 12-30 16:15 (f45c5dc8): 规格(2) + 自定义, then 优选服务; the model said READY on page 1
+        # but the phone could not count groups, scrolled, the swipe was rejected and the run held.
+        ctx, mapping = self.style_candidate(flow=1, scan=1)
+        picker = dict(id=1, visible=[], options=['小佩饮水机MAX2耐高版'], picked=[], panelPages=1,
+                      atBottom=False, endCheck=True)
+        ready = dict(action='READY', option=1, missingSpec='', allGroupsVisible=True, allSelected=True,
+                     selectedQty=1, noExtras=True)
+        for bad in (dict(endCheck=False), dict(atBottom=True), dict(groupCount=3)):
+            self.assertFalse(self.vision('sku_view', 1, dict(picker, **bad), ready, 1)['ok'])
+        self.assertIn('你来判断规格组是否已经看全', self.vision('sku_view', 1, picker, dict(ready, allGroupsVisible=False), 1)
+                      and self.ark.answer.call_args.args[0]['instructions'])
+        for bad in (dict(allGroupsVisible=False), dict(selectedQty=2), dict(allSelected=False),
+                    dict(noExtras=False), dict(option=0)):
+            self.assertNotIn('groupVerified', self.vision('sku_view', 1, picker, dict(ready, **bad), 1)['result'])
+        self.assertTrue(self.vision('sku_view', 1, picker, ready, 1)['result']['groupVerified'])
+        ctx.update(panelPages=1)
+        result = dict(mapping, optionIds=[1], equivalent=True, item=ctx['title'], shop=ctx['shop'])
+        self.assertTrue(self.vision('panel', 1, ctx, result, 2)['ok'])
+
+    def test_rank_prefers_official_or_self_operated_stores_among_possible_matches(self):
+        self.style_candidate(flow=1, scan=1)
+        ranks = [c.args[0] for c in self.ark.answer.call_args_list if c.args[0].get('role', '').endswith('rank')
+                 or '候选' in c.args[0]['instructions'] and 'items' in c.args[0]['schema']['properties']]
+        self.assertTrue(ranks)
+        self.assertIn('京东自营', ranks[-1]['instructions'])
+        self.assertIn('主图上印的文字', ranks[-1]['instructions'])
+
     def test_article_retry_discards_old_ids_once_and_wrong_colour_stock_never_advances(self):
         self.assertTrue(self.admit(pickerReadBudget=4, cartFlow=1, panelScan=1)['ok'])
         self.token.update(cartVision=1)

@@ -33,8 +33,22 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 val page=ui.next(target)
                 run.visit.verifyLanding(page)
                 if (SkuEntry.directResult(page) && replay.pickerPending) engine.inspectPickerOutcome()
-                if (window!=null && page.window!=window)
-                    throw CompareHold("规格窗已切换，请回到原商品","window_switch")
+                if (window!=null && page.window!=window) {
+                    val session=run.visit.picker
+                    if (session?.closed==true && ui.readPicker(target,page)?.panel==true) {
+                        // The user reopened the sheet after we reported it closed. Read it; never tap.
+                        log("sku_window reopened old=$window new="+page.window)
+                        window=page.window
+                        session.window=page.window
+                        session.closed=false
+                    } else if (page.pkg==target.pkg && page.detail && !page.sheet && !page.protected && !page.blocked) {
+                        // Run 12-30 16:15: the sheet was closed during a pause; every resume said
+                        // 规格窗已切换. Say what happened. Reopening it is the user's tap, not ours.
+                        session?.closed=true
+                        log("sku_window closed window=$window detail="+page.window)
+                        throw CompareHold("规格窗已关闭。请手动点开「加入购物车」规格窗后点继续，或跳过这件","picker_closed")
+                    } else throw CompareHold("规格窗已切换，请回到原商品","window_switch")
+                }
                 val frame=ui.readPicker(target,page)
                 if (frame?.panel==true) return frame
             } catch (e:CompareHold) {
@@ -56,6 +70,9 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             .put("panelPages",pages.size).put("atBottom",bottom)
         val coverage=if (run.groupChecks && !bottom) PickerEvidence.complete(pages) else null
         if (coverage!=null) context.put("groupCount",coverage)
+        // Run 12-30 16:15: the phone could not count JD's groups (规格 + 自定义, then 优选服务), so it
+        // scrolled although the model had already seen everything. Let the model judge the end.
+        else if (run.groupChecks && !bottom) context.put("endCheck",true)
         if (run.groupChecks && article!=null) context.put("targetArticle",article)
         if (conflict) context.put("stockConflict",true)
         status(target.title+" · "+if (bottom) "已到底，正在核对全部规格和库存" else
@@ -208,8 +225,11 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                             false
                         }
                         "READY" -> {
+                            // groupVerified comes from the server only after the model's own end check
+                            // (or the phone's group count) agrees with quantity, selection and no extras.
                             if (run.groupChecks && result.optBoolean("groupVerified") &&
-                                PickerEvidence.complete(batch)!=null && result.optInt("option")-1 in f.highlights) {
+                                result.optInt("option")-1 in f.highlights) {
+                                log("sku_ready early pages="+batch.size+" counted="+(PickerEvidence.complete(batch)!=null))
                                 accepted=batch
                                 early=result
                                 false

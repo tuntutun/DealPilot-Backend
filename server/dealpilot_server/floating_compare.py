@@ -959,9 +959,13 @@ class CompareSession:
                            'needsEvidence 为布尔值，reason 和 evidence 均写明非空依据，按要求返回 nextAction。')
             if stage == 'rank' and self.cart_flow:
                 prompt += (' 对照原商品品牌、商品名、货号、代际、实物图和套装组成。主图灰色占位或仅标题近似不能证明同款。'
-                           '明确货号相符优先，冲突和待查项写入 reason。详情 MATCH 仅证明打开了对应候选卡。')
+                           '明确货号相符优先，冲突和待查项写入 reason。详情 MATCH 仅证明打开了对应候选卡。'
+                           '主图上印的文字（如“升级耐高温”“可沸水清洗”）与标题一样可作为款式和规格依据。'
+                           '多个候选都可能是同款时，rank 按可信度排列：品牌官方旗舰店、京东自营或天猫官方店优先，'
+                           '其次是有销量的店铺；无销量、店名不明或第三方小店即使主图相同也排在后面，并标 needsEvidence=true。')
             if pages:
-                prompt = compare_observe.panel_pages(prompt, stage, pages, 'groupCount' in data)
+                prompt = compare_observe.panel_pages(prompt, stage, pages,
+                                                     'groupCount' in data or data.get('endCheck') is True)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):

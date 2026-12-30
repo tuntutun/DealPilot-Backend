@@ -155,6 +155,11 @@ def picker(data, listing, store, source):
         if data.get('atBottom') is not False or not _positive(data['groupCount'], 60):
             raise ValueError('group coverage')
         fields.add('groupCount')
+    if 'endCheck' in data:
+        # The phone could not count the groups itself; the model judges whether the last group is visible.
+        if data['endCheck'] is not True or data.get('atBottom') is not False or 'groupCount' in data:
+            raise ValueError('end check')
+        fields.add('endCheck')
     if 'targetArticle' in data:
         article = data['targetArticle']
         if 'panelPages' not in data or not source_article(source, article):
@@ -193,6 +198,14 @@ def picker(data, listing, store, source):
         prompt += (' 独立按图读取最后规格组去重后的项数 coveredCount 和实际件数 selectedQty，不明填0。'
                    '所有必选组已展开且目标代际、套装、款式及库存均已确认才填 allSelected=true。'
                    '确认未选任何附加服务才填 noExtras=true。READY 必须给出末图中实际选中行的 option 编号。')
+    if 'endCheck' in data:
+        extra.update(allGroupsVisible=dict(type='boolean'), selectedQty=dict(type='integer'),
+                     allSelected=dict(type='boolean'), noExtras=dict(type='boolean'))
+        prompt += (' 你来判断规格组是否已经看全：图中已出现最后一个规格组，其下只剩数量、服务、保障、推荐或确定按钮时，'
+                   '填 allGroupsVisible=true；这时目标各组都已选中、可买，就直接 READY，不必再往下滑。'
+                   '下方明显还有未显示的规格组才填 false 并 SCROLL。selectedQty 读实际件数，不明填0。'
+                   '目标代际、套装、款式均已确认才填 allSelected=true，确认未选附加服务才填 noExtras=true。'
+                   'READY 必须给出末图中实际选中行的 option 编号。')
     return data, prompt, _object(action=_enum('PICK', 'SCROLL', 'READY', 'OUT', 'OTHER', 'REOBSERVE'),
                                  option=dict(type='integer'), **extra)
 
@@ -259,6 +272,11 @@ def validate(stage, data, output, *, allow_plain=False):
             complete, plain = output.pop('allSelected'), output.pop('noExtras')
             verified = (type(count) is int and count == data['groupCount'] and type(qty) is int
                         and qty == data['source'].get('qty') and complete is True and plain is True)
+        if 'endCheck' in data:
+            seen, qty = output.pop('allGroupsVisible'), output.pop('selectedQty')
+            complete, plain = output.pop('allSelected'), output.pop('noExtras')
+            verified = (seen is True and type(qty) is int and qty == data['source'].get('qty')
+                        and complete is True and plain is True)
         option = output.get('option')
         if (set(output) != {'action', 'option'} or type(option) is not int or
                 action not in ('PICK', 'SCROLL', 'READY', 'OUT', 'OTHER', 'REOBSERVE') or
