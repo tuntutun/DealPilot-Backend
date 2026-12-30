@@ -463,13 +463,20 @@ internal class CompareTools(
     private suspend fun pickerGesture(site:Store,move:PickerMove,submit:Boolean):Boolean {
         val old=move.before
         val p=page(site)
-        if (old.page.identity!=p.identity) return false
-        val fresh=readPicker(site,p) ?: return false
+        fun refused(reason:String):Boolean {
+            if (move.motion!=null) trace("panel_motion rejected=$reason")
+            return false
+        }
+        if (old.page.identity!=p.identity) return refused("window")
+        val fresh=readPicker(site,p) ?: return refused("unreadable")
         val verified=SystemClock.elapsedRealtime()
-        if (!old.samePanel(fresh)) return false
+        if (!old.samePanel(fresh)) return refused("panel")
         if (!submit && move.motion!=null) {
-            if (move.label!=null || !old.sameView(fresh) || !old.viewport.samePlace(fresh.viewport)) return false
-            return movePanel(site,fresh.viewport,move.motion)
+            if (move.label!=null || !old.sameView(fresh)) return refused("options")
+            val stable=if (move.motion.expand==null) old.sameScrollPosition(fresh)
+                else old.viewport.samePlace(fresh.viewport)
+            if (!stable) return refused("position")
+            return movePanel(site,fresh.viewport,move.motion) || refused("dispatch")
         }
         val target=when {
             submit -> fresh.footer?.takeIf { old.sameButton(fresh) }?.rect ?: return false
@@ -1020,14 +1027,19 @@ internal class CompareTools(
 
     override suspend fun cards(site: Store, p: ComparePage, cards: List<Listing>): List<Candidate> {
         var frame=p
-        return capture(site,p,false,resultFrame={ frame=it }) { image, _, mask ->
+        val needTitle=site==Store.TB && cards.any { it.visualAnchor!=null }
+        return capture(site,p,needTitle,resultFrame={ frame=it }) { image, lines, mask ->
             val regions=frame.resultRegions(cards)
             trace("results frame="+frame.frame+" visible="+regions.size+" requested="+cards.size)
             val words=p.cells+frame.cells
-            regions.map { (listing,box) ->
+            regions.mapNotNull { (listing,box) ->
                 if (site==Store.JD) mask.requireJdCard(box,"候选商品")
                 else mask.requireVisible(box,"候选商品")
-                Candidate(listing,CompareImages.crop(image,box,words),PickerEvidence.placeholder(box,image::getPixel))
+                val row=if (listing.visualAnchor==null) listing else {
+                    val title=TaobaoResults.imageTitle(box,lines,listing.shop) ?: return@mapNotNull null
+                    listing.copy(title=title)
+                }
+                Candidate(row,CompareImages.crop(image,box,words),PickerEvidence.placeholder(box,image::getPixel))
             }
         }
     }

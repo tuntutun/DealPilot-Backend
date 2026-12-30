@@ -13,6 +13,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
     private var window=run.visit.picker?.window
     private val moves=run.visit.picker?.moves ?: mutableListOf()
     private var retryWindow=true
+    private var rejectedSwipe=false
     private val article=PickerEvidence.article(requireNotNull(run.brief))
     private val size=run.brief?.specs?.mapNotNull(JdGroups::sizeOf)?.distinct()?.singleOrNull()
     private val picker=run.visit.picker
@@ -106,7 +107,29 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         if (!ui.movePicker(target,PickerMove(old,null,motion=action))) {
             val step=if (action.expand!=null) "expand" else if (action.forward) "forward" else "rewind"
             log("panel_scan incomplete=gesture_rejected step=$step")
-            PanelView.incomplete()
+            if (target!=Store.JD || action.expand!=null) PanelView.incomplete()
+            // A rejected gesture says nothing about either edge. Rebind the
+            // same page once before proceeding. Never reverse on a rejection.
+            rejectedSwipe=true
+            val session=run.visit.picker ?: PanelView.incomplete()
+            if (session.rescans>=2 || !run.canReadPicker) PanelView.incomplete()
+            session.rescans++
+            delay(320)
+            val live=read()
+            guard()
+            if (!old.samePanel(live) || old.jd?.quantity!=live.jd?.quantity)
+                throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
+            if (!action.forward) {
+                if (!progress.atStart(live)) PanelView.incomplete()
+                rejectedSwipe=false
+                return live
+            }
+            if (!old.sameScrollPosition(live)) PanelView.incomplete()
+            log("panel_scan retry=forward attempt="+session.rescans)
+            status("京东 · 正在继续查看下方规格")
+            if (!ui.movePicker(target,PickerMove(live,null,motion=action.copy(alternate=!action.alternate))))
+                PanelView.incomplete()
+            rejectedSwipe=false
         }
         delay(640)
         return read()
@@ -160,7 +183,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         val track=target==Store.JD && run.groupChecks && article!=null && size!=null
         if (track && rewind && progress.resume(initial,article!!,run.qty))
             initial=resumeSize(initial,article,size!!)
-        var retries=if (target==Store.JD) session.rescans else 0
+        if (target!=Store.JD) session.rescans=0
         while (true) {
             var restartAtTop=false
             val seen=mutableListOf<String>()
@@ -171,7 +194,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 scan.read(initial,rewind) { batch ->
                     if (batch.size==1) seen.clear()
                     val f=batch.last()
-                    if (track && batch.size==1) progress.rememberFirst(f)
+                    if (target==Store.JD && batch.size==1) progress.rememberFirst(f)
                     f.jd?.let { g ->
                         log("sku_groups series="+(g.series!=null)+" article="+(g.article==article && article!=null)+
                             " sizes="+g.sizes.size+" sizeSelected="+(g.selectedSize!=null)+
@@ -201,10 +224,10 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 }
             } catch (hold:CompareHold) {
                 guard()
-                if (hold.restart || moves.size!=before || hold.observation !in
-                    setOf("panel_incomplete","panel_moving") || retries>=2 || !run.canReadPicker) throw hold
-                session.rescans=++retries
-                log("sku_rescan reason="+hold.observation+" attempt="+retries)
+                if (rejectedSwipe || hold.restart || moves.size!=before || hold.observation !in
+                    setOf("panel_incomplete","panel_moving") || session.rescans>=2 || !run.canReadPicker) throw hold
+                session.rescans++
+                log("sku_rescan reason="+hold.observation+" attempt="+session.rescans)
                 delay(320)
                 initial=read()
                 rewind=true
@@ -232,10 +255,10 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 rewind=pages.size>1
                 continue
             }
-            if (result.optString("action")=="REOBSERVE" && retries<2 && run.canReadPicker) {
+            if (result.optString("action")=="REOBSERVE" && session.rescans<2 && run.canReadPicker) {
                 guard()
-                session.rescans=++retries
-                log("sku_rescan reason=unresolved attempt="+retries)
+                session.rescans++
+                log("sku_rescan reason=unresolved attempt="+session.rescans)
                 delay(320)
                 initial=read()
                 rewind=true

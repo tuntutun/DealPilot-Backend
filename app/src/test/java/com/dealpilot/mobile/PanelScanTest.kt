@@ -35,6 +35,17 @@ class PanelScanTest {
         assertEquals(listOf(false,true,false,true),tracks)
     }
 
+    @Test fun confirmedOpeningStopsBothTheFirstAndAlternateRewind()=runBlocking {
+        val seen=page(811)
+        val opening=page(811)
+        val moves=mutableListOf<Boolean>()
+        val scan=PanelScan<PanelView>({ it },{ _,move -> moves+=move.forward; opening },{},{ it===opening })
+        scan.read(opening,true) { false }
+        assertTrue(moves.isEmpty())
+        scan.read(seen,true) { false }
+        assertEquals(listOf(false),moves)
+    }
+
     @Test fun foldsRebindOnlyAtSpecHeadersAndDiscardOldScreens()=runBlocking {
         val first=page(1400)
         val folded=page(850,fold="展开全部")

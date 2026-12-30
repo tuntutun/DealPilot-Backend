@@ -207,13 +207,14 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
             "selection" -> step==CompareStep.CART_SOURCE && if (retry)
                 action.isEmpty() || offered && action=="READ_TITLE" else action=="CONFIRM"
             "rank" -> step in setOf(CompareStep.COLLECT,CompareStep.RANK) &&
-                (action=="INSPECT" || offered && step==CompareStep.COLLECT && action=="MORE")
+                (action=="INSPECT" || offered && step==CompareStep.COLLECT && action=="MORE" ||
+                    run.checkRankOcclusion && action=="RECAPTURE" && key !in run.observations)
             "panel" -> step==CompareStep.PANEL && id>0 &&
                 (action=="EVALUATE" || offered && action=="READ_VISUAL")
             else -> false
         }
         if (!valid || !permitted) throw CompareHold("本次判断与当前步骤不符，已暂停","decision_changed")
-        return action in setOf("READ_TITLE","MORE","READ_VISUAL")
+        return action in setOf("READ_TITLE","MORE","READ_VISUAL","RECAPTURE")
     }
 
     override suspend fun launchSearchHome(store:Store) {

@@ -778,7 +778,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             // A rejected platform plan may carry an authenticated, counted
             // receipt. Let the planner re-observe once after the same checks as success.
             val planError=if (planning) answer.platformIssue() else null
-            if (!answer.optBoolean("ok") && planError==null) {
+            val rankError=fn=="compare_vision" && data.optString("stage")=="rank" &&
+                r.target==Store.TB && r.cartVision && r.toolPlan && TaobaoResults.rankFailure(answer)
+            if (!answer.optBoolean("ok") && planError==null && !rankError) {
                 if (answer.optString("error")=="pending" && answer.optString("operation").matches(Regex("[0-9a-f]{32}"))) {
                     val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target
                     journal.store(answer.getString("operation"),site,"unknown")
@@ -799,7 +801,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                     "busy","limit" -> rejectionMessage(answer)
                     "pending" -> "上次操作待确认，请先核对目标购物车"
                     "scope" -> "当前选择或授权已变化，已停止操作"
-                    "model" -> if (r.step==CompareStep.CART_SOURCE && answer.optString("issue") in setOf("schema","invalid_json","action"))
+                    "model" -> if (r.checkRankOcclusion && answer.optString("issue")=="occluded") "京东商品仍被遮挡，未打开商品，请清除遮挡后重新比价"
+                    else if (r.step==CompareStep.CART_SOURCE && answer.optString("issue") in setOf("schema","invalid_json","action"))
                         "商品识别结果格式有误，请重新识别"
                     else if (r.step==CompareStep.CART_SOURCE && answer.optString("issue")=="incomplete_or_qty")
                         "商品信息不完整或件数不一致，请核对购物车"

@@ -9,7 +9,7 @@ internal suspend fun ComparisonSession.readBatch(page:ComparePage,screen:Int,att
     val batch=page.listings().filter { it.key !in run.cards && it.node.box().bottom<=page.height*.96 }
         .take(8-run.cards.size)
     if (batch.isEmpty()) return emptyList()
-    val cards=ui.cards(run.target,page,batch)
+    val cards=ui.cards(run.target,page,batch).filter { it.listing.title.isNotBlank() }
     if (attempt==1 && cards.any { it.placeholder }) {
         // Reacquire the visible listing and mask together, without scrolling.
         log("results incomplete_image count="+cards.count { it.placeholder })
@@ -256,7 +256,50 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
 
     private fun current() = run.cards.values.elementAt(run.candidate!!.getInt("id")-1)
 
+    // A model may flag a covered crop, never a close button or a tap point.
+    // Keep the rejected batch out of the next ranking, including after a pause.
+    private suspend fun refreshJdCards() {
+        val revision=run.revision
+        val prior=run.cards.values.toList()
+        val window=prior.lastOrNull()?.resultWindow
+        fun guard() {
+            if (!run.checkRankOcclusion || !run.rankObscured || run.revision!=revision ||
+                run.current!=Store.JD || run.pause.isNotEmpty() || run.interrupted || run.written ||
+                run.replay?.locked!=false || !run.replay?.pending.isNullOrEmpty() ||
+                run.platformMemory.submission!==product || !run.searchState.submitted ||
+                window==null || window<0 || run.calls>=run.stageLimit("rank") || run.clock.remaining<=12000)
+                throw CompareHold("京东搜索结果已变化，未打开商品","rank_refresh_changed")
+        }
+        guard()
+        status("京东商品被遮挡，正在重新查看")
+        val first=ui.next(target)
+        guard()
+        if (first.window!=window || first.pkg!=Store.JD.pkg)
+            throw CompareHold("请回到京东本次搜索列表","results_window")
+        val page=session.resolveJdPopup(first)
+        guard()
+        if (page.window!=window || !SearchHeader.available(page,true) ||
+            !page.sameResultPage(page,run.activeQuery))
+            throw CompareHold("请露出京东本次搜索结果后继续","rank_refresh_changed")
+        val current=page.listings().associateBy { it.key }
+        val visible=prior.filter { it.resultWindow==window }.mapNotNull { c ->
+            current[c.listing.key]?.takeIf { it.node.box().bottom<=page.height*.96 }
+        }
+        if (visible.isEmpty()) throw CompareHold("当前列表未找到原候选，未打开商品","rank_refresh_changed")
+        val fresh=ui.cards(target,page,visible)
+        guard()
+        if (fresh.size!=visible.size || fresh.any { it.placeholder } ||
+            fresh.map { it.listing.key }!=visible.map { it.key })
+            throw CompareHold("京东商品图仍被遮挡，请核对后继续","rank_obscured")
+        val screen=prior.last().screen
+        run.cards.clear()
+        for (card in fresh) run.cards[card.listing.key]=card.copy(screen=screen,resultWindow=page.window)
+        run.rankObscured=false
+        log("rank_refresh verified=true cards="+fresh.size)
+    }
+
     private suspend fun rank(allowMore:Boolean):Boolean {
+        if (run.rankObscured) refreshJdCards()
         status("正在对照主图和规格，共 ${run.cards.size} 件")
         val cards = run.cards.values.toList()
         val input = JSONArray(cards.mapIndexed { i,c -> JSONObject().put("id",i+1)
@@ -278,8 +321,13 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 !it.equals(run.activeQuery,true) && SearchLink.url(target,it)!=null
         }
         if (article!=null) context.put("refineArticle",article)
+        if (run.checkRankOcclusion) context.put("checkOcclusion",true)
         val decision=turn("rank",context,listOf(product.reference)+pairs,allowMore)
-        if (decision.readAgain) return true
+        if (decision.readAgain) {
+            if (!run.checkRankOcclusion) return true
+            run.rankObscured=true
+            return rank(false)
+        }
         if (article!=null && decision.result.optString("refineArticle")==article) {
             run.refineSearch(article)
             status("候选均为近似款，按原商品货号补搜一次")
@@ -679,6 +727,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 val item=cards.singleOrNull { it.key==wanted.key }
                     ?: if (run.identityPlan) CandidateBinding.refreshedCard(wanted,cards) else null
                 if (item!=null) {
+                    if (wanted.visualAnchor!=null) {
+                        val live=ui.cards(target,page,listOf(item)).singleOrNull()
+                        if (target!=Store.TB || live==null || live.placeholder ||
+                            live.listing.key!=wanted.key || live.listing.title.keyText()!=wanted.title.keyText())
+                            throw CompareHold("淘宝商品标题已变化，未点击，请核对当前列表","detail_title_changed")
+                    }
                     try {
                         if (!ui.dispatchVisit(target,page,ReadAction.DETAIL,item.node) {
                             log("candidate_dispatch $tag op=detail count=1")

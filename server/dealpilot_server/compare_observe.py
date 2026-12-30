@@ -15,9 +15,10 @@ def _positive(value, maximum):
 
 
 ROW_READ_RULE = (
-    '你来决定先怎么读规格：觉得这一行的已选规格摘要可能已经够用，就选 READ_ROW（右侧有灰色箭头也可以，'
-    'spec 取该摘要编号）；手机会先单独拍这一行给你看，那时觉得不够仍可改为点开规格窗。'
-    '一眼就能看出需要点开才能读清时，选 OPEN_SPEC 并取 kind=arrow 的编号。')
+    '先读该商品行的已选摘要。已写清型号、套装组成或其他实际必选项，或者需要近照复核，'
+    '选 READ_ROW（右侧有灰色箭头也可以，spec 取该摘要编号）。'
+    '只有已能指出具体缺项、截断、遮挡或规格冲突时才选 OPEN_SPEC，并取 kind=arrow 的编号。'
+    '没有展示规格窗不代表缺少规格。')
 
 
 def cart(data, store, target=None, *, row_read=False):
@@ -282,6 +283,7 @@ def panel_pages(prompt, stage, count, group_check=False):
 
 SHEET_ACTIONS = ('DONE', 'SCROLL', 'WAIT', 'NOT_SHEET', 'UNCLEAR')
 ROW_ACTIONS = ('DONE', 'OPEN_SPEC', 'UNCLEAR')
+ROW_GAPS = ('MISSING', 'TRUNCATED', 'UNREADABLE', 'CONFLICT')
 MAX_ROW_TURNS = 2
 MAX_SHEET_TURNS = 4
 
@@ -310,6 +312,18 @@ def sheet_contract(prompt, schema, choices):
     return prompt, _object(**props)
 
 
+def summary_prompt(prompt):
+    # The pinned kernel normally sees an open picker as image two. A row-only
+    # observation instead supplies two independent views of the checked row.
+    return (prompt.replace('点开灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
+            .replace('点开该行灰色规格箭头后的面板', '该行已选规格摘要的独立近照')
+            .replace('以面板中有选中框、勾选标识、已选摘要的选项为准', '以勾选商品行内已选摘要为准')
+            .replace('缩略图文字和已选面板', '缩略图文字和行内摘要')
+            .replace('selected 为空时仍须看第二张图的选中框或已选摘要，不能使用默认值。', '')
+            + ' 本轮没有打开规格窗。最后一图仅是同一商品行的已选摘要近照。'
+              '只按两次画面均清晰可见的实际已选值读取。如有省略、冲突或其他商品干扰，specs 留空。')
+
+
 def row_contract(prompt, schema, choices):
     """The source cart row before any sheet is opened: the model judges whether it is enough.
 
@@ -317,14 +331,16 @@ def row_contract(prompt, schema, choices):
     """
     allowed = [a for a in ROW_ACTIONS if a in choices]
     prompt += (' 规格窗还没有打开。先判断这一行够不够，填 rowAction：'
-               'DONE=仅凭这一行已能确定该商品当前选中的规格，并照常填写结果；'
-               'OPEN_SPEC=需要点开规格窗再看，例如摘要可能不全、被省略或看不清；'
-               'UNCLEAR=这一行本身有矛盾或不是勾选的那件商品。'
-               'rowReason 用一句话写出依据。非 DONE 时其余字段照常填写，但不会被采用。')
+               '两张图中同一行的摘要写明具体已选型号、套装组成或实际必选项，直接 DONE，rowGap=NONE。'
+               '例如“喂食器2+饮水机MAX2”已列明两件套，保留完整组合及代际，不要当成没有内容的套餐名。'
+               '没有规格窗、勾选框或面板已选标记，本身不能成为展开理由。'
+               '只有缺具体必选项 MISSING、截断 TRUNCATED、看不清 UNREADABLE 或同一商品规格冲突 CONFLICT'
+               '才选 OPEN_SPEC，rowGap 填对应类型，rowReason 写明具体缺项或冲突。'
+               '不确定是不是同一勾选行选 UNCLEAR。非 DONE 时其余字段不会作为选择。')
     if 'OPEN_SPEC' not in allowed:
         prompt += ' 这一行没有可点开的规格箭头，读不清就选 UNCLEAR。'
     props = dict(schema['properties'], rowAction=dict(type='string', enum=allowed),
-                 rowReason=dict(type='string', maxLength=80))
+                 rowGap=_enum('NONE', *ROW_GAPS), rowReason=dict(type='string', maxLength=80))
     return prompt, _object(**props)
 
 
@@ -333,7 +349,10 @@ def row_action(output, choices):
         raise ValueError('invalid row action')
     action = output.pop('rowAction', None)
     reason = output.pop('rowReason', '')
-    if action not in ROW_ACTIONS or action not in choices or not isinstance(reason, str):
+    gap = output.pop('rowGap', 'NONE')
+    if (action not in ROW_ACTIONS or action not in choices or not isinstance(reason, str)
+            or action == 'OPEN_SPEC' and (gap not in ROW_GAPS or not reason.strip())
+            or action == 'DONE' and gap != 'NONE'):
         raise ValueError('invalid row action')
     return action, reason.strip()[:80]
 

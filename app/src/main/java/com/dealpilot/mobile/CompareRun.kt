@@ -245,6 +245,9 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var sourceShop = ""
     var reference = ""
     val cards = linkedMapOf<String,Candidate>()
+    var rankObscured=false
+    val checkRankOcclusion get()=step==CompareStep.RANK && target==Store.JD && platformPlan &&
+        popupPlan && cartVision && toolPlan && candidate==null && order.isEmpty()
     var order = listOf<JSONObject>()
     var index = 0
     var candidate: JSONObject? = null

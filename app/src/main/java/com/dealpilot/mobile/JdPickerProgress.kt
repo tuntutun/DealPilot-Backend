@@ -4,7 +4,8 @@ import kotlin.math.abs
 
 /** Reading landmarks only. No screenshots, tap locations or stock decisions survive a pause. */
 internal data class JdGroups(val quantity:Int?,val series:String?,val colors:String?,
-                             val article:String?,val sizes:List<String>,val selectedSize:String?) {
+                             val article:String?,val sizes:List<String>,val selectedSize:String?,
+                             val seriesY:Int?=null,val colorY:Int?=null) {
     companion object {
         private val size=Regex("""(?:(?:尺码|鞋码)[:：]?)?(?:EU)?(\d{2}(?:\.5)?)(?:码)?""",RegexOption.IGNORE_CASE)
         private val quantity=Regex("""(?:购买)?数量[:：]?([1-9]\d{0,2})(?:件|双|个)?""")
@@ -46,23 +47,24 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
             } + listOfNotNull(page.qty.takeIf { it>0 })
             return JdGroups(counts.distinct().singleOrNull(),choice,color?.label,
                 picked.flatMap { PickerEvidence.codes(it.label) }.distinct().singleOrNull(),
-                labels.map { it.label },labels.singleOrNull { it in picked }?.label)
+                labels.map { it.label },labels.singleOrNull { it in picked }?.label,series?.y,color?.y)
         }
     }
 }
 
 internal class JdPickerProgress {
     private data class Start(val identity:List<Any>,val sku:String,val quantity:Int,
-                             val series:String,val colors:String,val article:String?)
+                             val series:String,val colors:String,val article:String?,val seriesY:Int,val colorY:Int)
     private var start:Start?=null
     private var continued=false
 
     fun clear() { start=null }
     private fun landmark(f:PickerFrame):Start? {
         val g=f.jd ?: return null
-        if (!usable(f) || f.viewport.canGoUp) return null
+        if (!usable(f)) return null
         return Start(f.page.identity,f.sku ?: return null,g.quantity ?: return null,
-            g.series ?: return null,g.colors ?: return null,g.article)
+            g.series ?: return null,g.colors ?: return null,g.article,
+            g.seriesY ?: return null,g.colorY ?: return null)
     }
     private fun usable(f:PickerFrame)=f.page.pkg==Store.JD.pkg && f.panel && !f.unavailable &&
         f.footer!=null && !f.group.blocked && (!f.group.ended || f.jd?.sizes?.isNotEmpty()==true) && f.viewport.fold()==null &&
@@ -71,7 +73,15 @@ internal class JdPickerProgress {
         start=landmark(f)
         continued=false
     }
-    fun atStart(f:PickerFrame)=start!=null && start==landmark(f)
+    // Only a previously observed first screen can override a stale backward-scroll flag.
+    // A clipped series row by itself does not establish the start of the list.
+    fun atStart(f:PickerFrame):Boolean {
+        val a=start ?: return false
+        val b=landmark(f) ?: return false
+        val drift=maxOf(3,f.page.height/250)
+        return abs(a.seriesY-b.seriesY)<=drift && abs(a.colorY-b.colorY)<=drift &&
+            a==b.copy(seriesY=a.seriesY,colorY=a.colorY)
+    }
     fun consistent(f:PickerFrame,goal:String,qty:Int):Boolean {
         val first=start ?: return false
         val g=f.jd ?: return false

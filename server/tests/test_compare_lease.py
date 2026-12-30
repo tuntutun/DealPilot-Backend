@@ -1160,6 +1160,79 @@ class LeaseTest(unittest.TestCase):
         self.assertFalse(self.session.issued)
         self.assertIsNone(self.session.audit)
 
+    def _obscured_jd_rank(self):
+        self.assertTrue(self.admit()['ok'])
+        source = self.vision('selection', 0, *self.source())['result']
+        self.assertTrue(self.control('target', 1)['ok'])
+        self.token.update(toolPlan=1, allowRead=False, cartVision=1)
+        ctx = dict(source=source, cards=[dict(id=1, title='测试运动鞋', shop='官方旗舰店')], checkOcclusion=True)
+        blocked = dict(items=[], nextAction='RECAPTURE')
+        reply = self.vision('rank', 1, ctx, blocked)
+        self.assertEqual('RECAPTURE', reply['nextAction'])
+        self.assertNotIn('result', reply)
+        self.assertIn('RECAPTURE', self.ark.answer.call_args.args[0]['schema']['properties']['nextAction']['enum'])
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.session.listings or self.session.candidates or self.session.issued)
+        return ctx, blocked
+
+    def test_jd_blocked_rank_can_observe_popup_then_rank_new_photos(self):
+        ctx, _ = self._obscured_jd_rank()
+        ad = dict(surface='POPUP', candidate=0, facts=['RESULTS', 'AD_LABEL', 'CLOSE_LABEL', 'AD_CLOSE'],
+                  tools=['WAIT', 'DISMISS_AD', 'STOP'], history=[])
+        close = dict(assessment='RECOVER', plan=['DISMISS_AD'])
+        del self.token['toolPlan'], self.token['allowRead']
+        self.assertEqual(close['plan'], self.vision('popup', 1, ad, close, 0)['plan'])
+        self.token.update(toolPlan=1, allowRead=False)
+        ranked = dict(items=[dict(id=1, match='near', reason='配色待核', evidence='运动鞋', needsEvidence=True)],
+                      nextAction='INSPECT')
+        self.assertTrue(self.vision('rank', 1, ctx, ranked)['ok'])
+        self.assertEqual({1}, self.session.candidates)
+        self.assertEqual('panel', self.session.phase)
+
+    def test_jd_blocked_rank_is_bounded_and_never_issues_ids(self):
+        ctx, blocked = self._obscured_jd_rank()
+        refused = self.vision('rank', 1, ctx, blocked)
+        self.assertFalse(refused['ok'])
+        self.assertEqual('occluded', refused['issue'])
+        self.assertFalse(self.session.candidates or self.session.issued)
+        del ctx['checkOcclusion']
+        self.assertFalse(self.vision('rank', 1, ctx, blocked)['ok'])
+        self.assertNotIn('RECAPTURE', self.ark.answer.call_args.args[0]['schema']['properties']['nextAction']['enum'])
+
+    def test_taobao_invalid_ranking_is_corrected_once_before_issuing_candidates(self):
+        self._check_taobao_rank_correction(True)
+
+    def test_taobao_second_invalid_rank_does_not_authorize_candidates(self):
+        self._check_taobao_rank_correction(False)
+
+    def _check_taobao_rank_correction(self, good):
+        self.assertTrue(self.admit(source='jd', target='tb')['ok'])
+        row, item = self.source()
+        self.assertTrue(self.vision('selection', 0, row, item)['ok'])
+        self.assertTrue(self.control('target', 1)['ok'])
+        self.token.update(toolPlan=1, allowRead=False, cartVision=1)
+        cards = [dict(id=i, title='测试床垫', shop='测试旗舰店') for i in (1, 2)]
+        ctx = dict(source=item, cards=cards)
+        pick = dict(id=1, match='near', needsEvidence=True, reason='待核', evidence='同一品牌')
+        bad = dict(items=[pick], nextAction='INSPECT')
+        first = self.vision('rank', 1, ctx, bad)
+        self.assertFalse(first['ok'])
+        self.assertTrue(first['retryRank'])
+        self.assertNotIn('result', first)
+        self.assertEqual('rank', self.session.phase)
+        self.assertFalse(self.session.candidates)
+        fixed = dict(bad, items=[pick, dict(pick, id=2, match='skip', needsEvidence=False)])
+        second = self.vision('rank', 1, ctx, fixed if good else bad)
+        self.assertIn('上次排序未通过校验', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertEqual(first['calls'] + 1, second['calls'])
+        self.assertEqual(good, second['ok'])
+        if good:
+            self.assertEqual({1}, self.session.candidates)
+        else:
+            self.assertFalse(second['retryRank'])
+            self.assertNotIn('result', second)
+            self.assertFalse(self.session.candidates)
+
     def test_observation_actions_do_not_advance_or_authorize_writes(self):
         self.assertEqual(1, self.admit()['toolPlan'])
         self.token.update(toolPlan=1, allowRead=True)
