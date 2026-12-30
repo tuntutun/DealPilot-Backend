@@ -16,12 +16,20 @@ internal fun CompareMask.readRegion(box:Box, field:String, native:List<Cell>, wo
         !it.label.startsWith("购买数量") && it.label.removePrefix("已选").trim().isNotEmpty() } ||
         spec.length>=2 && remaining.any { it==spec }
     else remaining.any { it.length>=4 }
-    val covered=layers.sumOf { layer ->
+    fun area(list:List<CompareLayer>)=list.sumOf { layer ->
         val b=layer.box
         maxOf(0,minOf(box.right,b.right)-maxOf(box.left,b.left)).toLong() *
             maxOf(0,minOf(box.bottom,b.bottom)-maxOf(box.top,b.top))
     }
-    if (!enough || covered*10>box.width.toLong()*box.height || layers.any {
+    // Run 12-30 15:33: JD's own 采销直播 window floats over the right of the gallery and cannot
+    // be moved by the user. Its pixels are masked out of this capture; read around it while
+    // most of the region and its text stay visible. Selections under it are checked above.
+    val floating=layers.filter { l -> l.sameApp && l.box.overlaps(box) &&
+        l.box.width<=pane.width*3/10 && l.box.height<=pane.height/4 &&
+        (l.box.left>=pane.left+pane.width*2/3 || l.box.right<=pane.left+pane.width/3) }
+    val others=layers-floating.toSet()
+    val whole=box.width.toLong()*box.height
+    if (!enough || area(others)*10>whole || area(floating)*4>whole || others.any {
             it.box.overlaps(box) && (it.source==CoverSource.KEYBOARD || it.type==ForegroundWindowPolicy.APPLICATION_WINDOW) })
         requireVisible(box,field)
 }

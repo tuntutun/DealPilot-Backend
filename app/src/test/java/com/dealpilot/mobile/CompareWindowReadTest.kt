@@ -117,6 +117,31 @@ class CompareWindowReadTest {
         assertThrows(CompareObstruction::class.java) { mask.copy(layers=listOf(left.copy(box=display))).requireIsolated() }
     }
 
+    @Test fun jdOwnLiveWindowOverTheGalleryIsReadAroundButStillBlocksTaps() {
+        // Run 12-30 15:33 (975b8519): 采销直播中 at 832,357-1052,742 over a 1080x2340 detail page.
+        val screen=Box(0,0,1080,2340)
+        val gallery=Box(0,180,1080,880)
+        val title=Cell("小佩宠物无线饮水机MAX2 锂电款猫咪饮水机",Box(40,600,700,660))
+        val live=CompareLayer(817,1,CoverSource.OTHER,Box(832,357,1052,742),sameApp=true)
+        val mask=CompareMask(screen,listOf(live))
+        mask.readRegion(gallery,"商品主图",emptyList(),listOf(title),false)
+        // Still a blocker for a tap under it, and for a selection it hides.
+        assertThrows(CompareObstruction::class.java) { mask.requireVisible(Box(900,400,960,460),"点击位置") }
+        val chosen=Cell("已选 白色",Box(860,500,1000,540))
+        assertThrows(CompareObstruction::class.java) {
+            mask.readRegion(gallery,"商品主图",listOf(chosen),listOf(title),false)
+        }
+        // Another app's window, a large or a central same-app window keep the old rule.
+        for (layer in listOf(live.copy(sameApp=false),live.copy(box=Box(500,200,1052,900)),
+                live.copy(box=Box(430,357,650,742)))) {
+            assertThrows(CompareObstruction::class.java) {
+                CompareMask(screen,listOf(layer)).readRegion(gallery,"商品主图",emptyList(),listOf(title),false)
+            }
+        }
+        // Without readable text in the visible part there is nothing to read around it.
+        assertThrows(CompareObstruction::class.java) { mask.readRegion(gallery,"商品主图",emptyList(),emptyList(),false) }
+    }
+
     @Test fun edgeObstructionNeedsReadableEvidenceAndCannotHideSelection() {
         for (menu in listOf(left,lower)) {
             val mask=CompareMask(display,listOf(menu))

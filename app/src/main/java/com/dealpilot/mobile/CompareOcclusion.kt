@@ -3,7 +3,10 @@ package com.dealpilot.mobile
 /** The window stack of a single display. Never retain a window, node, title or screenshot. */
 internal enum class CoverSource { OWN, KEYBOARD, SYSTEM, OTHER }
 
-internal data class CompareLayer(val id: Int, val type: Int, val source: CoverSource, val box: Box) {
+/** sameApp: a window of the shopping app itself above the page, e.g. JD's 采销直播 picture-in-picture.
+ * Still a blocker for any tap; only a read may look around it (see readRegion). */
+internal data class CompareLayer(val id: Int, val type: Int, val source: CoverSource, val box: Box,
+                                 val sameApp: Boolean = false) {
     fun describe(width: Int): String {
         val edge=when {
             box.right<=width/3 -> "左侧"
