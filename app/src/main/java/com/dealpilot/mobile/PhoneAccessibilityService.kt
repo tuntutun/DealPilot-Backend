@@ -1007,6 +1007,78 @@ class PhoneAccessibilityService : AccessibilityService() {
         } finally { full.recycle() }
     }
 
+    /** The read region with the shopping app's own covering window still drawn. Every window
+     * that is not the shopping app (other apps, keyboard, system, DP) stays blanked. */
+    internal suspend fun coverShot(site: Store, window: Int, region: Box, layer: Int): CoverShot? {
+        val mask=compareMask(site,window)
+        val cover=mask.layers.filter { it.id==layer && it.sameApp }
+        if (cover.isEmpty()) return null
+        val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)
+        if (wait > 0) delay(wait)
+        val full=try { screenshotOnce(mutable=true) } finally { lastScreenshotAt=android.os.SystemClock.elapsedRealtime() }
+        try {
+            CompareImages.isolate(full,mask.copy(layers=mask.layers.filterNot { it.sameApp }))
+            val outer=cover.fold(region) { a,l -> Box(minOf(a.left,l.box.left),minOf(a.top,l.box.top),
+                maxOf(a.right,l.box.right),maxOf(a.bottom,l.box.bottom)) }
+            val crop=Box(maxOf(0,outer.left),maxOf(0,outer.top),minOf(full.width,outer.right),minOf(full.height,outer.bottom))
+            if (crop.width<=0 || crop.height<=0) return null
+            val part=Bitmap.createBitmap(full,crop.left,crop.top,crop.width,crop.height)
+            val width=minOf(720,part.width)
+            val small=Bitmap.createScaledBitmap(part,width,maxOf(1,part.height*width/part.width),true)
+            try {
+                val out=java.io.ByteArrayOutputStream()
+                small.compress(Bitmap.CompressFormat.JPEG,75,out)
+                val b=cover.first().box
+                fun x(v:Int)=((v-crop.left).coerceIn(0,crop.width)*1000L/crop.width).toInt()
+                fun y(v:Int)=((v-crop.top).coerceIn(0,crop.height)*1000L/crop.height).toInt()
+                return CoverShot(out.toByteArray(),listOf(x(b.left),y(b.top),x(b.right),y(b.bottom)))
+            } finally {
+                if (small!==part) small.recycle()
+                if (part!==full) part.recycle()
+            }
+        } finally { full.recycle() }
+    }
+
+    private val coverCloseLabels=setOf("关闭","关闭直播","关闭小窗","关闭浮窗","关闭视频","×","✕","✖","close","Close")
+
+    /** The covering window's own close control: one enabled, clickable, small node with a close label. */
+    internal fun coverClose(site: Store, layer: Int): CoverClose? {
+        val w=windows.singleOrNull { it.id==layer } ?: return null
+        val root=w.root ?: return null
+        if (root.packageName?.toString()!=site.pkg) return null
+        val bounds=Rect().also { w.getBoundsInScreen(it) }
+        val found=mutableListOf<CoverClose>()
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth>30 || found.size>1) return
+            val label=listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).firstOrNull { it.trim() in coverCloseLabels }
+            if (label!=null && n.isClickable && n.isEnabled && n.isVisibleToUser && !n.isEditable && !n.isCheckable) {
+                val r=Rect().also { n.getBoundsInScreen(it) }
+                if (bounds.contains(r) && r.width() in 1..200 && r.height() in 1..200)
+                    found+=CoverClose(layer,Box(r.left,r.top,r.right,r.bottom),label.trim())
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it,depth+1) }
+        }
+        walk(root,0)
+        return found.singleOrNull()
+    }
+
+    /** Tap only that same close control again, bound by window, bounds and label. */
+    internal fun tapCoverClose(site: Store, layer: Int, close: CoverClose): Boolean {
+        val again=coverClose(site,layer) ?: return false
+        if (again!=close || close.window!=layer) return false
+        val w=windows.singleOrNull { it.id==layer } ?: return false
+        var hit:AccessibilityNodeInfo?=null
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth>30 || hit!=null) return
+            val r=Rect().also { n.getBoundsInScreen(it) }
+            val label=listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).firstOrNull { it.trim()==close.label }
+            if (label!=null && n.isClickable && Box(r.left,r.top,r.right,r.bottom)==close.box) hit=n
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it,depth+1) }
+        }
+        walk(w.root ?: return false,0)
+        return hit?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true
+    }
+
     // Android rate-limits accessibility screenshots (about one per 333 ms).
     private suspend fun screenshot(): Bitmap {
         val wait = 350 - (android.os.SystemClock.elapsedRealtime() - lastScreenshotAt)

@@ -142,20 +142,47 @@ internal class CompareTools(
         changes.awaitChange()
         check()
     },waiting,trace)
+    /** Set by the run when the server offers coverPlan: one model step for a covered product read. */
+    var coverJudge:(suspend (CoverQuestion)->String?)?=null
+    // (page window, layer id) the model allowed to be read around. Never used for a tap.
+    private val readAround=mutableSetOf<Pair<Int,Int>>()
+    private fun around(window:Int)=readAround.filter { it.first==window }.map { it.second }.toSet()
+
+    private suspend fun judgeCover(site:Store,p:ComparePage,cover:CompareObstruction,attempt:Int):CoverStep? {
+        val ask=coverJudge ?: return null
+        val close=service.coverClose(site,cover.layer.id)
+        clearDisplay()
+        val shot=try { service.coverShot(site,p.window,cover.target,cover.layer.id) } finally { ribbon.finish() }
+            ?: return null
+        val choices=buildList { add("READ_AROUND"); if (close!=null) add("CLOSE"); if (attempt==1) add("WAIT"); add("ASK_USER") }
+        val action=ask(CoverQuestion(cover.field,shot.overlay,close!=null,choices,attempt,shot.photo)) ?: return null
+        trace("cover_action field=${cover.field} action=$action closable=${close!=null} layer=${cover.layer.id}")
+        return when (action) {
+            "READ_AROUND" -> { readAround+=p.window to cover.layer.id; CoverStep.READ_AROUND }
+            "CLOSE" -> if (close!=null && service.tapCoverClose(site,cover.layer.id,close)) {
+                delay(700); CoverStep.CLOSE
+            } else null
+            "WAIT" -> { delay(900); CoverStep.WAIT }
+            else -> CoverStep.ASK_USER
+        }
+    }
 
     private suspend fun beforeInteraction() {
         awaitRelease()
         check()
     }
 
-    private suspend fun <T> visible(site: Store, p: ComparePage, results:Boolean=false, work: suspend ()->T): T {
+    private suspend fun <T> visible(site: Store, p: ComparePage, results:Boolean=false, judged:Boolean=false,
+                                    work: suspend ()->T): T {
         var first=true
         fun unchanged(fresh:ComparePage):Boolean {
             if (results) return p.sameResultPage(fresh,query())
             return p.identity==fresh.identity && p.selected==fresh.selected && p.qty==fresh.qty &&
                 p.cart==fresh.cart && p.sheet==fresh.sheet
         }
-        return coverWait.read({ service.compareMask(site,p.window) }) {
+        val judge:(suspend (CompareObstruction,Int)->CoverStep?)?=if (judged && coverJudge!=null)
+            { cover,attempt -> judgeCover(site,p,cover,attempt) } else null
+        return coverWait.read({ service.compareMask(site,p.window) },judge) {
             beforeInteraction()
             if (!first) {
                 val fresh=next(site)
@@ -890,8 +917,8 @@ internal class CompareTools(
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
                                     resultFrame:((ComparePage)->Unit)?=null, searchWindow:Boolean=false, cartRow:Boolean=false,
-                                    recoveryHeader:Boolean?=null,
-                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,resultFrame!=null) {
+                                    recoveryHeader:Boolean?=null, judged:Boolean=false,
+                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,resultFrame!=null,judged) {
         val cartRead=frames!=null
         fun verify(now:ComparePage) {
             if (recoveryHeader!=null) {
@@ -997,10 +1024,10 @@ internal class CompareTools(
 
     private suspend fun readProduct(site:Store,p:ComparePage,recovery:Boolean,entry:Boolean=false):ProductRead {
         if (!p.detail || p.cart || p.headedCart) throw CompareHold("请先打开商品详情或规格面板")
-        return capture(site,p,recovery || p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12) { picture, lines, mask ->
+        return capture(site,p,recovery || p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12,judged=true) { picture, lines, mask ->
             val all = mask.visible(p.cells) + lines
             val box = CompareImages.productBox(p, all)
-            mask.readRegion(box,if (p.sheet) "规格面板" else "商品主图",p.cells,all,p.sheet)
+            mask.readRegion(box,if (p.sheet) "规格面板" else "商品主图",p.cells,all,p.sheet,readAround=around(p.window))
             p.cells.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
                 .forEach { mask.requireVisible(it.rect,"已选规格") }
             val stop=CandidateBinding.productEnd(all,p.height)

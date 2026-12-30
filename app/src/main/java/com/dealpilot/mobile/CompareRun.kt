@@ -126,6 +126,9 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     val claimedCoupons=mutableSetOf<Int>()
     var couponClaim=false
         private set
+    /** The server lets the model judge a product read covered by the shopping app's own window. */
+    var coverPlan=false
+        private set
     var navigationPlan=false
     var reviewPlan=false
     var secondOpinion:ReviewOpinion?=null
@@ -187,6 +190,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         searchLink=platformPlan && reply.optInt("searchLink")==1
         popupPlan=platformPlan && (cartVision || target==Store.JD && reply.optInt("popupPlan")==1)
         couponClaim=popupPlan && target==Store.JD && reply.optInt("couponClaim")==1
+        coverPlan=cartVision && reply.optInt("coverPlan")==1
         identityPlan=target==Store.JD && toolPlan && reply.optInt("identityPlan")==1
         alignPlatformTurns(reply)
         reviewPlan=toolPlan && reply.optInt("reviewPlan")==1

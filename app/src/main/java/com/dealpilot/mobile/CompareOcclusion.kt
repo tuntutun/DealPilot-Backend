@@ -169,19 +169,43 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
     }
 }
 
-/** Wait for a known covering window to move. No screenshots, model calls or dispatch in this loop. */
+/** One covered read: the region with the app's own window still drawn, overlay in thousandths. */
+internal class CoverQuestion(val field:String, val overlay:List<Int>, val closable:Boolean,
+                             val choices:List<String>, val attempt:Int, val photo:ByteArray) {
+    fun context()=org.json.JSONObject().put("field",field).put("overlay",org.json.JSONArray(overlay))
+        .put("closable",closable).put("choices",org.json.JSONArray(choices)).put("attempt",attempt)
+}
+internal class CoverShot(val photo:ByteArray, val overlay:List<Int>)
+/** A close control inside the covering window, bound by its own bounds and label. */
+internal data class CoverClose(val window:Int, val box:Box, val label:String)
+
+/** What the model chose for a window of the shopping app over a region the phone reads. */
+internal enum class CoverStep { READ_AROUND, CLOSE, WAIT, ASK_USER }
+internal val COVER_FIELDS=setOf("商品主图","规格面板")
+internal const val MAX_COVER_JUDGES=2
+
+/** Wait for a known covering window to move. When the shopping app's own window covers a read
+ * region, `judge` may ask the model for one step and carry it out; nothing else here dispatches. */
 internal class CoverWait(
     private val now: () -> Long, private val pulse: suspend () -> Unit,
     private val report: (String) -> Unit, private val trace: (String) -> Unit
 ) {
-    suspend fun <T> read(layers: () -> CompareMask, attempt: suspend () -> T): T {
+    suspend fun <T> read(layers: () -> CompareMask, judge: (suspend (CompareObstruction, Int) -> CoverStep?)? = null,
+                         attempt: suspend () -> T): T {
         var since: Long?=null
         var announced=false
+        var judged=0
         try {
             while (true) {
                 try {
                     return attempt()
                 } catch (cover: CompareObstruction) {
+                    if (judge!=null && cover.layer.sameApp && cover.field in COVER_FIELDS && judged<MAX_COVER_JUDGES) {
+                        judged++
+                        val step=judge(cover,judged)
+                        trace("cover_step field=${cover.field} step=$step attempt=$judged")
+                        if (step!=null && step!=CoverStep.ASK_USER) continue
+                    }
                     val start=since ?: now().also {
                         since=it
                         trace("cover "+cover.diagnostic())
