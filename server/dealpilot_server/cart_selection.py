@@ -182,14 +182,20 @@ def match_contract(stage, source):
     fields = dimension['properties']
     indexed = dict(sourceIndex=dict(type='integer', enum=list(range(1, len(source['specs']) + 1)) or [1]),
                    targetIndex=dict(type='integer', enum=list(range(9))),
+                   alsoTargetIndex=dict(type='integer', enum=list(range(9))),
                    verdict=fields['verdict'], evidence=fields['evidence'])
-    props['dimensions'] = dict(type='array', items=dict(dimension, properties=indexed, required=list(indexed)))
+    # alsoTargetIndex is optional: older answers without it stay valid.
+    props['dimensions'] = dict(type='array', items=dict(dimension, properties=indexed,
+                                                        required=[k for k in indexed if k != 'alsoTargetIndex']))
     prompt += (
         '按型号、代际、关键配置判断 identity，取 same、different、unknown、conflict，并给出可见依据。'
         '店名、销量、价格、相似图片都不能单独证明同款。按实际商品判断适用属性，勿要求无关属性。'
         'specs 只列目标实际规格值，每项一次，至多8项。营销语、选码建议不改变实际选择，不能根据建议换码。'
         '对 source.specs 每项独立判断一次，按顺序输出 dimensions。sourceIndex 是原规格序号，'
         'targetIndex 是本次输出 specs 中的对应序号，均从1开始，不是界面按钮编号。无对应项填0。'
+        '两个平台拆分方式可能不同：原规格一项同时对应目标两项时（如原规格把货号和颜色写在一起，'
+        '目标分成货号、颜色两组），targetIndex 填第一项、alsoTargetIndex 填第二项，两项都要逐一核对；'
+        '否则 alsoTargetIndex 填0。多个原规格也可以对应同一目标项。'
         '不要复述原规格。根据图片、选中标志和规格表判断实际含义，写法不同仍可等价。'
         '每项 evidence 写可见依据，verdict 为 equal 等价、different 有差异、unknown 无法确认、'
         'conflict 明确冲突。缺货、换码、错款或关键属性冲突必须 skip。证据不足不得标 same。'
@@ -200,25 +206,45 @@ def match_contract(stage, source):
     return prompt, dict(schema, properties=props)
 
 
+# Joins two target values that together answer one source value (e.g. 货号+配色 on Taobao,
+# two groups on JD). Never part of a visible label; specs stay separate for the sheet checks.
+JOINED = ' ＋ '
+
+
 def _bind_dimensions(output, source):
     if not isinstance(output, dict) or not isinstance(output.get('specs'), list):
         raise ValueError('invalid dimensions')
     specs = output['specs']
     raw = output.get('dimensions')
     if (not isinstance(raw, list) or len(specs) > 8 or len(raw) > 8
-            or any(not isinstance(value, str) for value in specs)):
+            or any(not isinstance(value, str) or JOINED.strip() in value for value in specs)):
         raise ValueError('invalid dimensions')
     pairs = {}
     for pair in raw:
-        if not isinstance(pair, dict) or pair.keys() != {'sourceIndex', 'targetIndex', 'verdict', 'evidence'}:
+        keys = {'sourceIndex', 'targetIndex', 'verdict', 'evidence'}
+        if not isinstance(pair, dict) or pair.keys() not in (keys, keys | {'alsoTargetIndex'}):
             raise ValueError('invalid dimensions')
-        i, j = pair['sourceIndex'], pair['targetIndex']
-        if (type(i) is not int or type(j) is not int or not 1 <= i <= len(source['specs'])
-                or not 0 <= j <= len(specs) or i in pairs or not isinstance(pair['evidence'], str)):
+        i, j, k = pair['sourceIndex'], pair['targetIndex'], pair.get('alsoTargetIndex', 0)
+        if (type(i) is not int or type(j) is not int or type(k) is not int or not 1 <= i <= len(source['specs'])
+                or not 0 <= j <= len(specs) or not 0 <= k <= len(specs) or k and (not j or k == j)
+                or i in pairs or not isinstance(pair['evidence'], str)):
             raise ValueError('invalid dimensions')
-        pairs[i] = dict(source=source['specs'][i-1], target=specs[j-1] if j else '',
+        target = specs[j-1] if j else ''
+        if k:
+            target += JOINED + specs[k-1]
+        pairs[i] = dict(source=source['specs'][i-1], target=target,
                         evidence=pair['evidence'], verdict=pair['verdict'])
     return dict(output, dimensions=[pairs[i] for i in sorted(pairs)])
+
+
+def _joined_specs(specs, dimensions):
+    """The validator compares one target value per source value. Present a split pair as one."""
+    joined = list(specs)
+    for pair in dimensions:
+        parts = pair['target'].split(JOINED)
+        if len(parts) > 1 and all(p in joined for p in parts):
+            joined = [s for s in joined if s not in parts] + [pair['target']]
+    return joined
 
 
 def _exact_selection(result):
@@ -255,11 +281,18 @@ def validate_match(stage, output, context):
 
     source = context['source']
     bound = _bind_dimensions(output, source)
+    separate = list(bound['specs'])
+    bound = dict(bound, specs=_joined_specs(separate, bound['dimensions']))
     if source.get('styleConfirmed') is True and identified(source) and bound.get('identity') == 'same':
         context = dict(context, source=dict(source, modelKnown=True))
     if stage == 'preadd':
-        context = dict(context, plan=_aligned_plan(context['plan'], bound))
+        plan = context['plan']
+        plan = dict(plan, specs=_joined_specs(plan['specs'], plan.get('dimensions') or []))
+        context = dict(context, plan=_aligned_plan(plan, bound))
     result = validate(stage, bound, context, mapped=True)
+    # Every visible value must still be checked on the sheet one by one.
+    result['specs'] = [s for s in separate if s in result['specs'] or
+                       any(s in t.split(JOINED) for t in result['specs'] if JOINED in t)]
     if result.get('needsEvidence') and result['match'] != 'skip':
         if result['identity'] == 'unknown' or not identified(source):
             result['reason'] = '商品身份仍待核实'
