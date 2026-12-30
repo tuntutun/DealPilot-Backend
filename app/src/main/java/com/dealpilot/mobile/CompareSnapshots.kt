@@ -12,6 +12,9 @@ import java.util.Base64
  *   so a wrong judgement can be seen as the model saw it.
  * - screen.jpg: the phone screen when the pause happened (the expanded ball may cover part of it).
  */
+/** The page tree and recognised text one capture was based on. */
+internal class ReplaySeen(val frame:Long, val state:JSONObject, val cells:List<Cell>)
+
 internal class CompareSnapshots(private val root:File, private val enabled:Boolean,
                                 private val clock:()->Long={ System.currentTimeMillis() }) {
     private class Sent(val stage:String, val request:String, val at:Long, val crops:List<String>)
@@ -55,6 +58,24 @@ internal class CompareSnapshots(private val root:File, private val enabled:Boole
         return task+"/"+name
     }
 
+    /** Replay recording: every model turn with the page tree and text it was based on, gzip JSON,
+     * files/compare-runs/<task>/trace/NNN-<stage>.json.gz. Debug builds only, never uploaded. */
+    @Synchronized fun record(task:String, stage:String, context:JSONObject?, answer:JSONObject?, seen:ReplaySeen?):Boolean {
+        if (!enabled) return false
+        val dir=File(File(root,task),"trace")
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        val count=dir.list()?.size ?: 0
+        if (count>=MAX_TRACE) return false
+        val data=JSONObject().put("stage",stage).put("at",clock()).put("context",context).put("answer",answer)
+        if (seen!=null) data.put("frame",seen.frame).put("state",seen.state).put("cells",JSONArray(seen.cells.map { c ->
+            JSONObject().put("text",c.text).put("bounds",JSONArray(listOf(c.rect.left,c.rect.top,c.rect.right,c.rect.bottom)))
+                .put("selected",c.selected).put("checked",c.checked)
+        }))
+        val file=File(dir,"%03d-%s.json.gz".format(count+1,stage.safeName().ifEmpty { "turn" }))
+        java.util.zip.GZIPOutputStream(file.outputStream()).bufferedWriter().use { it.write(data.toString()) }
+        return true
+    }
+
     /** Keep the folders of the newest runs only. */
     fun prune(keep:Int=MAX_RUNS) {
         if (!enabled) return
@@ -74,6 +95,7 @@ internal class CompareSnapshots(private val root:File, private val enabled:Boole
         const val MAX_IMAGES=6
         const val MAX_DUMPS=12
         const val MAX_RUNS=10
+        const val MAX_TRACE=60
         const val MAX_CROP_CHARS=1_600_000
         private fun String.safeName()=lowercase().replace(Regex("[^a-z0-9_]+"),"_").trim('_').take(32)
     }

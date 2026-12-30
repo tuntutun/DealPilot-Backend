@@ -773,6 +773,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 controller.server.call(fn,data,timeoutMs=timeout.coerceAtLeast(1))
             }
             if (fn=="compare_vision") snapshots.sent(r.id,data.optString("stage"),answer.optString("requestId"),data.optJSONArray("crops"))
+            if (fn=="compare_vision" && BuildConfig.DEBUG) runCatching {
+                val reply=answer.optJSONObject("result") ?: JSONObject(answer.toString()).apply { remove("crops") }
+                withContext(Dispatchers.IO) { snapshots.record(r.id,data.optString("stage"),data.optJSONObject("context"),reply,ui.lastSeen) }
+            }
             guard()
             if (answer.has("calls")) r.calls = maxOf(r.calls,answer.getInt("calls"))
             // A rejected platform plan may carry an authenticated, counted

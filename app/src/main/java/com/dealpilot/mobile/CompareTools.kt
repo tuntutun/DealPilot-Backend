@@ -142,6 +142,8 @@ internal class CompareTools(
         changes.awaitChange()
         check()
     },waiting,trace)
+    /** The last capture's tree and text, for the debug replay recording only. */
+    @Volatile var lastSeen:ReplaySeen?=null
     /** Set by the run when the server offers coverPlan: one model step for a covered product read. */
     var coverJudge:(suspend (CoverQuestion)->String?)?=null
     // (page window, layer id) the model allowed to be read around. Never used for a tap.
@@ -991,6 +993,7 @@ internal class CompareTools(
                     block(store)
                     throw CompareExit("平台今天限制访问，已停止")
                 }
+                lastSeen=ReplaySeen(p.frame,p.state,lines)
                 process(bitmap,lines,mask)
             }.also {
                 trace("capture frame=${p.frame} masks=${mask.layers.size} ocr=$ocr ms="+(SystemClock.elapsedRealtime()-start))
