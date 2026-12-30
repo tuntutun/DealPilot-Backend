@@ -63,4 +63,23 @@ class CompareSnapshotsTest {
         assertEquals(ids.drop(2).toSet(),root.listFiles()!!.filter { it.isDirectory }.map { it.name }.toSet())
         assertTrue(File(root,task+".jsonl").exists())
     }
+
+    @Test fun replayRecordingKeepsTreeTextAndAnswerPerTurn() {
+        val root=root()
+        val shots=CompareSnapshots(root,true) { 9L }
+        val state=JSONObject().put("packageName","com.jingdong.app.mall").put("windowId",1048)
+        val seen=ReplaySeen(31,state,listOf(Cell("【可沸水清洁】无线饮水机MAX2",Box(80,680,700,740),selected=true)))
+        assertTrue(shots.record(task,"sku_view",JSONObject().put("atBottom",false),JSONObject().put("action","READY"),seen))
+        val file=File(File(root,task),"trace").listFiles()!!.single()
+        assertEquals("001-sku_view.json.gz",file.name)
+        val data=JSONObject(java.util.zip.GZIPInputStream(file.inputStream()).bufferedReader().readText())
+        assertEquals("READY",data.getJSONObject("answer").getString("action"))
+        assertEquals(1048,data.getJSONObject("state").getInt("windowId"))
+        val cell=data.getJSONArray("cells").getJSONObject(0)
+        assertTrue(cell.getBoolean("selected"))
+        assertEquals(listOf(80,680,700,740),(0 until 4).map { cell.getJSONArray("bounds").getInt(it) })
+        repeat(CompareSnapshots.MAX_TRACE+5) { shots.record(task,"panel",null,null,null) }
+        assertEquals(CompareSnapshots.MAX_TRACE,File(File(root,task),"trace").list()!!.size)
+        assertFalse(CompareSnapshots(root(),false).record(task,"panel",null,null,seen))
+    }
 }

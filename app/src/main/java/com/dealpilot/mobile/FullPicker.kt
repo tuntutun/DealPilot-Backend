@@ -35,7 +35,10 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 if (SkuEntry.directResult(page) && replay.pickerPending) engine.inspectPickerOutcome()
                 if (window!=null && page.window!=window) {
                     val session=run.visit.picker
-                    if (session?.closed==true && ui.readPicker(target,page)?.panel==true) {
+                    // Run 12-30 17:06: the product page itself (window 1039) was taken for a reopened
+                    // sheet and scrolled. Only a sheet in a window other than the product page counts.
+                    if (session?.closed==true && page.sheet && page.window!=session.detail.window &&
+                        ui.readPicker(target,page)?.panel==true) {
                         // The user reopened the sheet after we reported it closed. Read it; never tap.
                         log("sku_window reopened old=$window new="+page.window)
                         window=page.window
