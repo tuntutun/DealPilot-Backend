@@ -26,15 +26,17 @@ internal data class PickerFrame(
         group.blocked==next.group.blocked && jd?.article==next.jd?.article && jd?.series==next.jd?.series &&
         jd?.colors==next.jd?.colors && jd?.selectedSize==next.jd?.selectedSize &&
         viewport.fold()?.label==next.viewport.fold()?.label
-    /** Shared by re-observation, option rebinding, review and dispatch. The position of
-     * unselected text is not a selection. With no SKU or highlight require the same options. */
-    fun sameChoice(next:PickerFrame):Boolean {
-        if (!samePanel(next) || selected!=next.selected || !sameGroup(next) ||
-            page.selected.sorted()!=next.page.selected.sorted()) return false
+    // After a gesture the viewport can legitimately contain a different group. Only
+    // a stable product and count can be rescanned; this never permits a click.
+    fun sameProductAndCount(next:PickerFrame):Boolean {
         val qty=quantities()
-        return qty.size<=1 && qty==next.quantities() &&
-            (sku!=null || selected.isNotEmpty() || labels()==next.labels())
+        return samePanel(next) && qty.size<=1 && qty==next.quantities()
     }
+    /** A selection needs a SKU or highlight anchor. If neither is available,
+     * retain all option labels for comparison, independently of OCR order. */
+    fun sameChoice(next:PickerFrame)=sameProductAndCount(next) && selected==next.selected &&
+        sameGroup(next) && page.selected.sorted()==next.page.selected.sorted() &&
+        (sku!=null || selected.isNotEmpty() || labels()==next.labels())
     fun sameView(next:PickerFrame)=sameChoice(next) && labels()==next.labels()
     /** Diagnostics only: how many option labels appeared or disappeared. */
     fun drift(next:PickerFrame):String {
@@ -64,11 +66,11 @@ internal data class PickerFrame(
                     abs(x.x-y.x)<=drift && abs(x.y-y.y)<=drift
             }
     }
-    fun sameButton(next:PickerFrame,expectedQty:Int?=null):Boolean {
+    fun sameButton(next:PickerFrame,expectedQty:Int):Boolean {
         val a=footer ?: return false
         val b=next.footer ?: return false
         return !unavailable && evidence().isNotEmpty() && sameView(next) &&
-            (expectedQty==null || acceptsQuantity(expectedQty) && next.acceptsQuantity(expectedQty)) &&
+            acceptsQuantity(expectedQty) && next.acceptsQuantity(expectedQty) &&
             (modelSelection==null || next.options.count { it.label==modelSelection }==1) &&
             (earlierSelections.isEmpty() || sku!=null && selected.isNotEmpty() || viewport.samePlace(next.viewport)) &&
             a.rect.overlaps(b.rect) && SkuEntry.isAdd(a.label) &&
@@ -150,12 +152,13 @@ internal object VisualPicker {
                 }
             i.takeIf { accent>10 || c.selected || c.checked==true || p.chosen(c.label) }
         }
+        val counts=PickerEvidence.quantities(p,rows)
         val landmarks=rows.filterNot { PickerEvidence.informational(it) && !p.chosen(it.label) }
         return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
             choices,footer,sku,unavailable,panel,highlights,
             viewport=PanelView(p,body(p),landmarks,sku,pixel),group=PickerEvidence.group(rows,choices),
-            jd=if (p.pkg==Store.JD.pkg) JdGroups.read(p,rows,choices,highlights) else null,
-            counts=PickerEvidence.quantities(rows))
+            jd=if (p.pkg==Store.JD.pkg) JdGroups.read(rows,choices,highlights,counts) else null,
+            counts=counts)
     }
     fun rebound(old:PickerFrame,fresh:PickerFrame,label:String):Cell? {
         if (!old.sameChoice(fresh)) return null

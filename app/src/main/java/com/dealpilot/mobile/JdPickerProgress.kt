@@ -8,7 +8,6 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
                              val seriesY:Int?=null,val colorY:Int?=null) {
     companion object {
         private val size=Regex("""(?:(?:尺码|鞋码)[:：]?)?(?:EU)?(\d{2}(?:\.5)?)(?:码)?""",RegexOption.IGNORE_CASE)
-        private val quantity=Regex("""(?:购买)?数量[:：]?([1-9]\d{0,2})(?:件|双|个)?""")
         private val colors=Regex("""颜色[（(]\d{1,2}[)）]""")
         private val heading=Regex("""(?:鞋码|尺码)(?:[（(]\d+[)）])?""")
         fun sizeOf(label:String)=size.matchEntire(label.replace(" ",""))?.groupValues?.get(1)
@@ -24,7 +23,7 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
                 groups.any { it.selectedSize?.let(::sizeOf)==size } &&
                 pages.none { it.group.ended && it.group.blocked }
         }
-        fun read(page:ComparePage,rows:List<Cell>,options:List<Cell>,highlights:List<Int>):JdGroups {
+        fun read(rows:List<Cell>,options:List<Cell>,highlights:List<Int>,counts:Set<Int>):JdGroups {
             val picked=highlights.map(options::get)
             val series=rows.firstOrNull { it.label=="更多系列" || it.label=="系列" }
             val color=rows.firstOrNull { colors.matches(it.label.replace(" ","")) }
@@ -35,17 +34,7 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
             val labels=if (shoe==null) emptyList() else options.filter {
                 it.y>shoe.y && sizeOf(it.label)!=null
             }
-            // Only a visible number in the sticky quantity control. A purchase limit
-            // or a gift count by itself says nothing about the user's quantity.
-            val counts=rows.mapNotNull { c ->
-                quantity.matchEntire(c.label.replace(" ",""))?.groupValues?.get(1)?.toIntOrNull() ?:
-                c.label.toIntOrNull()?.takeIf { it in 1..999 && c.y in page.height/5..page.height/3 &&
-                    c.x in page.width/3..page.width*3/4 && rows.any {
-                        it.x>c.x && abs(it.y-c.y)<page.height/55 &&
-                            (it.text in setOf("+","＋","增加数量") || it.label.startsWith("限购"))
-                    } }
-            } + listOfNotNull(page.qty.takeIf { it>0 })
-            return JdGroups(counts.distinct().singleOrNull(),choice,color?.label,
+            return JdGroups(counts.singleOrNull(),choice,color?.label,
                 picked.flatMap { PickerEvidence.codes(it.label) }.distinct().singleOrNull(),
                 labels.map { it.label },labels.singleOrNull { it in picked }?.label,series?.y,color?.y)
         }

@@ -135,7 +135,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 delay(200)
                 val live=read()
                 guard()
-                if (!old.sameChoice(live))
+                if (!old.sameProductAndCount(live))
                     throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
                 log("panel_scan rewind=skipped reason=gesture_rejected")
                 run.visit.picker?.rewindRefused=true
@@ -150,7 +150,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             delay(320)
             val live=read()
             guard()
-            if (!old.sameChoice(live))
+            if (!old.sameProductAndCount(live))
                 throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
             if (!old.sameScrollPosition(live)) PanelView.incomplete()
             log("panel_scan retry=forward attempt="+session.rescans)

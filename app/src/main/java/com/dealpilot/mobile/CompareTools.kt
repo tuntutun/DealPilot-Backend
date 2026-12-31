@@ -490,7 +490,6 @@ internal class CompareTools(
 
     // Read twice across model latency. Only addOne can request the footer.
     private suspend fun pickerGesture(site:Store,move:PickerMove,submitQty:Int?=null):Boolean {
-        val submit=submitQty!=null
         val old=move.before
         val p=page(site)
         fun refused(reason:String):Boolean {
@@ -500,17 +499,15 @@ internal class CompareTools(
         if (old.page.identity!=p.identity) return refused("window")
         val fresh=readPicker(site,p) ?: return refused("unreadable")
         val verified=SystemClock.elapsedRealtime()
-        if (!old.samePanel(fresh)) return refused("panel")
-        if (!submit && move.motion!=null) {
-            if (move.label!=null || !old.sameChoice(fresh)) return refused("options")
-            if (!old.sameView(fresh)) trace("panel_drift motion "+old.drift(fresh))
+        if (submitQty==null && move.motion!=null) {
+            if (move.label!=null) return refused("options")
             val stable=if (move.motion.expand==null) old.sameScrollPosition(fresh)
-                else old.viewport.samePlace(fresh.viewport)
+                else old.sameChoice(fresh) && old.viewport.samePlace(fresh.viewport)
             if (!stable) return refused("position")
             return movePanel(site,fresh.viewport,move.motion) || refused("dispatch")
         }
         val target=when {
-            submit -> fresh.footer?.takeIf { old.sameButton(fresh,submitQty) }?.rect ?: return false
+            submitQty!=null -> fresh.footer?.takeIf { old.sameButton(fresh,submitQty) }?.rect ?: return false
             move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return false
             else -> {
                 if (!old.sameView(fresh)) return false
@@ -526,9 +523,10 @@ internal class CompareTools(
             if (p.identity!=current.identity || !VisualPicker.readable(current) ||
                 service.compareStore()!=site || service.compareCovered(current.state,target) ||
                 SystemClock.elapsedRealtime()-verified>1800) return false
+            val submit=submitQty!=null
             val swipe=!submit && move.label==null
             if (p.selected.sorted()!=current.selected.sorted() || p.qty!=current.qty || p.sheet!=current.sheet ||
-                submitQty!=null && current.qty>0 && current.qty!=submitQty) return false
+                submitQty!=null && PickerEvidence.quantities(current,emptyList()).any { it!=submitQty }) return false
             if (!swipe && current.cells.any { it.rect.overlaps(target) &&
                     ComparePage.unsafe.containsMatchIn(it.label) && !(submit && SkuEntry.isAdd(it.label)) }) return false
             service.compareTarget(site,p.window,target,if (submit) "加入购物车" else "选择规格")

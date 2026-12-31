@@ -600,6 +600,7 @@ class CompareHarnessTest {
         var cartFlow=false
         var scan=false
         var numberedGroup=false
+        var auditChange=""
         var longShoe=false
         var middle=false
         val pickerSteps=mutableListOf<String>()
@@ -764,7 +765,7 @@ class CompareHarnessTest {
             assertEquals(picker,sheet.fromPicker)
             if (anonymousSheet) {
                 val visual=requireNotNull(sheet.visual)
-                assertTrue(visual.sameButton(requireNotNull(readPicker(site,page(site)))))
+                assertTrue(visual.sameButton(requireNotNull(readPicker(site,page(site))),sheet.qty))
                 assertEquals("加入购物车",visual.footer?.label)
             } else assertEquals(sheet,page(site).binding(target,sheet.options,sheet.proof,sheet.fromPicker))
             adds++
@@ -872,6 +873,14 @@ class CompareHarnessTest {
             val lines=mutableListOf(Cell("编号："+if (size) "10227198014789" else "10227198014786",Box(250,320,710,374)),
                 Cell("颜色（21）",Box(44,550,219,610)),Cell("曜石黑",Box(90,660,210,705)),
                 Cell("加入购物车",Box(326,1780,671,1840)))
+            if (auditChange.isNotEmpty()) {
+                val waiting="preadd" !in calls
+                val tip=if (waiting) "破损包退换" else "7天无理由退货"
+                lines+=Cell(tip,Box(75,1080,396,1140))
+                val count=if (!waiting && auditChange=="count") 1 else qty
+                lines+=Cell("数量：$count",Box(500,413,650,479))
+                if (!waiting && auditChange=="sku") lines[0]=lines[0].copy(text="编号：10227198014999")
+            }
             if (scrolled) lines+=listOf(Cell("尺码",Box(40,800,141,845)),Cell("EU42",Box(90,912,226,970)))
             if (longShoe) {
                 if (changeAfterReject && pickerSteps.isNotEmpty())
@@ -1013,6 +1022,8 @@ class CompareHarnessTest {
                     .put("revision",payload.getInt("revision")).put("calls",calls.size).put("platformCalls",1)
                     .put("assessment","SEARCH").put("plan",JSONArray(listOf("OPEN_SEARCH","TYPE","SUBMIT","READ_RESULTS")))
             }
+            if (auditChange=="retry" && stage=="preadd" && calls.count { it=="preadd" }==1)
+                return JSONObject().put("ok",true).put("calls",calls.size).put("retryPreadd",true)
             if (pauseScan && stage=="preadd") {
                 pauseScan=false
                 throw CompareHold("interrupted","test_pause")
@@ -1500,6 +1511,29 @@ class CompareHarnessTest {
             assertEquals(1,phone.checks)
             assertTrue(phone.order.indexOf("preadd")<phone.order.indexOf("add"))
             assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
+        }
+    }
+
+    @Test fun bothDirectionsBindTheLastLiveReadToTheAuditedSelection() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            for (change in listOf("tip","retry","count","sku")) {
+                val phone=visualReplay(from,to).apply {
+                    cartFlow=true; scan=true; ordinary=true; needScroll=true; ocrAdd=to==Store.TB
+                    auditChange=change
+                }
+                val (run,h)=phone.harness()
+                h.confirm(run)
+                if (change=="tip" || change=="retry") {
+                    assertEquals("两边购物车已核对",h.execute())
+                    assertEquals(if (change=="retry") 2 else 1,phone.calls.count { it=="preadd" })
+                    assertEquals(1,phone.adds)
+                } else {
+                    try { h.execute(); fail(change) }
+                    catch (e:CompareHold) { assertEquals("复核后选择已变，未加购",e.hint) }
+                    assertEquals(0,phone.adds)
+                    assertTrue(phone.permissions.isEmpty())
+                }
+            }
         }
     }
 
