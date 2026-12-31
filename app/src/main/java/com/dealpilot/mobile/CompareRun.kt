@@ -139,6 +139,10 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     // Only a negotiated comparison can rely on the cross-store visual verdict.
     var imageMatch=false
         private set
+    // visualPicker is the legacy screenshot capability. visionPicker negotiates
+    // direct image regions and a model verdict on every post-gesture frame.
+    var visionPicker=false
+        private set
     fun legacySpecConflict(left:List<String>,right:List<String>) =
         !imageMatch && CompareResult.conflicts(left,right)
     val panelScan get() = cartFlow && pickerBudget==SCAN_READ_BUDGET
@@ -186,7 +190,9 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         cartFlow=pickerBudget>0 && reply.optInt("cartFlow")==1
         groupChecks=panelScan && reply.optInt("pickerGroups")==1
         imageMatch=panelScan && reply.optInt("imageMatch")==1
+        visionPicker=imageMatch && reply.opt("visionPicker")==1
         cartRead.scanPanels=panelScan
+        cartRead.visionPicker=visionPicker
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
         cartRead.sheetActions=sheetActions
         rowRead=cartFlow && cartVision && reply.optInt("rowRead")==1

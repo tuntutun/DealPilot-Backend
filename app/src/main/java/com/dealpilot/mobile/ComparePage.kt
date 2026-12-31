@@ -215,7 +215,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             (shops.isEmpty() || shops.singleOrNull()==target.shop.storeKey())
     }
 
-    fun addButton(fromPicker:Boolean=false): JSONObject? {
+    fun addButton(fromPicker:Boolean=false,visionConfirmed:Boolean=false): JSONObject? {
         if (!sheet || inlineSpecs && qty==0 || cart || headedCart || protected || blocked ||
             !state.optBoolean("screenReady") || ComparePopup.blocking(this)) return null
         return nodes.singleOrNull { n ->
@@ -223,7 +223,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 n.optBoolean("skuChoice") || n.box().top<=height*.68 || n.box().width<=width*.22) return@singleOrNull false
             val text=SkuEntry.caption(this,n)
             (SelectedSkuCart.isAdd(text) || SkuEntry.isAdd(text) ||
-                fromPicker && text in setOf("确定","确认") && SkuEntry.confirm(this)) && SkuEntry.fits(this,n)
+                fromPicker && text in setOf("确定","确认") && SkuEntry.confirm(this,visionConfirmed)) && SkuEntry.fits(this,n)
         }
     }
 
@@ -272,6 +272,11 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             return label(holder)
         return label(n)
     }
+    internal fun homeSearchNode(n:JSONObject)=globalSearch && clickable(n) &&
+        !n.optBoolean("password") && !unsafe.containsMatchIn(label(n)) &&
+        n.box().top<height*.25 && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") &&
+        SearchEntryGuard.shapeRefusal(state,n)==null
+
     private fun homeTab():JSONObject? {
         if (!SearchEntryGuard.hasNavigation(state) || sheet || protected || blocked || resultsHeader ||
             state.optBoolean("truncated") || ComparePopup.modal(this) || GuidedSurface.offerSurface(state)) return null
@@ -337,11 +342,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 n.box().top>height*.78 && (label(n).startsWith("首页") && label(n).contains("未选中") ||
                     n.optBoolean("selected") && label(n).startsWith("我的"))
             }) null
-        else nodes.filter { n ->
-            globalSearch && clickable(n) && !n.optBoolean("password") && !unsafe.containsMatchIn(label(n)) &&
-                n.box().top<height*.25 && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") &&
-                SearchEntryGuard.shapeRefusal(state,n)==null
-        }.let { found -> found.singleOrNull { n ->
+        else nodes.filter(::homeSearchNode).let { found -> found.singleOrNull { n ->
             found.none { outer -> outer !== n && descendant(n,outer) && outer.box()==n.box() }
         } }
         else -> nodes.filter { n ->
@@ -430,7 +431,10 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     }
 
     companion object {
-        val unsafe = Regex("购物袋|加购|加入|放入|领券|减购|领红包|自动|去使用|试用|退款|领补贴|收货|退货|修改|收取|清空|预订|抢购|保存|完成|换购|送礼|评价|客服|领用|优惠|领取|购买|下单|支付|结算|付款|确认|确定|提交|勾选|全选|删除|移除|开通|关注|收藏|分享|同意|授权|立即抢|订阅|拍下|兑换|去抢|一键|秒杀|切换账号|联系客服")
+        private const val unsafeActions="购物袋|加购|加入|放入|领券|减购|领红包|去使用|试用|退款|领补贴|收货|退货|修改|收取|清空|预订|抢购|保存|完成|换购|送礼|评价|客服|领用|优惠|领取|购买|下单|支付|结算|付款|确认|确定|提交|勾选|全选|删除|移除|开通|关注|收藏|分享|同意|授权|立即抢|订阅|拍下|兑换|去抢|一键|秒杀|切换账号|联系客服"
+        val unsafe = Regex("$unsafeActions|自动")
+        // 自动 can describe an appliance variant. Billing and enrolment remain forbidden.
+        val unsafeVariant = Regex("$unsafeActions|续费|续订|扣款|代扣|续约|自动下单")
         val limits = Regex("操作.{0,4}频繁|访问受限|账号异常|访问过于频繁")
         val gate = Regex("验证码|安全验证|登录验证|滑块|请先登录|请登录|立即登录|账号登录|短信登录|人脸识别|确认订单|收银台|输入密码")
         val personal = Regex("地址|配送至|收货|送至|定位|电话|联系人|[0-9]{3}[*＊]{3,}|1[3-9][0-9]{9}|@|://|订单号|账号|隐私|昵称|小区|门牌")

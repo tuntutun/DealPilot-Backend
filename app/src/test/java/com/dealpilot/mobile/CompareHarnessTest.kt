@@ -599,6 +599,9 @@ class CompareHarnessTest {
         var inventoryReads=0
         var cartFlow=false
         var scan=false
+        var visionOnly=false
+        var interruptFirstRead=false
+        val actualChoices=listOf("曜石黑","欧码 42")
         var numberedGroup=false
         var auditChange=""
         var longShoe=false
@@ -770,7 +773,11 @@ class CompareHarnessTest {
             assertEquals(picker,sheet.fromPicker)
             if (anonymousSheet) {
                 val visual=requireNotNull(sheet.visual)
-                assertTrue(visual.sameButton(requireNotNull(readPicker(site,page(site))),sheet.qty))
+                val latest=requireNotNull(readPicker(site,page(site)))
+                if (visionOnly) {
+                    assertEquals(actualChoices,sheet.selected)
+                    assertNotNull(visual.boundSubmit(latest,sheet.qty))
+                } else assertTrue(visual.sameButton(latest,sheet.qty))
                 assertEquals("加入购物车",visual.footer?.label)
             } else assertEquals(sheet,page(site).binding(target,sheet.options,sheet.proof,sheet.fromPicker))
             adds++
@@ -875,6 +882,23 @@ class CompareHarnessTest {
         override suspend fun product(site: Store,p: ComparePage) = ProductRead(byteArrayOf(5),listOf("X201","黑色42"))
         override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
             if (scene!="sheet" || !anonymousSheet) return null
+            if (visionOnly) {
+                if (interruptFirstRead) {
+                    interruptFirstRead=false
+                    throw CompareHold("interrupted","test_pause")
+                }
+                // No native variant controls or detectable highlights. A stock
+                // notice for an unrelated variant must not veto the visual audit.
+                val changed="preadd" in calls
+                val count=if (changed && auditChange=="count") 1 else qty
+                val button=if (changed && auditChange=="checkout") "去结算" else "加入购物车"
+                val lines=listOf(Cell(button,Box(326,1780,671,1840)),Cell("数量：$count",Box(500,413,650,479)),
+                    Cell("该规格无货",Box(220,1560,410,1620)))
+                val view=pickerSteps.size+if (changed && auditChange=="pixels") 1 else 0
+                return VisualPicker.visionFrame(p,lines,byteArrayOf((50+view).toByte())) { x,y ->
+                    if ((x/15+y/21+view)%2==0) 0x333333 else 0xeeeeee
+                }.also { assertTrue(it.options.isEmpty()); assertTrue(it.highlights.isEmpty()); assertNull(it.jd) }
+            }
             val lines=mutableListOf(Cell("编号："+if (size) "10227198014789" else "10227198014786",Box(250,320,710,374)),
                 Cell("颜色（21）",Box(44,550,219,610)),Cell("曜石黑",Box(90,660,210,705)),
                 Cell("加入购物车",Box(326,1780,671,1840)))
@@ -926,6 +950,20 @@ class CompareHarnessTest {
         }
         override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
             assertTrue(anonymousSheet && scene=="sheet" && permissions.isEmpty())
+            if (visionOnly) {
+                val touch=move.touch
+                if (touch!=null) {
+                    assertNotNull(touch.point(move.before,requireNotNull(readPicker(site,page(site)))))
+                    assertEquals("欧码 42",touch.target)
+                    size=true
+                } else {
+                    assertTrue(move.visualMotion && move.motion?.forward==true)
+                    scrolled=true
+                }
+                pickerSteps+=touch?.target ?: "scroll"
+                move.dispatched=true
+                return true
+            }
             if (visiblePicks.isNotEmpty()) {
                 pickerSteps+=move.label ?: "scroll"
                 if (refusals>0) { refusals--; return false }
@@ -979,7 +1017,7 @@ class CompareHarnessTest {
         }
         override suspend fun readCart(site: Store,p: ComparePage,target: CartTarget) =
             CartReader.read(p.frame,site,target,p.cells,p.width,p.height)
-        override fun encode(bytes: ByteArray) = "reference"
+        override fun encode(bytes: ByteArray) = if (visionOnly && bytes.singleOrNull()?.toInt() in 50..59) "frame"+bytes.single() else "reference"
         override fun pair(images: List<ByteArray>,first: Int) = "pair"
         fun request(name:String,payload:JSONObject):JSONObject {
             if (name=="start_compare" && standard) assertEquals("cartSku",payload.getString("mode"))
@@ -993,7 +1031,8 @@ class CompareHarnessTest {
                 .put("detailPicker",if (detailPicker) 1 else 0)
                 .put("visualPicker",if (anonymousSheet || cartFlow) 1 else 0)
                 .put("panelScan",if (scan) payload.getInt("panelScan") else 0)
-                .put("imageMatch",if (visiblePicks.isNotEmpty() || specGap.isNotEmpty()) payload.getInt("imageMatch") else 0)
+                .put("imageMatch",if (visionOnly || visiblePicks.isNotEmpty() || specGap.isNotEmpty()) payload.getInt("imageMatch") else 0)
+                .put("visionPicker",if (visionOnly) payload.getInt("visionPicker") else 0)
                 .put("pickerGroups",if (numberedGroup || longShoe) 1 else 0)
                 .put("calls",0).put("pickerReadBudget",if (scan) 18 else if (negotiate) 4 else 0).put("pickerReads",0)
                 .put("cartFlow",if (cartFlow) payload.getInt("cartFlow") else 0)
@@ -1050,7 +1089,21 @@ class CompareHarnessTest {
             }
             if (scan && stage in setOf("panel","preadd","selection","cart_match")) {
                 val n=payload.getJSONObject("context").getInt("panelPages")
-                assertEquals(2,n)
+                if (visionOnly && stage in setOf("panel","preadd")) {
+                    assertEquals(1,n)
+                    val ctx=payload.getJSONObject("context")
+                    val controls=if (stage=="panel") ctx.getJSONArray("controls") else ctx.getJSONArray("selected")
+                    assertEquals(actualChoices.size,controls.length())
+                    actualChoices.forEachIndexed { i,word ->
+                        if (stage=="panel") {
+                            val control=controls.getJSONObject(i)
+                            assertTrue(control.getBoolean("selected"))
+                            assertEquals(i+1,control.getInt("id"))
+                            assertEquals(word,control.getString("label"))
+                        } else assertEquals(word,controls.getString(i))
+                    }
+                    assertEquals("frame52",payload.getJSONArray("crops").getString(1))
+                } else assertEquals(2,n)
                 assertEquals(n+if (stage=="cart_match") 2 else 1,payload.getJSONArray("crops").length())
                 if (stage=="panel" || stage=="preadd") assertTrue(finalCheck)
             }
@@ -1101,7 +1154,18 @@ class CompareHarnessTest {
                         .put("title",id { it.getString("text").contains("X201") })
                         .put("spec",id { it.getString("kind")=="arrow" })
                 }
-                "sku_view" -> {
+                "sku_view" -> if (visionOnly) {
+                    val ctx=payload.getJSONObject("context")
+                    assertEquals(1,ctx.getInt("visionPicker"))
+                    assertEquals(0,ctx.getJSONArray("options").length())
+                    assertEquals(if (size) "欧码 42" else "",ctx.getString("previousTap"))
+                    val action=if (!scrolled) "SCROLL" else if (!size) "PICK" else "READY"
+                    finalCheck=action=="READY"
+                    JSONObject().put("action",action).put("confirmed",true)
+                        .put("target",if (action=="PICK") "欧码 42" else "")
+                        .put("box",JSONArray(if (action=="PICK") listOf(140,400,360,470) else listOf(0,0,0,0)))
+                        .put("selected",if (finalCheck) JSONArray(actualChoices) else JSONArray())
+                } else {
                     if (scan) {
                         val ctx=payload.getJSONObject("context")
                         val pages=ctx.getInt("panelPages")
@@ -1526,6 +1590,43 @@ class CompareHarnessTest {
     private fun visualReplay(from:Store,to:Store)=Replay(from,to).apply {
         planner=true; cartVision=true; skuVision=true; detailPicker=true
         picker=true; anonymousSheet=true; qty=2; color=true; negotiate=true
+    }
+
+    @Test fun visionBothDirectionsReachCartOnceWithoutLocalVariantOrStockVeto()=runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=visualReplay(from,to).apply {
+                cartFlow=true; scan=true; ordinary=true; visionOnly=true; interruptFirstRead=true
+                specGap="鞋宽未标明"
+            }
+            val (run,h)=phone.harness("near")
+            h.confirm(run)
+            assertTrue(run.visionPicker)
+            try { h.execute(); fail("expect interrupted entry") }
+            catch (e:CompareHold) { assertEquals("test_pause",e.observation) }
+            assertTrue(run.replay!!.pickerPending)
+            run.revision+=2
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(listOf("scroll","欧码 42"),phone.pickerSteps)
+            assertEquals(1,phone.pickerReceipts.size)
+            assertEquals(1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertEquals(1,phone.calls.count { it=="preadd" })
+            assertTrue(run.record("done").getString("detail").contains(phone.specGap))
+        }
+    }
+
+    @Test fun visionAuditDoesNotGrantAWriteOnQuantityButtonOrImageDrift()=runBlocking {
+        for (change in listOf("count","checkout","pixels")) {
+            val phone=visualReplay(Store.JD,Store.TB).apply {
+                cartFlow=true; scan=true; ordinary=true; visionOnly=true; auditChange=change
+            }
+            val (run,h)=phone.harness()
+            h.confirm(run)
+            try { h.execute(); fail(change) }
+            catch (e:CompareHold) { assertEquals("复核后选择已变，未加购",e.hint) }
+            assertTrue(phone.permissions.isEmpty())
+            assertEquals(0,phone.adds)
+        }
     }
 
     @Test fun scanBothDirectionsIgnoresEarlyReadyAndStartsFreshAfterPicking() = runBlocking {

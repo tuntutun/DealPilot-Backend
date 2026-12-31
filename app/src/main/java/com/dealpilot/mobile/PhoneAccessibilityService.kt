@@ -252,7 +252,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         guard()
         if (!allowed(last) || current.selected!=last.selected || current.qty!=last.qty) return false
         compareTarget(site,last.window,arrow,"灰色规格箭头")
-        return dispatchCompareMark(arrow,guard,onDispatch)
+        return tapComparePoint(Box(arrow.x,arrow.y,arrow.x+1,arrow.y+1),guard,onDispatch)
     }
 
     /** Open only a cart row's title. Verification may read another frame, never send a second tap. */
@@ -283,7 +283,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         mask.row(fresh,last.width,last.height)
         mask.requireVisible(title,"购物车商品名称")
         mask.requireVisible(bound,"购物车商品名称")
-        return dispatchCompareMark(title,guard,onDispatch)
+        return tapComparePoint(Box(title.x,title.y,title.x+1,title.y+1),guard,onDispatch)
     }
 
     internal suspend fun checkCompareRow(site: Store, p: ComparePage, mark: CartMark, guard: ()->Unit,
@@ -326,14 +326,13 @@ class PhoneAccessibilityService : AccessibilityService() {
         val last=comparePage(site).page
         if (!safe(last) || last.selected!=p.selected) return false
         compareTarget(site,last.window,box,"商品勾选框")
-        return dispatchCompareMark(box,guard,onDispatch)
+        return tapComparePoint(Box(box.x,box.y,box.x+1,box.y+1),guard,onDispatch)
     }
 
-    /** Once Android accepts a search tap, observe the next page even if its callback is cancelled. */
-    internal suspend fun tapSearchPoint(point: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
-        require(point.width==1 && point.height==1)
+    /** Once Android accepts a tap, observe the next page even if its callback is cancelled. */
+    internal suspend fun tapComparePoint(point: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
         var accepted=false
-        dispatchCompareMark(point,guard) {
+        dispatchTap(point,guard) {
             accepted=true
             onDispatch()
         }
@@ -361,10 +360,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         } }
     }
 
-    private suspend fun dispatchCompareMark(arrow: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
+    private suspend fun dispatchTap(point: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
         guard()
-        val path=Path().apply { moveTo(arrow.x.toFloat(),arrow.y.toFloat()) }
-        return withTimeout(2000) { suspendCancellableCoroutine { continuation ->
+        require(point.width==1 && point.height==1)
+        val path=Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) }
+        return withTimeoutOrNull(2000) { suspendCancellableCoroutine<Boolean> { continuation ->
             val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,82)).build()
             val sent=dispatchGesture(gesture,object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
@@ -377,7 +377,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             // Screenshot and tree verification can outlast the expected-click timeout.
             // Register only after Android accepts this gesture on the service thread.
             if (sent) onDispatch() else if (continuation.isActive) continuation.resume(false)
-        } }
+        } } ?: false
     }
 
     // Only for a timed-out JD landing read. No partial tree, no display capture.
@@ -1063,20 +1063,13 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     /** Tap only that same close control again, bound by window, bounds and label. */
-    internal fun tapCoverClose(site: Store, layer: Int, close: CoverClose): Boolean {
-        val again=coverClose(site,layer) ?: return false
-        if (again!=close || close.window!=layer) return false
-        val w=windows.singleOrNull { it.id==layer } ?: return false
-        var hit:AccessibilityNodeInfo?=null
-        fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (depth>30 || hit!=null) return
-            val r=Rect().also { n.getBoundsInScreen(it) }
-            val label=listOfNotNull(n.text?.toString(),n.contentDescription?.toString()).firstOrNull { it.trim()==close.label }
-            if (label!=null && n.isClickable && Box(r.left,r.top,r.right,r.bottom)==close.box) hit=n
-            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it,depth+1) }
-        }
-        walk(w.root ?: return false,0)
-        return hit?.performAction(AccessibilityNodeInfo.ACTION_CLICK)==true
+    internal suspend fun tapCoverClose(site:Store,pageWindow:Int,layer:Int,close:CoverClose,guard:()->Unit,onDispatch:(Box)->Unit):Boolean {
+        if (close.window!=layer || coverClose(site,layer)!=close) return false
+        val point=Box(close.box.x,close.box.y,close.box.x+1,close.box.y+1)
+        val mask=compareMask(site,pageWindow)
+        if (!mask.pane.contains(point) || mask.layers.none { it.id==layer && it.sameApp && it.box.contains(point) } ||
+            mask.layers.any { it.id!=layer && it.box.overlaps(point) }) return false
+        return tapComparePoint(point,guard) { onDispatch(point) }
     }
 
     // Android rate-limits accessibility screenshots (about one per 333 ms).
@@ -1442,10 +1435,7 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser || !node.isClickable || !node.isCheckable ||
                     !CartIsolationGuard.checkbox(args.optString("native_intent"),node.isChecked,target?.opt("checked"),target?.optString("text").orEmpty()))
                     return receipt(false,false,"cart_checkbox_changed")
-                inputLeaseFailure(taskId)?.let { return it }
-                markDispatched(id)
-                val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                return receipt(result,result,if (result) null else "semantic_click_unavailable")
+                if (!boundTouch(node,expected,args)) return receipt(false,false,"cart_checkbox_changed")
             }
             inputLeaseFailure(taskId)?.let { return it }
             if (searchControl || searchLaunch) {
@@ -1456,27 +1446,23 @@ class PhoneAccessibilityService : AccessibilityService() {
                 if (searchControl && !refreshSearchTarget(kind, requireNotNull(target), rebound?.live))
                     return receipt(false, false, "input_target_changed")
             }
-            markDispatched(id)
             if (kind == "tap" && args.optBoolean("guided") && !args.has("visual_offer_close") && !args.has("visual_offer_control") && args.optString("native_intent") in setOf("OPEN_DISCOUNT_PANEL","OPEN_CART","OPEN_OFFER_SECTION","CLOSE_OFFER_VIEW","CLOSE_CART_SHEET","CLOSE_POPUP","RETURN_SEARCH_HOME")) {
                 val node = rebound?.live ?: return receipt(false,false,"guided_target_unavailable")
                 if (!node.refresh() || !node.isEnabled || !node.isVisibleToUser) return receipt(false,false,"guided_target_unavailable")
-                if (!args.optBoolean("visual_entry")) {
-                    val result = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    if (result && args.optString("native_intent") == "OPEN_CART")
-                        cartTransition.sent(taskId, expected.optString("packageName"),expected.optInt("windowId",-1),android.os.SystemClock.elapsedRealtime())
-                    return receipt(result,result,if (result) null else "semantic_click_unavailable")
+                if (!boundTouch(node,expected,args)) return receipt(false,false,"guided_target_unavailable")
+                if (args.optBoolean("visual_entry")) {
+                    val bounds = Rect().also { node.getBoundsInScreen(it) }
+                    val named = GuidedSurface.namedOfferChevron(node.text) || GuidedSurface.namedOfferChevron(node.contentDescription)
+                    val intent = args.optString("native_intent")
+                    val namedCart = GuidedSurface.namedCartControl(node.text) || GuidedSurface.namedCartControl(node.contentDescription)
+                    val w = expected.getInt("width")
+                    val h = expected.getInt("height")
+                    val offer = intent == "OPEN_DISCOUNT_PANEL" && named && bounds.left >= w*.7 && bounds.width() <= w*.10 && bounds.height() <= h*.06
+                    val cart = intent == "OPEN_CART" && namedCart && bounds.width() <= w*.29 && bounds.height() <= h*.10
+                    if (!(offer || cart) || node.isClickable) return receipt(false,false,"guided_target_unavailable")
                 }
-                val bounds = Rect().also { node.getBoundsInScreen(it) }
-                val named = GuidedSurface.namedOfferChevron(node.text) || GuidedSurface.namedOfferChevron(node.contentDescription)
-                val intent = args.optString("native_intent")
-                val namedCart = GuidedSurface.namedCartControl(node.text) || GuidedSurface.namedCartControl(node.contentDescription)
-                val w = expected.getInt("width")
-                val h = expected.getInt("height")
-                val offer = intent == "OPEN_DISCOUNT_PANEL" && named && bounds.left >= w*.7 && bounds.width() <= w*.10 && bounds.height() <= h*.06
-                val cart = intent == "OPEN_CART" && namedCart && bounds.width() <= w*.29 && bounds.height() <= h*.10
-                if (!(offer || cart) || node.isClickable || !bounds.contains(args.getInt("x"), args.getInt("y")))
-                    return receipt(false,false,"guided_target_unavailable")
             }
+            markDispatched(id)
             return when (kind) {
                 "open_app", "open_link" -> {
                     val packages = args.getJSONArray("packages")
@@ -1519,6 +1505,17 @@ class PhoneAccessibilityService : AccessibilityService() {
                 }
             }
         } finally { restoreControls() }
+    }
+
+    /** A gesture must land inside the same control that was checked, in the same foreground window. */
+    private fun boundTouch(node:AccessibilityNodeInfo,expected:JSONObject,args:JSONObject):Boolean {
+        val bounds=Rect().also { node.getBoundsInScreen(it) }
+        val x=args.optInt("x",-1)
+        val y=args.optInt("y",-1)
+        if (node.windowId!=expected.optInt("windowId",-1) || node.packageName?.toString()!=expected.optString("packageName") ||
+            node.isPassword || node.isEditable || !bounds.contains(x,y)) return false
+        val state=snapshot(live=emptyList())
+        return sameSurface(expected,state) && state.optBoolean("screenReady") && !pointCovered(state,x,y)
     }
 
     /** Refresh only the bound search control after the shared full-page read. */
@@ -1611,7 +1608,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             val current=snapshot();val x=(proposal.bounds[0]+proposal.bounds[2])/2;val y=(proposal.bounds[1]+proposal.bounds[3])/2
             val proof=ReadonlyOfferGuard.find(current,freshRows,proposal)
             if(!permitted(current) || !stable || proof!=original || lastGuidedFrame!=(task to proposal.frameRef) ||
-                !readonlyOfferSession.permits(task,proposal.frameRef,proposal.handoffId,id) || id in dispatched || pointCovered(current,x,y,true))
+                !readonlyOfferSession.permits(task,proposal.frameRef,proposal.handoffId,id) || id in dispatched || pointCovered(current,x,y,original.targetRef==null))
                 return receipt(false,false,"readonly_offer_image_changed")
             // Recheck the live tree without the snapshot node cap before input.
             if(CommerceControlPolicy.blockedControls(textsAt(applicationRoot(),x,y,saved.width.toLong()*saved.height)))
@@ -1628,10 +1625,6 @@ class PhoneAccessibilityService : AccessibilityService() {
             if(!readonlyOfferSession.consume(task,proposal.frameRef,proposal.handoffId,id))
                 return receipt(false,false,"readonly_offer_budget_exhausted")
             markDispatched(id);lastGuidedFrame=null
-            if(target?.live?.isClickable==true) {
-                val accepted=target.live.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                return receipt(accepted,accepted,if(accepted)null else "readonly_offer_click_unconfirmed")
-            }
             var sent=false
             val path=Path().apply { moveTo(x.toFloat(),y.toFloat()) }
             val accepted=withTimeoutOrNull(5000) { suspendCancellableCoroutine<Boolean> { continuation ->
@@ -2024,7 +2017,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         } finally { restoreControls() }
     }
 
-    /** A direct ACTION_CLICK on a verified node. No gesture can be issued by this path. */
+    /** Bind the original control and inspect the physical point again before dispatch. */
     private suspend fun boundCartTap(input: JSONObject, expected: JSONObject, taskId: String, adding: Boolean): JSONObject {
         val args = input.getJSONObject("args")
         val intent = if (adding) SelectedSkuCart.intent else "OPEN_CART"
@@ -2073,15 +2066,15 @@ class PhoneAccessibilityService : AccessibilityService() {
             inputLeaseFailure(taskId)?.let { return it }
             markDispatched(id)
             if (adding) { skuFrame = null; skuAddMode.clear() }
-            val accepted = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (accepted) {
+            var sent=false
+            val completed=dispatchTap(Box(x,y,x+1,y+1),{}) {
+                sent=true
                 if (adding) {
                     skuClick = SkuClick(taskId, args.getString("selected_sku_handoff"), pkg, before, now)
                     if (SelectedSku.from(expected)?.operation == "entry") skuAddMode.clicked(pkg,listOf("加入购物车"),now)
-                }
-                else cartTransition.sent(taskId, pkg, root.windowId, now)
+                } else cartTransition.sent(taskId, pkg, root.windowId, now)
             }
-            return receipt(accepted, accepted, if (accepted) null else "semantic_click_unavailable")
+            return receipt(completed,sent,if (completed) null else "gesture_not_confirmed")
         } finally { restoreControls() }
     }
 

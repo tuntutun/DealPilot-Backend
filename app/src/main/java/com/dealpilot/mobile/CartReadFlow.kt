@@ -45,6 +45,7 @@ internal class CartReadFlow(private val target:Store?=null) {
     }
     private var visit:Visit?=null
     var scanPanels=false
+    var visionPicker=false
     /** Admitted by the server (sheetActions=1); judge is set only for the source read. */
     var sheetActions=false
     var judge:(suspend (CartEvidence, List<String>) -> SheetStep)?=null

@@ -44,7 +44,7 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
     }
 
     // Taobao exposes semantic tabs whose lower edge can extend into
-    // the full-width Android navigation strip. No gesture is sent.
+    // the full-width Android navigation strip. Recheck the actual point separately.
     fun requireTaobaoTab(box:Box,field:String) {
         val blocked=layers.firstOrNull { layer ->
             val edge=layer.box
@@ -73,7 +73,7 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
         return layers.filterNot(::shortcut).toSet()==after.layers.filterNot(::shortcut).toSet()
     }
 
-    // A result opens via ACTION_CLICK on the verified card, never a gesture.
+    // A card tap is separately checked at the final physical point.
     // Require the middle and at least 90% of the whole card to be unobstructed.
     fun requireJdCard(box:Box,field:String) {
         val overlap=layers.filter { it.box.overlaps(box) }

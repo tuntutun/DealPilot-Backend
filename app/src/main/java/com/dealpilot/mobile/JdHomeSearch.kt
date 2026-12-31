@@ -261,6 +261,14 @@ internal object JdHomeSearch {
         return (l+r)/2 to bar.y
     }
 
+    // A rebound JD bar may expose an identical, clickable child and a separate
+    // feed wrapper. Use the same chip/camera exclusions for the final physical point.
+    fun permitsPoint(p:ComparePage,entry:JSONObject,point:Box):Boolean {
+        if (this.entry(p)!==entry || point.width!=1 || point.height!=1 || point.y!=entry.box().y) return false
+        val (left,right)=nativeGap(p,entry) ?: return false
+        return point.x in left until right
+    }
+
     private fun nativeGap(p:ComparePage, entry:JSONObject):Pair<Int,Int>? {
         val bar=entry.box()
         // Exclude structural wrappers and the full-width non-clickable hint. The hot-word

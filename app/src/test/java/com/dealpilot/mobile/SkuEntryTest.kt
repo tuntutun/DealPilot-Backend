@@ -195,9 +195,23 @@ class SkuEntryTest {
         }
     }
 
+    @Test fun expandOnlyIsNotProofThatAPhysicalTapWillOnlyOpenTheSheet() {
+        for (site in Store.entries) {
+            val p=item(site,expand=true)
+            assertEquals("plain",SkuEntry.probe(p).reason)
+            assertNull(SkuEntry.picker(p))
+            assertFalse("OPEN_ADD_PICKER" in SkuEntry.choices(p,false,false))
+            val allowed=p.forPicker(true)
+            val button=requireNotNull(SkuEntry.picker(allowed))
+            assertTrue(allowed.actionHit(ReadAction.PANEL,button)!!.gesture)
+            assertNotNull(p.rebind(allowed,button,ReadAction.PANEL,""))
+            assertNull(p.rebind(p,button,ReadAction.PANEL,""))
+        }
+    }
+
     @Test fun onlyLivePickerEvidencePermitsTheFirstAction() {
         for (site in listOf(Store.JD,Store.TB)) {
-            for (p in listOf(item(site,popup=true),item(site,expand=true),item(site,required=true))) {
+            for (p in listOf(item(site,popup=true),item(site,expand=true,popup=true),item(site,required=true))) {
                 val button=requireNotNull(SkuEntry.picker(p))
                 assertTrue("OPEN_ADD_PICKER" in SkuEntry.choices(p,false,false))
                 assertFalse("OPEN_ADD_PICKER" in SkuEntry.choices(p,true,false))

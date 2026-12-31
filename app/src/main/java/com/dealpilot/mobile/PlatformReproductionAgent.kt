@@ -130,8 +130,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
     suspend fun executeStep():String? {
         check(run.clock.onTarget && product.task==run.id && product.site==source)
         try {
-            // An interrupted ordinary add tap must be reconciled before any further dispatch.
-            if (run.replay?.pickerPending==true) engine.inspectPickerOutcome()
+            // A pending entry may have opened a WebView sheet. Re-read the
+            // current landing, never redispatch the entry or assume it added.
+            val inspectLanding=run.visionPicker && run.step==CompareStep.NEXT && run.visit.hasPanel &&
+                run.visit.detailSent && !run.visit.blocked && run.candidate!=null
+            if (run.replay?.pickerPending==true && !inspectLanding) engine.inspectPickerOutcome()
             run.refreshInterruptedPanel()
             if (run.platformPlan && run.step in setOf(CompareStep.SEARCH,CompareStep.COLLECT)) {
                 val loop=PlatformLoop(session)
@@ -240,7 +243,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             if (run.replay?.visual!=null && run.step in setOf(CompareStep.PANEL,CompareStep.RESTORE)) {
                 val current=ui.next(target)
                 val replay=requireNotNull(run.replay)
-                if (current.window==replay.window && ui.readPicker(target,current)?.panel==true) ui.back(target)
+                if (current.window==replay.window) {
+                    val live=ui.readPicker(target,current)
+                    val bound=if (run.visionPicker) live!=null && replay.visual?.chosen?.sameVisionContent(live)==true
+                        else live?.panel==true
+                    if (bound) ui.back(target)
+                }
             }
             log("candidate_result id="+run.candidate?.optInt("id")+" result=skip")
             pickerOrigin=null
@@ -658,6 +666,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             val sent=if (imageAdd!=null) ui.tapDetailAdd(target,fresh,imageAdd,onSent)
                 else ui.dispatchVisit(target,fresh,ReadAction.PANEL,requireNotNull(button),onSent)
             if (!sent) {
+                if (run.visionPicker && run.visit.panelSent) return FullPicker(session,engine).inspect(fresh)
                 if (run.visit.panelSent) pending("已请求展开规格，未确认结果")
                 page=session.resolveJdPopup(ui.next(target))
                 continue
@@ -713,6 +722,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             if (visit.panelSent && run.visualPicker && inspectPicker(session.detail,tag)) return
             throw CompareHold("请回到已打开的规格窗后继续","picker_changed")
         }
+        if (resuming && run.visionPicker && visit.hasPanel)
+            return FullPicker(session,engine).inspect(ui.next(target))
         val detail=if (!resuming) {
             var page=session.resolveJdPopup(ui.page(target))
             // Only leave a confirmed product when advancing to another candidate.
@@ -992,7 +1003,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             CandidateBinding.observedShop(route.detail,frame.words).orEmpty() else listing.shop
         val visible=if (listing.shop.isBlank() && shop.isNotBlank())
             (listOf(shop)+frame.words).distinct().take(32) else frame.words
-        val controls=JSONArray(frame.options.mapIndexed { i,c ->
+        val controls=if (run.visionPicker) {
+            if (frame.visionSelection.isEmpty()) PanelView.incomplete()
+            JSONArray(frame.visionSelection.mapIndexed { i,name ->
+                JSONObject().put("id",i+1).put("label",name).put("selected",true)
+            })
+        } else JSONArray(frame.options.mapIndexed { i,c ->
             JSONObject().put("id",i+1).put("label",c.label).put("selected",c.label in frame.evidence())
         })
         val context=JSONObject().put("source",product.evidence()).put("candidate",run.candidate)
@@ -1006,19 +1022,31 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             turn("panel",context,listOf(product.reference)+route.photos(frame).map(ui::encode),false)
         }
         val refreshed=ui.readPicker(target,ui.next(target))
-        if (refreshed==null || !frame.samePanel(refreshed)) throw CompareHold("已选规格变化，未确认加购")
-        // A changed selection is asked about again below; unrelated drift is not "not seen".
-        val changed=if (run.panelScan) !frame.sameChoice(refreshed) else !frame.sameView(refreshed)
-        if (run.panelScan && !changed && !frame.sameView(refreshed)) log("panel_drift ignored "+frame.drift(refreshed))
-        if (changed && !run.cartFlow) throw CompareHold("已选规格变化，未确认加购")
-        if (changed || decision==null || decision.readAgain) {
-            if (!retry || run.calls>=run.stageLimit("panel")) throw CompareHold("本件规格仍未核清，请核对后继续","panel_unresolved")
-            val latest=PickerRoute(route.detail,route.moves,refreshed.copy(
-                modelSelection=frame.modelSelection.takeUnless { changed },earlierSelections=frame.earlierSelections),
-                route.pages,route.revision)
-            replay.visual=latest
-            log("panel_recheck visual=true reason="+if (changed || decision==null) "scroll" else "incomplete")
-            return planVisual(latest,false)
+        if (run.visionPicker) {
+            // panel must use the same evidence as READY. Never graft an older
+            // selection onto a different frame or fall back to OCR options.
+            if (decision==null || refreshed==null || !frame.sameVisionContent(refreshed))
+                throw CompareHold("规格窗口已变化，请重新核对后继续","picker_changed")
+            if (decision.readAgain) {
+                if (!retry || run.calls>=run.stageLimit("panel"))
+                    throw CompareHold("本件规格仍未核清，请核对后继续","panel_unresolved")
+                return planVisual(route,false)
+            }
+        } else {
+            if (refreshed==null || !frame.samePanel(refreshed)) throw CompareHold("已选规格变化，未确认加购")
+            // A changed selection is asked about again below; unrelated drift is not "not seen".
+            val changed=if (run.panelScan) !frame.sameChoice(refreshed) else !frame.sameView(refreshed)
+            if (run.panelScan && !changed && !frame.sameView(refreshed)) log("panel_drift ignored "+frame.drift(refreshed))
+            if (changed && !run.cartFlow) throw CompareHold("已选规格变化，未确认加购")
+            if (changed || decision==null || decision.readAgain) {
+                if (!retry || run.calls>=run.stageLimit("panel")) throw CompareHold("本件规格仍未核清，请核对后继续","panel_unresolved")
+                val latest=PickerRoute(route.detail,route.moves,refreshed.copy(
+                    modelSelection=frame.modelSelection.takeUnless { changed },earlierSelections=frame.earlierSelections),
+                    route.pages,route.revision)
+                replay.visual=latest
+                log("panel_recheck visual=true reason="+if (changed || decision==null) "scroll" else "incomplete")
+                return planVisual(latest,false)
+            }
         }
         val item=decision.result
         if (item.optString("match")=="skip" || run.legacySpecConflict(product.specs,item.specs()))
@@ -1031,7 +1059,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             item.optString("item").keyText().length<2 || item.specs().isEmpty()) throw CompareHold("商品、店铺或规格未核对，请核对本件后继续","panel_unresolved")
         replay.plan=item
         replay.labels=if (run.cartFlow) item.specs() else route.labels.ifEmpty { item.specs() }
-        log("panel_result visual=true match="+item.optString("match")+" options="+route.labels.size)
+        log("panel_result visual=true match="+item.optString("match")+" options="+controls.length())
         status("正在核对 "+item.specs().joinToString(" "))
     }
 

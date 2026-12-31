@@ -2,24 +2,61 @@ package com.dealpilot.mobile
 
 import org.json.JSONObject
 
-internal data class ActionHit(val area: Box, val gesture: Boolean = false)
+/** Keep the full rectangle for occlusion checks, even when dispatching one point. */
+internal data class ActionHit(val area:Box,val gesture:Boolean)
+
+internal val ReadAction.isTap get()=when (this) {
+    ReadAction.TYPE,ReadAction.IME,ReadAction.FORWARD,ReadAction.BACKWARD -> false
+    else -> true
+}
+
+/** Refuse an unrelated control covering the intended button or a dangerous parent. */
+private fun ComparePage.interceptsTap(node:JSONObject,op:ReadAction,point:Box,other:JSONObject):Boolean {
+    if (other===node || !other.box().contains(point)) return false
+    val interactive=other.optBoolean("clickable") || other.optBoolean("editable") || !other.isNull("checked")
+    val dangerous=CommerceControlPolicy.blockedControls(listOf(label(other)))
+    if (descendant(node,other)) return interactive && dangerous
+    if (descendant(other,node)) {
+        if (op==ReadAction.SEARCH && pkg!=Store.JD.pkg && node.box()==other.box() &&
+            homeSearchNode(node) && homeSearchNode(other)) return false
+        if (!interactive && (label(other)==label(node) || op==ReadAction.PANEL &&
+                SkuEntry.isAdd(label(other)) && SkuEntry.addControl(this,node))) return false
+    }
+    return interactive || dangerous
+}
+
+/** The card itself was verified. A nested button inside it can still intercept a physical tap. */
+internal fun ComparePage.tapPoint(node:JSONObject,op:ReadAction,area:Box):Box? {
+    if (!op.isTap || protected || blocked || !state.optBoolean("screenReady")) return null
+    val box=node.box()
+    val candidates=if (op==ReadAction.DETAIL) listOf(area.y,area.top+area.height/3,area.top+area.height/4)
+        else listOf(area.y)
+    for (y in candidates) {
+        val point=Box(area.x,y,area.x+1,y+1)
+        if (!box.contains(point) || !area.contains(point) || !Box(0,0,width,height).contains(point)) continue
+        if (op==ReadAction.SEARCH && pkg==Store.JD.pkg)
+            return point.takeIf { JdHomeSearch.permitsPoint(this,node,it) }
+        if (nodes.none { interceptsTap(node,op,point,it) }) return point
+    }
+    return null
+}
 
 /** Called on the freshly rebound node. Never turn a missing JD search gap into a centre tap. */
 internal fun ComparePage.actionHit(op: ReadAction, node: JSONObject): ActionHit? {
     val box=node.box()
-    fun point(x: Int=box.x, y: Int=box.y, gesture: Boolean=false): ActionHit? {
+    if (box.width<=0 || box.height<=0) return null
+    fun point(x:Int=box.x,y:Int=box.y):ActionHit? {
         val pixel=Box(x,y,x+1,y+1)
-        return if (box.contains(pixel)) ActionHit(pixel,gesture) else null
+        return if (box.contains(pixel)) ActionHit(pixel,op.isTap) else null
     }
     if (op==ReadAction.FORWARD || op==ReadAction.BACKWARD) return point()
-    if (pkg!=Store.JD.pkg) return ActionHit(box)
-    return when (op) {
-        // HOME remains a semantic click. A gesture strip touching its edge does not cover its centre.
-        ReadAction.HOME -> point()
-        ReadAction.SEARCH -> jdEntryPoint(node)?.let { (x,y) -> point(x,y,true) }
-        ReadAction.SUBMIT -> if (node.optBoolean("clickable")) ActionHit(box) else point(gesture=true)
-        else -> ActionHit(box)
+    if (pkg==Store.JD.pkg) when (op) {
+        ReadAction.HOME -> return point()
+        ReadAction.SEARCH -> return jdEntryPoint(node)?.let { (x,y) -> point(x,y) }
+        ReadAction.SUBMIT -> if (!node.optBoolean("clickable")) return point()
+        else -> Unit
     }
+    return ActionHit(box,op.isTap)
 }
 
 /** A carousel refresh and a late scroll from the old app are not proof of a manual takeover. */

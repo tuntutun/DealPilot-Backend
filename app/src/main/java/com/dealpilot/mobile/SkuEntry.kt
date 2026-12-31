@@ -80,7 +80,7 @@ internal object SkuEntry {
     }
 
     data class Probe(val reason:String,val button:JSONObject?=null) {
-        val picker get()=button?.takeIf { reason in setOf("expand","popup","choice","required","visual") }
+        val picker get()=button?.takeIf { reason in setOf("popup","choice","required","visual") }
     }
     fun probe(p:ComparePage):Probe {
         if (!ready(p)) return Probe("unavailable")
@@ -94,7 +94,8 @@ internal object SkuEntry {
             button.optBoolean("selected") || !fits(p,button)) return Probe("unsafe")
         val end=minOf(button.box().top,CandidateBinding.productEnd(p.cells,p.height))
         val reason=when {
-            button.optBoolean("skuExpand") -> "expand"
+            // ACTION_EXPAND is not the default touch action. An expand-only button
+            // still needs plain-entry authorization and a possible-add receipt.
             button.optBoolean("skuPopup") -> "popup"
             button.optBoolean("skuChoice") -> "choice"
             !toolbar(p) -> "plain"
@@ -211,6 +212,7 @@ internal object SkuEntry {
 
     // A generic confirmation is a purchase-adjacent control. It is never
     // eligible on an unrelated modal or a sheet opened through "buy now".
-    fun confirm(p:ComparePage):Boolean = opened(p) && p.qty>0 && p.selected.isNotEmpty() &&
+    fun confirm(p:ComparePage,visionConfirmed:Boolean=false):Boolean = opened(p) && p.qty>0 &&
+        (visionConfirmed || p.selected.isNotEmpty()) &&
         p.cells.none { it.label in add || Regex("立即购买|确认购买|去购买|立即抢购|提交订单|同意|授权|领券").containsMatchIn(it.label) }
 }
