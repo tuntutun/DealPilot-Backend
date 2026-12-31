@@ -272,6 +272,11 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             return label(holder)
         return label(n)
     }
+    internal fun homeSearchNode(n:JSONObject)=globalSearch && clickable(n) &&
+        !n.optBoolean("password") && !unsafe.containsMatchIn(label(n)) &&
+        n.box().top<height*.25 && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") &&
+        SearchEntryGuard.shapeRefusal(state,n)==null
+
     private fun homeTab():JSONObject? {
         if (!SearchEntryGuard.hasNavigation(state) || sheet || protected || blocked || resultsHeader ||
             state.optBoolean("truncated") || ComparePopup.modal(this) || GuidedSurface.offerSurface(state)) return null
@@ -337,11 +342,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
                 n.box().top>height*.78 && (label(n).startsWith("首页") && label(n).contains("未选中") ||
                     n.optBoolean("selected") && label(n).startsWith("我的"))
             }) null
-        else nodes.filter { n ->
-            globalSearch && clickable(n) && !n.optBoolean("password") && !unsafe.containsMatchIn(label(n)) &&
-                n.box().top<height*.25 && homeLabel(n) in setOf("搜索栏","搜索框","搜索商品","搜索宝贝") &&
-                SearchEntryGuard.shapeRefusal(state,n)==null
-        }.let { found -> found.singleOrNull { n ->
+        else nodes.filter(::homeSearchNode).let { found -> found.singleOrNull { n ->
             found.none { outer -> outer !== n && descendant(n,outer) && outer.box()==n.box() }
         } }
         else -> nodes.filter { n ->

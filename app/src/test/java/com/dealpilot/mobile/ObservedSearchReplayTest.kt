@@ -156,7 +156,8 @@ class ObservedSearchReplayTest {
             val live=if (old.confirmedHome) JdHomeSearch.afterMain(tree,old.window) else tree
             val bound = requireNotNull(live.rebind(old, requireNotNull(n), op, q)) { "$screen cannot bind $op" }
             val hit = requireNotNull(live.actionHit(op, bound))
-            assertEquals(op == SEARCH || op == SUBMIT && !bound.optBoolean("clickable"), hit.gesture)
+            assertEquals(op == HOME || op == SEARCH || op == SUBMIT, hit.gesture)
+            if (hit.gesture) assertNotNull("No safe point for $op in $screen",live.tapPoint(bound,op,hit.area))
             assertTrue(bound.box().contains(hit.area))
             actions += op
             when (op) {

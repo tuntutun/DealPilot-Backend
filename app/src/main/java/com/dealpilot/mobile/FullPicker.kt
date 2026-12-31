@@ -113,7 +113,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         log("sku_reobserve current=true pages="+pages.size)
         delay(240)
         val fresh=read()
-        if (!old.sameChoice(fresh)) throw CompareHold("商品、已选项或件数有变化，未继续操作","picker_changed")
+        if (!old.sameChoice(fresh)) unbound(old.rebindMismatch(fresh) ?: "selection")
         val result=decide(pages.dropLast(1)+fresh,false)
         if (result.optString("action")=="REOBSERVE") unresolved()
         return fresh to result
@@ -135,7 +135,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             // Keep the dispatch receipt even when the callback times out. An
             // uncertain tap blocks replay but is not evidence of a selection.
             val sent=try {
-                ui.movePicker(target,move).also { move.dispatched=it }
+                ui.movePicker(target,move).also { if (move.dispatched!=true) move.dispatched=it }
             } finally {
                 if (move.dispatched!=false) {
                     moves+=move
@@ -147,13 +147,15 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 delay(680)
                 return
             }
+            if (move.dispatched==true)
+                throw CompareHold("选项点击结果尚未确认，未重复点击","picker_changed")
             log("sku_pick id=$id sent=false attempt="+(attempt+1))
             if (attempt>0 || !run.canReadPicker)
                 throw CompareHold("选项位置仍在变化，请核对后继续","picker_changed")
             delay(240)
             live=read()
-            if (!frame.sameProductAndCount(live) || frame.sku==null && !frame.sameChoice(live))
-                throw CompareHold("规格窗的商品或件数发生变化，未点击","picker_changed")
+            frame.rebindMismatch(live)?.let(::unbound)
+            if (frame.sku==null && !frame.sameChoice(live)) unbound("selection")
             // A fresh image and option table must independently name the same
             // label. The old index and coordinates are no longer meaningful.
             val (current,fresh)=observeVisible(listOf(live))
@@ -164,12 +166,31 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         throw CompareHold("选项位置仍在变化，请核对后继续","picker_changed")
     }
 
-    private suspend fun move(old:PickerFrame,action:PanelMotion):PickerFrame {
+    private fun unbound(reason:String):Nothing {
+        log("panel_scan rebind_failed=$reason")
+        throw CompareHold("未能核对原规格窗，请确认当前商品与件数后继续","picker_changed")
+    }
+
+    private suspend fun dispatch(old:PickerFrame,action:PanelMotion):Boolean {
         guard()
-        if (!ui.movePicker(target,PickerMove(old,null,motion=action))) {
+        progress.refusedForward=null
+        val motion=PickerMove(old,null,motion=action)
+        if (ui.movePicker(target,motion)) return true
+        if (motion.dispatched==true || run.imageMatch && motion.dispatched==null) {
+            rejectedSwipe=true
+            log("panel_scan dispatch_unconfirmed sent="+motion.dispatched)
+            throw CompareHold("未确认规格操作结果，未重复操作","panel_incomplete")
+        }
+        if (run.imageMatch && action.forward && action.expand==null)
+            progress.refusedForward=RefusedForward(old)
+        return false
+    }
+
+    private suspend fun move(old:PickerFrame,action:PanelMotion):PickerFrame {
+        if (!dispatch(old,action)) {
             val step=if (action.expand!=null) "expand" else if (action.forward) "forward" else "rewind"
             log("panel_scan incomplete=gesture_rejected step=$step")
-            if (target!=Store.JD || action.expand!=null) PanelView.incomplete()
+            if (action.expand!=null || target!=Store.JD && !(run.imageMatch && action.forward)) PanelView.incomplete()
             if (!action.forward) {
                 // Run 12-30 16:42: the sheet was already at its top; the rewind kept being refused and
                 // every resume held with 没看全. Read from what is visible; the model's end check
@@ -177,8 +198,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 delay(200)
                 val live=read()
                 guard()
-                if (!old.sameProductAndCount(live))
-                    throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
+                old.rebindMismatch(live)?.let(::unbound)
                 log("panel_scan rewind=skipped reason=gesture_rejected")
                 run.visit.picker?.rewindRefused=true
                 return live
@@ -192,12 +212,14 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             delay(320)
             val live=read()
             guard()
-            if (!old.sameProductAndCount(live))
-                throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
-            if (!old.sameScrollPosition(live)) PanelView.incomplete()
+            old.rebindMismatch(live)?.let(::unbound)
+            old.scrollRejection(live)?.let {
+                log("panel_scan retry=refused reason=$it")
+                PanelView.incomplete()
+            }
             log("panel_scan retry=forward attempt="+session.rescans)
-            status("京东 · 正在继续查看下方规格")
-            if (!ui.movePicker(target,PickerMove(live,null,motion=action.copy(alternate=!action.alternate))))
+            status(target.title+" · 正在继续查看下方规格")
+            if (!dispatch(live,action.copy(alternate=!action.alternate)))
                 PanelView.incomplete()
             rejectedSwipe=false
         }
@@ -207,10 +229,12 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
 
     // Give the live screen the first chance to supply a tap. A partial pass
     // cannot reject a candidate, authorize an add or supply earlier evidence.
-    private suspend fun resumeVisible(start:PickerFrame,forward:Boolean):PickerFrame {
+    private suspend fun resumeVisible(start:PickerFrame,fromCurrent:Boolean):PickerFrame {
         var live=start
         val fresh=mutableListOf(start)
+        val forward=fromCurrent || progress.resume(start,run.qty)
         log("sku_resume current=true forward=$forward")
+        if (fromCurrent && !run.canReadPicker) PanelView.incomplete()
         while (run.canReadPicker && live.viewport.fold()==null) {
             val (current,result)=observeVisible(fresh)
             live=current
@@ -219,13 +243,21 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 pick(live,result)
                 return read()
             }
-            if (!forward || result.optString("action")!="SCROLL" || fresh.size>=4 || !run.canReadPicker) break
-            val next=move(live,PanelMotion())
-            if (!live.sameProductAndCount(next) || !progress.consistent(next,run.qty)) {
-                progress.clear()
-                throw CompareHold("商品编号、件数或选中项有变化，请核对当前规格","picker_changed")
+            if (!forward || result.optString("action")!="SCROLL") break
+            if (fresh.size>=4 || !run.canReadPicker) {
+                if (fromCurrent) PanelView.incomplete()
+                break
             }
-            if (live.viewport.unmoved(next.viewport)) break
+            val next=move(live,PanelMotion())
+            live.rebindMismatch(next)?.let(::unbound)
+            if (!fromCurrent && !progress.consistent(next,run.qty)) {
+                progress.clear()
+                unbound("landmark")
+            }
+            if (live.viewport.unmoved(next.viewport)) {
+                if (fromCurrent) throw CompareHold("未确认下方规格已显示，请核对后继续","panel_incomplete")
+                break
+            }
             live=next
             fresh+=live
         }
@@ -233,6 +265,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
     }
 
     suspend fun inspect(detail:ComparePage) {
+        var opening=window==null
         var rewind=window!=null && picker?.rewindRefused!=true
         var initial=read()
         window=initial.page.window
@@ -242,11 +275,20 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         run.visit.picker=session
         log("sku_opened id=$id picker=true visual=true window="+initial.page.window)
         val scan=PanelScan<PickerFrame>({ it.viewport },::move,log,progress::atStart,{ session.rewindRefused })
-        if (target!=Store.JD) session.rescans=0
+        if (target!=Store.JD && !run.imageMatch) session.rescans=0
         while (true) {
-            if ((rewind || initial.viewport.canGoUp) && !session.rewindRefused && !progress.atStart(initial)) {
+            val refused=progress.refusedForward
+            // A new sheet can report scrollBackward before the first swipe.
+            // An unsent forward request also says nothing about our position.
+            // In either case let the fresh image direct the read before rewinding.
+            val fromCurrent=refused!=null || opening && run.imageMatch
+            opening=false
+            if (refused!=null || (rewind || initial.viewport.canGoUp) && !session.rewindRefused && !progress.atStart(initial)) {
+                refused?.mismatch(initial)?.let(::unbound)
+                progress.refusedForward=null
+                if (refused!=null) log("panel_scan resume=forward reason=not_dispatched")
                 val prior=moves.size
-                initial=resumeVisible(initial,progress.resume(initial,run.qty))
+                initial=resumeVisible(initial,fromCurrent)
                 if (moves.size!=prior) continue
             }
             var restartAtTop=false

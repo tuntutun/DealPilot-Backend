@@ -29,14 +29,32 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
     }
 }
 
+// Shared by both stores. A refused forward swipe grants only a fresh model
+// read in the same sheet. It is neither a top marker nor selection evidence.
+internal class RefusedForward(f:PickerFrame) {
+    private val identity=f.page.identity
+    private val sku=f.sku
+    private val counts=f.quantities()
+
+    fun mismatch(live:PickerFrame):String?=when {
+        live.page.identity!=identity -> "window"
+        !live.panel || live.page.protected || live.page.blocked || live.page.state.optBoolean("truncated") ||
+            !live.page.state.optBoolean("screenReady") -> "panel"
+        live.sku!=sku -> "sku"
+        counts.size>1 || counts!=live.quantities() -> "quantity"
+        else -> null
+    }
+}
+
 internal class JdPickerProgress {
     private data class Start(val identity:List<Any>,val sku:String,val quantity:Int,
                              val series:String?,val colors:String,val article:String?,val seriesY:Int?,val colorY:Int,
                              val firstRow:List<String>)
     private var start:Start?=null
     private var continued=false
+    var refusedForward:RefusedForward?=null
 
-    fun clear() { start=null }
+    fun clear() { start=null; refusedForward=null }
     private fun landmark(f:PickerFrame):Start? {
         val g=f.jd ?: return null
         if (!usable(f)) return null

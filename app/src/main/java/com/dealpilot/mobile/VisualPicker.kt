@@ -16,7 +16,7 @@ internal data class PickerFrame(
         sku==next.sku && unavailable==next.unavailable && footer?.label==next.footer?.label
     val selected get()=highlights.map { options[it].label }.sorted()
     fun evidence()=(earlierSelections+selected+listOfNotNull(modelSelection)).distinct()
-    private fun quantities()=counts+listOfNotNull(page.qty.takeIf { it>0 },jd?.quantity)
+    internal fun quantities()=counts+listOfNotNull(page.qty.takeIf { it>0 },jd?.quantity)
     // A WebView may only expose the quantity to the independent visual audit. Never
     // infer 1 from missing text, accept conflicting counts or lose a known count.
     fun acceptsQuantity(expected:Int)=expected>0 && quantities().all { it==expected }
@@ -28,9 +28,39 @@ internal data class PickerFrame(
         viewport.fold()?.label==next.viewport.fold()?.label
     // After a gesture the viewport can legitimately contain a different group. Only
     // a stable product and count can be rescanned; this never permits a click.
-    fun sameProductAndCount(next:PickerFrame):Boolean {
+    fun rebindMismatch(next:PickerFrame):String? {
         val qty=quantities()
-        return samePanel(next) && qty.size<=1 && qty==next.quantities()
+        return when {
+            page.identity!=next.page.identity -> "window"
+            !panel || !next.panel -> "panel"
+            sku!=next.sku -> "sku"
+            qty.size>1 || qty!=next.quantities() -> "quantity"
+            unavailable!=next.unavailable -> "stock"
+            footer?.label!=next.footer?.label -> "footer"
+            else -> null
+        }
+    }
+    fun sameProductAndCount(next:PickerFrame)=rebindMismatch(next)==null
+
+    // Navigation uses a fresh, bounded scroll track, never an old target coordinate.
+    // Keep sameView/sameScrollPosition for evidence, taps and add-to-cart checks.
+    fun scrollRejection(next:PickerFrame):String? {
+        rebindMismatch(next)?.let { return it }
+        if (next.page.protected || next.page.blocked || !next.page.state.optBoolean("screenReady"))
+            return "protected"
+        if (!viewport.sameScrollArea(next.viewport)) return "scroll_area"
+        if (viewport.fold()?.label!=next.viewport.fold()?.label) return "fold"
+        if (page.selected.sorted()!=next.page.selected.sorted() || selected!=next.selected) return "selection"
+        if (sameScrollPosition(next)) return null
+        if (sku==null && selected.isEmpty()) return "unbound"
+        // A stable product alone does not prove the user hasn't moved to another section.
+        val tolerance=maxOf(3,page.height/250)
+        val common=options.filter { a -> next.options.any { b ->
+            a.label==b.label && a.selected==b.selected && a.checked==b.checked &&
+                abs(a.x-b.x)<=tolerance && abs(a.y-b.y)<=tolerance
+        } }
+        return if (common.any { it.label in selected } || common.distinctBy { it.label }.size>=2)
+            null else "option_position"
     }
     /** A selection needs a SKU or highlight anchor. If neither is available,
      * retain all option labels for comparison, independently of OCR order. */
@@ -103,9 +133,9 @@ internal class PickerRoute(val detail:ComparePage,val moves:List<PickerMove>,val
 }
 
 internal object VisualPicker {
-    private val stockBanner=Regex("(?:该地区|当前地区|当前地址|所选(?:规格|商品)|当前(?:规格|商品))(?:暂时?|已)?(?:无货|缺货|库存不足|售罄|下架)")
-    private val stockAction=Regex("^(?:无货订购|到货后?通知|通知我|库存不足|已售罄|售罄|无货|缺货|暂时无货|已下架)$")
-    private val excluded=Regex("通知|无货|缺货|售罄|库存不足|下架|订购|购物|加车|返回|关闭|取消|收起|地址|运费|配送|数量|限购|赠品|服务|保障|安装|换新|更多|尺码表|选择尺码|说明|详情|店铺|首页|客服|推荐|适合|编号|价格|[¥￥]|已选|^[-+×＋－−]$")
+    private val stockBanner=Regex("(?:该|当前|所选|本)(?:地区|地址|规格|商品|款式|型号)(?:暂时?|已)?(?:无货|缺货|无库存|库存不足|售罄|售完|下架)")
+    private val stockAction=Regex("无货订购|到货后?通知|通知我|库存不足|已?售罄|已?售完|(?:暂时?)?无(?:货|库存)|缺货|已下架")
+    private val excluded=Regex("通知|无货|缺货|售罄|售完|无库存|库存不足|下架|订购|购物|加车|返回|关闭|取消|收起|地址|运费|配送|数量|限购|赠品|服务|保障|安装|换新|更多|尺码表|选择尺码|说明|详情|店铺|首页|客服|推荐|适合|编号|价格|[¥￥]|已选|^[-+×＋－−]$")
     private val serial=Regex("""(?:编号|商品编码|SKU)[：:\s]*([0-9]{6,20})""",RegexOption.IGNORE_CASE)
     private val privateText=Regex("www[.]|登录|密码|人脸识别|滑块|验证码",RegexOption.IGNORE_CASE)
     private val thumbnailToken=Regex("[A-Za-z0-9]{1,2}")
@@ -115,27 +145,54 @@ internal object VisualPicker {
         !p.protected && !p.blocked && !p.state.optBoolean("protectedShop") && !SkuEntry.directResult(p)
     fun body(p:ComparePage)=Box(0,p.height/4,p.width,p.height*86/100)
     fun area(p:ComparePage)=Box(0,p.height/10,p.width,p.height*96/100)
+
+    private fun controlTop(p:ComparePage,action:Cell)=p.nodes.asSequence()
+        .filter { it.optBoolean("clickable") && !it.optBoolean("verticalScroll") }
+        .map { it.box() }.filter {
+            it.top>=p.height*.68 && it.height<=p.height/6 && it.width>=p.width/6 &&
+                action.x in it.left until it.right && action.y in it.top until it.bottom
+        }.minOfOrNull { it.top }
+
+    // A text box can be much smaller than its fixed button. Prefer the
+    // containing control, reserving padding above an OCR-only caption. No
+    // distinct footer means we keep the conservative default swipe area.
+    private fun body(p:ComparePage,action:Cell?):Box {
+        val fallback=body(p)
+        if (action==null) return fallback
+        val native=controlTop(p,action)
+        val bottom=minOf(action.rect.top,native ?: (action.rect.top-p.height/72))
+        return fallback.copy(bottom=bottom).takeIf { it.height>=p.height/6 } ?: fallback
+    }
+
     fun frame(p:ComparePage,lines:List<Cell>,image:ByteArray,continuing:Boolean=false,pixel:(Int,Int)->Int):PickerFrame {
         val bounds=area(p)
         val rows=lines.filter { bounds.contains(it.rect) && it.rect.width>0 && it.rect.height>0 }.sortedBy { it.y }
         val h=p.height
         val w=p.width
-        val footer=rows.singleOrNull { it.y>h*.81 && SkuEntry.isAdd(it.label) }
+        val actions=rows.filter { it.y>h*.81 && (SkuEntry.isAdd(it.label) || it.label in setOf("确定","确认")) }
+        val action=actions.minByOrNull { it.rect.top }
+        val body=body(p,action)
+        val scroll=PanelView.scrollBounds(p,body)
+        val disabledBoxes=p.nodes.filter { !it.optBoolean("enabled",true) && (it.optBoolean("clickable") || p.label(it).isNotBlank()) }
+            .map { it.box() }
+        fun disabled(c:Cell)=disabledBoxes.any { c.x in it.left until it.right && c.y in it.top until it.bottom }
+        val footer=actions.singleOrNull { SkuEntry.isAdd(it.label) }?.takeUnless(::disabled)
         val headings=rows.filter { (ComparePage.heading.matches(it.label.replace(" ","")) ||
-            CartSku.specHeader.matches(it.label) || PickerEvidence.heading(it.label)) && it.y<h*.88 }
+            CartSku.specHeader.matches(it.label) || PickerEvidence.heading(it.label)) && it.rect.bottom<=body.bottom }
         val sku=rows.firstNotNullOfOrNull { serial.find(it.label)?.groupValues?.get(1) }
         val stop=rows.any { it.label.contains("加入购物车成功") || it.label.contains("已加入购物车") ||
             it.label in setOf("去结算","支付","确认购买","提交订单","去支付","同意并继续") }
-        // Badges on other colours and sizes are part of the model's image,
-        // never a veto on the selected item. A conflict triggers a fresh read.
+        // Clipped stock badges inside the list concern individual variants.
+        // Keep them in the image for the model, separate from global stock actions.
         val unavailable=rows.any { c ->
             val text=c.label.replace(" ","")
-            stockBanner.containsMatchIn(text) ||
-                c.y>h*.865 && stockAction.matches(text)
+            stockBanner.containsMatchIn(text) || stockAction.matches(text) && c.y>h*.81 &&
+                (action==null || c.rect.bottom>body.bottom || scroll!=null && c.rect.top>=scroll.bottom ||
+                    c.rect.width>=w/4 || c.selected || c.checked==true || text.contains("通知") ||
+                    text.contains("订购") || scroll==null && controlTop(p,c)!=null)
         }
         val panel=readable(p) && !stop && (SkuEntry.opened(p) ||
-            (headings.isNotEmpty() || sku!=null || continuing) && (footer!=null || unavailable ||
-                rows.any { it.y>h*.81 && it.label in setOf("确定","确认") }) &&
+            (headings.isNotEmpty() || sku!=null || continuing) && (action!=null || unavailable) &&
                 rows.none { it.y>h*.81 && GuidedSurface.namedCartControl(it.label) })
         val serviceTop=rows.firstOrNull { PickerEvidence.service(it.label) }?.rect?.top ?: h
         // JD's article grids contain OCR fragments from the thumbnail artwork
@@ -155,12 +212,12 @@ internal object VisualPicker {
         }
         val choices=landmarks.filter { it.rect.bottom<=serviceTop }.mapNotNull { raw ->
             val c=PickerEvidence.option(raw)
-            val eligible=c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
+            val eligible=body.contains(c.rect) && scroll?.contains(c.rect)!=false && c.rect.height<h*.08 && !disabled(c) &&
                 (headings.any { it.y<c.rect.top } || continuing && c.rect.top>h*.32 &&
                     (headings.isEmpty() || p.pkg==Store.JD.pkg && PickerEvidence.codes(c.label).isNotEmpty())) && c !in headings && c.label.length in 1..48 &&
-                safe(c.label) && !c.label.startsWith("展开") && !c.label.startsWith("查看") && !excluded.containsMatchIn(c.label) && !stockAction.matches(c.label) &&
+                safe(c.label) && !c.label.startsWith("展开") && !c.label.startsWith("查看") && !excluded.containsMatchIn(c.label.replace(" ","")) &&
                 c.label.any(Char::isLetterOrDigit) && rows.none { it!==raw && it.rect.overlaps(c.rect) &&
-                    (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label)) }
+                    (!ComparePage.safeText(it.label) || excluded.containsMatchIn(it.label.replace(" ",""))) }
             c.takeIf { eligible }
         }.take(60)
         // Compare chip emphasis across fresh frames, not advertisements or countdown pixels.
@@ -177,7 +234,7 @@ internal object VisualPicker {
         val counts=PickerEvidence.quantities(p,rows)
         return PickerFrame(p,image,landmarks.map { it.label }.filter(::safe).distinct().take(32),
             choices,footer,sku,unavailable,panel,highlights,
-            viewport=PanelView(p,body(p),landmarks,sku,pixel),group=PickerEvidence.group(rows,choices),
+            viewport=PanelView(p,body,landmarks,sku,pixel),group=PickerEvidence.group(rows,choices),
             jd=if (p.pkg==Store.JD.pkg) JdGroups.read(rows,choices,highlights,counts) else null,
             counts=counts)
     }

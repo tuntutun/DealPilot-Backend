@@ -356,8 +356,8 @@ internal object GuidedSurface {
         }
         if (kind == "tap" && intent in setOf("OPEN_OFFER_SECTION", "CLOSE_OFFER_VIEW")) return boundNavigationTarget && offerSurface(current) || visualOffer
         if (kind == "tap" && intent == "CLOSE_CART_SHEET") return boundNavigationTarget && canCapture(current)
-        // A shop popup's own close control, bound to the exact live node (Python found it
-        // under a poplayer/dialog body); the semantic click never reaches the popup's buttons.
+        // Only the popup’s own bound close control is eligible. The service rechecks
+        // the touch inside its current bounds and rejects covered points.
         if (kind == "tap" && intent == "CLOSE_POPUP") return boundNavigationTarget && popupClose(current)
         if (kind == "tap" && intent == "RETURN_SEARCH_HOME") return boundNavigationTarget && searchHomeTarget(current,searchControl)
         return (kind == "type_text" && intent == "TYPE_SEARCH") ||

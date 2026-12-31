@@ -34,7 +34,7 @@ class CompareOcclusionTest {
         assertEquals(27,home.box().bottom-gesture.box.top)
         assertTrue(layer.covers(home.box()))
         assertEquals(Box(128,2638,129,2639),hit.area)
-        assertFalse(hit.gesture)
+        assertTrue(hit.gesture)
         layer.requireVisible(hit.area,"京东首页按钮")
         for (source in CoverSource.entries) {
             val covered=layer.copy(layers=listOf(menu.copy(source=source,box=Box(64,2600,160,2670))))

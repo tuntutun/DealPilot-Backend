@@ -29,9 +29,8 @@ class JdOfferEntry067Test {
         assertTrue(target.getBoolean("clickable"))
         assertFalse(GuidedSurface.namedOfferChevron(target.getString("text")))
 
-        // PhoneAccessibilityService first binds this exact native node, then
-        // calls permits. Without visual_entry, the bound node uses ACTION_CLICK;
-        // the named-chevron pixel-tap fallback is not involved.
+        // The service binds the exact native control before simulating a tap.
+        // This bound entry does not require the visual-only chevron fallback.
         val rebound = nodes(detail()).filter { GuidedSurface.exactTarget(target, it) }
         assertEquals(1, rebound.size)
         assertEquals("n42", rebound.single().getString("ref"))

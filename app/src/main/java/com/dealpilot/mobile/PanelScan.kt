@@ -23,15 +23,20 @@ internal class PanelView(val page:ComparePage, val area:Box, cells:List<Cell>, v
         !it.label.contains('¥') && !it.label.contains('￥') && !timer.containsMatchIn(it.label) }
     private val marks=rows.distinctBy { Triple(it.label,it.x/8,it.y/8) }
     // Don't infer the panel's extent from the activity or the cart list behind it.
-    private val list=page.nodes.filter {
-        val r=it.box()
-        it.optBoolean("verticalScroll") && r.width>=area.width*.65 && r.height>=page.height/6 &&
-            r.top>=area.top-drift && r.bottom<=area.bottom+drift
-    }.maxByOrNull { it.box().height }
+    private val list=scrollList(page,area)
+    private val scrollArea=list?.box() ?: area
+    // This checks the physical swipe region, independent of badges and rotating copy.
+    fun sameScrollArea(other:PanelView):Boolean {
+        val a=scrollArea
+        val b=other.scrollArea
+        return page.identity==other.page.identity && (list==null)==(other.list==null) &&
+            abs(a.left-b.left)<=drift && abs(a.right-b.right)<=drift &&
+            abs(a.top-b.top)<=drift && abs(a.bottom-b.bottom)<=drift
+    }
     val canGoUp get()=list?.optBoolean("scrollBackward")==true
     fun canContinue(forward:Boolean)=list?.optBoolean(if (forward) "scrollForward" else "scrollBackward")==true
     fun track(alternate:Boolean):Box {
-        val b=list?.box() ?: area
+        val b=scrollArea
         val x=b.left+b.width*(if (alternate) 43 else 73)/100
         val end=b.bottom-b.height/10
         val distance=minOf(page.height/3,b.height*3/5)
@@ -86,6 +91,15 @@ internal class PanelView(val page:ComparePage, val area:Box, cells:List<Cell>, v
     fun rebindFold(c:Cell)=fold()?.takeIf { it.label==c.label && it.rect.overlaps(c.rect) &&
         abs(it.x-c.x)<=drift && abs(it.y-c.y)<=drift }
     companion object {
+        private fun scrollList(page:ComparePage,area:Box)=page.nodes.filter {
+            val r=it.box()
+            val tolerance=maxOf(3,page.height/250)
+            it.optBoolean("verticalScroll") && r.width>=area.width*.65 && r.height>=page.height/6 &&
+                r.left>=area.left && r.right<=area.right &&
+                r.top>=area.top-tolerance && r.bottom<=area.bottom+tolerance
+        }.maxByOrNull { it.box().height }
+        fun scrollBounds(page:ComparePage,area:Box)=scrollList(page,area)?.box()
+
         private val timer=Regex("""倒计时|\d{1,2}[:：]\d{2}[:：]\d{2}""")
         private val groupEnd=Regex("数量|地址|配送|服务|保障|优惠|运费|赠品|推荐|安装|换新|说明")
         private val explicit=Regex("规格|颜色|尺码|款式|型号|套餐|版本|容量|尺寸")

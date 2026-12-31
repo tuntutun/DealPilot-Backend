@@ -80,7 +80,7 @@ internal object SkuEntry {
     }
 
     data class Probe(val reason:String,val button:JSONObject?=null) {
-        val picker get()=button?.takeIf { reason in setOf("expand","popup","choice","required","visual") }
+        val picker get()=button?.takeIf { reason in setOf("popup","choice","required","visual") }
     }
     fun probe(p:ComparePage):Probe {
         if (!ready(p)) return Probe("unavailable")
@@ -94,7 +94,8 @@ internal object SkuEntry {
             button.optBoolean("selected") || !fits(p,button)) return Probe("unsafe")
         val end=minOf(button.box().top,CandidateBinding.productEnd(p.cells,p.height))
         val reason=when {
-            button.optBoolean("skuExpand") -> "expand"
+            // ACTION_EXPAND is not the default touch action. An expand-only button
+            // still needs plain-entry authorization and a possible-add receipt.
             button.optBoolean("skuPopup") -> "popup"
             button.optBoolean("skuChoice") -> "choice"
             !toolbar(p) -> "plain"

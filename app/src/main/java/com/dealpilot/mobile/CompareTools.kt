@@ -161,9 +161,18 @@ internal class CompareTools(
         trace("cover_action field=${cover.field} action=$action closable=${close!=null} layer=${cover.layer.id}")
         return when (action) {
             "READ_AROUND" -> { readAround+=p.window to cover.layer.id; CoverStep.READ_AROUND }
-            "CLOSE" -> if (close!=null && service.tapCoverClose(site,cover.layer.id,close)) {
-                delay(700); CoverStep.CLOSE
-            } else null
+            "CLOSE" -> {
+                close ?: return null
+                beforeInteraction()
+                ribbon.prepare(close.box)
+                val sent=try {
+                    service.tapCoverClose(site,p.window,cover.layer.id,close,check) { point ->
+                        expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
+                            close.box,window=close.window,tap=point))
+                    }
+                } finally { ribbon.finish() }
+                if (sent) { delay(700); CoverStep.CLOSE } else null
+            }
             "WAIT" -> { delay(900); CoverStep.WAIT }
             else -> CoverStep.ASK_USER
         }
@@ -427,7 +436,7 @@ internal class CompareTools(
                 !SkuEntry.safeImageTarget(current,fresh)) return false
             service.compareTarget(site,current.window,fresh.rect,"详情页加入购物车")
             var sent=false
-            service.tapSearchPoint(Box(fresh.x,fresh.y,fresh.x+1,fresh.y+1),check) {
+            service.tapComparePoint(Box(fresh.x,fresh.y,fresh.x+1,fresh.y+1),check) {
                 sent=true
                 accepted()
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,
@@ -451,7 +460,7 @@ internal class CompareTools(
         }
     }
 
-    private suspend fun movePanel(site:Store,view:PanelView,action:PanelMotion):Boolean {
+    private suspend fun movePanel(site:Store,view:PanelView,action:PanelMotion,onDispatch:()->Unit={}):Boolean {
         val p=view.page
         val fold=action.expand?.let { view.rebindFold(it) ?: return false }
         val box=fold?.rect ?: view.track(action.alternate)
@@ -467,19 +476,21 @@ internal class CompareTools(
             if (fold!=null) {
                 if (current.cells.any { it.rect.overlaps(box) &&
                     (ComparePage.unsafe.containsMatchIn(it.label) || it.checked!=null) }) return false
-                return service.tapSearchPoint(Box(box.x,box.y,box.x+1,box.y+1),check) {
+                return service.tapComparePoint(Box(box.x,box.y,box.x+1,box.y+1),check) {
+                    onDispatch()
                     expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,
                         SystemClock.elapsedRealtime()+1000,window=p.window))
                 }
             }
-            return swipePanel(site,p,box,action.forward)
+            return swipePanel(site,p,box,action.forward,onDispatch)
         } finally { ribbon.finish() }
     }
 
-    private suspend fun swipePanel(site:Store,p:ComparePage,track:Box,forward:Boolean):Boolean {
+    private suspend fun swipePanel(site:Store,p:ComparePage,track:Box,forward:Boolean,onDispatch:()->Unit={}):Boolean {
         val motion=CompareScroll(SystemClock.uptimeMillis(),forward,track.height,
             jdPicker=site==Store.JD && activePicker()==p.window)
         val sent=service.scrollPicker(track,forward,check) {
+            onDispatch()
             expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_SCROLLED,SystemClock.elapsedRealtime()+1100,
                 window=p.window,scroll=motion))
         }
@@ -495,7 +506,7 @@ internal class CompareTools(
         val old=move.before
         val p=page(site)
         fun refused(reason:String):Boolean {
-            if (move.motion!=null) trace("panel_motion rejected=$reason")
+            if (move.motion!=null) trace("panel_motion rejected=$reason sent="+move.dispatched)
             else if (submitQty==null && move.label!=null) trace("sku_option sent=false reason=$reason")
             return false
         }
@@ -504,10 +515,13 @@ internal class CompareTools(
         val verified=SystemClock.elapsedRealtime()
         if (submitQty==null && move.motion!=null) {
             if (move.label!=null) return refused("options")
-            val stable=if (move.motion.expand==null) old.sameScrollPosition(fresh)
-                else old.sameChoice(fresh) && old.viewport.samePlace(fresh.viewport)
-            if (!stable) return refused("position")
-            return movePanel(site,fresh.viewport,move.motion) || refused("dispatch")
+            if (move.motion.expand==null) {
+                old.scrollRejection(fresh)?.let { return refused(it) }
+            } else if (!old.sameChoice(fresh) || !old.viewport.samePlace(fresh.viewport)) {
+                return refused("expand_position")
+            }
+            val sent=movePanel(site,fresh.viewport,move.motion) { move.dispatched=true }
+            return sent || refused(if (move.dispatched==true) "callback" else "dispatch")
         }
         val target=when {
             submitQty!=null -> fresh.footer?.takeIf { old.sameButton(fresh,submitQty) }?.rect ?: return false
@@ -543,7 +557,7 @@ internal class CompareTools(
                 return swipePanel(site,p,target,true)
             }
             val point=Box(target.x,target.y,target.x+1,target.y+1)
-            return service.tapSearchPoint(point,check) {
+            return service.tapComparePoint(point,check) {
                 move.dispatched=true
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,now+800,window=p.window))
             } || refused("dispatch")
@@ -601,7 +615,7 @@ internal class CompareTools(
                 trace("visual_search blocked=expired")
                 return false
             }
-            return service.tapSearchPoint(bound.point,check) {
+            return service.tapComparePoint(bound.point,check) {
                 accepted()
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
                     box=bound.region,window=fresh.window,tap=bound.point))
@@ -836,7 +850,9 @@ internal class CompareTools(
             if (service.compareCovered(current.page.state,area)) return false
             val view = current.views[fresh.getString("ref")] ?: return false
             if (!view.refresh() || !view.isVisibleToUser || view.isPassword || view.packageName?.toString() != site.pkg ||
-                view.windowId != old.window || !view.isEnabled || view.isCheckable) return false
+                view.windowId != old.window || !view.isEnabled || view.isCheckable ||
+                hit.gesture && (fresh.optBoolean("clickable") && !view.isClickable ||
+                    view.isEditable!=fresh.optBoolean("editable"))) return false
             val b = android.graphics.Rect().also { view.getBoundsInScreen(it) }
             val text = listOfNotNull(view.text?.toString(),view.contentDescription?.toString()).distinct().joinToString(" ").take(300)
             val hint=op==ReadAction.TYPE && fresh.optBoolean("hintShown")
@@ -850,17 +866,18 @@ internal class CompareTools(
                     input.isPassword || !input.isVisibleToUser || !input.isEnabled || !input.isEditable ||
                     input.isShowingHintText || input.text?.toString()!=q) return false
             }
-            if (hit.gesture) {
-                check()
-                service.compareTarget(site,old.window,area,field)
-                val sent=service.tapSearchPoint(area,check) {
-                    accepted()
-                    expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
-                        target,window=old.window,tap=area))
-                }
-                trace("$op frame=${current.page.frame} window=${old.window} sent=$sent")
-                return sent
+            if (op==ReadAction.PANEL) {
+                if (!view.isClickable || view.isEditable || !current.captionStillBound(fresh)) return false
+                if (fresh.optBoolean("skuPopup") && !view.canOpenPopup()) return false
+                if (fresh.optBoolean("skuChoice") && view.actionList.none {
+                        it.id==AccessibilityNodeInfo.ACTION_CLICK && SkuEntry.opensOptions(it.label) }) return false
+                if (fresh.optBoolean("skuExpand") && view.actionList.none {
+                        it.id==AccessibilityNodeInfo.ACTION_EXPAND }) return false
             }
+            val point=if (hit.gesture) current.page.tapPoint(fresh,op,area) ?: run {
+                trace("$op blocked=no_safe_tap frame="+current.page.frame)
+                return false
+            } else null
             val action = when (op) {
                 ReadAction.IME -> {
                     val enter=AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
@@ -868,21 +885,10 @@ internal class CompareTools(
                         view.text?.toString()!=q || view.actionList.none { it.id==enter }) return false
                     enter
                 }
-                ReadAction.PANEL -> {
-                    if (!view.isClickable || view.isEditable || !current.captionStillBound(fresh)) return false
-                    if (fresh.optBoolean("skuPopup") && !view.canOpenPopup()) return false
-                    if (fresh.optBoolean("skuChoice") && view.actionList.none {
-                            it.id==AccessibilityNodeInfo.ACTION_CLICK && SkuEntry.opensOptions(it.label) }) return false
-                    if (fresh.optBoolean("skuExpand")) {
-                        if (view.actionList.none { it.id==AccessibilityNodeInfo.ACTION_EXPAND }) return false
-                        AccessibilityNodeInfo.ACTION_EXPAND
-                    } else AccessibilityNodeInfo.ACTION_CLICK
-                }
-                ReadAction.TYPE -> null // Shared editor dispatch below.
-                ReadAction.FOCUS -> AccessibilityNodeInfo.ACTION_FOCUS
+                ReadAction.TYPE -> null
                 ReadAction.FORWARD -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
                 ReadAction.BACKWARD -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                else -> AccessibilityNodeInfo.ACTION_CLICK
+                else -> null // tap, never performAction on a bound button
             }
             val event = when (op) {
                 ReadAction.TYPE -> AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
@@ -895,17 +901,24 @@ internal class CompareTools(
             service.compareTarget(site,old.window,area,field,op)
             if (event==AccessibilityEvent.TYPE_VIEW_SCROLLED)
                 motion=CompareScroll(SystemClock.uptimeMillis(),op==ReadAction.FORWARD)
-            expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
-                old.window,scroll=motion,cart=cartArrival.takeIf { op==ReadAction.CART },
-                home=site==Store.TB && op==ReadAction.HOME,
-                taobaoResults=site==Store.TB && motion!=null && q.isNotEmpty() && q==query() && old.resultsHeader))
-            val dispatched=if (action==null) view.setEditorText(q) else view.performAction(action)
-            // Commit before the animation wait. Cancellation cannot undo a dispatched tap.
-            if (dispatched) {
+            fun recordDispatch() {
+                expect(ExpectedEvent(site,event,SystemClock.elapsedRealtime()+800,target,q.takeIf { op==ReadAction.TYPE },
+                    old.window,tap=point,scroll=motion,cart=cartArrival.takeIf { op==ReadAction.CART },
+                    home=site==Store.TB && op==ReadAction.HOME,
+                    taobaoResults=site==Store.TB && motion!=null && q.isNotEmpty() && q==query() && old.resultsHeader))
                 if (op==ReadAction.HOME && site==Store.TB) homeRefresh?.begin(SystemClock.uptimeMillis())
                 accepted()
-            } else motion?.failedDispatch()
-            trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched")
+            }
+            val dispatched=if (point!=null) {
+                service.compareTarget(site,old.window,point,field)
+                if (service.compareCovered(current.page.state,point)) return false
+                service.tapComparePoint(point,check,::recordDispatch)
+            } else {
+                val sent=if (op==ReadAction.TYPE) view.setEditorText(q) else view.performAction(requireNotNull(action))
+                if (sent) recordDispatch() else motion?.failedDispatch()
+                sent
+            }
+            trace("$op frame=${current.page.frame} window=${old.window} sent=$dispatched gesture=${point!=null}")
             dispatched
         } finally { ribbon.finish() }
         // ObservedSearch waits for the next frame itself. Preserve the detail flow's timing.
@@ -1200,8 +1213,13 @@ internal class CompareTools(
                 service.compareStore()!=site) return false
             check()
             service.compareTarget(site,p.window,box,"加入购物车按钮")
-            expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,box,window=p.window))
-            view.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val point=p.tapPoint(button,ReadAction.PANEL,box) ?: return false
+            service.compareTarget(site,p.window,point,"加入购物车按钮")
+            service.tapComparePoint(point,check) {
+                expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,SystemClock.elapsedRealtime()+800,
+                    box,window=p.window,tap=point))
+                trace("add gesture sent=true")
+            }
         } catch (cover: CompareObstruction) {
             trace("add blocked "+cover.diagnostic())
             return false
