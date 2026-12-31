@@ -60,7 +60,15 @@ internal object ComparisonReviewAgent {
             val pair = pairs.optJSONObject(i) ?: return false
             if (pair.optString("verdict") != "equal" || pair.optString("evidence").isBlank()) return false
             left += pair.optString("source").trim()
-            right += pair.optString("target").trim()
+            // The mapping contract can bind one source dimension to two target labels.
+            val label=pair.optString("target").trim()
+            if (label in target.specs) right += label else {
+                // A plus sign may also be literal text on a single package label.
+                val parts=target.specs.flatMap { a -> target.specs.mapNotNull { b ->
+                    if (a!=b && "$a ＋ $b"==label) listOf(a,b) else null
+                } }.singleOrNull() ?: return false
+                right += parts
+            }
         }
         return left.sorted() == source.specs.sorted() && right == target.specs.toSet()
     }
@@ -79,11 +87,11 @@ internal object ComparisonReviewAgent {
             target.optBoolean("needsEvidence") || !bound(a,source) || !bound(b,target) ||
             (run.cartMode || target.has("origin")) && target.optString("origin") != "selected")
             return Verdict.UNCONFIRMED
-        if (target.optString("match") != "same" || !target.optBoolean("equivalent") ||
+        if (run.hasSpecGap() || target.optString("match") != "same" || !target.optBoolean("equivalent") ||
             target.optString("unit").ifBlank { run.unit } != run.unit ||
             a.target.qty != b.target.qty || a.target.qty != source.optInt("qty") ||
             (run.cartMode || target.has("qty")) && b.target.qty != target.optInt("qty") ||
-            CompareResult.conflicts(a.target.specs,b.target.specs)) return Verdict.DIFFERENT
+            run.legacySpecConflict(a.target.specs,b.target.specs)) return Verdict.DIFFERENT
         if (!mapped(a.target,b.target,target) ||
             run.secondOpinion?.let { it!=ReviewOpinion.CONSISTENT }==true) return Verdict.UNCONFIRMED
         return Verdict.EXACT
@@ -105,8 +113,8 @@ internal object ComparisonReviewAgent {
         val count = minOf(index + (if (candidate != null) 1 else 0),order.size)
         val left = order.size - count
         val item = panel
-        val reason = item?.takeIf { verdict == Verdict.EXACT }?.let { listOf(it.optString("reason"),it.optString("evidence"))
-            .filter(String::isNotBlank).joinToString(" · ") }.orEmpty()
+        val reason = if (verdict==Verdict.EXACT) item?.let { listOf(it.optString("reason"),it.optString("evidence"))
+            .filter(String::isNotBlank).joinToString(" · ") }.orEmpty() else specNotes().joinToString(" · ")
         val chosen = if (cartMode && item?.optString("origin") == "selected" &&
             item.optInt("qty") > 0 && item.optJSONArray("specs") != null)
             target.title+"已选 "+item.specs().joinToString(" ")+" "+item.optInt("qty")+

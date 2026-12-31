@@ -46,6 +46,44 @@ class PanelScanTest {
         assertEquals(listOf(false),moves)
     }
 
+    @Test fun refusedRewindReadsCurrentScreenEvenWhenOcrDrifts()=runBlocking {
+        val first=page(980)
+        val drifted=page(920)
+        var refused=false
+        var moves=0
+        val scan=PanelScan<PanelView>({ it },{ _,motion ->
+            moves++
+            assertFalse(motion.forward)
+            refused=true
+            drifted
+        },{},rewindRefused={ refused })
+        repeat(2) {
+            assertNull(scan.read(if (it==0) first else drifted,true) { batch ->
+                assertSame(drifted,batch.single())
+                false
+            })
+        }
+        assertEquals(1,moves)
+    }
+
+    @Test fun reobservedScreenSuppliesTheNextGestureAndLaterAuditPages()=runBlocking {
+        val first=page(1150)
+        val fresh=page(1150)
+        val last=page(830)
+        val scan=PanelScan<PanelView>({ it },{ current,motion ->
+            assertTrue(motion.forward)
+            assertNotSame(first,current)
+            last
+        },{})
+        val pass=scan.inspect(first,false) { pages ->
+            if (pages.size==1) fresh else {
+                assertSame(fresh,pages.first())
+                pages.last()
+            }
+        }
+        assertEquals(listOf(fresh,last),pass)
+    }
+
     @Test fun foldsRebindOnlyAtSpecHeadersAndDiscardOldScreens()=runBlocking {
         val first=page(1400)
         val folded=page(850,fold="展开全部")

@@ -100,7 +100,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         private set
     val allowPlainPicker get() = detailPicker && replay?.priceVerified==true && when (replay?.add) {
         "near" -> true
-        "same" -> candidate?.optString("match")=="same"
+        "same" -> candidate?.optString("match")=="same" && candidate?.optBoolean("needsEvidence")!=true
         else -> false
     }
     var skuVision=false
@@ -136,6 +136,11 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     private var pickerReads=0
     var groupChecks=false
         private set
+    // Only a negotiated comparison can rely on the cross-store visual verdict.
+    var imageMatch=false
+        private set
+    fun legacySpecConflict(left:List<String>,right:List<String>) =
+        !imageMatch && CompareResult.conflicts(left,right)
     val panelScan get() = cartFlow && pickerBudget==SCAN_READ_BUDGET
     val stockRecheck get()=pickerBudget>0
     var cartFlow=false
@@ -180,6 +185,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         pickerBudget=if (visualPicker && reply.optInt("pickerReadBudget")==budget) budget else 0
         cartFlow=pickerBudget>0 && reply.optInt("cartFlow")==1
         groupChecks=panelScan && reply.optInt("pickerGroups")==1
+        imageMatch=panelScan && reply.optInt("imageMatch")==1
         cartRead.scanPanels=panelScan
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
         cartRead.sheetActions=sheetActions
@@ -287,7 +293,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         val route=current.visual ?: return
         if (!panelScan || route.revision==revision || step !in setOf(CompareStep.PANEL,CompareStep.RESTORE) ||
             current.locked || written || current.pending.isNotEmpty() || current.pickerPending ||
-            visit.picker==null || !visit.panelSent) return
+            visit.picker==null || !visit.hasPanel) return
         current.visual=null
         current.plan=null
         current.labels=emptyList()

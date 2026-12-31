@@ -47,11 +47,12 @@ internal data class CompareReceipt(
                     .filter(String::isNotBlank).joinToString(" · ")
             }.orEmpty().ifBlank { finishNote }
             val details = buildList {
+                addAll(specNotes())
                 if (verdict==Verdict.MISSING && finishNote.isNotBlank() && finishNote!=item) add(finishNote)
                 if (!stopped && verdict==Verdict.EXACT) add("同款同规格、同数量，按两边购物车合计核算")
                 if (verdict==Verdict.DIFFERENT || verdict==Verdict.UNCONFIRMED) {
                     b.quote?.target?.let { add(target.title+" "+it.specs.joinToString(" ")+" × "+it.qty) }
-                    panel?.optString("reason")?.takeIf(String::isNotBlank)?.let { add(it) }
+                    panel?.optString("reason")?.takeIf { it.isNotBlank() && it !in this }?.let { add(it) }
                 }
                 secondOpinion?.takeUnless { it==ReviewOpinion.CONSISTENT }?.let { add(it.note) }
                 val times = listOfNotNull(a.time?.let { source.title+" "+it }, b.time?.let { target.title+" "+it })

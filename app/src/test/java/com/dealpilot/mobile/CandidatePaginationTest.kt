@@ -283,6 +283,105 @@ class CandidatePaginationTest {
     private fun CompareRun.collectPlan(vararg tools:String)=token().put("ok",true)
         .put("calls",calls+1).put("platformCalls",platformMemory.turns).put("assessment","COLLECT").put("plan",JSONArray(tools.toList()))
 
+    private fun visualRun(site:Store)=submitted(site).apply {
+        capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("platformPlan",1).put("platformCalls",0)
+            .put("skuVision",1).put("detailPicker",1).put("visualPicker",1).put("panelScan",1)
+            .put("pickerReadBudget",SCAN_READ_BUDGET).put("pickerReads",0).put("cartFlow",1).put("imageMatch",1))
+    }
+
+    @Test fun sparseFirstBatchGetsOneMoreScreenBeforeRankingEvenIfThePlannerStopsEarly()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) for (case in listOf("rank","planned","rejected")) {
+            val r=visualRun(site)
+            val results=Results(r.activeQuery)
+            var attempts=0
+            val phone=object:ComparePort by results {
+                override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
+                    assertEquals(ReadAction.FORWARD,op)
+                    attempts++
+                    return case!="rejected" && results.act(site,old,op,n,q)
+                }
+            }
+            var plans=0
+            val session=ComparisonSession(r,phone,{ _,request ->
+                assertEquals("platform",request.getString("stage"))
+                assertEquals(0,plans++)
+                if (case=="planned") r.collectPlan("SCROLL","READ_RESULTS","RANK") else r.collectPlan("RANK")
+            },{},{})
+            PlatformLoop(session).execute()
+            assertEquals(1,attempts)
+            assertEquals(if (case=="rejected") 2 else 4,r.cards.size)
+            assertEquals(1,r.platformMemory.scrolls)
+        }
+    }
+
+    @Test fun disputedLandingUsesReadOnlyReviewBeforeAnyDispatchAndAdoptsAnOpenPicker()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) for (surface in listOf("DETAIL","PICKER","UNKNOWN")) {
+            val r=visualRun(site)
+            r.step=CompareStep.NEXT
+            r.replay!!.reauthorize()
+            val listing=Listing("测试专营店","跑鞋 AB123-405",node("",20,320))
+            r.cards[listing.key]=Candidate(listing,byteArrayOf(1))
+            r.order=listOf(JSONObject().put("id",1).put("match","same"))
+            r.visit.accepted(ReadAction.DETAIL)
+            val actualPicker=surface=="PICKER"
+            var taps=0
+            var reads=0
+            var turns=0
+            var frame=0L
+            val phone=object:ComparePort by Results() {
+                override suspend fun next(store:Store)=screen(store,++frame,
+                    node(listing.title,40,320,720),node("尺码",50,855),node("加入购物车",350,1810,180,80,true),
+                    if (actualPicker) node("购买数量",50,1590) else node("购物车",210,1820,90,50),
+                    if (actualPicker) node("关闭规格",840,310) else node("券后价¥500 立即购买",650,1810,300,90))
+                override fun encode(bytes:ByteArray)="image"
+                override suspend fun entryProduct(site:Store,p:ComparePage):ProductRead {
+                    assertEquals("sheet",SkuEntry.probe(p).reason)
+                    val label=SkuEntry.toolbarAdd(p,p.cells,review=true)
+                    assertEquals(!actualPicker,label!=null)
+                    return ProductRead(byteArrayOf(2),listOf(listing.title),toolbar=label?.let { byteArrayOf(3) },addLabel=label)
+                }
+                override suspend fun tapDetailAdd(site:Store,old:ComparePage,label:Cell,accepted:()->Unit):Boolean {
+                    assertEquals(1,turns)
+                    assertEquals("DETAIL",surface)
+                    assertEquals("加入购物车",label.text)
+                    taps++
+                    accepted()
+                    return true
+                }
+                override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
+                    reads++
+                    throw CompareHold("picker reached")
+                }
+            }
+            val session=ComparisonSession(r,phone,{ _,request ->
+                assertEquals("sku_entry",request.getString("stage"))
+                val context=request.getJSONObject("context")
+                assertEquals("sheet",context.getString("entry"))
+                assertTrue(context.getBoolean("sheet") && context.getBoolean("detailPicker"))
+                assertFalse(context.getBoolean("inline") || context.getBoolean("sought"))
+                assertEquals(!actualPicker,context.getBoolean("toolbar"))
+                assertEquals(++turns,context.getInt("attempt"))
+                assertEquals(JSONArray(SkuEntry.reviewChoices(turns>1)).toString(),context.getJSONArray("choices").toString())
+                val unknown=surface=="UNKNOWN"
+                val result=JSONObject().put("verdict",if (unknown) "UNKNOWN" else "MATCH").put("surface",surface)
+                    .put("action",if (!unknown) "INSPECT" else if (turns==1) "REOBSERVE" else "SKIP")
+                JSONObject().put("calls",turns).put("result",result)
+            },{},{})
+            val agent=if (site==Store.JD) JdReproductionAgent(session) else TaobaoReproductionAgent(session)
+            try { agent.executeStep(); fail(surface) } catch (e:CompareHold) {
+                if (surface=="UNKNOWN") assertEquals("entry_unresolved",e.observation)
+                else assertEquals("picker reached",e.hint)
+            }
+            assertEquals(if (surface=="UNKNOWN") 2 else 1,turns)
+            assertEquals(if (surface=="DETAIL") 1 else 0,taps)
+            assertEquals(if (surface=="UNKNOWN") 0 else 1,reads)
+            assertEquals(surface=="DETAIL",r.visit.panelSent)
+            assertEquals(surface=="DETAIL",r.replay!!.pickerPending)
+            assertEquals(surface!="UNKNOWN",r.visit.hasPanel)
+            assertFalse(r.written)
+        }
+    }
+
     @Test fun e0ed172ca0TaobaoHandoffRebindsTheRefreshedJdFeedAndObservesSearchResults()=runBlocking {
         val r=planned(Store.JD).apply {
             platformPlan=true

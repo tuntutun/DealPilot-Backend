@@ -15,7 +15,6 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
     private var retryWindow=true
     private var rejectedSwipe=false
     private val article=PickerEvidence.article(requireNotNull(run.brief))
-    private val size=run.brief?.specs?.mapNotNull(JdGroups::sizeOf)?.distinct()?.singleOrNull()
     private val picker=run.visit.picker
     private val progress=picker?.progress ?: JdPickerProgress()
 
@@ -69,7 +68,8 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
     private suspend fun decide(pages:List<PickerFrame>,bottom:Boolean,conflict:Boolean=false):JSONObject {
         val f=pages.last()
         val context=JSONObject().put("id",id).put("visible",JSONArray(f.words))
-            .put("options",JSONArray(f.options.map { it.label })).put("picked",JSONArray(moves.mapNotNull { it.label }))
+            .put("options",JSONArray(f.options.map { it.label }))
+            .put("picked",JSONArray(moves.filter { it.dispatched==true }.mapNotNull { it.label }))
             .put("panelPages",pages.size).put("atBottom",bottom)
         val coverage=if (run.groupChecks && !bottom) PickerEvidence.complete(pages) else null
         if (coverage!=null) context.put("groupCount",coverage)
@@ -80,7 +80,10 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         if (conflict) context.put("stockConflict",true)
         status(target.title+" · "+if (bottom) "已到底，正在核对全部规格和库存" else
             "正在读第 "+pages.size+" 屏规格\n目标 "+goal)
-        val answer=run.observeCurrent(f.page) { model("sku_view",context,pages.map { ui.encode(it.crop) }) }
+        val answer=run.observeCurrent(f.page) {
+            val views=pages.map { ui.encode(it.crop) }
+            model("sku_view",context,if (run.imageMatch) listOf(requireNotNull(run.brief).reference)+views else views)
+        }
         guard()
         val result=answer ?: throw CompareHold("规格还在滚动，未使用旧截图","panel_moving")
         log("sku_view id=$id pages="+pages.size+" bottom=$bottom action="+result.optString("action"))
@@ -88,38 +91,77 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         log("sku_evidence options="+f.options.size+" selected="+f.selected.size+
             " count="+coverage+" end="+f.group.ended+" accepted="+result.optBoolean("groupVerified"))
         if (action=="OTHER") throw CompareHold("当前画面不是原规格窗，未继续操作","picker_changed")
-        if (article!=null) {
+        // Only a legacy stock answer needs the old article corroboration.
+        // With image matching the model evaluates both identity and stock.
+        if (bottom && !run.imageMatch && article!=null && action=="OUT") {
             val matched=PickerEvidence.series(pages,article)
-            // Resolve a visible source article before accepting any dependent size or stock.
-            val target=f.options.withIndex().singleOrNull { PickerEvidence.codes(it.value.label)==listOf(article) }
-            if ((action in setOf("PICK","READY","OUT") || result.optBoolean("articleConflict")) &&
-                matched==false && target!=null && article !in f.selected.flatMap { PickerEvidence.codes(it) }) {
-                return JSONObject().put("action","PICK").put("option",target.index+1)
-            }
-            if (action=="PICK") {
-                val choice=f.option(result.optInt("option"))?.label.orEmpty()
-                if (PickerEvidence.codes(choice).any { it!=article } || matched==false)
-                    throw CompareHold("目标款号尚未选中，未切换其他规格","article_unresolved")
-            }
-            if (action in setOf("READY","OUT") && (matched==false ||
-                    matched==null && (!run.groupChecks || result.optString("verifiedArticle")!=article)))
+            if (matched==false || matched==null && result.optString("verifiedArticle")!=article)
                 return JSONObject().put("action","REOBSERVE")
         }
         return result
+    }
+
+    // REOBSERVE is not permission to move. Re-read in place once, including
+    // when the provider's option table could not be validated. Bind every
+    // subsequent action to the last image actually inspected by the model.
+    private suspend fun observeVisible(pages:List<PickerFrame>):Pair<PickerFrame,JSONObject> {
+        val old=pages.last()
+        val first=decide(pages,false)
+        if (first.optString("action")!="REOBSERVE") return old to first
+        fun unresolved():Nothing=throw CompareHold("当前规格仍未看清，请核对后继续","picker_unresolved")
+        if (!run.canReadPicker) unresolved()
+        log("sku_reobserve current=true pages="+pages.size)
+        delay(240)
+        val fresh=read()
+        if (!old.sameChoice(fresh)) throw CompareHold("商品、已选项或件数有变化，未继续操作","picker_changed")
+        val result=decide(pages.dropLast(1)+fresh,false)
+        if (result.optString("action")=="REOBSERVE") unresolved()
+        return fresh to result
     }
 
     private suspend fun pick(frame:PickerFrame,answer:JSONObject) {
         val label=frame.option(answer.optInt("option"))?.label ?: PanelView.incomplete()
         if (moves.size>=6 || moves.any { it.label==label })
             throw CompareHold("选中状态未更新，未重复点击","picker_unchanged")
-        val move=PickerMove(frame,label)
         status("正在选择"+label+"，随后重新核对联动规格")
-        if (!ui.movePicker(target,move))
-            throw CompareHold("选项位置发生变化，未确认点击","picker_changed")
-        progress.clear()
-        moves+=move
-        log("sku_pick id=$id sent=true option="+answer.optInt("option"))
-        delay(680)
+        var live=frame
+        repeat(2) { attempt ->
+            guard()
+            val option=live.options.singleOrNull { it.label==label }
+                ?: throw CompareHold("当前规格选项不唯一，未点击","picker_changed")
+            if (option.selected || option.checked==true || live.page.chosen(label))
+                throw CompareHold("该规格已选中，未重复点击","picker_unchanged")
+            val move=PickerMove(live,label)
+            // Keep the dispatch receipt even when the callback times out. An
+            // uncertain tap blocks replay but is not evidence of a selection.
+            val sent=try {
+                ui.movePicker(target,move).also { move.dispatched=it }
+            } finally {
+                if (move.dispatched!=false) {
+                    moves+=move
+                    progress.clear()
+                }
+            }
+            if (sent) {
+                log("sku_pick id=$id sent=true attempt="+(attempt+1))
+                delay(680)
+                return
+            }
+            log("sku_pick id=$id sent=false attempt="+(attempt+1))
+            if (attempt>0 || !run.canReadPicker)
+                throw CompareHold("选项位置仍在变化，请核对后继续","picker_changed")
+            delay(240)
+            live=read()
+            if (!frame.sameProductAndCount(live) || frame.sku==null && !frame.sameChoice(live))
+                throw CompareHold("规格窗的商品或件数发生变化，未点击","picker_changed")
+            // A fresh image and option table must independently name the same
+            // label. The old index and coordinates are no longer meaningful.
+            val (current,fresh)=observeVisible(listOf(live))
+            live=current
+            if (fresh.optString("action")!="PICK" || live.option(fresh.optInt("option"))?.label!=label)
+                throw CompareHold("当前选项已变化，未重复点击","picker_changed")
+        }
+        throw CompareHold("选项位置仍在变化，请核对后继续","picker_changed")
     }
 
     private suspend fun move(old:PickerFrame,action:PanelMotion):PickerFrame {
@@ -163,31 +205,23 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         return read()
     }
 
-    // A partial pass can locate a visible size, never infer stock, skip a
-    // candidate or approve an add. Discard it before the full selection audit.
-    private suspend fun resumeSize(start:PickerFrame,code:String,wanted:String):PickerFrame {
+    // Give the live screen the first chance to supply a tap. A partial pass
+    // cannot reject a candidate, authorize an add or supply earlier evidence.
+    private suspend fun resumeVisible(start:PickerFrame,forward:Boolean):PickerFrame {
         var live=start
         val fresh=mutableListOf(start)
-        status("款号已核对，正在找 "+wanted+" 码")
-        log("sku_resume group=color verified=true")
-        while (progress.consistent(live,code,run.qty)) {
-            val group=requireNotNull(live.jd)
-            val candidate=group.sizes.singleOrNull { JdGroups.sizeOf(it)==wanted }
-            if (candidate!=null) {
-                log("sku_resume group=size selected="+(candidate==group.selectedSize))
-                if (candidate!=group.selectedSize && run.canReadPicker) {
-                    val result=decide(fresh,false)
-                    if (result.optString("action")=="PICK" && live.option(result.optInt("option"))?.label==candidate &&
-                        progress.consistent(live,code,run.qty)) {
-                        pick(live,result)
-                        return read()
-                    }
-                }
-                break
+        log("sku_resume current=true forward=$forward")
+        while (run.canReadPicker && live.viewport.fold()==null) {
+            val (current,result)=observeVisible(fresh)
+            live=current
+            fresh[fresh.lastIndex]=live
+            if (result.optString("action")=="PICK") {
+                pick(live,result)
+                return read()
             }
-            if (fresh.size>=4 || !run.canReadPicker) break
+            if (!forward || result.optString("action")!="SCROLL" || fresh.size>=4 || !run.canReadPicker) break
             val next=move(live,PanelMotion())
-            if (!live.samePanel(next) || !progress.consistent(next,code,run.qty)) {
+            if (!live.sameProductAndCount(next) || !progress.consistent(next,run.qty)) {
                 progress.clear()
                 throw CompareHold("商品编号、件数或选中项有变化，请核对当前规格","picker_changed")
             }
@@ -207,50 +241,52 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
         val session=picker ?: PickerSession(detail,initial.page.window,moves,progress)
         run.visit.picker=session
         log("sku_opened id=$id picker=true visual=true window="+initial.page.window)
-        val scan=PanelScan<PickerFrame>({ it.viewport },::move,log,progress::atStart)
-        val track=target==Store.JD && run.groupChecks && article!=null && size!=null
-        if (track && rewind && progress.resume(initial,article!!,run.qty))
-            initial=resumeSize(initial,article,size!!)
+        val scan=PanelScan<PickerFrame>({ it.viewport },::move,log,progress::atStart,{ session.rewindRefused })
         if (target!=Store.JD) session.rescans=0
         while (true) {
+            if ((rewind || initial.viewport.canGoUp) && !session.rewindRefused && !progress.atStart(initial)) {
+                val prior=moves.size
+                initial=resumeVisible(initial,progress.resume(initial,run.qty))
+                if (moves.size!=prior) continue
+            }
             var restartAtTop=false
             val seen=mutableListOf<String>()
             var accepted:List<PickerFrame>?=null
             var early:JSONObject?=null
             val before=moves.size
             val scanned=try {
-                scan.read(initial,rewind) { batch ->
+                scan.inspect(initial,rewind) { batch ->
                     if (batch.size==1) seen.clear()
-                    val f=batch.last()
+                    val (f,result)=observeVisible(batch)
                     if (target==Store.JD && batch.size==1) progress.rememberFirst(f)
                     f.jd?.let { g ->
                         log("sku_groups series="+(g.series!=null)+" article="+(g.article==article && article!=null)+
                             " sizes="+g.sizes.size+" sizeSelected="+(g.selectedSize!=null)+
                             " quantity="+(g.quantity==run.qty)+" services="+f.group.ended)
                     }
-                    val result=decide(batch,false)
                     when (result.optString("action")) {
                         "PICK" -> {
                             pick(f,result)
                             restartAtTop=batch.size>1
-                            false
+                            null
                         }
                         "READY" -> {
                             // groupVerified comes from the server only after the model's own end check
                             // (or the phone's group count) agrees with quantity, selection and no extras.
                             if (run.groupChecks && result.optBoolean("groupVerified") &&
                                 result.optInt("option")-1 in f.highlights) {
-                                log("sku_ready early pages="+batch.size+" counted="+(PickerEvidence.complete(batch)!=null))
-                                accepted=batch
+                                val current=batch.dropLast(1)+f
+                                log("sku_ready early pages="+current.size+" counted="+(PickerEvidence.complete(current)!=null))
+                                accepted=current
                                 early=result
-                                false
+                                null
                             } else {
                                 f.option(result.optInt("option"))?.let { seen+=it.label }
-                                true
+                                f
                             }
                         }
                         // Partial or off-variant stock evidence cannot skip this candidate.
-                        else -> true
+                        else -> f
                     }
                 }
             } catch (hold:CompareHold) {
@@ -305,8 +341,8 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                     throw CompareNext("$goal 当前无货或不可选")
                 }
                 "READY" -> {
-                    if (track && !JdGroups.verified(pages,article!!,size!!,run.qty))
-                        throw CompareHold("款号、尺码、件数或附加服务尚未核实，未加购","picker_conflict")
+                    if (!PickerEvidence.reviewable(pages,run.qty))
+                        throw CompareHold("件数或附加服务尚未核实，未加购","picker_conflict")
                     if (f.unavailable) throw CompareHold("库存提示有冲突，未加购","stock_unresolved")
                     val previous=(pages.dropLast(1).flatMap { it.evidence() }+seen).distinct()
                     val chosen=f.copy(modelSelection=f.option(result.optInt("option"))?.label,earlierSelections=previous)

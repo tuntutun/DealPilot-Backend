@@ -4,7 +4,7 @@ package com.dealpilot.mobile
 internal object PickerEvidence {
     // A whole informational line only. A variant containing the same words, a selection,
     // a checkable service or a new group is still evidence. Keep the original image for vision.
-    private val rotatingTip=Regex("""(?:破损包退换|破损包赔|(?:7|七|15|十五)天无理由退(?:货|换货)|(?:7|七)天价保|(?:倒计时)?\d{1,2}[:：]\d{2}[:：]\d{2})""")
+    private val rotatingTip=Regex("""(?:正品保证|售后无忧|破损包退换|破损包赔|(?:7|七|15|十五)天无理由退(?:货|换货)|(?:7|七)天价保|(?:倒计时)?\d{1,2}[:：]\d{2}[:：]\d{2})""")
     fun informational(c:Cell)=!c.selected && c.checked==null && rotatingTip.matches(c.label.replace(" ",""))
     private val countLabel=Regex("""(?:购买|商品)?数量[:：]?([1-9]\d{0,2})(?:件|双|个)?""")
     // Do not collapse contradictory counts to "unknown". A bare JD number only
@@ -71,6 +71,12 @@ internal object PickerEvidence {
             previous=g.labels
         }
         return total?.takeIf { it in 1..60 && covered.size==it && last.selected.any { s -> s.keyText() in covered } }
+    }
+
+    // READY hands the actual choices to the independent panel and pre-add
+    // audits. A source specification is not evidence of a target selection.
+    fun reviewable(pages:List<PickerFrame>,qty:Int)=pages.isNotEmpty() && pages.all {
+        it.panel && it.acceptsQuantity(qty) && !(it.group.ended && it.group.blocked)
     }
 
     // If the series selector is on screen, never follow a size instruction for a different series.

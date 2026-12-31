@@ -119,20 +119,60 @@ internal object SkuEntry {
             CandidateBinding.sameEntryProduct(old,p)
     }
 
+    // A heading and an add label may belong to either surface. Keep the
+    // original sheet classification until both the model and the live
+    // toolbar agree. A real picker must never grant a detail tap.
+    fun reviewSheet(p:ComparePage)=p.sheet && !p.inlineSpecs && ready(p)
+
+    // A small dismiss icon on the strip immediately above the toolbar
+    // (e.g. a promotion) is not by itself a picker control.
+    private fun pickerControl(p:ComparePage,c:Cell)=ComparePage.sheetControl(c) &&
+        !(c.label in setOf("关闭","×","✕","✖") && c.y>p.height*.8 && c.rect.width<p.width/8 &&
+            p.cells.any { isAdd(it.label) && it.rect.top>=c.rect.bottom })
+
+    private fun possibleDetail(p:ComparePage)=reviewSheet(p) && !p.explicitSheet && p.qty==0 &&
+        p.cells.none { pickerControl(p,it) }
+
+    fun imageEntry(p:ComparePage)=probe(p).reason=="missing" || possibleDetail(p)
+
+    fun safeImageTarget(p:ComparePage,label:Cell)=isAdd(label.label) && p.nodes.none { n ->
+        n.box().overlaps(label.rect) && (n.optBoolean("editable") || !n.isNull("checked") ||
+            n.optBoolean("clickable") && (!n.optBoolean("enabled") || n.optBoolean("selected")) ||
+            !isAdd(p.label(n)) && ComparePage.unsafe.containsMatchIn(p.label(n)))
+    }
+
+    fun reviewChoices(again:Boolean)=if (again) listOf("INSPECT","SKIP")
+        else listOf("INSPECT","REOBSERVE","SKIP")
+
+    fun reviewAction(requested:String,verdict:String,surface:String,toolbar:Boolean):String {
+        if (requested=="SKIP" && verdict=="DIFFERENT") return "SKIP"
+        if (requested!="INSPECT" || verdict!="MATCH") return "REOBSERVE"
+        return when {
+            surface=="DETAIL" && toolbar -> "OPEN_ADD_PICKER"
+            surface=="PICKER" && !toolbar -> "INSPECT"
+            else -> "REOBSERVE"
+        }
+    }
+
     // Only the add label itself is eligible. Never guess from colour, screen
     // percentages, a neighbouring Buy button, or a disabled accessible button.
-    fun toolbarAdd(p:ComparePage,lines:List<Cell>):Cell? {
-        if (probe(p).reason!="missing" || p.explicitSheet || p.sheet && !p.inlineSpecs) return null
+    fun toolbarAdd(p:ComparePage,lines:List<Cell>,review:Boolean=false):Cell? {
+        if (review) {
+            if (!possibleDetail(p) || lines.any { pickerControl(p,it) || forbidden(it.label) }) return null
+        } else if (probe(p).reason!="missing" || p.explicitSheet || p.sheet && !p.inlineSpecs) return null
         val footer=lines.filter { it.rect.top>=p.height*.75 && it.rect.bottom<=p.height*.985 }
         val add=footer.singleOrNull { isAdd(it.label) } ?: return null
         val r=add.rect
         if (r.width !in p.width/10..p.width*2/3 || r.height !in p.height/100..p.height/11 ||
             r.left<0 || r.right>p.width || (footer+p.cells).none { it.y>p.height*.75 &&
                 GuidedSurface.namedCartControl(it.label) && it.x<add.x }) return null
-        if (footer.any { it!==add && it.rect.overlaps(r) && !isAdd(it.label) } ||
-            p.nodes.any { n -> n.box().overlaps(r) && (n.optBoolean("editable") || !n.isNull("checked") ||
-                n.optBoolean("clickable") && !n.optBoolean("enabled") ||
-                !isAdd(p.label(n)) && ComparePage.unsafe.containsMatchIn(p.label(n))) }) return null
+        if (!safeImageTarget(p,add) || footer.any { it!==add && it.rect.overlaps(r) && !isAdd(it.label) }) return null
+        if (review) {
+            val row=(footer+p.cells).filter { kotlin.math.abs(it.y-add.y)<p.height/24 }
+            if (row.none { it.rect.right<=r.left && GuidedSurface.namedCartControl(it.label) } ||
+                row.none { it.rect.left>=r.right && it.label.endsWith("立即购买") } ||
+                p.cells.any { isAdd(it.label) && !it.rect.overlaps(r) }) return null
+        }
         return add
     }
 

@@ -19,6 +19,12 @@ class SkuEntryTest {
             node("购物车2",218,1810,102,95,true),node("加入购物车",398,1810,195,95,true),
             node("券后价¥500 立即购买",661,1810,319,95,true),extra)
 
+    @Test fun blankListingRequiresAnObservedUniqueMerchantForCartBinding() {
+        assertNull(CandidateBinding.observedShop(gallery(),listOf("店铺","客服")))
+        assertEquals("运动旗舰店",CandidateBinding.observedShop(item(Store.JD),listOf("运动旗舰店")))
+        assertNull(CandidateBinding.observedShop(item(Store.TB),listOf("不同旗舰店")))
+    }
+
     @Test fun jdGalleryIsNeitherAnOpenPickerNorEvidenceOfTheSelectedSize() {
         val p=gallery().forPicker(true)
         assertTrue(p.detail)
@@ -52,6 +58,31 @@ class SkuEntryTest {
             assertNull(SkuEntry.picker(p.forPicker(true)))
             assertNull(p.find(ReadAction.CART))
         }
+    }
+
+    @Test fun disputedGalleryNeedsOcrAddBetweenLiveCartAndBuyControls() {
+        val p=gallery(node("×",907,1710,66,42))
+        val stripped=CompareMask(Box(0,0,1000,2000),emptyList())
+        assertEquals("sheet",SkuEntry.probe(p).reason)
+        assertNull(SkuEntry.toolbarAdd(p,p.cells))
+        val add=requireNotNull(SkuEntry.toolbarAdd(p,p.cells,review=true))
+        assertEquals("加入购物车",add.label)
+        assertNull(CompareImages.toolbarBox(p,p.cells,stripped))
+        assertNotNull(CompareImages.toolbarBox(p,p.cells,stripped,add))
+        val blocked=stripped.copy(layers=listOf(CompareLayer(9,1,CoverSource.OTHER,add.rect)))
+        assertNull(CompareImages.toolbarBox(p,p.cells,blocked,add))
+        assertTrue(CompareImages.productBox(p,p.cells,reviewDetail=true).top<400)
+        assertNull(SkuEntry.toolbarAdd(p,p.cells-add,review=true))
+        assertNull(SkuEntry.toolbarAdd(p,p.cells+add,review=true))
+        for (label in listOf("关闭规格","关闭","已选 42.5","数量","确认","优选服务","支付")) {
+            val sheet=gallery(node(label,110,590))
+            assertNull(label,SkuEntry.toolbarAdd(sheet,sheet.cells,review=true))
+        }
+        assertEquals("REOBSERVE",SkuEntry.reviewAction("OPEN_ADD_PICKER","MATCH","DETAIL",true))
+        assertEquals("REOBSERVE",SkuEntry.reviewAction("INSPECT","UNKNOWN","DETAIL",true))
+        assertEquals("REOBSERVE",SkuEntry.reviewAction("INSPECT","MATCH","DETAIL",false))
+        assertEquals("REOBSERVE",SkuEntry.reviewAction("INSPECT","MATCH","PICKER",true))
+        assertEquals("REOBSERVE",SkuEntry.reviewAction("INSPECT","MATCH","",true))
     }
 
     @Test fun addTextAloneIsNotAReadAction() {

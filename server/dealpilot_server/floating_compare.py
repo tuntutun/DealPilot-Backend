@@ -133,6 +133,10 @@ class CompareSession:
         self.revision = 0
         self.count = self.platform_calls = 0
         self.panel_ready = None
+        self.panel_gap = ''
+        self.panel_missing = ''
+        self.image_match = False
+        self.source_crop = None
         self.picker_budget = self.picker_reads = 0
         self.cart_flow = 0
         self.plan_correction = None
@@ -159,6 +163,7 @@ class CompareSession:
         self.picker_budget = item.get('pickerReadBudget', 0)
         self.picker_reads = item.get('pickerReads', 0)
         self.cart_flow = item.get('cartFlow', 0)
+        self.image_match = item.get('imageMatch') is True
         self.instance = item['instance']
         self.retired = set(item.get('retired', []))
         self.origin, self.destination, self.mode = item['source'], item['target'], item['mode']
@@ -186,7 +191,7 @@ class CompareSession:
                           target=self.destination, mode=self.mode, observing=self.observing,
                           revision=self.revision, calls=self.count, platformCalls=self.platform_calls,
                           pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads, cartFlow=self.cart_flow,
-                          checkpoint=self.checkpoint,
+                          imageMatch=self.image_match, checkpoint=self.checkpoint,
                           # Keep the protocol-2 fields readable by an older worker on rollback.
                           remaining=self.deadline-end, side=self.deadline-end, idle=now-end,
                           onTarget=self.on_target, sourceLeft=self.deadline-end, targetLeft=self.deadline-end,
@@ -282,6 +287,9 @@ class CompareSession:
         scan = req.get('panelScan', 0)
         if type(scan) is not int or scan not in (0, 1) or scan and not flow:
             return denied('scope')
+        image_match = req.get('imageMatch', 0)
+        if type(image_match) is not int or image_match not in (0, 1) or image_match and not scan:
+            return denied('scope')
         if scan:
             picker_budget = SCAN_READ_BUDGET
         if mode == 'cartReplay':
@@ -312,6 +320,9 @@ class CompareSession:
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
         self.panel_ready = None
+        self.panel_gap = ''
+        self.panel_missing = ''
+        self.image_match = bool(image_match)
         self.picker_budget, self.picker_reads = picker_budget, 0
         self.cart_flow = flow
         self.plan_correction = self.panel_correction = self.rank_correction = None
@@ -376,6 +387,8 @@ class CompareSession:
             result.update(cartFlow=self.cart_flow)
         if self.picker_budget == SCAN_READ_BUDGET:
             result.update(panelScan=1, pickerGroups=1)
+            if self.image_match:
+                result.update(imageMatch=1)
         return result
 
     def _receipt(self):
@@ -447,6 +460,8 @@ class CompareSession:
         self.paused = self.retry_row = self.source_selection = None
         self.sheet_turns = self.row_turns = self.cover_turns = 0
         self.plan = self.audit = self.chosen = None
+        self.panel_ready = None
+        self.panel_gap = self.panel_missing = ''
         self.refined_article = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
         self.add, self.check = 'off', False
@@ -638,6 +653,10 @@ class CompareSession:
             if not isinstance(stage, str) or self.count >= self.stage_limit(stage) + extra:
                 return denied('budget')
             scan = self.picker_budget == SCAN_READ_BUDGET
+            # A capability is not permission. Only near-match tasks can compare across
+            # absent attributes, and never on an old client or non-scanning path.
+            image_match = scan and self.image_match
+            allow_gaps = image_match and self.add == 'near'
             pages = 0
             if isinstance(data, dict) and 'panelPages' in data:
                 pages = data['panelPages']
@@ -683,7 +702,8 @@ class CompareSession:
                                 not isinstance(s, str) or not 1 <= len(s) <= 120 or _UNSAFE_TITLE.search(s) for s in lines)):
                             return denied('scope')
                         allow_plain = self.add == 'near' or (
-                            self.add == 'same' and self.ranked[number]['match'] == 'same')
+                            self.add == 'same' and self.ranked[number]['match'] == 'same'
+                            and not self.ranked[number].get('needsEvidence'))
                         if stage == 'sku_view':
                             # A pause invalidates the prior sweep. Only resume reading
                             # that same open candidate, without another entry tap.
@@ -696,10 +716,11 @@ class CompareSession:
                                    for k in ('picked', 'options')):
                                 return denied('scope')
                             data, prompt, schema = compare_observe.picker(
-                                data, self.listings[number], store, self.source_selection)
+                                data, self.listings[number], store, self.source_selection, allow_gaps=allow_gaps)
                         else:
                             data, prompt, schema = compare_observe.entry(
-                                data, self.listings[number], store, allow_plain=allow_plain, add_only=scan)
+                                data, self.listings[number], store, allow_plain=allow_plain, add_only=scan,
+                                image_match=image_match)
                 except (ValueError, TypeError, KeyError):
                     return denied('scope')
             identity = stage == 'page_identity'
@@ -791,6 +812,9 @@ class CompareSession:
                     return denied('selection')
                 if stage == 'cart_match' and data.get('source') != self.source_selection:
                     return denied('selection')
+                if image_match and stage == 'cart_match':
+                    self.checked_cart = None
+                    data = dict(data, plan=self.plan)
                 count = (2 if stage == 'selection' else 3) + int(has_detail)
                 if stage == 'selection' and self.observing:
                     anchor = tuple(data.get(k) for k in ('title', 'shop', 'rowSpec', 'qty'))
@@ -872,16 +896,28 @@ class CompareSession:
                 count = 2
             if pages:
                 count += pages - 1
+            # A single immutable source row precedes the current target sweep.
+            # It is never part of the actionable options or the panel page count.
+            reference = image_match and stage == 'sku_view'
+            if reference:
+                count += 1
             if not isinstance(req['crops'], list) or len(req['crops']) != count:
                 return denied('images')
+            if image_match and stage in ('sku_view', 'panel', 'preadd', 'cart_match', 'rank'):
+                first = req['crops'][0]
+                if (not isinstance(first, str) or len(first) > 1600000
+                        or hashlib.sha256(first.encode()).digest() != self.source_crop):
+                    return denied('images')
             if scan and stage in ('sku_entry', 'sku_view', 'page_identity'):
                 if stage == 'sku_view' and self.plan:
                     self.plan = self.chosen = self.checked_cart = self.audit = None
                 self.panel_ready = None
+                self.panel_gap = ''
+                self.panel_missing = ''
             if pages and stage in ('sku_view', 'panel', 'preadd'):
                 # The last viewport is refreshed before approval. Earlier screenshots
                 # must belong to the same completed pass, candidate and revision.
-                prefix = req['crops'][0 if stage == 'sku_view' else 1:-1]
+                prefix = req['crops'][0 if stage == 'sku_view' and not reference else 1:-1]
                 if any(not isinstance(raw, str) or len(raw) > 1600000 for raw in prefix):
                     return denied('images')
                 number = data['id'] if stage == 'sku_view' else (
@@ -914,13 +950,18 @@ class CompareSession:
             from dealpilot_algorithm.floating_compare import CartReadError, model_contract, validate
             if not navigating and not platform and not identity and not observe:
                 if mapped and stage in ('panel', 'preadd', 'cart_match'):
-                    prompt, schema = cart_selection.match_contract(stage, data['source'])
+                    prompt, schema = cart_selection.match_contract(
+                        stage, data['source'], image_match=image_match, allow_gaps=allow_gaps)
                 else:
                     prompt, schema = model_contract(stage, mapped)
                 if mapped:
                     prompt += platform_instruction(stage, site)
                     if stage != 'selection' and data['source'].get('styleConfirmed') is True:
                         prompt = cart_selection.match_prompt(prompt)
+                    if image_match and stage in ('rank', 'panel', 'preadd', 'cart_match'):
+                        prompt += (' 由你根据图片、规格表、实物、型号和选中证据判断是否同型号、同规格。'
+                                   '不同写法、别名、尺码体系或单位有依据可等价，数字相同也可能含义不同。'
+                                   '不同型号或明确冲突不能标同款。按图判断，不能只看文字是否相同。')
             if planning:
                 prompt, schema, choices = observation_contract(stage, prompt, schema, allow_read)
                 if check_occlusion:
@@ -935,9 +976,11 @@ class CompareSession:
                 prompt, schema = cart_selection.contract(prompt, schema, assess_style=checkout_bound)
             if checkout_bound:
                 prompt, schema = compare_observe.checkout_contract(prompt, schema)
-            check_specs = self.cart_flow and stage in ('selection', 'sku_view', 'preadd')
+            missing = ''
+            check_specs = self.cart_flow and (stage in ('selection', 'sku_view', 'preadd')
+                                               or allow_gaps and stage in ('panel', 'cart_match'))
             if check_specs:
-                prompt, schema = compare_observe.required_specs(stage, prompt, schema)
+                prompt, schema = compare_observe.required_specs(stage, prompt, schema, allow_gaps=allow_gaps)
             if (stage == 'preadd' and self.preadd_retry
                     and self.preadd_retry[:2] == (self.revision, data.get('candidate'))):
                 prompt += (' 上一次复核输出不符合格式（字段 %s），未被采用。规格窗和已选项未变，'
@@ -963,9 +1006,14 @@ class CompareSession:
                            '主图上印的文字（如“升级耐高温”“可沸水清洗”）与标题一样可作为款式和规格依据。'
                            '多个候选都可能是同款时，rank 按可信度排列：品牌官方旗舰店、京东自营或天猫官方店优先，'
                            '其次是有销量的店铺；无销量、店名不明或第三方小店即使主图相同也排在后面，并标 needsEvidence=true。')
+                if image_match:
+                    prompt += (' 列表封面展示的颜色、款号或尺码不一定是链接内唯一选项。'
+                               '同系列且其他规格可能在详情可选时保留为 near、needsEvidence=true。'
+                               '根据证据给出最终排序，不能仅因展示款不同就跳过整条链接。')
             if pages:
                 prompt = compare_observe.panel_pages(prompt, stage, pages,
-                                                     'groupCount' in data or data.get('endCheck') is True)
+                                                     'groupCount' in data or data.get('endCheck') is True,
+                                                     reference=reference)
             with tempfile.TemporaryDirectory(dir=self.directory, prefix='product-') as folder:
                 paths = []
                 for i, raw in enumerate(req['crops']):
@@ -1053,16 +1101,19 @@ class CompareSession:
                             output = json.loads(response['content'])
                             if check_specs:
                                 missing = compare_observe.missing_spec(output)
-                                if missing:
+                                if missing and not allow_gaps:
                                     return dict(receipt, result=dict(action='MISSING', missingSpec=missing))
                             value = compare_observe.validate(
                                 stage, data, output,
-                                allow_plain=stage == 'sku_entry' and allow_plain)
+                                allow_plain=stage == 'sku_entry' and allow_plain, image_match=image_match,
+                                allow_gaps=allow_gaps)
                         except (KeyError, TypeError, ValueError):
                             return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
                         if (scan and stage == 'sku_view' and value['action'] == 'READY'
                                 and (data['atBottom'] or value.get('groupVerified') is True)):
                             self.panel_ready = proof
+                            self.panel_missing = missing
+                            self.panel_gap = cart_selection.spec_gap(missing, value.get('specGap'))
                         return dict(receipt, result=value)
                     result, issue, output = None, 'provider', None
                     try:
@@ -1082,7 +1133,7 @@ class CompareSession:
                                                 result=dict(sheetAction=step, sheetReason=why))
                             if check_specs:
                                 missing = compare_observe.missing_spec(output)
-                                if missing:
+                                if missing and not allow_gaps:
                                     response = dict(self._receipt(), requestId=key, providerMs=provider_ms,
                                                     issue='missing_spec', missingSpec=missing)
                                     if stage == 'selection':
@@ -1125,6 +1176,16 @@ class CompareSession:
                             if selecting and self.observing:
                                 result = cart_selection.validate_selection(
                                     output, data, action if planning else None, assess_style=checkout_bound)
+                                if missing:
+                                    result['specGap'] = cart_selection.spec_gap(missing)
+                            elif image_match and stage == 'rank':
+                                result = cart_selection.validate_image_rank(output, data)
+                            elif image_match and stage in ('panel', 'preadd', 'cart_match'):
+                                gap = cart_selection.spec_gap(missing, data['source'].get('specGap'),
+                                                              self.panel_gap, (self.plan or {}).get('specGap'))
+                                result = cart_selection.validate_image_match(
+                                    stage, output, data, allow_gaps=allow_gaps, gap=gap,
+                                    source_missing=bool(missing or data['source'].get('specGap') or self.panel_missing))
                             elif mapped and stage in ('panel', 'preadd', 'cart_match'):
                                 result = cart_selection.validate_match(stage, output, data)
                             else:
@@ -1190,13 +1251,16 @@ class CompareSession:
                         if self.cart_mode:
                             result['query'] = cart_selection.product_query(result['query'], result)
                             self.source_selection = result
+                            if image_match:
+                                self.source_crop = hashlib.sha256(req['crops'][0].encode()).digest()
                             if self.instance:
                                 self.checkpoint.update(selection_summary(result))
                                 self._save()
                     elif stage == 'rank':
                         # Do not issue any IDs from the discarded list. Preserve the source,
                         # platform turn counter and the original task-wide call limits.
-                        if (refine and result['items'] and all(r['match'] == 'near' for r in result['items'])
+                        retryable = {'near', 'skip'} if image_match else {'near'}
+                        if (refine and result['items'] and all(r['match'] in retryable for r in result['items'])
                                 and self.platform_calls < compare_platform.MAX_TURNS - 1
                                 and self.count + 1 < self.stage_limit('rank')):
                             self.refined_article = refine
@@ -1208,10 +1272,15 @@ class CompareSession:
                     elif self.replay and stage == 'panel' and result['match'] != 'skip':
                         if not result['shop'].strip():
                             result['shop'] = data['shop']
+                        if missing and not result.get('needsEvidence'):
+                            self.panel_missing = missing
                         self.plan, self.chosen = result, data['candidate']['id']
                     elif self.replay and stage == 'cart_match':
                         self.checked_cart = result if result['match'] != 'skip' else None
                     elif self.replay and stage == 'preadd':
+                        if result.get('specGap') and result['confirmed']:
+                            self.panel_gap = result['specGap']
+                            self.panel_missing = missing or self.panel_missing
                         if check_specs and already:
                             result = dict(result, alreadyInCart=True)
                         else:

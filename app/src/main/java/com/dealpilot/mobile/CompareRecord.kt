@@ -76,11 +76,33 @@ internal fun CompareRun.checkpoint(): JSONObject {
     return payload
 }
 
+// Use only the model's explicit correspondence. Missing attributes and different values
+// must survive the transition from the picker to the final, shorter cart summary.
+private fun CompareRun.specReports() = listOfNotNull(selection,replay?.plan,panel)
+
+internal fun CompareRun.hasSpecGap() = specReports().any { it.optString("specGap").isNotBlank() }
+
+internal fun CompareRun.specNotes(): List<String> = buildList {
+    for (report in specReports()) {
+        report.optString("specGap").trim().takeIf(String::isNotEmpty)?.let { add(it) }
+    }
+    for (report in listOfNotNull(panel,replay?.plan)) {
+        val pairs=report.optJSONArray("dimensions") ?: continue
+        for (i in 0 until pairs.length()) {
+            val pair=pairs.optJSONObject(i) ?: continue
+            if (pair.optString("verdict")!="different") continue
+            val left=pair.optString("source").trim()
+            val right=pair.optString("target").trim()
+            if (left.isNotBlank() && right.isNotBlank()) add("${source.title} $left · ${target.title} $right")
+        }
+    }
+}.distinct()
+
 internal fun CompareRun.record(state:String, reason:String="", now:Long=System.currentTimeMillis()): JSONObject {
     val item=selection ?: resumeSelection
     val evidence=panel ?: replay?.plan
-    val detail=listOfNotNull("任务 "+id.take(10),evidence?.optString("reason"),evidence?.optString("evidence"),
-        secondOpinion?.note,lastSkip,firstNote.takeUnless { it=="待核" },secondNote.takeUnless { it=="待核" })
+    val detail=(specNotes()+listOfNotNull("任务 "+id.take(10),evidence?.optString("reason"),evidence?.optString("evidence"),
+        secondOpinion?.note,lastSkip,firstNote.takeUnless { it=="待核" },secondNote.takeUnless { it=="待核" }))
         .filter(String::isNotBlank).distinct().joinToString(" · ")
     val effect = replay?.status() ?: if (written) "请核对目标购物车" else "未加购或改勾选"
     return JSONObject().put("id",id).put("started",started).put("updated",now)

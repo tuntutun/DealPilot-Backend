@@ -134,6 +134,38 @@ class ComparisonReviewAgentTest {
         }
     }
 
+    @Test fun imageMatchBindsTheModelsMappingInsteadOfComparingUnqualifiedNumbers() {
+        val r=sample()
+        r.replay=CartReplay("near",true,object:ReplayJournal {
+            override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
+            override fun clear(operation:String)=error("unexpected write")
+        })
+        r.capabilities(r.token().put("toolPlan",1).put("cartVision",1).put("skuVision",1)
+            .put("detailPicker",1).put("visualPicker",1).put("pickerReadBudget",SCAN_READ_BUDGET)
+            .put("panelScan",1).put("cartFlow",1).put("imageMatch",1).put("pickerReads",0).put("calls",0))
+        assertTrue(r.imageMatch)
+        r.replay=CartReplay("same",true,requireNotNull(r.replay).journal)
+        r.candidate=JSONObject().put("match","same").put("needsEvidence",true)
+        assertFalse(r.allowPlainPicker)
+        r.candidate!!.put("needsEvidence",false)
+        assertTrue(r.allowPlainPicker)
+        val target=other.copy(specs=listOf("EU42.5","曜石黑","常规版"))
+        r.second=r.second!!.copy(target=target)
+        r.panel!!.put("specs",JSONArray(target.specs))
+            .put("dimensions",JSONArray().put(mapping("黑","曜石黑 ＋ 常规版"))
+                .put(mapping("43","EU42.5").put("evidence","两侧尺码表均标明脚长 270 mm，品牌标码体系不同")))
+        assertTrue(review.exact(r,now))
+        r.panel!!.getJSONArray("dimensions").getJSONObject(1).put("verdict","different")
+        r.panel!!.put("match","near").put("equivalent",false)
+        reject(r)
+        val note="京东 43 · 淘宝 EU42.5"
+        assertTrue(CompareReceipt.from(r,now,"完成").details.contains(note))
+        assertTrue(r.record("done",now=now).getString("detail").contains(note))
+        r.panel!!.getJSONArray("dimensions").getJSONObject(1).put("verdict","equal")
+        r.panel!!.put("match","same").put("equivalent",true).put("specGap","来源未提供鞋宽")
+        reject(r)
+    }
+
     @Test fun pickerAllowanceIsNegotiatedBoundedAndDoesNotDuplicateAfterResume() {
         val r=sample()
         r.replay=CartReplay("near",true,object:ReplayJournal {

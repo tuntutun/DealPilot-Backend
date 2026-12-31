@@ -603,6 +603,10 @@ class CompareHarnessTest {
         var auditChange=""
         var longShoe=false
         var middle=false
+        var visiblePicks=emptyList<String>()
+        var reobserveViews=0
+        var refusals=0
+        var sentPicks=0
         val pickerSteps=mutableListOf<String>()
         var ocrAdd=false
         var ocrTaps=0
@@ -616,6 +620,7 @@ class CompareHarnessTest {
         var existingSku=false
         var sourceMissing=0
         var missingInPicker=false
+        var specGap=""
         var movingStock=false
         var stockFrames=0
         val order=mutableListOf<String>()
@@ -873,6 +878,14 @@ class CompareHarnessTest {
             val lines=mutableListOf(Cell("编号："+if (size) "10227198014789" else "10227198014786",Box(250,320,710,374)),
                 Cell("颜色（21）",Box(44,550,219,610)),Cell("曜石黑",Box(90,660,210,705)),
                 Cell("加入购物车",Box(326,1780,671,1840)))
+            if (visiblePicks.isNotEmpty()) {
+                lines[2]=Cell("IM4136-603",Box(90,660,350,705),selected=sentPicks==0)
+                if (scans.isEmpty()) lines+=Cell("IM4136-001",Box(90,610,350,651))
+                lines+=Cell("IM4136-405",Box(550,660,810,705))
+                lines+=Cell("尺码",Box(40,800,141,845))
+                lines+=Cell("EU42",Box(90,912,226,970))
+                return VisualPicker.frame(p,lines,byteArrayOf(6),true) { _,_->0 }
+            }
             if (auditChange.isNotEmpty()) {
                 val waiting="preadd" !in calls
                 val tip=if (waiting) "破损包退换" else "7天无理由退货"
@@ -913,6 +926,12 @@ class CompareHarnessTest {
         }
         override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
             assertTrue(anonymousSheet && scene=="sheet" && permissions.isEmpty())
+            if (visiblePicks.isNotEmpty()) {
+                pickerSteps+=move.label ?: "scroll"
+                if (refusals>0) { refusals--; return false }
+                if (++sentPicks==visiblePicks.size) throw CompareHold("interrupted","test_pause")
+                return true
+            }
             if (longShoe) {
                 pickerSteps+=move.label ?: if (move.motion?.forward==true) "next" else "back"
                 if (rejectInitialSwipe && pickerSteps.size==1) return false
@@ -974,6 +993,7 @@ class CompareHarnessTest {
                 .put("detailPicker",if (detailPicker) 1 else 0)
                 .put("visualPicker",if (anonymousSheet || cartFlow) 1 else 0)
                 .put("panelScan",if (scan) payload.getInt("panelScan") else 0)
+                .put("imageMatch",if (visiblePicks.isNotEmpty() || specGap.isNotEmpty()) payload.getInt("imageMatch") else 0)
                 .put("pickerGroups",if (numberedGroup || longShoe) 1 else 0)
                 .put("calls",0).put("pickerReadBudget",if (scan) 18 else if (negotiate) 4 else 0).put("pickerReads",0)
                 .put("cartFlow",if (cartFlow) payload.getInt("cartFlow") else 0)
@@ -1087,11 +1107,14 @@ class CompareHarnessTest {
                         val pages=ctx.getInt("panelPages")
                         finalCheck=ctx.getBoolean("atBottom")
                         scans+=pages to finalCheck
-                        assertEquals(pages,payload.getJSONArray("crops").length())
+                        val reference=visiblePicks.isNotEmpty() || specGap.isNotBlank()
+                        assertEquals(pages+(if (reference) 1 else 0),payload.getJSONArray("crops").length())
+                        if (reference) assertEquals("reference",payload.getJSONArray("crops").getString(0))
                     } else assertEquals(1,payload.getJSONArray("crops").length())
                     assertFalse(payload.has("toolPlan"))
                     if (payload.getJSONObject("context").optBoolean("stockConflict")) rechecks++
                     val action=when {
+                        middle -> "SCROLL"
                         scan && !scrolled -> "READY" // First screen is a false positive.
                         !scrolled -> "SCROLL"
                         stockMismatch -> "READY"
@@ -1099,7 +1122,13 @@ class CompareHarnessTest {
                         outOfStock -> "OUT"
                         else -> "READY"
                     }
-                    if (numberedGroup && scrolled) {
+                    if (scans.size in 1..reobserveViews) JSONObject().put("action","REOBSERVE")
+                    else if (visiblePicks.isNotEmpty()) {
+                        val options=payload.getJSONObject("context").getJSONArray("options")
+                        val pick=visiblePicks.getOrNull(sentPicks) ?: visiblePicks.last()
+                        val index=(0 until options.length()).single { options.getString(it)==pick }
+                        JSONObject().put("action","PICK").put("option",index+1)
+                    } else if (numberedGroup && scrolled) {
                         assertEquals(2,payload.getJSONObject("context").getInt("groupCount"))
                         assertFalse(finalCheck)
                         finalCheck=true
@@ -1164,7 +1193,12 @@ class CompareHarnessTest {
                 else -> error("unexpected model")
             }
             if (longShoe && stage=="selection") value.put("name","运动鞋 AB1234-300")
+            if (visiblePicks.isNotEmpty() && stage=="selection") value.put("name","运动鞋 IM4136-405")
             if (skip && stage=="cart_match") value.put("match","skip").put("equivalent",false)
+            if (specGap.isNotEmpty() && stage in setOf("panel","preadd")) {
+                value.put("specGap",specGap).put("match","near").put("reason",specGap)
+                if (stage=="panel") value.put("equivalent",false)
+            }
             if (missing && stage=="selection") value.put("specs",JSONArray())
             return JSONObject().put("result",value).put("calls",calls.size).put("requestId","model"+calls.size)
                 .apply {
@@ -1502,7 +1536,7 @@ class CompareHarnessTest {
             val (run,h)=phone.harness()
             h.confirm(run)
             assertEquals("两边购物车已核对",h.execute())
-            assertEquals(listOf(1 to false,2 to false,1 to false,2 to false,2 to true),phone.scans)
+            assertEquals(listOf(1 to false,2 to false,1 to false,1 to false,2 to false,2 to true),phone.scans)
             assertEquals(0,phone.seekCount)
             assertEquals(if (to==Store.TB) 1 else 0,phone.ocrTaps)
             assertEquals(1,phone.pickerReceipts.size)
@@ -1549,6 +1583,70 @@ class CompareHarnessTest {
         assertEquals(1,phone.checks)
         assertTrue(phone.order.indexOf("preadd") in 0 until phone.order.indexOf("add"))
         assertTrue(phone.order.indexOf("add")<phone.order.indexOf("inventory"))
+    }
+
+    @Test fun missingDimensionKeepsTheActualCartPriceAndDifferenceEvenWithAShortCartSummary() = runBlocking {
+        for ((from,to) in listOf(Store.TB to Store.JD,Store.JD to Store.TB)) {
+            val phone=visualReplay(from,to).apply {
+                cartFlow=true; scan=true; ordinary=true; needScroll=true; specGap="来源未提供鞋宽"
+            }
+            val (run,h)=phone.harness("near")
+            h.confirm(run)
+            assertTrue(run.imageMatch)
+            assertEquals("两边购物车已核对",h.execute())
+            assertEquals(1,phone.adds)
+            assertEquals(1,phone.checks)
+            assertTrue(phone.journal.isEmpty())
+            assertNotNull(run.first)
+            assertNotNull(run.second)
+            val now=System.currentTimeMillis()
+            assertFalse(run.exact(now))
+            assertEquals("near",run.panel!!.getString("match"))
+            assertTrue(run.record("done",now=now).getString("detail").contains(phone.specGap))
+            val receipt=CompareReceipt.from(run,now,"核价完成")
+            assertNull(receipt.saving)
+            assertTrue(receipt.details.contains(phone.specGap))
+        }
+    }
+
+    @Test fun reobserveReplacesTheOptionTableOnceWithoutScrollingPast405() = runBlocking {
+        for (unclear in 1..2) {
+            val phone=visualReplay(Store.TB,Store.JD).apply {
+                cartFlow=true; scan=true; ordinary=true; visiblePicks=listOf("IM4136-405"); reobserveViews=unclear
+            }
+            val (run,h)=phone.harness("near")
+            h.confirm(run)
+            try { h.execute(); fail("expected pause") }
+            catch (e:CompareHold) { assertEquals(if (unclear==1) "test_pause" else "picker_unresolved",e.observation) }
+            assertEquals(listOf(1 to false,1 to false),phone.scans)
+            assertEquals(if (unclear==1) listOf("IM4136-405") else emptyList(),phone.pickerSteps)
+            assertEquals(0,phone.adds)
+            assertTrue(phone.permissions.isEmpty())
+        }
+    }
+
+    @Test fun currentImageDeterminesOrderAndOnlyDefinitelyUnsentChoicesMayRetry() = runBlocking {
+        for (order in listOf(listOf("IM4136-405","EU42"),listOf("EU42","IM4136-405"))) {
+            val phone=visualReplay(Store.TB,Store.JD).apply {
+                cartFlow=true; scan=true; ordinary=true; visiblePicks=order; refusals=2
+            }
+            val (run,h)=phone.harness("near")
+            h.confirm(run)
+            assertTrue(run.imageMatch)
+            try { h.execute(); fail("both dispatches refused") }
+            catch (e:CompareHold) { assertEquals("picker_changed",e.observation) }
+            assertTrue(run.visit.picker!!.moves.isEmpty())
+            run.revision+=2
+            try { h.execute(); fail("last dispatch interrupted") }
+            catch (e:CompareHold) { assertEquals("test_pause",e.observation) }
+            run.revision+=2
+            try { h.execute(); fail("do not repeat possibly dispatched option") }
+            catch (e:CompareHold) { assertEquals("picker_unchanged",e.observation) }
+            assertEquals(listOf(order.first(),order.first())+order,phone.pickerSteps)
+            assertEquals(1,phone.pickerReceipts.size)
+            assertEquals(0,phone.adds)
+            assertTrue(phone.permissions.isEmpty())
+        }
     }
 
     @Test fun jdRejectedOpeningSwipeReobservesAndRetriesForwardWithoutReopening() = runBlocking {

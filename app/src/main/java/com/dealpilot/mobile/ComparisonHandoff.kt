@@ -45,6 +45,18 @@ internal class CandidateVisit {
         private set
     var panelSent=false
         private set
+    // A listing can open a picker directly. Remember the observed surface
+    // without creating a fictitious dispatch or a pending cart write.
+    private var observedPanel:ComparePage?=null
+    val hasPanel get()=panelSent || observedPanel!=null
+    fun adoptPanel(page:ComparePage) {
+        check(detailSent && !hasPanel && !blocked && SkuEntry.reviewSheet(page))
+        observedPanel=page
+        cancelLanding()
+    }
+    fun canReadPanel(page:ComparePage)=panelSent || observedPanel?.let {
+        picker!=null || SkuEntry.reviewSheet(page) && CandidateBinding.sameEntryProduct(it,page)
+    }==true
     var blocked=false
         private set
     var moves=0
@@ -65,7 +77,7 @@ internal class CandidateVisit {
     /** After the user passed the check: allow a read-only continuation of the tap already sent.
      * Never a permission to tap again; a block for any other reason stays. */
     fun passedCheck():Boolean {
-        if (!blocked || !checkBlocked || !detailSent || panelSent) return false
+        if (!blocked || !checkBlocked || !detailSent || hasPanel) return false
         blocked=false
         checkBlocked=false
         return true
@@ -75,6 +87,7 @@ internal class CandidateVisit {
         sentRevision=-1
         detailSent=false
         panelSent=false
+        observedPanel=null
         blocked=false
         checkBlocked=false
         moves=0
@@ -246,10 +259,11 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
     override suspend fun tapDetailAdd(site:Store,old:ComparePage,label:Cell,accepted:()->Unit):Boolean {
         requireSite(site)
         val v=run.visit
-        if (!run.panelScan || !run.allowPlainPicker || !v.detailSent || v.panelSent || run.candidate==null ||
+        if (!run.panelScan || !run.allowPlainPicker || !v.detailSent || v.hasPanel || run.candidate==null ||
             site!=run.target || run.step!=CompareStep.NEXT || run.written || run.replay?.locked!=false ||
             run.replay?.pickerPending!=false || !run.replay?.pending.isNullOrEmpty() ||
-            !SkuEntry.isAdd(label.label) || SkuEntry.probe(old).reason!="missing") return false
+            !SkuEntry.safeImageTarget(old,label) || !SkuEntry.imageEntry(old) ||
+            old.sheet && !old.inlineSpecs && !run.imageMatch) return false
         return port.tapDetailAdd(site,old,label) {
             v.accepted(ReadAction.PANEL,site,old.window,run.revision)
             accepted()
@@ -258,12 +272,12 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
 
     override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
         requireSite(site)
-        if (site!=run.target || !run.visualPicker || !run.visit.panelSent) return null
+        if (site!=run.target || !run.visualPicker || !run.visit.canReadPanel(p)) return null
         return port.readPicker(site,p)
     }
     override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
         requireSite(site)
-        if (site!=run.target || !run.visualPicker || !run.visit.panelSent ||
+        if (site!=run.target || !run.visualPicker || !run.visit.panelSent && run.visit.picker==null ||
             run.step !in setOf(CompareStep.NEXT,CompareStep.RESTORE) ||
             run.replay?.locked!=false || run.written || run.replay?.pickerPending!=false) return false
         return port.movePicker(site,move)
@@ -364,7 +378,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         if (site!=run.target || run.step!=CompareStep.NEXT || run.candidate==null ||
             when (op) {
                 ReadAction.DETAIL -> v.detailSent
-                ReadAction.PANEL -> !v.detailSent || v.panelSent
+                ReadAction.PANEL -> !v.detailSent || v.hasPanel
                 else -> true
             }) throw CompareHold("候选已打开或不再有效，请核对当前页面","visit_sent")
         if (op==ReadAction.PANEL && ComparePage.unsafe.containsMatchIn(SkuEntry.caption(old,node)) &&
