@@ -135,7 +135,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 delay(200)
                 val live=read()
                 guard()
-                if (!old.samePanel(live) || old.jd?.quantity!=live.jd?.quantity)
+                if (!old.sameProductAndCount(live))
                     throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
                 log("panel_scan rewind=skipped reason=gesture_rejected")
                 run.visit.picker?.rewindRefused=true
@@ -150,13 +150,8 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             delay(320)
             val live=read()
             guard()
-            if (!old.samePanel(live) || old.jd?.quantity!=live.jd?.quantity)
+            if (!old.sameProductAndCount(live))
                 throw CompareHold("商品或件数有变化，请核对后继续","picker_changed")
-            if (!action.forward) {
-                if (!progress.atStart(live)) PanelView.incomplete()
-                rejectedSwipe=false
-                return live
-            }
             if (!old.sameScrollPosition(live)) PanelView.incomplete()
             log("panel_scan retry=forward attempt="+session.rescans)
             status("京东 · 正在继续查看下方规格")
@@ -280,7 +275,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
             val action=result.optString("action")
             if (action=="REOBSERVE" || action=="READY" && f.unavailable || action=="OUT" && !f.unavailable) {
                 val latest=read()
-                if (!f.sameView(latest) || !f.viewport.samePlace(latest.viewport)) PanelView.incomplete()
+                if (!f.sameScrollPosition(latest)) PanelView.incomplete()
                 f=latest
                 result=decide(pages.dropLast(1)+f,true,action!="REOBSERVE")
             }
@@ -304,7 +299,7 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
                 "MISSING" -> throw CompareExit("来源商品缺少"+result.getString("missingSpec")+"，请确认后重比，未加购")
                 "OUT" -> {
                     val latest=read()
-                    if (!f.sameView(latest) || !f.viewport.samePlace(latest.viewport) ||
+                    if (!f.sameScrollPosition(latest) ||
                         !f.unavailable && action!="OUT") PanelView.incomplete()
                     ui.back(target)
                     throw CompareNext("$goal 当前无货或不可选")

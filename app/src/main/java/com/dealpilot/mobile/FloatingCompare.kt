@@ -72,6 +72,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var hidden = false
     private var tip = ""
     private var finishNote = ""
+    private var lastStopped = false
     private var expected: ExpectedEvent? = null
     private var homeAcknowledged=false
 
@@ -671,6 +672,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         r.reference = ""
         minimized=false
         finishNote = note
+        lastStopped = stopped
         last = r
         expanded = true
         memory = emptyList()
@@ -1326,7 +1328,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         if (hidden || !allowed()) { window.hide(); return }
         val r = active
         val done = last
-        var saving: CompareSavings? = null
+        var receipt: CompareReceipt? = null
         val actions = mutableListOf<Pair<String,String>>()
         val pending = prefs.getString("pending","").orEmpty()
         val title = when {
@@ -1382,17 +1384,14 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             !expanded -> ""
             done != null -> {
-                fun card(site:Store,q:Quote?) = if (q==null) site.title+" 未核价" else
-                    site.title+" ¥"+CompareResult.money(q.cents)+"\n"+q.target.specs.joinToString(" ")+" × "+q.target.qty
-                actions += "source" to card(done.source,done.first)
-                actions += "target" to card(done.target,done.second)
-                actions += "history" to "回 DP 看详情"
+                val result=CompareReceipt.from(done,System.currentTimeMillis(),finishNote,lastStopped)
+                receipt=result
+                for (price in result.prices) if (price.quote!=null) {
+                    actions += price.command to price.store.title+"购物车"
+                }
+                actions += "history" to "核价明细"
                 actions += "adjust" to "再比一单"
-                val now=System.currentTimeMillis()
-                saving=CompareSavings.from(done,now)
-                val lead=saving?.headline ?: if (done.first!=null && done.second!=null) done.headline(now) else finishNote
-                listOf(lead,done.secondOpinion?.note.orEmpty(),done.selection?.optString("name").orEmpty(),done.panel?.optString("reason").orEmpty(),
-                    done.replay?.status().orEmpty(),"任务 "+done.id.take(10)).filter { it.isNotBlank() }.joinToString("\n")
+                result.headline
             }
             setup && pending.isNotBlank() && pending != reviewed -> {
                 actions += "reviewed" to "我已核对购物车，开始新一单"
@@ -1427,7 +1426,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
         val preview = if (actions.any { it.first=="read" || it.first=="begin" }) phone.compareStore() else null
         if (!window.show(title,actions,badge,r?.step?.stage ?: -1,
                 r?.source ?: done?.source ?: preview, r?.target ?: done?.target ?: preview?.let(::target),
-                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) },saving)) {
+                r?.let { CompareRibbon.from(it) } ?: done?.let { CompareRibbon.from(it,finished=true) },receipt)) {
             notice("未能显示悬浮球，请重新开启上层显示")
             prefs.edit().putBoolean("enabled",false).apply()
             if (r != null && r.pause.isEmpty()) hold("悬浮窗已关闭，请重新开启后继续")

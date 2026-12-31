@@ -31,7 +31,7 @@ internal fun CompareRun.acceptReview(reply:JSONObject):Boolean {
  * No phone actions, screenshots, network calls or model work belong here. */
 internal object ComparisonReviewAgent {
     private const val MAX_AGE_MS = 600_000L
-    private enum class Verdict { MISSING, STALE, UNCONFIRMED, DIFFERENT, EXACT }
+    enum class Verdict { MISSING, STALE, UNCONFIRMED, DIFFERENT, EXACT }
 
     private fun fresh(quote: Quote, now: Long) =
         quote.time in 1L..now && now - quote.time < MAX_AGE_MS
@@ -65,7 +65,7 @@ internal object ComparisonReviewAgent {
         return left.sorted() == source.specs.sorted() && right == target.specs.toSet()
     }
 
-    private fun review(run: CompareRun, now: Long): Verdict {
+    fun review(run: CompareRun, now: Long): Verdict {
         val a = run.first ?: return Verdict.MISSING
         val b = run.second ?: return Verdict.MISSING
         if (a.cents <= 0 || b.cents <= 0) return Verdict.MISSING

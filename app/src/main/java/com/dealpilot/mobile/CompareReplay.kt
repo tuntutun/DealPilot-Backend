@@ -372,10 +372,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         replay.window=first.window
         // The current sheet has already been selected. Never replay old moves
         // or infer a selection by position after a scroll or a user pause.
-        if (replay.inPlace) {
-            if (!route.chosen.sameView(frame)) throw CompareHold("弹窗内已选项发生变化，未提交加购","picker_changed")
-            return auditVisual(route,frame)
-        }
+        if (replay.inPlace) return auditVisual(route,frame)
         for (move in route.moves) {
             val current=requireNotNull(frame)
             if (current.unavailable && current.sku!=null && current.sku==route.chosen.sku)
@@ -396,15 +393,17 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     }
 
     private suspend fun auditVisual(route:PickerRoute,observed:PickerFrame) {
+        if (!observed.acceptsQuantity(r.qty))
+            throw CompareHold("当前件数与原购物车不一致，未加购","picker_changed")
+        if (replay.inPlace && !route.chosen.sameView(observed))
+            throw CompareHold("弹窗内已选项发生变化，未提交加购","picker_changed")
         // A reopened sheet needs a concrete SKU. The original, uninterrupted
         // sheet can also retain the observation of the same visible option.
         // The independent pre-add model must still confirm the live screen.
         val label=route.chosen.modelSelection?.takeIf { name ->
-            (observed.sku!=null || replay.inPlace && observed.sameView(route.chosen)) && observed.sku==route.chosen.sku &&
+            (observed.sku!=null || replay.inPlace) && observed.sku==route.chosen.sku &&
                 observed.options.singleOrNull { it.label==name }!=null
         }
-        if (r.panelScan && !route.chosen.sameChoice(observed))
-            throw CompareHold("规格选择有变化，未加购，请核对后点继续重新核对","picker_changed")
         if (r.panelScan && !route.chosen.viewport.samePlace(observed.viewport)) log("panel_drift ignored "+route.chosen.drift(observed))
         val fresh=observed.copy(modelSelection=label,earlierSelections=route.chosen.earlierSelections)
         if (fresh.unavailable) throw CompareHold("目标规格库存提示变化，未加购，请核对本件后继续","stock_unresolved")
@@ -516,6 +515,15 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         audit(sheet,ui.product(site,current))
     }
 
+    // A retry and a successful model reply must satisfy the same live binding.
+    // The final gesture independently re-reads the controls with this audited quantity.
+    private suspend fun stillSelected(sheet: ReplaySheet): Boolean {
+        if (sheet.qty!=r.qty) return false
+        val page=ui.page(site)
+        val visual=sheet.visual ?: return page.binding(wanted,replay.labels,replay.proof,sheet.fromPicker)==sheet
+        return ui.readPicker(site,page)?.let { visual.sameButton(it,sheet.qty) }==true
+    }
+
     private suspend fun audit(sheet:ReplaySheet,product:ProductRead) {
         if (r.calls>=minOf(r.callLimit-1,r.stageLimit("preadd")) || r.clock.remaining<12000) throw CompareExit("剩余识别次数或时间不足以复核，未加购")
         status("正在复核${site.title}实际选中的${wanted.specs.joinToString(" ")} · ${r.qty}件")
@@ -540,10 +548,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
                 answer.optString("field").takeIf { it.matches(Regex("[A-Za-z_]{1,32}")) }.orEmpty()+" retry=$retry")
             fun hold():Nothing=throw CompareHold("加购前复核结果格式有误，已保留选好的规格，未加购。请点继续再复核一次","preadd_model")
             if (!retry || r.calls>=minOf(r.callLimit,r.stageLimit("preadd")+1) || r.clock.remaining<10000) hold()
-            val again=ui.page(site)
-            val same=if (sheet.visual==null) again.binding(wanted,replay.labels,replay.proof,sheet.fromPicker)==sheet
-                else ui.readPicker(site,again)?.let(sheet.visual::sameButton)==true
-            if (!same) throw CompareHold("复核期间选择已变，未加购")
+            if (!stillSelected(sheet)) throw CompareHold("复核期间选择已变，未加购")
             answer=request("compare_vision",payload)
             r.calls=answer.getInt("calls")
             if (answer.has("retryPreadd")) {
@@ -566,11 +571,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             if (replay.add!="near") throw CompareNext("实际为近似款，未加购")
             replay.plan!!.put("match","near").put("equivalent",false)
         }
-        val fresh=ui.page(site)
-        val visual=sheet.visual
-        val unchanged=if (visual==null) fresh.binding(wanted,replay.labels,replay.proof,sheet.fromPicker)==sheet
-            else ui.readPicker(site,fresh)?.let(visual::sameButton)==true
-        if (!unchanged) throw CompareHold("复核后选择已变，未加购")
+        if (!stillSelected(sheet)) throw CompareHold("复核后选择已变，未加购")
         if (r.cartFlow && result.optBoolean("alreadyInCart")) {
             log("preadd already_in_cart=true")
             replay.inPlace=false

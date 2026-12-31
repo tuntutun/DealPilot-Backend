@@ -49,6 +49,34 @@ class ComparisonReviewAgentTest {
         }
     }
 
+    @Test fun compactReceiptKeepsStoreAndCommandTogetherAndNeverGuessesASaving() {
+        for ((a,b) in listOf(Store.TB to Store.JD,Store.JD to Store.TB,Store.TM to Store.JD)) {
+            val run=sample(a,b)
+            fun receipt(at:Long=now)=CompareReceipt.from(run,at,"停止比价")
+            val verified=receipt()
+            assertEquals("跑鞋 · 黑 43 · 1双",verified.item)
+            assertEquals("target",verified.prices.first().command)
+            assertEquals(b,verified.prices.first().store)
+            assertEquals(b.title+"便宜 ¥30",verified.headline)
+            assertNull(receipt(now+600000).saving)
+            assertNull(CompareReceipt.from(run,now,"已结束",stopped=true).saving)
+            run.second=Quote(other,49900,now)
+            assertEquals("两边同价",receipt().headline)
+            run.second=Quote(other,679990,now)
+            assertEquals(a,receipt().saving?.store)
+            assertEquals("source",receipt().prices.first().command)
+            assertEquals("¥6,799.9",receipt().prices.last().amount)
+            run.panel!!.put("match","near")
+            assertTrue(receipt().showVariants)
+            assertNull(receipt().saving)
+            run.second=null
+            assertEquals(b.title+"合计未核实",receipt().headline)
+            assertEquals("未核实",receipt().prices.last().amount)
+            assertNull(receipt().saving)
+            assertTrue(receipt().details.contains("停止比价"))
+        }
+    }
+
     @Test fun secondOpinionCanOnlyDowngradeAndNeverCrossTasks() {
         val r=sample()
         fun reply(run:CompareRun,value:String)=run.token().put("calls",1).put("ok",true).put("verdict",value)

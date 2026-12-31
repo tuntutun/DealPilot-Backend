@@ -97,10 +97,10 @@ class SkuEntryTest {
                 val other=frame(label,820)
                 assertEquals(listOf("42-43"),other.selected)
                 assertFalse(other.unavailable)
-                assertTrue(other.sameButton(other))
+                assertTrue(other.sameButton(other,1))
                 val footer=frame(label,1790)
                 assertTrue(footer.unavailable)
-                assertFalse(footer.sameButton(footer))
+                assertFalse(footer.sameButton(footer,1))
             }
             assertTrue(frame("该商品在该地区无货，可切换其他地址尝试购买",460).unavailable)
         }

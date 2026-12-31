@@ -499,8 +499,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
 
     private fun sameEvidence(before:ComparePage,after:ComparePage)=
         canInspectDetail(after) && before.identity==after.identity && before.sheet==after.sheet &&
-            before.selected==after.selected && before.qty==after.qty &&
-            before.options().map(before::label)==after.options().map(after::label)
+            before.selected.sorted()==after.selected.sorted() && before.qty==after.qty &&
+            before.options().map(before::label).sorted()==after.options().map(after::label).sorted()
 
     /** Both stores use the same evidence and one-shot visit. A bounded product
      * scroll may reveal the SKU row but never authorizes a write or a second tap. */
