@@ -212,6 +212,7 @@ internal object SkuEntry {
 
     // A generic confirmation is a purchase-adjacent control. It is never
     // eligible on an unrelated modal or a sheet opened through "buy now".
-    fun confirm(p:ComparePage):Boolean = opened(p) && p.qty>0 && p.selected.isNotEmpty() &&
+    fun confirm(p:ComparePage,visionConfirmed:Boolean=false):Boolean = opened(p) && p.qty>0 &&
+        (visionConfirmed || p.selected.isNotEmpty()) &&
         p.cells.none { it.label in add || Regex("立即购买|确认购买|去购买|立即抢购|提交订单|同意|授权|领券").containsMatchIn(it.label) }
 }

@@ -183,10 +183,11 @@ internal class CompareTools(
         check()
     }
 
-    private suspend fun <T> visible(site: Store, p: ComparePage, results:Boolean=false, judged:Boolean=false,
+    private suspend fun <T> visible(site: Store, p: ComparePage, results:Boolean=false, judged:Boolean=false, visionSheet:Boolean=false,
                                     work: suspend ()->T): T {
         var first=true
         fun unchanged(fresh:ComparePage):Boolean {
+            if (visionSheet) return p.identity==fresh.identity && PickerTouch.readable(fresh)
             if (results) return p.sameResultPage(fresh,query())
             return p.identity==fresh.identity && p.selected==fresh.selected && p.qty==fresh.qty &&
                 p.cart==fresh.cart && p.sheet==fresh.sheet
@@ -448,7 +449,7 @@ internal class CompareTools(
 
     override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
         if (p.pkg!=site.pkg || !VisualPicker.readable(p)) return null
-        return capture(site,p,true) { bitmap,lines,mask ->
+        return capture(site,p,true,visionSheet=cartFlow.visionPicker) { bitmap,lines,mask ->
             val area=VisualPicker.area(p)
             val all=mask.visible(p.cells)+lines
             val crop=CompareImages.crop(bitmap,area,all,1200,picker=true)
@@ -456,11 +457,12 @@ internal class CompareTools(
                 cell.rect.height in 1..p.height/10 && cell.label.isNotEmpty() &&
                     lines.none { it.label==cell.label && it.rect.overlaps(cell.rect) }
             } else emptyList()
-            VisualPicker.frame(p,lines+native,crop,activePicker()==p.window,bitmap::getPixel)
+            if (cartFlow.visionPicker) VisualPicker.visionFrame(p,lines+native,crop,bitmap::getPixel)
+            else VisualPicker.frame(p,lines+native,crop,activePicker()==p.window,bitmap::getPixel)
         }
     }
 
-    private suspend fun movePanel(site:Store,view:PanelView,action:PanelMotion,onDispatch:()->Unit={}):Boolean {
+    private suspend fun movePanel(site:Store,view:PanelView,action:PanelMotion,vision:Boolean=false,onDispatch:()->Unit={}):Boolean {
         val p=view.page
         val fold=action.expand?.let { view.rebindFold(it) ?: return false }
         val box=fold?.rect ?: view.track(action.alternate)
@@ -470,7 +472,8 @@ internal class CompareTools(
             delay(80)
             val current=live(site).page
             if (current.identity!=p.identity || current.protected || current.blocked ||
-                current.selected!=p.selected || current.qty!=p.qty || current.sheet!=p.sheet ||
+                (if (vision) !PickerTouch.readable(current) else
+                    current.selected!=p.selected || current.qty!=p.qty || current.sheet!=p.sheet) ||
                 service.compareStore()!=site || !current.state.optBoolean("screenReady")) return false
             service.compareTarget(site,p.window,box,"规格面板")
             if (fold!=null) {
@@ -507,24 +510,32 @@ internal class CompareTools(
         val p=page(site)
         fun refused(reason:String):Boolean {
             if (move.motion!=null) trace("panel_motion rejected=$reason sent="+move.dispatched)
-            else if (submitQty==null && move.label!=null) trace("sku_option sent=false reason=$reason")
+            else if (submitQty==null && (move.label!=null || move.touch!=null)) trace("sku_option sent=false reason=$reason")
             return false
         }
         if (old.page.identity!=p.identity) return refused("window")
+        if (move.touch!=null && (move.label!=null || submitQty!=null || move.motion!=null || move.visualMotion) ||
+            move.visualMotion && (move.motion==null || move.motion.expand!=null || submitQty!=null))
+            return refused("mixed_action")
         val fresh=readPicker(site,p) ?: return refused("unreadable")
         val verified=SystemClock.elapsedRealtime()
         if (submitQty==null && move.motion!=null) {
             if (move.label!=null) return refused("options")
-            if (move.motion.expand==null) {
+            if (move.visualMotion) {
+                if (!old.sameVisionSheet(fresh) || old.stamp?.sameOrigin(fresh.stamp)!=true)
+                    return refused("vision_sheet")
+            } else if (move.motion.expand==null) {
                 old.scrollRejection(fresh)?.let { return refused(it) }
             } else if (!old.sameChoice(fresh) || !old.viewport.samePlace(fresh.viewport)) {
                 return refused("expand_position")
             }
-            val sent=movePanel(site,fresh.viewport,move.motion) { move.dispatched=true }
+            val sent=movePanel(site,fresh.viewport,move.motion,move.visualMotion) { move.dispatched=true }
             return sent || refused(if (move.dispatched==true) "callback" else "dispatch")
         }
+        val button=submitQty?.let { old.boundSubmit(fresh,it) ?: return refused("submit_binding") }
         val target=when {
-            submitQty!=null -> fresh.footer?.takeIf { old.sameButton(fresh,submitQty) }?.rect ?: return false
+            button!=null -> button.rect
+            move.touch!=null -> move.touch.point(old,fresh) ?: return refused("vision_region")
             move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return refused(when {
                 !old.sameProductAndCount(fresh) -> "product_or_count"
                 !old.sameChoice(fresh) -> "selection"
@@ -546,11 +557,16 @@ internal class CompareTools(
                 service.compareStore()!=site || service.compareCovered(current.state,target) ||
                 SystemClock.elapsedRealtime()-verified>1800) return refused("live_guard")
             val submit=submitQty!=null
-            val swipe=!submit && move.label==null
-            if (p.selected.sorted()!=current.selected.sorted() || p.qty!=current.qty || p.sheet!=current.sheet ||
+            val swipe=!submit && move.label==null && move.touch==null
+            val visionSubmit=button!=null && old.visionSelection.isNotEmpty()
+            if (move.touch?.safeNow(fresh,current)==false) return refused("vision_target")
+            if (visionSubmit && !current.permitsFooter(requireNotNull(button))) return refused("vision_footer")
+            if (move.touch==null && !visionSubmit && (p.selected.sorted()!=current.selected.sorted() ||
+                    p.qty!=current.qty || p.sheet!=current.sheet) ||
                 submitQty!=null && PickerEvidence.quantities(current,emptyList()).any { it!=submitQty }) return refused("live_selection")
-            if (!swipe && current.cells.any { it.rect.overlaps(target) &&
-                    ComparePage.unsafe.containsMatchIn(it.label) && !(submit && SkuEntry.isAdd(it.label)) }) return refused("unsafe_target")
+            if (!swipe && move.touch==null && current.cells.any { it.rect.overlaps(target) &&
+                    ComparePage.unsafe.containsMatchIn(it.label) && !(submit && (SkuEntry.isAdd(it.label) ||
+                        visionSubmit && it.label==button?.label)) }) return refused("unsafe_target")
             service.compareTarget(site,p.window,target,if (submit) "加入购物车" else "选择规格")
             val now=SystemClock.elapsedRealtime()
             if (swipe) {
@@ -942,10 +958,15 @@ internal class CompareTools(
 
     private suspend fun <T> capture(store: Store, p: ComparePage, ocr: Boolean, frames:CartReadSequence?=null,
                                     resultFrame:((ComparePage)->Unit)?=null, searchWindow:Boolean=false, cartRow:Boolean=false,
-                                    recoveryHeader:Boolean?=null, judged:Boolean=false,
-                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,resultFrame!=null,judged) {
+                                    recoveryHeader:Boolean?=null, judged:Boolean=false, visionSheet:Boolean=false,
+                                    process: (Bitmap,List<Cell>,CompareMask) -> T): T = visible(store,p,resultFrame!=null,judged,visionSheet) {
         val cartRead=frames!=null
         fun verify(now:ComparePage) {
+            if (visionSheet) {
+                if (p.identity!=now.identity || !PickerTouch.readable(now))
+                    throw CompareHold("规格窗口已变化，请核对当前页面","picker_changed")
+                return
+            }
             if (recoveryHeader!=null) {
                 if (!SearchHeader.same(p,now,recoveryHeader,query()))
                     throw CompareHold("搜索栏已变化，正在重新核对","search_header_changed")

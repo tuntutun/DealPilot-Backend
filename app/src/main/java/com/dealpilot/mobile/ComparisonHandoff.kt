@@ -54,8 +54,9 @@ internal class CandidateVisit {
         observedPanel=page
         cancelLanding()
     }
-    fun canReadPanel(page:ComparePage)=panelSent || observedPanel?.let {
-        picker!=null || SkuEntry.reviewSheet(page) && CandidateBinding.sameEntryProduct(it,page)
+    fun canReadPanel(page:ComparePage,vision:Boolean=false)=panelSent || observedPanel?.let {
+        if (vision) it.identity==page.identity && PickerTouch.readable(page)
+        else picker!=null || SkuEntry.reviewSheet(page) && CandidateBinding.sameEntryProduct(it,page)
     }==true
     var blocked=false
         private set
@@ -272,7 +273,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
 
     override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
         requireSite(site)
-        if (site!=run.target || !run.visualPicker || !run.visit.canReadPanel(p)) return null
+        if (site!=run.target || !run.visualPicker || !run.visit.canReadPanel(p,run.visionPicker)) return null
         return port.readPicker(site,p)
     }
     override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
@@ -280,6 +281,14 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         if (site!=run.target || !run.visualPicker || !run.visit.panelSent && run.visit.picker==null ||
             run.step !in setOf(CompareStep.NEXT,CompareStep.RESTORE) ||
             run.replay?.locked!=false || run.written || run.replay?.pickerPending!=false) return false
+        // Never let a model region become a generic tap tool, or replay it as a
+        // legacy numbered option. Final writes go exclusively through addOne.
+        val modelAction=move.touch!=null || move.visualMotion
+        if (run.visionPicker!=modelAction) return false
+        if (modelAction && (run.step!=CompareStep.NEXT || run.visit.picker?.window!=move.before.page.window ||
+                run.candidate==null || run.pause.isNotBlank() || run.interrupted || run.visit.blocked ||
+                !run.replay?.pending.isNullOrEmpty() || move.visualMotion!=(move.motion!=null) ||
+                move.visualMotion==(move.touch!=null) || move.motion?.expand!=null)) return false
         return port.movePicker(site,move)
     }
     override suspend fun closeCartSheet(site:Store,old:ComparePage) {
@@ -393,6 +402,9 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
         requireSite(site)
         val r=run.replay ?: return false
         if (site!=run.target || !r.canAdd || r.pending.isBlank() || r.kind!="add") return false
+        if (run.visionPicker && (sheet.visual?.visionSelection.isNullOrEmpty() ||
+                sheet.visual?.visionSelection!=sheet.selected || r.visual?.revision!=run.revision ||
+                !r.inPlace || !r.viaPicker || r.visual?.chosen?.visionSelection!=sheet.selected)) return false
         return port.addOne(site,target,sheet)
     }
     override suspend fun checkOne(site:Store,target:CartTarget,mark:CartMark):Boolean {

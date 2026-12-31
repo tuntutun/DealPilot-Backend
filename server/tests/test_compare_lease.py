@@ -1706,9 +1706,9 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.vision('sku_view', 3, dict(picker, atBottom=True), ready, 2)['ok'])
         self.assertTrue(self.vision('panel', 3, ctx, result, 3)['ok'])
 
-    def image_candidate(self, specs, missing='', source='tb', target='jd'):
+    def image_candidate(self, specs, missing='', source='tb', target='jd', **features):
         self.assertEqual(1, self.admit(source=source, target=target, pickerReadBudget=4, cartFlow=1,
-                                       panelScan=1, imageMatch=1)['imageMatch'])
+                                       panelScan=1, imageMatch=1, **features)['imageMatch'])
         self.token.update(cartVision=1)
         row, product = self.source()
         row.update(rowSpec=' '.join(specs), panelPages=1)
@@ -1721,6 +1721,177 @@ class LeaseTest(unittest.TestCase):
         self.assertIn('封面', self.ark.answer.call_args.args[0]['instructions'])
         return dict(source=selection, candidate=rank['result']['items'][0], controls=[dict(id=1)],
                     panelPages=1, **card)
+
+    @staticmethod
+    def visual_turn():
+        context = dict(id=1, visible=[], options=[], picked=[], panelPages=1, atBottom=False,
+                       visionPicker=1, previousTap='', stalled=False)
+        output = dict(action='PICK', target='42.5', box=[150, 540, 300, 610], confirmed=True,
+                      selected=['绿黑 IM4136-405', '42'], kind='OPTION', stock='UNKNOWN',
+                      allSelected=False, noExtras=False, selectedQty=0, evidence='当前已选42，旁边半码可选',
+                      missingSpec='')
+        return context, output
+
+    def test_vision_picker_is_negotiated_only_with_images_and_cold_resume_retains_no_evidence(self):
+        opts = dict(pickerReadBudget=4, cartFlow=1, panelScan=1)
+        self.assertFalse(self.admit(**opts, visionPicker=1)['ok'])
+        for invalid in (True, -1, '1', 2):
+            self.assertFalse(self.admit(**opts, imageMatch=1, visionPicker=invalid)['ok'])
+        self.image_candidate(['黑色'], visionPicker=1)
+        context, output = self.visual_turn()
+        reply = self.vision('sku_view', 1, context, output)
+        self.assertEqual((1, 1, 18), (reply['visionPicker'], reply['pickerReads'], reply['pickerReadBudget']))
+        self.assertEqual(1, self.status()['visionPicker'])
+        self.assertNotIn('IM4136', self.session.ledger.path.read_text())
+        self.reset()
+        recovery = self.control('recover', 2, instance='2'*32)
+        self.assertEqual((1, 1, 'off', False), (recovery['visionPicker'], recovery['pickerReads'],
+                                              recovery['add'], recovery['check']))
+        self.assertIsNone(self.session.visual_tap)
+        self.assertIsNone(self.session.visual_ready)
+
+    def test_old_image_picker_does_not_offer_box_actions(self):
+        self.image_candidate(['黑色'])
+        context, output = self.visual_turn()
+        self.assertTrue(self.status()['imageMatch'])
+        self.assertNotIn('visionPicker', self.status())
+        self.assertFalse(self.vision('sku_view', 1, context, output)['ok'])
+
+    def test_visual_request_scope_images_and_provider_schema(self):
+        self.image_candidate(['绿黑', '42.5'], visionPicker=1)
+        context, output = self.visual_turn()
+        for bad in (dict(visionPicker=True), dict(atBottom=True), dict(stalled=1), dict(previousTap='42'),
+                    dict(endCheck=True), dict(visible=['尺码']), dict(picked=['黑']), dict(options=['42.5']),
+                    dict(panelPages=11), dict(id=2), dict(previousTap=None)):
+            self.assertFalse(self.vision('sku_view', 1, dict(context, **bad), output)['ok'], bad)
+        self.assertFalse(self.vision('sku_view', 1, context, output, 1)['ok'])
+        self.assertFalse(self.session.call('compare_vision', dict(self.token, stage='sku_view', revision=1,
+                         context=context, crops=[self.image+'AAAA', self.image]))['ok'])
+        self.assertEqual(0, self.session.picker_reads)
+        reply = self.vision('sku_view', 1, dict(context, panelPages=10), output, 11)
+        self.assertEqual(dict(action='PICK', target='42.5', box=output['box'], confirmed=True,
+                              selected=output['selected']), reply['result'])
+        turn = self.ark.answer.call_args.args[0]
+        self.assertEqual(11, len(turn['images']))
+        self.assertEqual(set(output), set(turn['schema']['required']))
+        self.assertFalse(turn['schema']['additionalProperties'])
+        self.assertIn('最后一张是当前图', turn['instructions'])
+        self.assertNotIn('options 只对应末图', turn['instructions'])
+        self.assertLessEqual(turn['request_budget_ms'], 24000)
+        self.assertTrue(turn['direct_image_result'])
+
+    def test_visual_invalid_controls_and_unverified_results_only_request_fresh_image(self):
+        self.image_candidate(['绿黑', '42.5'], visionPicker=1)
+        context, pick = self.visual_turn()
+        out = dict(pick, action='OUT', target='', box=[0]*4, kind='NONE')
+        ready = dict(out, action='READY', noExtras=True, selectedQty=1, allSelected=True, stock='AVAILABLE')
+        for bad in (dict(pick, box=[0, 0, True, 10]), dict(pick, box=[0, 0, 1001, 99]),
+                    dict(pick, box=[10, 22, 10, 42]), dict(pick, box=[1, 2, 3]),
+                    dict(pick, kind='DISCLOSURE'), dict(pick, action='ADD'), dict(pick, target='加入购物车'),
+                    dict(pick, target='数量＋'), dict(pick, target='附加服务'), dict(pick, target=''),
+                    dict(pick, stock='TARGET_OUT'), dict(pick, target='加 入 购物车'),
+                    dict(pick, selected=['x']*13), dict(pick, selected=['x'*49]), dict(pick, selected=[' ']),
+                    dict(pick, confirmed=1), dict(pick, action='EXPAND'), out, dict(out, box=pick['box']),
+                    dict(ready, selected=[]), dict(ready, stock='TARGET_OUT'), dict(ready, noExtras=False),
+                    dict(ready, selectedQty=2), dict(ready, allSelected=False), dict(ready, evidence='')):
+            reply = self.vision('sku_view', 1, context, bad)
+            self.assertEqual(dict(action='REOBSERVE', target='', box=[0]*4, selected=[], confirmed=True),
+                             reply['result'], bad)
+            self.assertIsNone(self.session.panel_ready)
+        self.assertEqual('OUT', self.vision('sku_view', 1, context, dict(out, stock='TARGET_OUT'))['result']['action'])
+
+    def test_visual_rechecks_actual_tap_before_next_action_and_recovers_lost_reply(self):
+        self.image_candidate(['绿黑', '42.5'], source='jd', target='tb', visionPicker=1)
+        context, pick = self.visual_turn()
+        expand = dict(pick, action='EXPAND', kind='DISCLOSURE', target='展开尺码')
+        scroll = dict(pick, action='SCROLL', kind='NONE', target='', box=[0]*4)
+        self.assertEqual('EXPAND', self.vision('sku_view', 1, context, expand)['result']['action'])
+        self.assertFalse(self.vision('sku_view', 1, context, pick)['ok'])
+        # The phone reports a definite local refusal, so the model can try the new image again.
+        self.assertEqual('EXPAND', self.vision('sku_view', 1, dict(context, stalled=True), expand)['result']['action'])
+        context.update(previousTap=expand['target'])
+        self.assertFalse(self.vision('sku_view', 1, dict(context, previousTap='42'), pick)['ok'])
+        self.assertFalse(self.vision('sku_view', 1, dict(context, panelPages=2), pick, 3)['ok'])
+        self.ark.answer.return_value = dict(ok=False, error='timeout')
+        failed = self.session.call('compare_vision', dict(self.token, stage='sku_view', revision=1,
+                                   context=context, crops=[self.image]*2))
+        self.assertEqual('provider', failed['issue'])
+        self.assertFalse(self.vision('sku_view', 1, dict(context, previousTap='', stalled=True), pick)['ok'])
+        for action in (pick, expand, scroll, dict(scroll, action='OUT', stock='TARGET_OUT'),
+                       dict(scroll, action='READY', stock='AVAILABLE', selectedQty=1, noExtras=True, allSelected=True)):
+            retry = self.vision('sku_view', 1, context, dict(action, confirmed=False))['result']
+            self.assertEqual(('REOBSERVE', False, [0]*4), (retry['action'], retry['confirmed'], retry['box']))
+            self.assertIsNone(self.session.panel_ready)
+        self.assertEqual('PICK', self.vision('sku_view', 1, context, pick)['result']['action'])
+        # A lost reply cannot be treated as a successful second tap.
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertTrue(self.control('resume', 3)['ok'])
+        self.assertEqual('PICK', self.vision('sku_view', 3, context, pick)['result']['action'])
+        self.assertEqual('SCROLL', self.vision('sku_view', 3, dict(context, previousTap=pick['target']),
+                                               scroll)['result']['action'])
+        self.assertEqual('BACKWARD', self.vision('sku_view', 3, dict(context, previousTap='', panelPages=2),
+                                                 dict(scroll, action='BACKWARD'), 3)['result']['action'])
+
+    def test_visual_ready_binds_all_images_and_controls_before_independent_preadd(self):
+        context = self.image_candidate(['黑色'], '尺码', visionPicker=1)
+        selected = ['曜石黑', '42.5 码']
+        controls = [dict(id=i, label=label, selected=True) for i, label in enumerate(selected, 1)]
+        context.update(visible=[], controls=controls, panelPages=2)
+        picker, output = self.visual_turn()
+        picker['panelPages'] = 2
+        ready = dict(output, action='READY', kind='NONE', target='', box=[0]*4, selected=selected,
+                     evidence='两项已选，数量1，未选附加服务', stock='AVAILABLE', noExtras=True,
+                     selectedQty=1, allSelected=True, missingSpec='尺码')
+        mapping = dict(match='near', specs=['曜石黑', 'EU42.5'], identity='same', missingSpec='',
+                       evidence='两项均高亮', reason='来源没有尺码',
+                       dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='黑色色卡')])
+        panel = dict(mapping, equivalent=False, optionIds=[1, 2], item=context['title'], shop=context['shop'],
+                     nextAction='EVALUATE')
+        def plan(data, images, result=panel):
+            self.ark.answer.return_value = dict(ok=True, content=json.dumps(result))
+            return self.session.call('compare_vision', dict(self.token, stage='panel', revision=1, toolPlan=1,
+                                     allowRead=False, context=data, crops=images))
+
+        images = [self.image]*3
+        self.assertFalse(plan(context, images)['ok'])
+        self.assertEqual(selected, self.vision('sku_view', 1, picker, ready, 3)['result']['selected'])
+        self.assertFalse(self.control('prepare', 1, kind='add', candidate=1, operation='d'*32, qty=1,
+                                      target='jd', audit='c'*32)['ok'])
+        for altered in (controls[:1], controls[::-1], [dict(controls[0], id=True), controls[1]],
+                        [dict(controls[0], selected=1), controls[1]], [controls[0], dict(controls[1], label='42')]):
+            self.assertFalse(plan(dict(context, controls=altered), images)['ok'])
+        for i in range(3):
+            changed = images.copy()
+            changed[i] += 'AAAA'
+            self.assertFalse(plan(context, changed)['ok'])
+        self.assertTrue(plan(context, images, dict(panel, optionIds=[3]))['retryPanel'])
+        accepted = plan(context, images)['result']
+        self.assertIn('已选项索引', self.ark.answer.call_args.args[0]['instructions'])
+        self.assertEqual(('near', '来源未提供尺码', False),
+                         (accepted['match'], accepted['specGap'], accepted['needsEvidence']))
+        data = dict(source=context['source'], plan=accepted, candidate=1, qty=1, selected=selected, panelPages=2)
+        audit = dict(mapping, qty=1, confirmed=True, alreadyInCart=False, samePlan=True, planEvidence='两项仍高亮')
+        self.assertFalse(self.vision('preadd', 1, dict(data, selected=['黑色', '42']), audit, 3)['ok'])
+        self.assertFalse(self.vision('preadd', 1, data, dict(audit, samePlan=False), 3)['result']['confirmed'])
+        self.assertFalse(self.vision('preadd', 1, data, dict(audit, qty=2), 3)['result']['confirmed'])
+        self.ark.answer.return_value = dict(ok=True, content=json.dumps(audit))
+        def review(images):
+            return self.session.call('compare_vision', dict(self.token, stage='preadd', revision=1,
+                                                           context=data, crops=images))
+
+        self.assertFalse(review([self.image, self.image+'AAAA', self.image])['ok'])
+        refreshed = review([self.image, self.image, self.image+'AAAA'])
+        self.assertTrue(refreshed['result']['confirmed'])
+        op = dict(kind='add', operation='e'*32, candidate=1, target='jd', qty=1, audit=refreshed['requestId'])
+        self.assertTrue(self.control('prepare', 1, **op)['ok'])
+        self.assertFalse(self.control('prepare', 1, **op)['ok'])
+        self.assertTrue(self.control('receipt', 1, **op, outcome='observed')['ok'])
+        row = dict(mapping, item=context['title'], shop=context['shop'], equivalent=False, origin='selected',
+                   samePlan=True, planEvidence='同店同品，尺码与核价计划一致')
+        cart = dict(mode='cartSku', source=context['source'], qty=1, panelPages=1)
+        self.assertFalse(self.vision('cart_match', 1, cart, dict(row, samePlan=False), 3)['ok'])
+        matched = self.vision('cart_match', 1, cart, row, 3)['result']
+        self.assertEqual(('near', '来源未提供尺码'), (matched['match'], matched['specGap']))
 
     def test_image_observe_matches_current_picture_in_either_order_without_literal_article_veto(self):
         context = self.image_candidate(['IM4136-405', '43'])

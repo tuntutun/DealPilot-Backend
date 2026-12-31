@@ -2,20 +2,24 @@ package com.dealpilot.mobile
 
 import kotlin.math.abs
 
-/** IDs are local to one masked screenshot. The model has no coordinate or submit tool. */
+/** All option IDs and visual proposals refer to this masked crop only. */
 internal data class PickerFrame(
     val page:ComparePage, val crop:ByteArray, val words:List<String>, val options:List<Cell>,
     val footer:Cell?, val sku:String?, val unavailable:Boolean, val panel:Boolean,
     val highlights:List<Int>, val modelSelection:String?=null,
     val viewport:PanelView=PanelView(page,VisualPicker.body(page),options,sku),
     val earlierSelections:List<String> = emptyList(), val group:GroupFrame=GroupFrame(),val jd:JdGroups?=null,
-    val counts:Set<Int> = emptySet()
+    val counts:Set<Int> = emptySet(),
+    val stamp:PickerStamp?=null, val visionSelection:List<String> = emptyList()
 ) {
     fun option(id:Int)=options.getOrNull(id-1)
     fun samePanel(next:PickerFrame)=panel && next.panel && page.identity==next.page.identity &&
         sku==next.sku && unavailable==next.unavailable && footer?.label==next.footer?.label
     val selected get()=highlights.map { options[it].label }.sorted()
-    fun evidence()=(earlierSelections+selected+listOfNotNull(modelSelection)).distinct()
+    fun evidence()=visionSelection.ifEmpty { (earlierSelections+selected+listOfNotNull(modelSelection)).distinct() }
+    fun sameVisionSheet(next:PickerFrame)=page.identity==next.page.identity &&
+        PickerTouch.readable(page) && PickerTouch.readable(next.page)
+    fun sameVisionContent(next:PickerFrame)=sameVisionSheet(next) && stamp?.sameContent(next.stamp)==true
     internal fun quantities()=counts+listOfNotNull(page.qty.takeIf { it>0 },jd?.quantity)
     // A WebView may only expose the quantity to the independent visual audit. Never
     // infer 1 from missing text, accept conflicting counts or lose a known count.
@@ -111,7 +115,8 @@ internal data class PickerFrame(
     }
 }
 
-internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null) {
+internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null,
+                               val touch:PickerTouch?=null,val visualMotion:Boolean=false) {
     // null means an interrupted port could not report whether it sent the tap.
     // Never replay such a tap or tell the model the option has been selected.
     var dispatched:Boolean?=null
@@ -120,6 +125,9 @@ internal data class PickerMove(val before:PickerFrame,val label:String?,val alte
 // the same sheet. Resumption always takes a new screenshot before acting.
 internal class PickerSession(val detail:ComparePage,var window:Int,val moves:MutableList<PickerMove>,
                              val progress:JdPickerProgress=JdPickerProgress()) {
+    // Keep dispatch receipts across a pause, never the old image or its box.
+    var previousTap=""
+    val visionTaps=mutableSetOf<String>()
     var rescans=0
     /** A rewind was refused once in this sheet; later resumes read from where it is. */
     var rewindRefused=false
@@ -164,7 +172,14 @@ internal object VisualPicker {
         return fallback.copy(bottom=bottom).takeIf { it.height>=p.height/6 } ?: fallback
     }
 
-    fun frame(p:ComparePage,lines:List<Cell>,image:ByteArray,continuing:Boolean=false,pixel:(Int,Int)->Int):PickerFrame {
+    fun frame(p:ComparePage,lines:List<Cell>,image:ByteArray,continuing:Boolean=false,pixel:(Int,Int)->Int)=
+        read(p,lines,image,continuing,false,pixel)
+
+    fun visionFrame(p:ComparePage,lines:List<Cell>,image:ByteArray,pixel:(Int,Int)->Int)=
+        read(p,lines,image,false,true,pixel)
+
+    private fun read(p:ComparePage,lines:List<Cell>,image:ByteArray,continuing:Boolean,vision:Boolean,
+                     pixel:(Int,Int)->Int):PickerFrame {
         val bounds=area(p)
         val rows=lines.filter { bounds.contains(it.rect) && it.rect.width>0 && it.rect.height>0 }.sortedBy { it.y }
         val h=p.height
@@ -177,6 +192,14 @@ internal object VisualPicker {
             .map { it.box() }
         fun disabled(c:Cell)=disabledBoxes.any { c.x in it.left until it.right && c.y in it.top until it.bottom }
         val footer=actions.singleOrNull { SkuEntry.isAdd(it.label) }?.takeUnless(::disabled)
+        if (vision) {
+            // Only keep the shop/quantity evidence and the physical safety map.
+            // No option catalogue, colour detector, inferred stock or SKU gates.
+            val shops=rows.map { it.label }.filter { safe(it) && ComparePage.shopName.matches(it) }.distinct().take(8)
+            return PickerFrame(p,image,shops,emptyList(),footer,null,false,false,emptyList(),
+                viewport=PanelView(p,body,emptyList()),counts=PickerEvidence.quantities(p,rows),
+                stamp=PickerStamp(p,body,lines,pixel))
+        }
         val headings=rows.filter { (ComparePage.heading.matches(it.label.replace(" ","")) ||
             CartSku.specHeader.matches(it.label) || PickerEvidence.heading(it.label)) && it.rect.bottom<=body.bottom }
         val sku=rows.firstNotNullOfOrNull { serial.find(it.label)?.groupValues?.get(1) }

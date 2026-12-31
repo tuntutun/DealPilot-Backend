@@ -159,7 +159,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             val now=ui.page(site)
             if (!isCart(now) && now.window==route.chosen.page.window) {
                 val visible=ui.readPicker(site,now)
-                if (visible!=null && route.chosen.sameView(visible)) {
+                if (visible!=null && (if (r.visionPicker) route.chosen.sameVisionContent(visible) else route.chosen.sameView(visible))) {
                     log("cart_entry close_visual_sheet window="+now.window)
                     ui.back(site)
                 } else if (!now.detail || !now.belongs(wanted)) {
@@ -365,7 +365,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         val first=ui.next(site)
         if (SkuEntry.directResult(first) && replay.pickerPending) inspectPickerOutcome()
         var frame=ui.readPicker(site,first)
-        if (frame==null || !frame.panel) {
+        if (frame==null || (if (r.visionPicker) !route.chosen.sameVisionSheet(frame) else !frame.panel)) {
             if (replay.pickerPending) inspectPickerOutcome()
             throw CompareHold("未能重新打开规格窗，未重复点击")
         }
@@ -397,6 +397,18 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     private suspend fun auditVisual(route:PickerRoute,observed:PickerFrame) {
         if (!observed.acceptsQuantity(r.qty))
             throw CompareHold("当前件数与原购物车不一致，未加购","picker_changed")
+        if (r.visionPicker) {
+            val chosen=route.chosen
+            if (chosen.visionSelection.isEmpty() || !replay.inPlace || !replay.viaPicker ||
+                route.revision!=r.revision || !chosen.sameVisionContent(observed))
+                throw CompareHold("规格窗口已变化，请重新核对后继续","picker_changed")
+            val button=observed.visionFooter()?.takeIf { r.visit.panelSent || SkuEntry.isAdd(it.label) }
+                ?: throw CompareHold("未找到可确认的加购按钮，未点击","picker_changed")
+            val fresh=observed.copy(visionSelection=chosen.visionSelection,footer=button)
+            val sheet=ReplaySheet(fresh.page.window,wanted.shop,wanted.item,replay.labels,
+                fresh.visionSelection,r.qty,button.rect,replay.proof,true,fresh)
+            return audit(sheet,ProductRead(fresh.crop,fresh.words))
+        }
         if (replay.inPlace && !route.chosen.sameView(observed))
             throw CompareHold("弹窗内已选项发生变化，未提交加购","picker_changed")
         // A reopened sheet needs a concrete SKU. The original, uninterrupted
@@ -523,7 +535,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         if (sheet.qty!=r.qty) return false
         val page=ui.page(site)
         val visual=sheet.visual ?: return page.binding(wanted,replay.labels,replay.proof,sheet.fromPicker)==sheet
-        return ui.readPicker(site,page)?.let { visual.sameButton(it,sheet.qty) }==true
+        return ui.readPicker(site,page)?.let { visual.boundSubmit(it,sheet.qty) }!=null
     }
 
     private suspend fun audit(sheet:ReplaySheet,product:ProductRead) {

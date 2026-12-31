@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import cart_selection, compare_decisions, compare_observe, compare_platform
+from . import cart_selection, compare_decisions, compare_observe, compare_platform, vision_picker
 from .compare_lease import (ID, LEASE_SECONDS, PAUSE_SECONDS, ComparisonLedger,
                             safe_checkpoint, write_record)
 
@@ -136,6 +136,8 @@ class CompareSession:
         self.panel_gap = ''
         self.panel_missing = ''
         self.image_match = False
+        self.vision_picker = False
+        self.visual_tap = self.visual_ready = None
         self.source_crop = None
         self.picker_budget = self.picker_reads = 0
         self.cart_flow = 0
@@ -163,7 +165,8 @@ class CompareSession:
         self.picker_budget = item.get('pickerReadBudget', 0)
         self.picker_reads = item.get('pickerReads', 0)
         self.cart_flow = item.get('cartFlow', 0)
-        self.image_match = item.get('imageMatch') is True
+        self.image_match = self.picker_budget == SCAN_READ_BUDGET and item.get('imageMatch') is True
+        self.vision_picker = self.image_match and item.get('visionPicker') is True
         self.instance = item['instance']
         self.retired = set(item.get('retired', []))
         self.origin, self.destination, self.mode = item['source'], item['target'], item['mode']
@@ -191,7 +194,7 @@ class CompareSession:
                           target=self.destination, mode=self.mode, observing=self.observing,
                           revision=self.revision, calls=self.count, platformCalls=self.platform_calls,
                           pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads, cartFlow=self.cart_flow,
-                          imageMatch=self.image_match, checkpoint=self.checkpoint,
+                          imageMatch=self.image_match, visionPicker=self.vision_picker, checkpoint=self.checkpoint,
                           # Keep the protocol-2 fields readable by an older worker on rollback.
                           remaining=self.deadline-end, side=self.deadline-end, idle=now-end,
                           onTarget=self.on_target, sourceLeft=self.deadline-end, targetLeft=self.deadline-end,
@@ -290,6 +293,9 @@ class CompareSession:
         image_match = req.get('imageMatch', 0)
         if type(image_match) is not int or image_match not in (0, 1) or image_match and not scan:
             return denied('scope')
+        visual = req.get('visionPicker', 0)
+        if type(visual) is not int or visual not in (0, 1) or visual and not image_match:
+            return denied('scope')
         if scan:
             picker_budget = SCAN_READ_BUDGET
         if mode == 'cartReplay':
@@ -323,6 +329,8 @@ class CompareSession:
         self.panel_gap = ''
         self.panel_missing = ''
         self.image_match = bool(image_match)
+        self.vision_picker = bool(visual)
+        self.visual_tap = self.visual_ready = None
         self.picker_budget, self.picker_reads = picker_budget, 0
         self.cart_flow = flow
         self.plan_correction = self.panel_correction = self.rank_correction = None
@@ -389,6 +397,8 @@ class CompareSession:
             result.update(panelScan=1, pickerGroups=1)
             if self.image_match:
                 result.update(imageMatch=1)
+                if self.vision_picker:
+                    result.update(visionPicker=1)
         return result
 
     def _receipt(self):
@@ -461,6 +471,7 @@ class CompareSession:
         self.sheet_turns = self.row_turns = self.cover_turns = 0
         self.plan = self.audit = self.chosen = None
         self.panel_ready = None
+        self.visual_tap = self.visual_ready = None
         self.panel_gap = self.panel_missing = ''
         self.refined_article = None
         self.ranked, self.listings, self.candidates = {}, {}, set()
@@ -523,6 +534,7 @@ class CompareSession:
             self.audit = None
             if cmd in ('skip', 'reselect'):
                 self.plan = self.chosen = self.checked_cart = None
+                self.visual_tap = self.visual_ready = None
                 self.cover_turns = 0
         if cmd == 'target' and self.phase != 'target':
             return denied('order')
@@ -656,6 +668,8 @@ class CompareSession:
             # A capability is not permission. Only near-match tasks can compare across
             # absent attributes, and never on an old client or non-scanning path.
             image_match = scan and self.image_match
+            visual = image_match and self.vision_picker
+            visual_read = visual and stage == 'sku_view'
             allow_gaps = image_match and self.add == 'near'
             pages = 0
             if isinstance(data, dict) and 'panelPages' in data:
@@ -715,8 +729,13 @@ class CompareSession:
                                     not isinstance(s, str) or _UNSAFE_TITLE.search(s) for s in data[k])
                                    for k in ('picked', 'options')):
                                 return denied('scope')
-                            data, prompt, schema = compare_observe.picker(
-                                data, self.listings[number], store, self.source_selection, allow_gaps=allow_gaps)
+                            if visual_read:
+                                data, prompt, schema = vision_picker.contract(
+                                    data, self.listings[number], store, self.source_selection,
+                                    self.visual_tap, self.revision)
+                            else:
+                                data, prompt, schema = compare_observe.picker(
+                                    data, self.listings[number], store, self.source_selection, allow_gaps=allow_gaps)
                         else:
                             data, prompt, schema = compare_observe.entry(
                                 data, self.listings[number], store, allow_plain=allow_plain, add_only=scan,
@@ -912,6 +931,7 @@ class CompareSession:
                 if stage == 'sku_view' and self.plan:
                     self.plan = self.chosen = self.checked_cart = self.audit = None
                 self.panel_ready = None
+                self.visual_ready = None
                 self.panel_gap = ''
                 self.panel_missing = ''
             if pages and stage in ('sku_view', 'panel', 'preadd'):
@@ -924,6 +944,9 @@ class CompareSession:
                     data['candidate']['id'] if stage == 'panel' else data['candidate'])
                 proof = (self.revision, number, pages, tuple(hashlib.sha256(raw.encode()).digest() for raw in prefix))
                 if stage != 'sku_view' and self.panel_ready != proof:
+                    return denied('order')
+                if visual and not visual_read and not vision_picker.matches_ready(
+                        stage, data, req['crops'][-1], self.visual_ready):
                     return denied('order')
             # A malformed rank can be corrected on the same batch only. Both
             # requests consume the ordinary lease budget, neither issues a tap.
@@ -1010,7 +1033,9 @@ class CompareSession:
                     prompt += (' 列表封面展示的颜色、款号或尺码不一定是链接内唯一选项。'
                                '同系列且其他规格可能在详情可选时保留为 near、needsEvidence=true。'
                                '根据证据给出最终排序，不能仅因展示款不同就跳过整条链接。')
-            if pages:
+            if visual and stage in ('panel', 'preadd'):
+                prompt = vision_picker.review_prompt(stage, prompt)
+            elif pages and not visual_read:
                 prompt = compare_observe.panel_pages(prompt, stage, pages,
                                                      'groupCount' in data or data.get('endCheck') is True,
                                                      reference=reference)
@@ -1056,6 +1081,10 @@ class CompareSession:
                         self.platform_calls += 1
                     if stage == 'sku_view' and self.picker_reads < self.picker_budget:
                         self.picker_reads += 1
+                    if visual_read and data['previousTap']:
+                        # A tap the client reports sending must be checked even after a timeout.
+                        self.visual_tap = vision_picker.TapReceipt(
+                            number, self.revision, data['previousTap'], '', awaiting=True)
                     if identity or stage == 'sku_entry':
                         # A resumed observation supersedes any unconsumed plan.
                         self.plan = self.audit = self.chosen = self.checked_cart = None
@@ -1102,16 +1131,28 @@ class CompareSession:
                             if check_specs:
                                 missing = compare_observe.missing_spec(output)
                                 if missing and not allow_gaps:
+                                    if visual_read:
+                                        return dict(receipt, result=vision_picker.reobserve(data))
                                     return dict(receipt, result=dict(action='MISSING', missingSpec=missing))
-                            value = compare_observe.validate(
-                                stage, data, output,
-                                allow_plain=stage == 'sku_entry' and allow_plain, image_match=image_match,
-                                allow_gaps=allow_gaps)
+                            if visual_read:
+                                value = vision_picker.validate(data, output, _UNSAFE_TITLE)
+                                if value['confirmed']:
+                                    self.visual_tap = vision_picker.TapReceipt(
+                                        number, self.revision, value['target'], data['previousTap'])
+                            else:
+                                value = compare_observe.validate(
+                                    stage, data, output,
+                                    allow_plain=stage == 'sku_entry' and allow_plain, image_match=image_match,
+                                    allow_gaps=allow_gaps)
                         except (KeyError, TypeError, ValueError):
-                            return dict(receipt, issue='observation', result={'action': 'REOBSERVE'})
+                            retry = vision_picker.reobserve(data) if visual_read else {'action': 'REOBSERVE'}
+                            return dict(receipt, issue='observation', result=retry)
                         if (scan and stage == 'sku_view' and value['action'] == 'READY'
-                                and (data['atBottom'] or value.get('groupVerified') is True)):
+                                and (visual_read or data['atBottom'] or value.get('groupVerified') is True)):
                             self.panel_ready = proof
+                            if visual_read:
+                                self.visual_ready = (hashlib.sha256(req['crops'][-1].encode()).digest(),
+                                                     tuple(value['selected']))
                             self.panel_missing = missing
                             self.panel_gap = cart_selection.spec_gap(missing, value.get('specGap'))
                         return dict(receipt, result=value)

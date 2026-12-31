@@ -265,6 +265,8 @@ internal class FullPicker(session:ComparisonSession,private val engine:ReplayEng
     }
 
     suspend fun inspect(detail:ComparePage) {
+        if (run.visionPicker) return VisionPicker(session,engine).inspect(detail)
+        // Compatibility for sessions established without the image-region protocol.
         var opening=window==null
         var rewind=window!=null && picker?.rewindRefused!=true
         var initial=read()
