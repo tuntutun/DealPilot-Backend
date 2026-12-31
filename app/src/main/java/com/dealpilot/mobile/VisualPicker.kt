@@ -8,19 +8,34 @@ internal data class PickerFrame(
     val footer:Cell?, val sku:String?, val unavailable:Boolean, val panel:Boolean,
     val highlights:List<Int>, val modelSelection:String?=null,
     val viewport:PanelView=PanelView(page,VisualPicker.body(page),options,sku),
-    val earlierSelections:List<String> = emptyList(), val group:GroupFrame=GroupFrame(),val jd:JdGroups?=null
+    val earlierSelections:List<String> = emptyList(), val group:GroupFrame=GroupFrame(),val jd:JdGroups?=null,
+    val counts:Set<Int> = emptySet()
 ) {
     fun option(id:Int)=options.getOrNull(id-1)
     fun samePanel(next:PickerFrame)=panel && next.panel && page.identity==next.page.identity &&
         sku==next.sku && unavailable==next.unavailable && footer?.label==next.footer?.label
     val selected get()=highlights.map { options[it].label }.sorted()
     fun evidence()=(earlierSelections+selected+listOfNotNull(modelSelection)).distinct()
-    fun sameView(next:PickerFrame)=samePanel(next) && selected==next.selected &&
-        options.map { it.label }.sorted()==next.options.map { it.label }.sorted()
-    /** What a decision depends on: the same sheet, selection, SKU number and quantity. Run 12-30
-     * 16:42: a rotating 破损包退换/7天无理由退货 tip changed the OCR'd rows between two captures. */
-    fun sameChoice(next:PickerFrame)=samePanel(next) && selected==next.selected &&
-        page.qty==next.page.qty && jd?.quantity==next.jd?.quantity
+    private fun quantities()=counts+listOfNotNull(page.qty.takeIf { it>0 },jd?.quantity)
+    // A WebView may only expose the quantity to the independent visual audit. Never
+    // infer 1 from missing text, accept conflicting counts or lose a known count.
+    fun acceptsQuantity(expected:Int)=expected>0 && quantities().all { it==expected }
+    private fun variants()=options.filterIndexed { i,c -> i in highlights || !PickerEvidence.informational(c) }
+    private fun labels()=variants().map { it.label }.sorted()
+    private fun sameGroup(next:PickerFrame)=group.total==next.group.total && group.ended==next.group.ended &&
+        group.blocked==next.group.blocked && jd?.article==next.jd?.article && jd?.series==next.jd?.series &&
+        jd?.colors==next.jd?.colors && jd?.selectedSize==next.jd?.selectedSize &&
+        viewport.fold()?.label==next.viewport.fold()?.label
+    /** Shared by re-observation, option rebinding, review and dispatch. The position of
+     * unselected text is not a selection. With no SKU or highlight require the same options. */
+    fun sameChoice(next:PickerFrame):Boolean {
+        if (!samePanel(next) || selected!=next.selected || !sameGroup(next) ||
+            page.selected.sorted()!=next.page.selected.sorted()) return false
+        val qty=quantities()
+        return qty.size<=1 && qty==next.quantities() &&
+            (sku!=null || selected.isNotEmpty() || labels()==next.labels())
+    }
+    fun sameView(next:PickerFrame)=sameChoice(next) && labels()==next.labels()
     /** Diagnostics only: how many option labels appeared or disappeared. */
     fun drift(next:PickerFrame):String {
         val a=options.map { it.label }.toSet()
@@ -31,11 +46,11 @@ internal data class PickerFrame(
     // Keep every option, highlight, heading and the sticky SKU/quantity bound.
     fun sameScrollPosition(next:PickerFrame):Boolean {
         if (!sameView(next)) return false
-        if (page.pkg!=Store.JD.pkg) return viewport.samePlace(next.viewport)
+        if (viewport.samePlace(next.viewport)) return true
+        if (page.pkg!=Store.JD.pkg) return false
         val a=jd ?: return false
         val b=next.jd ?: return false
-        if (a.quantity!=b.quantity || page.qty!=next.page.qty || page.selected!=next.page.selected) return false
-        if (viewport.samePlace(next.viewport)) return true
+        if (a.quantity!=b.quantity) return false
         if (sku==null || a.quantity==null || a.series==null || a.colors==null || footer==null ||
             unavailable || group.blocked || group.ended || group!=next.group ||
             viewport.fold()!=null || next.viewport.fold()!=null ||
@@ -44,16 +59,18 @@ internal data class PickerFrame(
         if (abs((a.seriesY ?: return false)-(b.seriesY ?: return false))>drift ||
             abs((a.colorY ?: return false)-(b.colorY ?: return false))>drift) return false
         return options.any { it.y>a.colorY && PickerEvidence.codes(it.label).isNotEmpty() } &&
-            options.zip(next.options).all { (x,y) ->
+            variants().zip(next.variants()).all { (x,y) ->
                 x.label==y.label && x.selected==y.selected && x.checked==y.checked &&
                     abs(x.x-y.x)<=drift && abs(x.y-y.y)<=drift
             }
     }
-    fun sameButton(next:PickerFrame):Boolean {
+    fun sameButton(next:PickerFrame,expectedQty:Int?=null):Boolean {
         val a=footer ?: return false
         val b=next.footer ?: return false
         return !unavailable && evidence().isNotEmpty() && sameView(next) &&
-            (earlierSelections.isEmpty() || viewport.samePlace(next.viewport)) &&
+            (expectedQty==null || acceptsQuantity(expectedQty) && next.acceptsQuantity(expectedQty)) &&
+            (modelSelection==null || next.options.count { it.label==modelSelection }==1) &&
+            (earlierSelections.isEmpty() || sku!=null && selected.isNotEmpty() || viewport.samePlace(next.viewport)) &&
             a.rect.overlaps(b.rect) && SkuEntry.isAdd(a.label) &&
             (options.isNotEmpty() || earlierSelections.isNotEmpty()) && abs(a.x-b.x)<page.width/40 && abs(a.y-b.y)<page.height/60
     }
@@ -112,6 +129,7 @@ internal object VisualPicker {
                 rows.none { it.y>h*.81 && GuidedSurface.namedCartControl(it.label) })
         val serviceTop=rows.firstOrNull { PickerEvidence.service(it.label) }?.rect?.top ?: h
         val choices=rows.filter { it.rect.bottom<=serviceTop }.mapNotNull { raw ->
+            if (PickerEvidence.informational(raw) && !p.chosen(raw.label)) return@mapNotNull null
             val c=PickerEvidence.option(raw)
             val eligible=c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
                 (headings.any { it.y<c.rect.top } || continuing && c.rect.top>h*.32 &&
@@ -132,13 +150,15 @@ internal object VisualPicker {
                 }
             i.takeIf { accent>10 || c.selected || c.checked==true || p.chosen(c.label) }
         }
+        val landmarks=rows.filterNot { PickerEvidence.informational(it) && !p.chosen(it.label) }
         return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
             choices,footer,sku,unavailable,panel,highlights,
-            viewport=PanelView(p,body(p),rows,sku,pixel),group=PickerEvidence.group(rows,choices),
-            jd=if (p.pkg==Store.JD.pkg) JdGroups.read(p,rows,choices,highlights) else null)
+            viewport=PanelView(p,body(p),landmarks,sku,pixel),group=PickerEvidence.group(rows,choices),
+            jd=if (p.pkg==Store.JD.pkg) JdGroups.read(p,rows,choices,highlights) else null,
+            counts=PickerEvidence.quantities(rows))
     }
     fun rebound(old:PickerFrame,fresh:PickerFrame,label:String):Cell? {
-        if (!old.samePanel(fresh)) return null
+        if (!old.sameChoice(fresh)) return null
         val a=old.options.singleOrNull { it.label==label } ?: return null
         return fresh.options.singleOrNull { it.label==label }?.takeIf { a.rect.overlaps(it.rect) &&
             abs(a.x-it.x)<old.page.width/40 && abs(a.y-it.y)<old.page.height/60 }

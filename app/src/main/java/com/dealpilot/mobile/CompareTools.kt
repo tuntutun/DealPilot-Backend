@@ -486,10 +486,11 @@ internal class CompareTools(
         return sent
     }
 
-    override suspend fun movePicker(site:Store,move:PickerMove)=pickerGesture(site,move,false)
+    override suspend fun movePicker(site:Store,move:PickerMove)=pickerGesture(site,move)
 
     // Read twice across model latency. Only addOne can request the footer.
-    private suspend fun pickerGesture(site:Store,move:PickerMove,submit:Boolean):Boolean {
+    private suspend fun pickerGesture(site:Store,move:PickerMove,submitQty:Int?=null):Boolean {
+        val submit=submitQty!=null
         val old=move.before
         val p=page(site)
         fun refused(reason:String):Boolean {
@@ -509,7 +510,7 @@ internal class CompareTools(
             return movePanel(site,fresh.viewport,move.motion) || refused("dispatch")
         }
         val target=when {
-            submit -> fresh.footer?.takeIf { old.sameButton(fresh) }?.rect ?: return false
+            submit -> fresh.footer?.takeIf { old.sameButton(fresh,submitQty) }?.rect ?: return false
             move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return false
             else -> {
                 if (!old.sameView(fresh)) return false
@@ -526,7 +527,8 @@ internal class CompareTools(
                 service.compareStore()!=site || service.compareCovered(current.state,target) ||
                 SystemClock.elapsedRealtime()-verified>1800) return false
             val swipe=!submit && move.label==null
-            if (p.selected!=current.selected || p.qty!=current.qty || p.sheet!=current.sheet) return false
+            if (p.selected.sorted()!=current.selected.sorted() || p.qty!=current.qty || p.sheet!=current.sheet ||
+                submitQty!=null && current.qty>0 && current.qty!=submitQty) return false
             if (!swipe && current.cells.any { it.rect.overlaps(target) &&
                     ComparePage.unsafe.containsMatchIn(it.label) && !(submit && SkuEntry.isAdd(it.label)) }) return false
             service.compareTarget(site,p.window,target,if (submit) "加入购物车" else "选择规格")
@@ -1162,7 +1164,7 @@ internal class CompareTools(
         sheet.visual?.let {
             if (sheet.item!=target.item || sheet.shop!=target.shop || sheet.qty!=target.qty ||
                 sheet.window!=it.page.window || sheet.add!=it.footer?.rect) return false
-            val sent=pickerGesture(site,PickerMove(it,null),true)
+            val sent=pickerGesture(site,PickerMove(it,null),sheet.qty)
             if (sent) delay(850)
             return sent
         }

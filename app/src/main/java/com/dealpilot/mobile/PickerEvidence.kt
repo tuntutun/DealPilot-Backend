@@ -2,6 +2,14 @@ package com.dealpilot.mobile
 
 /** A pass is scoped to one selection. A new tap invalidates every earlier page. */
 internal object PickerEvidence {
+    // A whole informational line only. A variant containing the same words, a selection,
+    // a checkable service or a new group is still evidence. Keep the original image for vision.
+    private val rotatingTip=Regex("""(?:破损包退换|破损包赔|(?:7|七|15|十五)天无理由退(?:货|换货)|(?:7|七)天价保|(?:倒计时)?\d{1,2}[:：]\d{2}[:：]\d{2})""")
+    fun informational(c:Cell)=!c.selected && c.checked==null && rotatingTip.matches(c.label.replace(" ",""))
+    private val countLabel=Regex("""(?:购买|商品)?数量[:：]?([1-9]\d{0,2})(?:件|双|个)?""")
+    fun quantities(rows:List<Cell>)=rows.mapNotNull {
+        countLabel.matchEntire(it.label.replace(" ",""))?.groupValues?.get(1)?.toIntOrNull()
+    }.toSet()
     private val code=Regex("""(?<![A-Za-z0-9])[A-Za-z]{1,4}\d{3,7}-\d{2,4}(?![A-Za-z0-9])""")
     private val count=Regex("""(?:商品规格|规格|套餐|组合|套装)[(（](\d{1,2})[)）]""")
     private val variant=Regex("""(?:更多系列|系列|货号|款号|型号分类|商品款号|套装|组合装|颜色款式)(?:[(（]\d+[)）])?""")
