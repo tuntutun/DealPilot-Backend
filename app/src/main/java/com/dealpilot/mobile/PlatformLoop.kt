@@ -176,6 +176,10 @@ internal class PlatformLoop(private val session:ComparisonSession) {
             o.add(DISMISS_AD,"AD_CLOSE")
             return o
         }
+        if (target==Store.TB && state.submitted && p.detail && !p.sheet && !p.isCartSurface()) {
+            logTaobaoList(p,"unexpected_detail")
+            throw CompareHold("当前在商品详情页，请返回淘宝搜索结果后继续","taobao_unexpected_detail")
+        }
         if (!p.globalSearch || p.sheet) throw CompareHold("请回到全站搜索页面后继续","not_global_search")
         if (state.requireHome) {
             if (state.entrySent || state.types>0 || state.submitted) throw CompareHold("请核对搜索进度")
@@ -299,7 +303,16 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         return SearchVisual(bytes,false)
     }
 
+    private fun logTaobaoList(p:ComparePage,reason:String) {
+        val tabs=p.cells.filter { it.y in 1..p.height/8 &&
+            it.label in setOf("已选中，全部","全部","天猫","店铺","上新") }.take(5).joinToString { it.label+"@"+it.x }
+        session.log("tb_results $reason window="+p.window+" header="+p.resultsHeader+" tabs="+tabs+
+            " detail="+p.detail+" rows="+p.listings().size+" awaiting="+memory.awaitingBatch+
+            " query="+p.resultQueryMatches(query)+" bound="+(p.window==resultWindow))
+    }
+
     private fun stop(p:ComparePage,why:String):Nothing {
+        if (target==Store.TB && state.submitted && why=="awaiting_results") logTaobaoList(p,"lost")
         if (planner.exhausted) throw CompareExit("本轮搜索已达识别上限，已停止，请重新比价")
         if (target==Store.JD && state.requireHome && !state.entrySent && JdSearchLanding.canInspect(p))
             state.assist.request(p.window)
@@ -721,7 +734,22 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     record(tool,ToolOutcome.SENT)
                     val (latest,verified)=feedback(tool)
                     page=latest
-                    if (!verified) plan.clear()
+                    if (!verified) {
+                        plan.clear()
+                        if (tool==SCROLL && target==Store.TB && memory.awaitingBatch) {
+                            // A timeout never licenses a detail tap. Reread only the same
+                            // verified list, or let the normal header recovery take over.
+                            memory.blockedScroll=true
+                            logTaobaoList(page,"timeout")
+                            page=observe(false)
+                            if (memory.taobaoScrollWindow==page.window && resultWindow==page.window &&
+                                batch?.sameResultPage(page,query)==true && page.listings().isNotEmpty()) {
+                                session.log("tb_results timeout reread window="+page.window)
+                                readResults(page)
+                                if (run.cards.isNotEmpty()) return
+                            }
+                        }
+                    }
                 }
             }
         }

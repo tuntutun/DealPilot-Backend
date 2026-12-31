@@ -34,6 +34,8 @@ internal class CandidateVisit {
         var refreshAt:Long?=null
         var shifts=0
         var trailingZero=false
+        var extraLayouts=0
+        var recognized=false
         var deferred=false
         fun initial(at:Long)=at-start in 0L..900L
         fun allows(at:Long)=initial(at) || refreshAt?.let { at-it in 0L..650L }==true
@@ -106,6 +108,28 @@ internal class CandidateVisit {
             uptime?.invoke()?.let { Landing(site,op,it,window) } else null
     }
     fun cancelLanding() { landing=null }
+
+    fun readingDetail(page:ComparePage) {
+        val t=landing ?: return
+        if (t.op!=ReadAction.DETAIL || t.stale || page.pkg!=t.site.pkg || t.window!=page.window ||
+            !t.destination || page.sheet || page.isCartSurface()) return cancelLanding()
+        t.recognized=true
+    }
+
+    // Some detail views emit another zero after the final layout pixel.
+    // Only extend a confirmed, passive detail read. Never renew its deadline.
+    fun extraLayout(window:Int,dy:Int,eventAt:Long,now:Long):Boolean {
+        val t=landing ?: return false
+        if (t.op!=ReadAction.DETAIL || !t.destination || t.stale || t.window!=window ||
+            now-t.start !in 0..3200L || now-eventAt !in 0..300L || eventAt<t.last ||
+            t.extraLayouts>=3 || !t.recognized && t.refreshAt==null) return false
+        if (dy!=0 && (dy !in -1..1 || t.shifts!=0 || eventAt-t.last<250)) return false
+        if (dy!=0) t.shifts++
+        t.extraLayouts++
+        t.last=eventAt
+        t.deferred=true
+        return true
+    }
 
     // A new window ID alone is no evidence that a product was opened.
     fun destination(site:Store?,window:Int,name:String?,eventAt:Long) {
@@ -189,11 +213,13 @@ internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy
                                                stop:ComparePlatformStop?,allowShift:Boolean=false):Boolean {
     if (step!=CompareStep.NEXT || candidate==null || current!=target || site!=target ||
         stop!=null || visit.blocked || interrupted || pause.isNotEmpty() || visit.sentRevision!=revision ||
-        dx!=0 || dy!=0 && !(allowShift && site==Store.JD && dy in -2..2)) {
+        written || replay?.locked==true || !replay?.pending.isNullOrEmpty() ||
+        dx!=0 || dy!=0 && !(allowShift && (site==Store.JD && dy in -2..2 || visionPicker && dy in -1..1))) {
         visit.cancelLanding()
         return false
     }
     if (allowShift && visit.layoutShift(window,dy,eventAt,now)) return true
+    if (allowShift && visionPicker && visit.extraLayout(window,dy,eventAt,now)) return true
     if (dy==0) return visit.passive(target,window,eventAt,now,allowShift)
     visit.cancelLanding()
     return false

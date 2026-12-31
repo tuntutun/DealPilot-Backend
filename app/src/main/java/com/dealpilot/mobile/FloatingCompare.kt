@@ -227,9 +227,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             trace(r,"cart_refresh recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
-        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && e.action==0 && !window.touching() &&
             r.passiveCandidateRefresh(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
-                SystemClock.uptimeMillis(),phone.compareSafety.current(r),allowShift=e.action==0 && !window.touching())) {
+                SystemClock.uptimeMillis(),phone.compareSafety.current(r),allowShift=true)) {
             trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy="+e.scrollDeltaY)
             return
         }
@@ -309,6 +309,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             trace(r,"observe_scroll recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
+        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && r.step==CompareStep.NEXT && r.visit.detailSent)
+            trace(r,"candidate_refresh refused window="+e.windowId+" touching="+window.touching()+
+                " action="+e.action+" callbackMs="+(received-e.eventTime)+" panel="+r.visit.hasPanel)
         val system=pkg=="android" || pkg=="com.android.systemui"
         trace(r,"interrupt type=${e.eventType} current=${site==r.current} expected=${expected?.type} regionMatch=${region!=null && region==expected?.box} dy=${e.scrollDeltaY} window=${e.windowId} expectedWindow=${expected?.window} dx=${e.scrollDeltaX} system=$system lateMs=${expected?.let { SystemClock.elapsedRealtime()-it.until }}")
         hold(when {
@@ -776,7 +779,10 @@ internal class FloatingCompare(private val service: MobileService, private val p
             }
             if (fn=="compare_vision") snapshots.sent(r.id,data.optString("stage"),answer.optString("requestId"),data.optJSONArray("crops"))
             if (fn=="compare_vision" && BuildConfig.DEBUG) runCatching {
-                val reply=answer.optJSONObject("result") ?: JSONObject(answer.toString()).apply { remove("crops") }
+                val reply=answer.optJSONObject("result")?.let { value ->
+                    val diagnostic=answer.optJSONObject("pickerTrace")
+                    if (diagnostic==null) value else JSONObject(value.toString()).put("pickerTrace",diagnostic)
+                } ?: JSONObject(answer.toString()).apply { remove("crops") }
                 withContext(Dispatchers.IO) { snapshots.record(r.id,data.optString("stage"),data.optJSONObject("context"),reply,ui.lastSeen) }
             }
             guard()
@@ -785,7 +791,11 @@ internal class FloatingCompare(private val service: MobileService, private val p
             // receipt. Let the planner re-observe once after the same checks as success.
             val planError=if (planning) answer.platformIssue() else null
             val rankError=fn=="compare_vision" && data.optString("stage")=="rank" &&
-                r.target==Store.TB && r.cartVision && r.toolPlan && TaobaoResults.rankFailure(answer)
+                r.cartVision && r.toolPlan && answer.rankFailure()
+            if (rankError) {
+                val field=answer.optString("field").takeIf { it.matches(Regex("[a-zA-Z]{1,32}")) } ?: "structure"
+                trace(r,"rank request="+answer.optString("requestId").take(40)+" field=$field retry="+answer.optBoolean("retryRank"))
+            }
             if (!answer.optBoolean("ok") && planError==null && !rankError) {
                 if (answer.optString("error")=="pending" && answer.optString("operation").matches(Regex("[0-9a-f]{32}"))) {
                     val site = Store.entries.firstOrNull { it.code==answer.optString("target") } ?: r.target

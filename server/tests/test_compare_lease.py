@@ -1274,13 +1274,19 @@ class LeaseTest(unittest.TestCase):
         self.assertNotIn('RECAPTURE', self.ark.answer.call_args.args[0]['schema']['properties']['nextAction']['enum'])
 
     def test_taobao_invalid_ranking_is_corrected_once_before_issuing_candidates(self):
-        self._check_taobao_rank_correction(True)
+        self._check_rank_correction(True)
 
     def test_taobao_second_invalid_rank_does_not_authorize_candidates(self):
-        self._check_taobao_rank_correction(False)
+        self._check_rank_correction(False)
 
-    def _check_taobao_rank_correction(self, good):
-        self.assertTrue(self.admit(source='jd', target='tb')['ok'])
+    def test_jd_rank_correction_is_limited_to_one_retry(self):
+        self._check_rank_correction(False, source='tb', target='jd')
+
+    def test_jd_rank_correction_accepts_the_same_complete_batch(self):
+        self._check_rank_correction(True, source='tb', target='jd')
+
+    def _check_rank_correction(self, good, source='jd', target='tb'):
+        self.assertTrue(self.admit(source=source, target=target)['ok'])
         row, item = self.source()
         self.assertTrue(self.vision('selection', 0, row, item)['ok'])
         self.assertTrue(self.control('target', 1)['ok'])
@@ -1292,6 +1298,13 @@ class LeaseTest(unittest.TestCase):
         first = self.vision('rank', 1, ctx, bad)
         self.assertFalse(first['ok'])
         self.assertTrue(first['retryRank'])
+        self.assertEqual('items', first['field'])
+        count = self.ark.answer.call_count
+        changed = dict(ctx, cards=[cards[0], dict(cards[1], title='其他商品')])
+        self.assertFalse(self.vision('rank', 1, changed, bad)['ok'])
+        self.assertFalse(self.session.call('compare_vision', dict(self.token, stage='rank', revision=1,
+                         context=ctx, crops=[self.image, self.image+'AAAA']))['ok'])
+        self.assertEqual(count, self.ark.answer.call_count)
         self.assertNotIn('result', first)
         self.assertEqual('rank', self.session.phase)
         self.assertFalse(self.session.candidates)
@@ -1756,6 +1769,79 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(self.status()['imageMatch'])
         self.assertNotIn('visionPicker', self.status())
         self.assertFalse(self.vision('sku_view', 1, context, output)['ok'])
+
+    def start_tap_review(self, **change):
+        panel = self.image_candidate(['绿黑', '42.5'], visionPicker=1)
+        context, output = self.visual_turn()
+        context.update(tapReview=1, recheck='')
+        output.pop('confirmed')
+        output.update(tapState='NONE', sheetOpen=True, **change)
+        first = self.vision('sku_view', 1, context, output)
+        self.assertEqual(1, first['tapReview'])
+        self.assertEqual(output['action'], first['result']['action'])
+        self.assertEqual(set(output), set(self.ark.answer.call_args.args[0]['schema']['required']))
+        context.update(previousTap=output['target'])
+        return panel, context, output
+
+    def test_tap_evidence_is_bound_but_not_used_as_a_ready_page(self):
+        panel, context, output = self.start_tap_review(target='绿黑')
+        count = self.ark.answer.call_count
+        pick = dict(output, tapState='APPLIED', target='42.5')
+        self.assertFalse(self.vision('sku_view', 1, context, pick)['ok'])
+        self.assertFalse(self.session.call('compare_vision', dict(self.token, stage='sku_view', revision=1,
+                         context=context, crops=[self.image, self.image+'AAAA', self.image]))['ok'])
+        self.assertEqual(count, self.ark.answer.call_count)
+        reply = self.vision('sku_view', 1, context, pick, 3)
+        self.assertTrue(reply['result']['confirmed'])
+        self.assertEqual('42.5', reply['result']['target'])
+        self.assertTrue(reply['pickerTrace']['sheetOpen'])
+        turn = self.ark.answer.call_args.args[0]
+        self.assertEqual(3, len(turn['images']))
+        self.assertIn('第二张只用于对比', turn['instructions'])
+        self.assertNotIn('confirmed=', turn['instructions'])
+        selected = ['绿黑', '42.5']
+        ready = dict(output, action='READY', tapState='APPLIED', target='', box=[0]*4, selected=selected,
+                     kind='NONE', stock='AVAILABLE', selectedQty=1, noExtras=True, allSelected=True)
+        reply = self.vision('sku_view', 1, dict(context, previousTap='42.5'), ready, 3)
+        self.assertEqual('READY', reply['result']['action'])
+        self.assertIsNotNone(self.session.visual_ready)
+        self.assertFalse(self.control('prepare', 1, kind='add', candidate=1, operation='d'*32, qty=1,
+                                      target='jd', audit='c'*32)['ok'])
+        panel.update(visible=[], controls=[dict(id=i, label=x, selected=True) for i, x in enumerate(selected, 1)])
+        count = self.ark.answer.call_count
+        self.vision('panel', 1, panel, {}, 3)
+        self.assertEqual(count, self.ark.answer.call_count)
+        self.vision('panel', 1, panel, {}, 2)
+        self.assertEqual(count+1, self.ark.answer.call_count)
+
+    def test_only_a_proven_miss_can_retry_the_same_choice_once(self):
+        _, context, output = self.start_tap_review()
+        miss = dict(output, tapState='MISSED', box=[155, 535, 280, 605])
+        for invalid in (dict(miss, sheetOpen=False), dict(miss, target='43'), dict(miss, selected=['42.5']), dict(miss, allSelected=True),
+                        dict(miss, tapState='NONE'), dict(miss, stock='TARGET_OUT')):
+            reply = self.vision('sku_view', 1, context, invalid, 3)
+            self.assertEqual('REOBSERVE', reply['result']['action'])
+            self.assertFalse(reply['result']['confirmed'])
+        retry = self.vision('sku_view', 1, context, miss, 3)
+        self.assertTrue(retry['result']['retap'])
+        self.assertFalse(retry['result']['confirmed'])
+        self.assertEqual(miss['box'], retry['result']['box'])
+        again = self.vision('sku_view', 1, context, miss, 3)
+        self.assertEqual('REOBSERVE', again['result']['action'])
+        self.assertEqual('retap', again['pickerTrace']['field'])
+
+    def test_expand_and_uncertainty_never_authorize_a_retry(self):
+        _, context, output = self.start_tap_review(action='EXPAND', kind='DISCLOSURE', target='展开款式')
+        for state in ('UNCLEAR', 'MISSED'):
+            reply = self.vision('sku_view', 1, context, dict(output, action='PICK', kind='OPTION', tapState=state), 3)
+            self.assertEqual('REOBSERVE', reply['result']['action'])
+            self.assertFalse(reply['result']['confirmed'])
+            self.assertEqual(state, reply['pickerTrace']['tapState'])
+        reply = self.vision('sku_view', 1, context, dict(output, tapState='APPLIED', box=[-1]*4), 3)
+        self.assertEqual('REOBSERVE', reply['result']['action'])
+        self.assertEqual(dict(rawAction='EXPAND', tapState='APPLIED', rawConfirmed=None,
+                              reason='format', field='box'), reply['pickerTrace'])
+        self.assertNotIn(output['evidence'], str(reply))
 
     def test_visual_request_scope_images_and_provider_schema(self):
         self.image_candidate(['绿黑', '42.5'], visionPicker=1)

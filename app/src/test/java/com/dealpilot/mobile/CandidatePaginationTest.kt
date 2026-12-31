@@ -782,6 +782,69 @@ class CandidatePaginationTest {
         return screen(store,origin.frame,*(keep+row).toTypedArray())
     }
 
+    @Test fun foldedResultsAndSalesCountersKeepOnlyTheProductTitle() {
+        val tabs=listOf(node("已选中，全部",30,115),node("天猫",290,115),node("店铺",540,115),node("上新",790,115))
+        val page=screen(Store.TB,1,*tabs.toTypedArray())
+        assertTrue(TaobaoResults.collapsed(page.cells,page.width,page.height))
+        tabs.last().put("selected",true)
+        assertFalse(TaobaoResults.collapsed(screen(Store.TB,2,*tabs.toTypedArray()).cells,page.width,page.height))
+        for (n in listOf("8","1.2万+")) {
+            val title="测试轻量跑鞋 X201 绿黑"
+            val combined="$title 610.47元 ${n}人付款"
+            val words=listOf(combined,"测试运动官方旗舰店更多商品进店","品牌优选官方频道")
+            assertEquals(title,TaobaoResults.listing(words,"",JSONObject())?.title)
+            assertFalse(ComparePage.safeText(combined))
+            assertNull(TaobaoResults.listing(listOf("立即付款 测试轻量跑鞋 8人付款"),"",JSONObject()))
+        }
+    }
+
+    @Test fun onlyJdReturningBuyerPrefixMayBeRemovedFromAShopName() {
+        val shop="测试京东自营旗舰店"
+        val label="店铺回头客1.7万$shop"
+        assertEquals(CandidateBinding.shopKey(shop),CandidateBinding.shopKey(label,Store.JD))
+        assertNotEquals(CandidateBinding.shopKey(shop),CandidateBinding.shopKey(label,Store.TB))
+        assertNotEquals(CandidateBinding.shopKey(shop),CandidateBinding.shopKey("店铺回头客1.7万另一家$shop",Store.JD))
+    }
+
+    @Test fun unexpectedTaobaoDetailNeverResubmitsOrSelectsTheDisplayedItem()=runBlocking {
+        val r=submitted(Store.TB)
+        val results=Results()
+        val phone=object:ComparePort by results {
+            override suspend fun searchFrame(store:Store,immediate:Boolean)=screen(store,2,
+                node("商品",12,105),node("另一件冲锋衣",200,605),node("加入购物车",510,1760))
+        }
+        val session=ComparisonSession(r,phone,{ _,_->error("unexpected plan") },{},{})
+        try {
+            TaobaoReproductionAgent(session).executeStep()
+            fail("missing pause")
+        } catch (hold:CompareHold) {
+            assertEquals("taobao_unexpected_detail",hold.observation)
+            assertTrue(hold.hint.contains("返回淘宝搜索结果"))
+        }
+        assertTrue(results.actions.isEmpty())
+        assertTrue(r.cards.isEmpty())
+    }
+
+    @Test fun taobaoScrollTimeoutRechecksOnlyTheSameListBeforeRanking()=runBlocking {
+        val r=submitted(Store.TB)
+        val results=Results(r.activeQuery)
+        val phone=object:ComparePort by results {
+            override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean {
+                assertEquals(ReadAction.FORWARD,op)
+                results.actions+=op
+                return true
+            }
+        }
+        val logs=mutableListOf<String>()
+        val session=ComparisonSession(r,phone,{ _,_->r.collectPlan("SCROLL","READ_RESULTS","RANK") },{},{logs+=it})
+        TaobaoReproductionAgent(session).executeStep()
+        assertTrue(logs.toString(),logs.any { it.contains("timeout reread") })
+        assertEquals(CompareStep.RANK,r.step)
+        assertEquals(2,r.cards.size)
+        assertEquals(listOf(ReadAction.FORWARD),results.actions)
+        assertFalse(r.platformMemory.awaitingBatch)
+    }
+
     @Test fun taobaoScrollWithoutSortBarStillReadsTheSecondScreen()=runBlocking {
         val r=submitted(Store.TB)
         val results=Results(r.activeQuery)

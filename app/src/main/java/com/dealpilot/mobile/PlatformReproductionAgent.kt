@@ -518,6 +518,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         val replay=requireNotNull(run.replay)
         fun guard(p:ComparePage) {
             run.visit.guard()
+            run.visit.verifyLanding(p)
             if (run.revision!=rev || run.candidate?.optInt("id")!=id || run.step!=CompareStep.NEXT ||
                 run.interrupted || run.pause.isNotEmpty() || replay.locked || replay.pending.isNotEmpty() ||
                 run.written || !run.visit.detailSent || !canInspectDetail(p) || p.state.optBoolean("truncated") ||
@@ -804,7 +805,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             if (bound.page.sheet) resumedSheet=bound
             bound.page
         }
-        visit.cancelLanding()
+        if (run.visionPicker && !resuming) visit.readingDetail(detail) else visit.cancelLanding()
         visit.guard()
         log("candidate_landing $tag kind="+when {
             detail.inlineSpecs -> "inline"
@@ -812,7 +813,9 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             else -> "product"
         })
         if (run.cartVision) {
-            chooseEntry(detail,tag)
+            try { chooseEntry(detail,tag) } finally {
+                if (!visit.hasPanel) visit.cancelLanding()
+            }
             return
         }
         val button=detail.find(ReadAction.PANEL)
@@ -984,8 +987,15 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         replay.inPlace=replay.canAdd
         log("panel_route inPlace="+replay.inPlace+" verified="+replay.verified+" scope="+replay.add)
         if (!replay.inPlace) {
-            if (replay.plan?.optBoolean("needsEvidence")==true && replay.add!="off")
-                throw CompareHold("还有规格未核实，未加购。"+replay.plan!!.optString("reason"),"panel_unresolved")
+            val plan=replay.plan
+            if (plan?.optBoolean("needsEvidence")==true && replay.add!="off") {
+                val gap=plan.optString("specGap").ifBlank { plan.optString("reason") }
+                val chosen=plan.specs().joinToString("、").take(36)
+                val why=if (plan.optString("identity")=="unknown") "未确认是同一商品" else "规格仍需核实"
+                val summary=if (chosen.isBlank()) "" else target.title+"当前选中"+chosen+"。"
+                throw CompareHold(summary+gap.take(40).let { if (it.isBlank()) "" else "$it。" }+
+                    "$why，未加购。请核对或跳过","panel_unresolved")
+            }
             return CompareStep.INVENTORY
         }
         if (pickerOrigin!=null && run.visit.sentRevision==run.revision)
@@ -1055,8 +1065,10 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         if (run.imageMatch && listing.shop.isBlank() &&
             (shop.isBlank() || CandidateBinding.shopKey(item.optString("shop"))!=CandidateBinding.shopKey(shop)))
             throw CompareNext("未确认可回查的店铺，未加购")
-        if (shop.isBlank() || CandidateBinding.shopKey(item.optString("shop"))!=CandidateBinding.shopKey(shop) ||
-            item.optString("item").keyText().length<2 || item.specs().isEmpty()) throw CompareHold("商品、店铺或规格未核对，请核对本件后继续","panel_unresolved")
+        if (shop.isBlank() || CandidateBinding.shopKey(item.optString("shop"),target)!=CandidateBinding.shopKey(shop,target))
+            throw CompareHold("店铺信息未核对，请确认当前商品的店铺","panel_unresolved")
+        if (item.optString("item").keyText().length<2 || item.specs().isEmpty())
+            throw CompareHold("商品或规格未核对，请核对本件后继续","panel_unresolved")
         replay.plan=item
         replay.labels=if (run.cartFlow) item.specs() else route.labels.ifEmpty { item.specs() }
         log("panel_result visual=true match="+item.optString("match")+" options="+controls.length())

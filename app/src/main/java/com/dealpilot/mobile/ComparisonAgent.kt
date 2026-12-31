@@ -4,6 +4,11 @@ import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun JSONObject.rankFailure()=opt("ok")==false &&
+    optString("error")=="model" && optString("issue") in setOf("schema","invalid_json") &&
+    opt("retryRank") is Boolean && !has("result") && !has("nextAction") &&
+    optInt("calls")>0 && optString("requestId").isNotBlank()
+
 /** Both roles share one serialized device and server lease, including the call budget. */
 internal class ComparisonSession(val run:CompareRun, port:ComparePort,
     val request:suspend (String,JSONObject)->JSONObject, val status:(String)->Unit, val log:(String)->Unit) {
@@ -22,7 +27,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
     protected suspend fun model(stage:String,context:JSONObject,images:List<String>) =
         turn(stage,context,images,null).result
 
-    protected data class Decision(val result:JSONObject,val readAgain:Boolean=false)
+    protected data class Decision(val result:JSONObject,val readAgain:Boolean=false,val pickerTrace:JSONObject?=null)
 
     protected suspend fun turn(stage:String,context:JSONObject,images:List<String>,allowRead:Boolean?):Decision {
         val step=run.step
@@ -41,19 +46,19 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         if (planned) payload.put("toolPlan",1).put("allowRead",offered)
         val priorCalls=run.calls
         var answer=request("compare_vision",payload)
-        if (stage=="rank" && target==Store.TB && planned && run.cartVision && TaobaoResults.rankFailure(answer)) {
+        if (stage=="rank" && planned && run.cartVision && answer.rankFailure()) {
             // No page action or candidate ID is consumed by a format correction.
             ui.validateDecision(key,step,revision,"INSPECT",false,false)
             val used=answer.getInt("calls")
             if (used!=priorCalls+1 || used<run.calls || used>=limit || run.clock.remaining<=24000 ||
                 !answer.getBoolean("retryRank"))
-                throw CompareExit("淘宝候选排序未通过校验，未打开商品")
+                throw CompareExit(target.title+"候选排序未通过校验，未打开商品")
             run.calls=used
             log("rank_invalid issue="+answer.optString("issue")+" retry=1")
-            status("正在重新核对淘宝候选商品")
+            status("正在重新核对"+target.title+"候选商品")
             answer=request("compare_vision",payload)
             if (answer.optInt("calls")!=used+1 || answer.opt("ok")!=true || answer.has("retryRank"))
-                throw CompareExit("淘宝候选排序仍不完整，未打开商品")
+                throw CompareExit(target.title+"候选排序仍不完整，未打开商品")
         }
         run.calls = answer.getInt("calls")
         if (stage=="sku_view") run.recordPickerRead(answer)
@@ -86,7 +91,7 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
             log("selection retry "+answer.optString("issue"))
             return Decision(answer,true)
         }
-        return Decision(answer.getJSONObject("result"))
+        return Decision(answer.getJSONObject("result"),pickerTrace=answer.optJSONObject("pickerTrace"))
     }
 
     protected suspend fun cartSelection(site: Store): CartEvidence {

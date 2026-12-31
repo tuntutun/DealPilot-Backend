@@ -573,10 +573,12 @@ internal class CompareTools(
                 return swipePanel(site,p,target,true)
             }
             val point=Box(target.x,target.y,target.x+1,target.y+1)
-            return service.tapComparePoint(point,check) {
+            fun accepted() {
                 move.dispatched=true
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,now+800,window=p.window))
-            } || refused("dispatch")
+            }
+            if (move.touch!=null) return service.tapPickerOption(point,check,::accepted)
+            return service.tapComparePoint(point,check,::accepted) || refused("dispatch")
         } finally { ribbon.finish() }
     }
 
