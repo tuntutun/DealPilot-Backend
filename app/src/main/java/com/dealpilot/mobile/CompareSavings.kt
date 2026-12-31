@@ -10,7 +10,7 @@ internal data class CompareSavings(val store: Store, val amount: String) {
             val difference = (run.first?.cents ?: return null) - (run.second?.cents ?: return null)
             if (difference == 0L) return null
             return CompareSavings(if (difference > 0) run.target else run.source,
-                "¥" + CompareResult.money(kotlin.math.abs(difference)))
+                receiptMoney(kotlin.math.abs(difference)))
         }
     }
 }

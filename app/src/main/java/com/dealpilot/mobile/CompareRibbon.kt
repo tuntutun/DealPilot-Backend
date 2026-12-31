@@ -6,7 +6,7 @@ internal enum class LogoState(val hint: String) {
 
 /** Step numbers alone can get ahead of the handoff. Only actual quotes count. */
 internal data class CompareRibbon(
-    val source: LogoState, val target: LogoState, val onTarget: Boolean
+    val source: LogoState, val target: LogoState, val onTarget: Boolean, val sourceCents: Long?
 ) {
     val count get() = listOf(source, target).count { it == LogoState.DONE }
 
@@ -20,7 +20,7 @@ internal data class CompareRibbon(
                 else -> LogoState.WAITING
             }
             return CompareRibbon(logo(!onTarget, (run.first?.cents ?: 0L) > 0L),
-                logo(onTarget, (run.second?.cents ?: 0L) > 0L), onTarget)
+                logo(onTarget, (run.second?.cents ?: 0L) > 0L), onTarget, run.first?.cents?.takeIf { it > 0 })
         }
     }
 }
