@@ -46,6 +46,13 @@ internal object CandidateBinding {
         return (if (ComparePage.shopName.matches(name)) name else label).storeKey()
     }
 
+    // Some search cards have no merchant text. Only use a single merchant
+    // actually displayed on this candidate's detail or picker for cart lookup.
+    fun observedShop(detail:ComparePage,words:List<String>):String? =
+        (detail.cells.filter { it.y<detail.height*.90 }.map { it.label }+words)
+            .filter { ComparePage.shopName.matches(it) && ComparePage.safeText(it) && shopKey(it).isNotBlank() }
+            .distinctBy(::shopKey).singleOrNull()
+
     enum class Evidence(val hint:String) {
         MATCH(""), PAGE("当前页面无法核对"), SHOP("店铺不一致"), MODEL("商品型号不一致"),
         VARIANT("版本或商品类型不一致"), MISSING("缺少可核对的商品名称或型号"), AMBIGUOUS("候选含多个型号")

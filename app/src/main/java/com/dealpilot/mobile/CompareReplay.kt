@@ -57,7 +57,9 @@ internal class CartReplay(add: String, check: Boolean, val journal: ReplayJourna
     var marked = false
     var markTried = false
     var note = "未加购"
-    val near get() = plan?.let { it.optString("match")!="same" || !it.optBoolean("equivalent") } ?: true
+    val near get() = plan?.let {
+        it.optString("match")!="same" || !it.optBoolean("equivalent") || it.optString("specGap").isNotBlank()
+    } ?: true
     val verified get() = identified && priceVerified && plan?.optBoolean("needsEvidence") == false
     val canAdd get() = verified && (add=="near" || add=="same" && !near)
     fun target(qty: Int): CartTarget {
@@ -562,14 +564,15 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         if (result.has("missingSpec"))
             throw CompareExit("来源商品缺少"+result.getString("missingSpec")+"，请确认该项后重比，未加购")
         if (result.getString("match")=="skip" && !result.optBoolean("needsEvidence") ||
-            CompareResult.conflicts(r.selection!!.specs(),result.specs()))
+            r.legacySpecConflict(r.selection!!.specs(),result.specs()))
             throw CompareNext("实际选择不匹配，"+result.optString("reason"))
         if (result.optBoolean("needsEvidence") || !result.getBoolean("confirmed") ||
             result.getInt("qty")!=r.qty || result.specs().isEmpty())
             throw CompareHold("实际选择未通过复核，"+result.optString("reason")+"。请核对本件后继续","preadd_unresolved")
-        if (result.getString("match")=="near") {
+        if (result.getString("match")=="near" || result.optString("specGap").isNotBlank()) {
             if (replay.add!="near") throw CompareNext("实际为近似款，未加购")
             replay.plan!!.put("match","near").put("equivalent",false)
+            result.optString("specGap").takeIf(String::isNotBlank)?.let { replay.plan!!.put("specGap",it) }
         }
         if (!stillSelected(sheet)) throw CompareHold("复核后选择已变，未加购")
         if (r.cartFlow && result.optBoolean("alreadyInCart")) {

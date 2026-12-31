@@ -53,14 +53,17 @@ internal data class PickerFrame(
         val a=jd ?: return false
         val b=next.jd ?: return false
         if (a.quantity!=b.quantity) return false
-        if (sku==null || a.quantity==null || a.series==null || a.colors==null || footer==null ||
+        if (sku==null || a.quantity==null || a.colors==null || footer==null ||
             unavailable || group.blocked || group.ended || group!=next.group ||
             viewport.fold()!=null || next.viewport.fold()!=null ||
             a.copy(seriesY=b.seriesY,colorY=b.colorY)!=b) return false
         val drift=maxOf(3,page.height/250)
-        if (abs((a.seriesY ?: return false)-(b.seriesY ?: return false))>drift ||
-            abs((a.colorY ?: return false)-(b.colorY ?: return false))>drift) return false
-        return options.any { it.y>a.colorY && PickerEvidence.codes(it.label).isNotEmpty() } &&
+        if (abs((a.colorY ?: return false)-(b.colorY ?: return false))>drift) return false
+        if (a.seriesY!=null || b.seriesY!=null) {
+            if (a.series==null || abs((a.seriesY ?: return false)-(b.seriesY ?: return false))>drift) return false
+        }
+        val articles=options.filter { it.y>a.colorY }.flatMap { PickerEvidence.codes(it.label) }.distinct()
+        return articles.size>=(if (a.series==null) 2 else 1) &&
             variants().zip(next.variants()).all { (x,y) ->
                 x.label==y.label && x.selected==y.selected && x.checked==y.checked &&
                     abs(x.x-y.x)<=drift && abs(x.y-y.y)<=drift
@@ -78,7 +81,11 @@ internal data class PickerFrame(
     }
 }
 
-internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null)
+internal data class PickerMove(val before:PickerFrame,val label:String?,val alternate:Boolean=false,val motion:PanelMotion?=null) {
+    // null means an interrupted port could not report whether it sent the tap.
+    // Never replay such a tap or tell the model the option has been selected.
+    var dispatched:Boolean?=null
+}
 // Retain progress only after the model and the live window have confirmed
 // the same sheet. Resumption always takes a new screenshot before acting.
 internal class PickerSession(val detail:ComparePage,var window:Int,val moves:MutableList<PickerMove>,
@@ -101,6 +108,7 @@ internal object VisualPicker {
     private val excluded=Regex("通知|无货|缺货|售罄|库存不足|下架|订购|购物|加车|返回|关闭|取消|收起|地址|运费|配送|数量|限购|赠品|服务|保障|安装|换新|更多|尺码表|选择尺码|说明|详情|店铺|首页|客服|推荐|适合|编号|价格|[¥￥]|已选|^[-+×＋－−]$")
     private val serial=Regex("""(?:编号|商品编码|SKU)[：:\s]*([0-9]{6,20})""",RegexOption.IGNORE_CASE)
     private val privateText=Regex("www[.]|登录|密码|人脸识别|滑块|验证码",RegexOption.IGNORE_CASE)
+    private val thumbnailToken=Regex("[A-Za-z0-9]{1,2}")
     private fun safe(s:String)=ComparePage.safeText(s) && s.none(Char::isISOControl) &&
         !privateText.containsMatchIn(s)
     fun readable(p:ComparePage)=p.state.optBoolean("screenReady") && !p.isCartSurface() && !p.resultsHeader &&
@@ -130,8 +138,22 @@ internal object VisualPicker {
                 rows.any { it.y>h*.81 && it.label in setOf("确定","确认") }) &&
                 rows.none { it.y>h*.81 && GuidedSurface.namedCartControl(it.label) })
         val serviceTop=rows.firstOrNull { PickerEvidence.service(it.label) }?.rect?.top ?: h
-        val choices=rows.filter { it.rect.bottom<=serviceTop }.mapNotNull { raw ->
-            if (PickerEvidence.informational(raw) && !p.chosen(raw.label)) return@mapNotNull null
+        // JD's article grids contain OCR fragments from the thumbnail artwork
+        // (e.g. L7, C, 2). Limit the exclusion to a proven multi-column colour
+        // grid. Short sizes in the next group remain selectable.
+        val grid=if (p.pkg==Store.JD.pkg) headings.firstOrNull { it.label.startsWith("颜色") } else null
+        val gridEnd=if (grid!=null) headings.firstOrNull { it.y>grid.y }?.y ?: serviceTop else 0
+        val codes=if (grid==null) emptyList() else rows.filter {
+            it.y>grid.y && it.y<gridEnd && PickerEvidence.codes(it.label).size==1
+        }
+        val multiColumn=codes.any { a -> codes.any { b ->
+            a.label!=b.label && abs(a.x-b.x)>w/5 && abs(a.y-b.y)<h/60
+        } }
+        val landmarks=rows.filterNot { c ->
+            (PickerEvidence.informational(c) || multiColumn && grid!=null && c.y>grid.y && c.y<gridEnd &&
+                !c.selected && c.checked==null && thumbnailToken.matches(c.label)) && !p.chosen(c.label)
+        }
+        val choices=landmarks.filter { it.rect.bottom<=serviceTop }.mapNotNull { raw ->
             val c=PickerEvidence.option(raw)
             val eligible=c.rect.top>h*.25 && c.rect.bottom<h*.865 && c.rect.height<h*.08 &&
                 (headings.any { it.y<c.rect.top } || continuing && c.rect.top>h*.32 &&
@@ -153,8 +175,7 @@ internal object VisualPicker {
             i.takeIf { accent>10 || c.selected || c.checked==true || p.chosen(c.label) }
         }
         val counts=PickerEvidence.quantities(p,rows)
-        val landmarks=rows.filterNot { PickerEvidence.informational(it) && !p.chosen(it.label) }
-        return PickerFrame(p,image,rows.map { it.label }.filter(::safe).distinct().take(32),
+        return PickerFrame(p,image,landmarks.map { it.label }.filter(::safe).distinct().take(32),
             choices,footer,sku,unavailable,panel,highlights,
             viewport=PanelView(p,body(p),landmarks,sku,pixel),group=PickerEvidence.group(rows,choices),
             jd=if (p.pkg==Store.JD.pkg) JdGroups.read(rows,choices,highlights,counts) else null,

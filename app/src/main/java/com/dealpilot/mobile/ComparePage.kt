@@ -64,8 +64,7 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
     private fun galleryDetail():Boolean {
         if (resultsHeader || cart || protected || blocked || explicitSheet || !state.optBoolean("screenReady") ||
             state.optBoolean("truncated") || cells.count { heading.matches(it.label) }!=1 ||
-            cells.any { it.label in sheetControls || it.text in setOf("+","＋","−","－","-") ||
-                sheetMarker.containsMatchIn(it.label) || it.checked==true }) return false
+            cells.any(::sheetControl)) return false
         val footer=cells.filter { it.rect.top>height*.81 && it.rect.bottom<=height }
         val add=footer.singleOrNull { SkuEntry.isAdd(it.label) } ?: return false
         val cartIcon=footer.singleOrNull { GuidedSurface.namedCartControl(it.label) } ?: return false
@@ -444,6 +443,8 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
         private val sheetMarker = Regex("^(?:已选|(?:购买|增加|减少)?数量|关闭|增值服务|保障服务|优选服务|确认订单|提交订单|立即支付)")
         private val purchaseControls = setOf("加入购物车","添加到购物车","加购物车","加入购物袋","立即购买")
         private val sheetControls = setOf("确定","确认","关闭","关闭规格","关闭规格面板","×","✕","✖")
+        internal fun sheetControl(c:Cell)=c.label in sheetControls || c.text in setOf("+","＋","−","－","-") ||
+            sheetMarker.containsMatchIn(c.label) || c.checked==true
         private val searchBarId=Regex("(?:(?:tb|tmall|home|header)_)*search(?:_?(?:box|bar|view|layout|container|entry))+",RegexOption.IGNORE_CASE)
         private val searchOps = setOf(ReadAction.SEARCH,ReadAction.FOCUS,ReadAction.TYPE,ReadAction.SUBMIT,ReadAction.IME)
         fun safeText(s: String) = s.isNotBlank() && s.length <= 120 && !personal.containsMatchIn(s) &&

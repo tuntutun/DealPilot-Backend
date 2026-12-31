@@ -99,7 +99,8 @@ internal class PanelScan<T:Any>(
     private val view:(T)->PanelView,
     private val move:suspend (T,PanelMotion)->T,
     private val log:(String)->Unit,
-    private val knownTop:(T)->Boolean={ false }
+    private val knownTop:(T)->Boolean={ false },
+    private val rewindRefused:()->Boolean={ false }
 ) {
     private fun incomplete(reason:String):Nothing {
         log("panel_scan incomplete=$reason")
@@ -119,6 +120,9 @@ internal class PanelScan<T:Any>(
         var live=current
         for (alt in listOf(false,true)) {
             val next=step(live,PanelMotion(forward,alt))
+            // A refused gesture cannot cause movement, even if a banner or
+            // OCR drift changed the image. Observe this frame before moving on.
+            if (!forward && rewindRefused()) return next to false
             if (!forward && knownTop(next)) return next to true
             if (!view(live).unmoved(view(next))) return next to true
             live=next
@@ -129,6 +133,7 @@ internal class PanelScan<T:Any>(
     private suspend fun top(start:T):T {
         var current=start
         repeat(MAX_PAGES) {
+            if (rewindRefused()) return current
             if (knownTop(current)) {
                 log("panel_scan top=matched")
                 return current
@@ -139,8 +144,12 @@ internal class PanelScan<T:Any>(
         }
         incomplete("rewind_limit")
     }
-    /** Returning false from observe means a selection was made. Never reuse pages from that pass. */
-    suspend fun read(start:T,rewind:Boolean=false,observe:suspend (List<T>)->Boolean={ true }):List<T>? {
+    suspend fun read(start:T,rewind:Boolean=false,observe:suspend (List<T>)->Boolean={ true }):List<T>? =
+        inspect(start,rewind) { pages -> pages.last().takeIf { observe(pages) } }
+
+    /** null stops this pass. A re-observation replaces its last frame for
+     * both the next gesture and the remaining model/audit evidence. */
+    suspend fun inspect(start:T,rewind:Boolean,observe:suspend (List<T>)->T?):List<T>? {
         var current=if (rewind || view(start).canGoUp) top(start) else start
         val pages=mutableListOf<T>()
         var expanded=0
@@ -160,7 +169,8 @@ internal class PanelScan<T:Any>(
             if (pages.any { view(it).unmoved(view(current)) }) incomplete("repeated_page")
             pages+=current
             log("panel_scan page="+pages.size)
-            if (!observe(pages.toList())) return null
+            current=observe(pages.toList()) ?: return null
+            pages[pages.lastIndex]=current
             val (fresh,moved)=advance(current,true)
             if (!moved) {
                 pages[pages.lastIndex]=fresh

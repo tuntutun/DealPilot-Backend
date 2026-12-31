@@ -10,6 +10,38 @@ class PickerEvidenceTest {
     private val add=text("加入购物车",1790)
     private fun frame(vararg rows:Cell)=VisualPicker.frame(screen(Store.JD,1),rows.toList()+add,
         byteArrayOf(4),true) { _,_ ->0 }
+
+    @Test fun jd405GridOmitsThumbnailNoiseButRetainsRealSizesAndBindsTaps() {
+        fun grid(tip:String,token:String,offset:Int=0)=frame(
+            text("编号：10239387695877",358),text("数量 1",522),text(tip,601),
+            text("颜色(9)",748),text(token,836),text("正品保证",914),text("售后无忧",981),
+            Cell("IM4136-603",Box(90,1100,335,1148),selected=true),
+            Cell("IM4136-405",Box(570,1100+offset,810,1148+offset)),
+            text("尺码",1270),text("43",1400),text("L",1520))
+        val first=grid("赠品甲","L7")
+        val live=grid("赠品乙","C")
+        assertEquals(listOf("IM4136-603","IM4136-405","43","L"),first.options.map { it.label })
+        assertEquals(listOf("IM4136-603"),first.selected)
+        assertTrue(first.sameScrollPosition(live))
+        assertNotNull(VisualPicker.rebound(first,live,"IM4136-405"))
+        assertNull(VisualPicker.rebound(first,grid("赠品乙","C",90),"IM4136-405"))
+        val progress=JdPickerProgress()
+        progress.rememberFirst(first)
+        assertTrue(progress.atStart(live))
+        assertFalse(progress.atStart(live.copy(sku="99999999")))
+    }
+
+    @Test fun dispenserMayReachTheAuditWithoutAnArticleOrSizeButNeverWithAnExtraService() {
+        val fixed=frame(text("规格（2）",700),text("饮水机 2L",838,true),text("饮水机 3L",970),
+            text("数量 1",1100),text("优选服务",1280),text("两年延保",1480))
+        assertEquals(listOf("饮水机 2L"),fixed.selected)
+        assertTrue(PickerEvidence.reviewable(listOf(fixed),1))
+        assertFalse(PickerEvidence.reviewable(listOf(fixed),2))
+        val extra=frame(text("规格（2）",700),text("饮水机 2L",838,true),text("优选服务",1280),text("两年延保",1480,true))
+        assertFalse(PickerEvidence.reviewable(listOf(extra),1))
+        assertFalse(PickerEvidence.informational(text("正品保证",770,true)))
+        assertFalse(PickerEvidence.informational(text("升级版·售后无忧",790)))
+    }
     @Test fun jdSeriesPositionIgnoresOnlyTheBannerForSwipesAndRecognizesTheOpeningOffset() {
         fun top(banner:String,y:Int=860,qty:Int=1,chosen:Boolean=true,back:Boolean=false):PickerFrame {
             val p=screen(Store.JD,1,node("",0,500,1000,1220)
@@ -35,7 +67,7 @@ class PickerEvidenceTest {
         }
     }
 
-    @Test fun jdResumeRequiresSameSkuQuantityWindowAndLiveSelection() {
+    @Test fun jdResumeBindsTheSheetAndCountWithoutDecidingSourceIdentity() {
         val serial=text("编号：12345678900",357)
         val one=Cell("1",Box(430,550,495,605))
         val limit=Cell("限购1件",Box(650,550,850,605))
@@ -46,37 +78,36 @@ class PickerEvidenceTest {
         assertEquals(1,top.jd?.quantity)
         assertEquals(goal,live.jd?.article)
         assertNull(live.jd?.selectedSize)
-        assertFalse(progress.resume(live,goal,1))
+        assertFalse(progress.resume(live,1))
         progress.rememberFirst(top)
         assertTrue(progress.atStart(top))
         assertFalse(progress.atStart(live))
-        assertFalse(progress.resume(live,goal,2))
-        assertFalse(progress.resume(live.copy(sku="000000000"),goal,1))
+        assertFalse(progress.resume(live,2))
+        assertFalse(progress.resume(live.copy(sku="000000000"),1))
         val switched=ComparePage(screen(Store.JD,3).state.put("windowId",90),3)
-        assertFalse(progress.resume(live.copy(page=switched),goal,1))
-        assertFalse(progress.resume(live.copy(group=GroupFrame(blocked=true)),goal,1))
-        assertFalse(progress.resume(live.copy(jd=live.jd!!.copy(series="系列B")),goal,1))
-        assertFalse(progress.resume(live.copy(jd=live.jd.copy(colors="颜色 (21)")),goal,1))
-        assertFalse(progress.resume(frame(serial,limit,text(goal,940,true)),goal,1))
-        assertFalse(progress.resume(frame(serial,one,limit,text(goal,940)),goal,1))
-        assertFalse(progress.resume(frame(serial,one,limit,text("AB1234-301蓝",940,true)),goal,1))
-        assertTrue(progress.resume(live,goal,1))
-        assertFalse(progress.resume(live,goal,1))
+        assertFalse(progress.resume(live.copy(page=switched),1))
+        assertFalse(progress.resume(live.copy(group=GroupFrame(blocked=true)),1))
+        assertFalse(progress.resume(live.copy(jd=live.jd!!.copy(series="系列B")),1))
+        assertFalse(progress.resume(live.copy(jd=live.jd.copy(colors="颜色 (21)")),1))
+        assertFalse(progress.resume(frame(serial,limit,text(goal,940,true)),1))
+        assertTrue(progress.consistent(frame(serial,one,limit,text(goal,940)),1))
+        assertTrue(progress.consistent(frame(serial,one,limit,text("AB1234-301蓝",940,true)),1))
+        assertTrue(progress.resume(live,1))
+        assertFalse(progress.resume(live,1))
         val sizes=frame(serial,one,limit,text("尺码",800),text("43",910),text("44.5",1040,true))
         assertEquals("44.5",sizes.jd?.selectedSize)
-        assertTrue(progress.consistent(sizes,goal,1))
-        assertFalse(JdGroups.verified(listOf(top,live),goal,"44.5",1))
+        assertTrue(progress.consistent(sizes,1))
+        assertTrue(PickerEvidence.reviewable(listOf(top,live),1))
         val full=listOf(top,live,sizes)
-        assertTrue(JdGroups.verified(full,goal,"44.5",1))
-        assertFalse(JdGroups.verified(full,goal,"43",1))
-        assertFalse(JdGroups.verified(full,goal,"44.5",2))
-        assertFalse(JdGroups.verified(full+sizes.copy(group=GroupFrame(ended=true,blocked=true)),goal,"44.5",1))
+        assertTrue(PickerEvidence.reviewable(full,1))
+        assertFalse(PickerEvidence.reviewable(full,2))
+        assertFalse(PickerEvidence.reviewable(full+sizes.copy(group=GroupFrame(ended=true,blocked=true)),1))
         val other=frame(serial,one,limit,text("AB1234-401",720),text("AB1234-402",810))
         assertEquals(false,PickerEvidence.series(listOf(other),goal))
         assertEquals(true,PickerEvidence.series(listOf(live,other),goal))
         assertEquals(false,PickerEvidence.series(listOf(live,other.copy(sku="00000000")),goal))
         progress.clear()
-        assertFalse(progress.consistent(sizes,goal,1))
+        assertFalse(progress.consistent(sizes,1))
         assertFalse(progress.atStart(top))
     }
 

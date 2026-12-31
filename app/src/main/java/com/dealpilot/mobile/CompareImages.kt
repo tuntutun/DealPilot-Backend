@@ -119,11 +119,15 @@ internal object CompareImages {
         return values+checks
     }
 
-    fun productBox(p: ComparePage, words: List<Cell>): Box {
+    fun productBox(p: ComparePage, words: List<Cell>,reviewDetail:Boolean=false): Box {
         val w = p.width
         val h = p.height
         val safe = Box(0,h/13,w,h*86/100)
         val stop=minOf(safe.bottom,CandidateBinding.productEnd(words,h))
+        // A heading in the image carousel can otherwise crop away the very
+        // product image needed to tell a detail from a picker.
+        if (reviewDetail && p.sheet && stop>=h*.32)
+            return Box(w/32,safe.top,w*31/32,minOf(stop,h*74/100))
         val image = p.nodes.filter { it.optString("className").contains("Image") }
             .map { it.box() }.filter { it.width > w*.18 && it.height > w*.16 && it.height < h*.6 &&
                 it.bottom <= stop && it.top >= h*.025 && it.right <= w && it.left >= 0 }
@@ -142,13 +146,14 @@ internal object CompareImages {
     }
 
     // Only the live action strip. Exclude the feed, delivery row and system area.
-    fun toolbarBox(p:ComparePage,words:List<Cell>,mask:CompareMask):Box? {
-        if (p.sheet && !p.inlineSpecs || !p.detail || p.isCartSurface() || p.protected || p.blocked ||
+    fun toolbarBox(p:ComparePage,words:List<Cell>,mask:CompareMask,reviewed:Cell?=null):Box? {
+        if (p.sheet && !p.inlineSpecs && reviewed==null || !p.detail || p.isCartSurface() || p.protected || p.blocked ||
             p.resultsHeader || p.explicitSheet || !p.state.optBoolean("screenReady")) return null
-        val button=SkuEntry.probe(p).button?.box() ?: words.filter {
+        val button=reviewed?.rect ?: SkuEntry.probe(p).button?.box() ?: words.filter {
             SkuEntry.isAdd(it.label) && it.rect.top>=p.height*.68 && it.rect.width>=30
         }.map { it.rect }.distinct().singleOrNull() ?: return null
-        val strip=Box(0,button.top,p.width,button.bottom)
+        val pad=if (reviewed!=null) p.height/55 else 0
+        val strip=Box(0,button.top-pad,p.width,button.bottom+pad)
         if (strip.height !in 30..p.height/8 || strip.height*2>p.width || strip.bottom>p.height || mask.covers(strip) ||
             words.any { it.rect.overlaps(strip) && ComparePage.personal.containsMatchIn(it.text) }) return null
         return strip

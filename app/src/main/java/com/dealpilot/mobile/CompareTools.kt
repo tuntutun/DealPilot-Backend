@@ -411,7 +411,9 @@ internal class CompareTools(
 
     override suspend fun tapDetailAdd(site:Store,old:ComparePage,label:Cell,accepted:()->Unit):Boolean {
         val now=page(site)
-        if (!CandidateBinding.sameEntryProduct(old,now)) return false
+        fun bound(p:ComparePage)=CandidateBinding.sameEntryProduct(old,p) && old.sheet==p.sheet &&
+            old.inlineSpecs==p.inlineSpecs && old.selected==p.selected && old.qty==p.qty && SkuEntry.imageEntry(p)
+        if (!bound(now)) return false
         val fresh=entryProduct(site,now).addLabel ?: return false
         if (fresh.label!=label.label || !fresh.rect.overlaps(label.rect) ||
             kotlin.math.abs(fresh.x-label.x)>old.width/50 || kotlin.math.abs(fresh.y-label.y)>old.height/80) return false
@@ -420,10 +422,9 @@ internal class CompareTools(
         try {
             delay(80)
             val current=live(site).page
-            if (!CandidateBinding.sameEntryProduct(now,current) || SkuEntry.probe(current).reason!="missing" ||
-                service.compareStore()!=site || current.selected!=old.selected || current.qty!=old.qty ||
-                current.cells.any { it.rect.overlaps(fresh.rect) && !SkuEntry.isAdd(it.label) &&
-                    ComparePage.unsafe.containsMatchIn(it.label) }) return false
+            if (!CandidateBinding.sameEntryProduct(now,current) || !bound(current) ||
+                service.compareStore()!=site || service.compareCovered(current.state,fresh.rect) ||
+                !SkuEntry.safeImageTarget(current,fresh)) return false
             service.compareTarget(site,current.window,fresh.rect,"详情页加入购物车")
             var sent=false
             service.tapSearchPoint(Box(fresh.x,fresh.y,fresh.x+1,fresh.y+1),check) {
@@ -490,10 +491,12 @@ internal class CompareTools(
 
     // Read twice across model latency. Only addOne can request the footer.
     private suspend fun pickerGesture(site:Store,move:PickerMove,submitQty:Int?=null):Boolean {
+        move.dispatched=false
         val old=move.before
         val p=page(site)
         fun refused(reason:String):Boolean {
             if (move.motion!=null) trace("panel_motion rejected=$reason")
+            else if (submitQty==null && move.label!=null) trace("sku_option sent=false reason=$reason")
             return false
         }
         if (old.page.identity!=p.identity) return refused("window")
@@ -508,7 +511,12 @@ internal class CompareTools(
         }
         val target=when {
             submitQty!=null -> fresh.footer?.takeIf { old.sameButton(fresh,submitQty) }?.rect ?: return false
-            move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return false
+            move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return refused(when {
+                !old.sameProductAndCount(fresh) -> "product_or_count"
+                !old.sameChoice(fresh) -> "selection"
+                fresh.options.count { it.label==move.label }!=1 -> "ambiguous_or_missing"
+                else -> "position"
+            })
             else -> {
                 if (!old.sameView(fresh)) return false
                 val x=p.width*(if (move.alternate) 58 else 78)/100
@@ -522,13 +530,13 @@ internal class CompareTools(
             val current=live(site).page
             if (p.identity!=current.identity || !VisualPicker.readable(current) ||
                 service.compareStore()!=site || service.compareCovered(current.state,target) ||
-                SystemClock.elapsedRealtime()-verified>1800) return false
+                SystemClock.elapsedRealtime()-verified>1800) return refused("live_guard")
             val submit=submitQty!=null
             val swipe=!submit && move.label==null
             if (p.selected.sorted()!=current.selected.sorted() || p.qty!=current.qty || p.sheet!=current.sheet ||
-                submitQty!=null && PickerEvidence.quantities(current,emptyList()).any { it!=submitQty }) return false
+                submitQty!=null && PickerEvidence.quantities(current,emptyList()).any { it!=submitQty }) return refused("live_selection")
             if (!swipe && current.cells.any { it.rect.overlaps(target) &&
-                    ComparePage.unsafe.containsMatchIn(it.label) && !(submit && SkuEntry.isAdd(it.label)) }) return false
+                    ComparePage.unsafe.containsMatchIn(it.label) && !(submit && SkuEntry.isAdd(it.label)) }) return refused("unsafe_target")
             service.compareTarget(site,p.window,target,if (submit) "加入购物车" else "选择规格")
             val now=SystemClock.elapsedRealtime()
             if (swipe) {
@@ -536,8 +544,9 @@ internal class CompareTools(
             }
             val point=Box(target.x,target.y,target.x+1,target.y+1)
             return service.tapSearchPoint(point,check) {
+                move.dispatched=true
                 expect(ExpectedEvent(site,AccessibilityEvent.TYPE_VIEW_CLICKED,now+800,window=p.window))
-            }
+            } || refused("dispatch")
         } finally { ribbon.finish() }
     }
 
@@ -1030,7 +1039,10 @@ internal class CompareTools(
         if (!p.detail || p.cart || p.headedCart) throw CompareHold("请先打开商品详情或规格面板")
         return capture(site,p,recovery || p.selected.isEmpty() || p.qty == 0 || p.cells.size < 12,judged=true) { picture, lines, mask ->
             val all = mask.visible(p.cells) + lines
-            val box = CompareImages.productBox(p, all)
+            val review=entry && cartFlow.scanPanels && SkuEntry.reviewSheet(p)
+            val label=if (entry && cartFlow.scanPanels) SkuEntry.toolbarAdd(p,lines,review) else null
+            val reviewed=label?.takeIf { review }
+            val box = CompareImages.productBox(p, all,reviewed!=null)
             mask.readRegion(box,if (p.sheet) "规格面板" else "商品主图",p.cells,all,p.sheet,readAround=around(p.window))
             p.cells.filter { it.selected || it.checked==true || it.label.startsWith("已选") }
                 .forEach { mask.requireVisible(it.rect,"已选规格") }
@@ -1047,12 +1059,12 @@ internal class CompareTools(
                     (it.rect.overlaps(box) || ComparePage.shopName.matches(it.label) ||
                         it.text.length in 5..120 && it.y < minOf(box.bottom+p.height*.23,p.height*.72))
             }
-            val toolbar=if (entry) CompareImages.toolbarBox(p,all,mask)?.let {
+            val toolbar=if (entry) CompareImages.toolbarBox(p,all,mask,reviewed)?.let {
                 CompareImages.crop(picture,it,all,toolbar=true)
             } else null
             val prompt=if (toolbar!=null) SkuEntry.visualPrompt(p,lines) else null
             ProductRead(CompareImages.crop(picture,box,all),facts,evidence,toolbar,prompt,
-                if (toolbar!=null && cartFlow.scanPanels) SkuEntry.toolbarAdd(p,lines) else null)
+                if (toolbar!=null) label else null)
         }
     }
 

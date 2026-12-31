@@ -11,18 +11,6 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
         private val colors=Regex("""颜色[（(]\d{1,2}[)）]""")
         private val heading=Regex("""(?:鞋码|尺码)(?:[（(]\d+[)）])?""")
         fun sizeOf(label:String)=size.matchEntire(label.replace(" ",""))?.groupValues?.get(1)
-        // Reject conflicting visible fields. Long multi-series shoes also need
-        // a fresh positive selection from the size group in the completed pass.
-        fun verified(pages:List<PickerFrame>,article:String,size:String,qty:Int):Boolean {
-            val groups=pages.mapNotNull { it.jd }
-            if (groups.any { it.quantity!=null && it.quantity!=qty ||
-                it.article!=null && it.article!=article ||
-                it.selectedSize!=null && sizeOf(it.selectedSize)!=size }) return false
-            if (groups.none { it.series!=null && it.colors!=null }) return true
-            return groups.any { it.quantity==qty } && groups.any { it.article==article } &&
-                groups.any { it.selectedSize?.let(::sizeOf)==size } &&
-                pages.none { it.group.ended && it.group.blocked }
-        }
         fun read(rows:List<Cell>,options:List<Cell>,highlights:List<Int>,counts:Set<Int>):JdGroups {
             val picked=highlights.map(options::get)
             val series=rows.firstOrNull { it.label=="更多系列" || it.label=="系列" }
@@ -43,7 +31,8 @@ internal data class JdGroups(val quantity:Int?,val series:String?,val colors:Str
 
 internal class JdPickerProgress {
     private data class Start(val identity:List<Any>,val sku:String,val quantity:Int,
-                             val series:String,val colors:String,val article:String?,val seriesY:Int,val colorY:Int)
+                             val series:String?,val colors:String,val article:String?,val seriesY:Int?,val colorY:Int,
+                             val firstRow:List<String>)
     private var start:Start?=null
     private var continued=false
 
@@ -51,9 +40,16 @@ internal class JdPickerProgress {
     private fun landmark(f:PickerFrame):Start? {
         val g=f.jd ?: return null
         if (!usable(f)) return null
+        val colorY=g.colorY ?: return null
+        // Some grids start immediately with the colour heading. Anchor those
+        // to the first visible article row, never to the heading by itself.
+        val row=if (g.seriesY!=null) {
+            if (g.series==null) return null
+            emptyList()
+        } else f.options.filter { it.y>colorY }.flatMap { PickerEvidence.codes(it.label) }
+            .distinct().take(2).takeIf { it.size==2 } ?: return null
         return Start(f.page.identity,f.sku ?: return null,g.quantity ?: return null,
-            g.series ?: return null,g.colors ?: return null,g.article,
-            g.seriesY ?: return null,g.colorY ?: return null)
+            g.series,g.colors ?: return null,g.article,g.seriesY,colorY,row)
     }
     private fun usable(f:PickerFrame)=f.page.pkg==Store.JD.pkg && f.panel && !f.unavailable &&
         f.footer!=null && !f.group.blocked && (!f.group.ended || f.jd?.sizes?.isNotEmpty()==true) && f.viewport.fold()==null &&
@@ -68,23 +64,23 @@ internal class JdPickerProgress {
         val a=start ?: return false
         val b=landmark(f) ?: return false
         val drift=maxOf(3,f.page.height/250)
-        return abs(a.seriesY-b.seriesY)<=drift && abs(a.colorY-b.colorY)<=drift &&
+        return (a.seriesY==b.seriesY || a.seriesY!=null && b.seriesY!=null && abs(a.seriesY-b.seriesY)<=drift) &&
+            abs(a.colorY-b.colorY)<=drift &&
             a==b.copy(seriesY=a.seriesY,colorY=a.colorY)
     }
-    fun consistent(f:PickerFrame,goal:String,qty:Int):Boolean {
+    fun consistent(f:PickerFrame,qty:Int):Boolean {
         val first=start ?: return false
         val g=f.jd ?: return false
-        val selected=f.selected.flatMap(PickerEvidence::codes).distinct()
         return usable(f) && f.page.identity==first.identity && f.sku==first.sku &&
-            first.quantity==qty && g.quantity==qty && (first.article==null || first.article==goal) &&
+            first.quantity==qty && g.quantity==qty &&
             (g.series==null || g.series==first.series) && (g.colors==null || g.colors==first.colors) &&
-            (selected.isEmpty() || selected==listOf(goal))
+            (g.article==null || first.article==null || g.article==first.article)
     }
 
-    // Resume only once per complete opening read. An invisible or ambiguous
-    // article cannot bootstrap a partial pass, even if the SKU number is stable.
-    fun resume(f:PickerFrame,goal:String,qty:Int):Boolean {
-        if (continued || !consistent(f,goal,qty) || f.jd?.article!=goal || atStart(f)) return false
+    // Navigation only. The model decides whether any currently visible
+    // choices correspond to the source product and whether to keep scrolling.
+    fun resume(f:PickerFrame,qty:Int):Boolean {
+        if (continued || !consistent(f,qty) || atStart(f)) return false
         continued=true
         return true
     }

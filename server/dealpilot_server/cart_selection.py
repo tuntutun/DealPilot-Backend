@@ -171,7 +171,7 @@ def match_prompt(prompt):
         '列表缺少信息可留待选规格时核对。明确冲突标 skip，证据充分但有非关键差异标 near 并说明。')
 
 
-def match_contract(stage, source):
+def match_contract(stage, source, *, image_match=False, allow_gaps=False):
     """Only the provider sees indices. The phone and the pinned validator use bound text."""
     from dealpilot_algorithm.floating_compare import model_contract
 
@@ -200,10 +200,25 @@ def match_contract(stage, source):
         '每项 evidence 写可见依据，verdict 为 equal 等价、different 有差异、unknown 无法确认、'
         'conflict 明确冲突。缺货、换码、错款或关键属性冲突必须 skip。证据不足不得标 same。'
         'reason 写明具体差异或无法确认的属性。')
+    if allow_gaps:
+        prompt = prompt.replace('specs为和原选择逐项对应的候选规格原文', 'specs列出目标实际选中的全部规格原文')
+        prompt += (
+            ' 一方没有对应属性时，保留目标实际选中的所有规格。按 near 核价，reason 写明哪边缺哪项和实际所选。'
+            '来源未提供的属性填 missingSpec。目标确实没有对应属性时仍为该 sourceIndex 给出 targetIndex=0、'
+            'verdict=different，并在 evidence 写明目标不提供该项的可见依据。'
+            '目标少选、遮挡、看不清或尚未读完填 unknown，不能报为缺项。明确错款、指定规格不符或无货必须 skip。')
     if stage == 'preadd':
         prompt += (' 本次只看真实选中状态，逐项与来源及 plan 比较。允许同义、换序或附加选购建议，'
                    '实际选项改变、无法证明仍与计划一致或不可买时 confirmed=false。')
-    return prompt, dict(schema, properties=props)
+    if image_match and stage in ('preadd', 'cart_match'):
+        props.update(samePlan=dict(type='boolean'), planEvidence=dict(type='string', maxLength=120))
+        prompt += (' 独立复核当前目标商品与 plan 是否仍是同一实际选择，另填 samePlan 和 planEvidence。'
+                   '逐一核对目标商品、实际选中项及联动结果，包括来源缺失的属性。允许有证据的别名或拆分。'
+                   'planEvidence 写当前已选依据，不能照抄计划。规格改变、另一件近似款或证据不足必须填 false。'
+                   '来源与目标的跨平台差异不能替代这项核对。')
+        if stage == 'cart_match':
+            prompt += ' 购物车核对店铺和当前勾选行。若非计划中那一件商品或无法确认，match 选 skip。'
+    return prompt, dict(schema, properties=props, required=list(props))
 
 
 # Joins two target values that together answer one source value (e.g. 货号+配色 on Taobao,
@@ -211,13 +226,13 @@ def match_contract(stage, source):
 JOINED = ' ＋ '
 
 
-def _bind_dimensions(output, source):
+def _bind_dimensions(output, source, *, image_match=False):
     if not isinstance(output, dict) or not isinstance(output.get('specs'), list):
         raise ValueError('invalid dimensions')
     specs = output['specs']
     raw = output.get('dimensions')
     if (not isinstance(raw, list) or len(specs) > 8 or len(raw) > 8
-            or any(not isinstance(value, str) or JOINED.strip() in value for value in specs)):
+            or any(not isinstance(value, str) or (not image_match and JOINED.strip() in value) for value in specs)):
         raise ValueError('invalid dimensions')
     pairs = {}
     for pair in raw:
@@ -274,6 +289,97 @@ def _aligned_plan(plan, audit):
             return dict(plan, needsEvidence=True)
         translated.append(actual['target'])
     return dict(plan, specs=translated)
+
+
+def spec_gap(missing, *previous):
+    """Carry a known cross-store difference without synthesizing a source or target option."""
+    labels = [part for text in previous if text for part in text.split(' · ')]
+    if missing:
+        labels.append('来源未提供' + missing)
+    return ' · '.join(dict.fromkeys(labels))[:120]
+
+
+def validate_image_rank(output, context):
+    """Keep the order and classification from the images, binding each card exactly once."""
+    from dealpilot_algorithm.floating_compare import _check, model_contract
+
+    _check(model_contract('rank', mapped=True)[1], output)
+    rows = output['items']
+    if (sorted(row['id'] for row in rows) != [c['id'] for c in context['cards']]
+            or any(not r['reason'].strip() or not r['evidence'].strip() for r in rows)):
+        raise ValueError('unbound candidate')
+    return output
+
+
+def validate_image_match(stage, output, context, *, allow_gaps, gap, source_missing):
+    """Bind the model's decisions to current evidence. Never infer equality from a label."""
+    from dealpilot_algorithm.floating_compare import _check, model_contract
+
+    source = context['source']
+    result = _bind_dimensions(output, source, image_match=True)
+    # The legacy mapped validator also compares numbers and literal plan labels.
+    # This protocol uses its strict schema, with image-based correspondence below.
+    schema = model_contract(stage, mapped=True)[1]
+    if stage in ('preadd', 'cart_match'):
+        schema = dict(schema, properties=dict(schema['properties'], samePlan=dict(type='boolean'),
+                                               planEvidence=dict(type='string')))
+    _check(schema, result)
+    same_plan = True
+    if stage in ('preadd', 'cart_match'):
+        evidence = result.pop('planEvidence')
+        same_plan = result.pop('samePlan') and bool(evidence.strip())
+        if stage == 'cart_match' and not same_plan and result['match'] != 'skip':
+            raise ValueError('unconfirmed cart match')
+    if not result['reason'].strip() or not result['evidence'].strip():
+        raise ValueError('missing selection evidence')
+    pairs, actual = result['dimensions'], result['specs']
+    if stage == 'panel':
+        ids = result['optionIds']
+        controls = [c['id'] for c in context['controls']]
+        if (len(controls) != len(set(controls)) or len(ids) != len(set(ids))
+                or not set(ids) <= set(controls)):
+            raise ValueError('unbound option')
+    if stage == 'cart_match' and (result['origin'] != 'selected' or not 1 <= result['qty'] <= 999
+                                  or result['qty'] != context['qty'] or result['qty'] != source['qty']):
+        raise ValueError('unconfirmed cart match')
+    if result['match'] != 'skip' and stage != 'preadd' and (not result['item'].strip()
+            or not actual or not all(s.strip() for s in actual)):
+        raise ValueError('missing correspondence')
+
+    # A different, explicitly absent dimension has a decision and evidence.
+    # A missing decision, unknown value or an unbound target is still unresolved.
+    absent = [p['source'] for p in pairs if not p['target'] and p['verdict'] == 'different']
+    covered = {i for p in output['dimensions'] for i in (p['targetIndex'], p.get('alsoTargetIndex', 0)) if i}
+    if allow_gaps and absent:
+        gap = spec_gap('', gap, '目标未列出' + '、'.join(absent))
+    if gap and result['match'] != 'skip':
+        result.update(match='near', specGap=gap, reason=gap)
+    conflict = result['identity'] == 'conflict' or any(p['verdict'] == 'conflict' for p in pairs)
+    if conflict and result['match'] != 'skip':
+        raise ValueError('invalid dimensions')
+    unresolved = (not identified(source) or result['identity'] == 'unknown' or not actual
+                  or not all(s.strip() for s in actual) or len(pairs) != len(source['specs'])
+                  or len(covered) != len(actual) and not (allow_gaps and source_missing)
+                  or any(not p['evidence'].strip() or p['verdict'] == 'unknown'
+                         or not p['target'] and not (allow_gaps and p['verdict'] == 'different') for p in pairs))
+    if result['match'] == 'same' and (result['identity'] != 'same' or any(p['verdict'] != 'equal' for p in pairs)):
+        unresolved = True
+
+    if stage == 'preadd':
+        plan = context['plan']
+        unresolved |= bool(plan.get('needsEvidence'))
+        selected = context.get('selected')
+        live = (isinstance(selected, list) and bool(selected)
+                and all(isinstance(s, str) and s.strip() for s in selected))
+        result['confirmed'] = (result['confirmed'] and same_plan and not unresolved and live
+                               and bool(plan['specs']) and plan['match'] != 'skip' and result['match'] != 'skip'
+                               and result['qty'] == context['qty'] == source['qty'])
+        if not same_plan:
+            result['reason'] = '未能证明当前所选仍是计划中的商品和规格'
+    else:
+        result['equivalent'] = result['equivalent'] and result['match'] == 'same' and not unresolved
+    result['needsEvidence'] = unresolved
+    return result
 
 
 def validate_match(stage, output, context):

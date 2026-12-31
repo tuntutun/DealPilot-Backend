@@ -444,8 +444,8 @@ internal class PlatformLoop(private val session:ComparisonSession) {
         memory.taobaoScrollWindow=null
         val rows=cards.map { it.listing }
         batch=page
-        val strong=PlatformCandidates.enough(target,selection,rows) ||
-            target==Store.TB && memory.screens==1 && TaobaoResults.prioritize(selection,query,cards)
+        val strong=!run.imageMatch && (PlatformCandidates.enough(target,selection,rows) ||
+            target==Store.TB && memory.screens==1 && TaobaoResults.prioritize(selection,query,cards))
         val outcome=when {
             cards.isEmpty() -> if (run.cards.isEmpty()) ToolOutcome.EMPTY else ToolOutcome.NO_PROGRESS
             strong -> ToolOutcome.STRONG_CARD
@@ -652,7 +652,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                     }
                 }
             }
-            val tool=plan.removeFirst()
+            var tool=plan.removeFirst()
             if (tool==STOP) stop(page,"plan_stop")
             // A validated SCROLL,RANK on Taobao still has to read the new
             // viewport. Do not discard RANK and ask the planner to swipe again.
@@ -667,6 +667,17 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                 record(tool,ToolOutcome.UNAVAILABLE)
                 plan.clear()
                 continue
+            }
+            // A sparse first screen can end before the next row of cards.
+            // Supplement only a rank decision, leaving explicit paging intact.
+            val supplement=run.imageMatch && tool==RANK && SCROLL in observation.tools &&
+                memory.screens==1 && memory.scrolls==0 && run.cards.size in 1..3 &&
+                run.clock.remaining>24000 && batch?.sameResultPage(page,query)==true
+            if (supplement) {
+                session.log("search supplement cards="+run.cards.size+" window="+page.window)
+                plan.addFirst(RANK)
+                plan.addFirst(READ_RESULTS)
+                tool=SCROLL
             }
             when (tool) {
                 WAIT -> {
@@ -699,6 +710,7 @@ internal class PlatformLoop(private val session:ComparisonSession) {
                             else -> Unit
                         }
                         record(tool,ToolOutcome.REJECTED)
+                        if (supplement) return // Keep the first screen; never retry the optional swipe.
                         // A failed model action goes back to the planner with
                         // its receipt. Never start a second, local retry chain.
                         memory.rejections[tool]=if (local==null) 2 else (memory.rejections[tool] ?: 0)+1

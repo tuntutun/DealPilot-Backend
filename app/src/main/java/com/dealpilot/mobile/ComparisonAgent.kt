@@ -228,8 +228,8 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
 
     protected fun verifySelection(item: JSONObject, evidence: CartEvidence) {
         if (item.optString("origin")!="selected" || item.specs().isEmpty() || item.optString("item").isBlank() ||
-            item.optInt("qty")!=evidence.row.qty || CompareResult.conflicts(evidence.selected,item.specs()) ||
-            CompareResult.conflicts(listOf(evidence.row.sku),item.specs()))
+            item.optInt("qty")!=evidence.row.qty || run.legacySpecConflict(evidence.selected,item.specs()) ||
+            run.legacySpecConflict(listOf(evidence.row.sku),item.specs()))
             throw CompareExit("未确认已选规格和件数，请核对购物车后重比")
     }
 
