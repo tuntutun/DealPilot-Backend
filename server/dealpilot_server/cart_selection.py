@@ -299,6 +299,24 @@ def spec_gap(missing, *previous):
     return ' · '.join(dict.fromkeys(labels))[:120]
 
 
+def rank_field(output, cards):
+    """Report only fixed field names for malformed rankings."""
+    rows = output.get('items') if isinstance(output, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(cards) or not all(isinstance(r, dict) for r in rows):
+        return 'items'
+    if any(type(r.get('id')) is not int for r in rows) or sorted(r['id'] for r in rows) != [c['id'] for c in cards]:
+        return 'id'
+    for row in rows:
+        if row.get('match') not in ('same', 'near', 'skip'):
+            return 'match'
+        if type(row.get('needsEvidence')) is not bool:
+            return 'needsEvidence'
+        for key in ('reason', 'evidence'):
+            if not isinstance(row.get(key), str) or not row[key].strip():
+                return key
+    return 'structure'
+
+
 def validate_image_rank(output, context):
     """Keep the order and classification from the images, binding each card exactly once."""
     from dealpilot_algorithm.floating_compare import _check, model_contract

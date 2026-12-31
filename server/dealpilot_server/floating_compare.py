@@ -398,7 +398,7 @@ class CompareSession:
             if self.image_match:
                 result.update(imageMatch=1)
                 if self.vision_picker:
-                    result.update(visionPicker=1)
+                    result.update(visionPicker=1, tapReview=1)
         return result
 
     def _receipt(self):
@@ -732,7 +732,7 @@ class CompareSession:
                             if visual_read:
                                 data, prompt, schema = vision_picker.contract(
                                     data, self.listings[number], store, self.source_selection,
-                                    self.visual_tap, self.revision)
+                                    self.visual_tap, self.revision, req.get('crops'))
                             else:
                                 data, prompt, schema = compare_observe.picker(
                                     data, self.listings[number], store, self.source_selection, allow_gaps=allow_gaps)
@@ -890,8 +890,6 @@ class CompareSession:
                 cards = data['cards']
                 if not 1 <= len(cards) <= 8 or [c['id'] for c in cards] != list(range(1, len(cards)+1)):
                     return denied('candidate')
-                if self.replay:
-                    self.listings = {c['id']: (c['title'], c['shop']) for c in cards}
                 count += (len(cards)+1)//2
             correction = None
             if stage == 'panel':
@@ -920,6 +918,10 @@ class CompareSession:
             reference = image_match and stage == 'sku_view'
             if reference:
                 count += 1
+            tap_review = visual_read and data.get('tapReview') == 1
+            compare_tap = tap_review and bool(data['previousTap'])
+            if compare_tap:
+                count += 1
             if not isinstance(req['crops'], list) or len(req['crops']) != count:
                 return denied('images')
             if image_match and stage in ('sku_view', 'panel', 'preadd', 'cart_match', 'rank'):
@@ -937,7 +939,10 @@ class CompareSession:
             if pages and stage in ('sku_view', 'panel', 'preadd'):
                 # The last viewport is refreshed before approval. Earlier screenshots
                 # must belong to the same completed pass, candidate and revision.
-                prefix = req['crops'][0 if stage == 'sku_view' and not reference else 1:-1]
+                # The before-tap image is a comparison only, never a selected
+                # page of the subsequent panel or pre-add evidence.
+                start = 0 if stage == 'sku_view' and not reference else 1
+                prefix = req['crops'][start + int(compare_tap):-1]
                 if any(not isinstance(raw, str) or len(raw) > 1600000 for raw in prefix):
                     return denied('images')
                 number = data['id'] if stage == 'sku_view' else (
@@ -952,12 +957,19 @@ class CompareSession:
             # requests consume the ordinary lease budget, neither issues a tap.
             rank_key = None
             retry_rank = False
-            if stage == 'rank' and vision and planning and self.destination == 'tb':
+            if stage == 'rank' and vision and planning and self.destination in ('tb', 'jd'):
                 if any(not isinstance(raw, str) or len(raw) > 1600000 for raw in req['crops']):
                     return denied('images')
-                rank_key = (self.revision, json.dumps(data, sort_keys=True), refine,
+                rank_key = (self.revision, json.dumps(data, sort_keys=True), refine, check_occlusion, req['allowRead'],
                             tuple(hashlib.sha256(raw.encode()).digest() for raw in req['crops']))
-                retry_rank = self.rank_correction == (self.count, rank_key)
+                if self.rank_correction and self.rank_correction[0] == self.count:
+                    previous = self.rank_correction[1]
+                    if previous[0] == self.revision:
+                        if previous != rank_key:
+                            return denied('candidate')
+                        retry_rank = True
+            if stage == 'rank' and self.replay:
+                self.listings = {c['id']: (c['title'], c['shop']) for c in cards}
             mapped = bool(self.instance and self.replay)
             if planning:
                 turn = (stage, data['candidate']['id'] if stage == 'panel' else 0)
@@ -1083,8 +1095,13 @@ class CompareSession:
                         self.picker_reads += 1
                     if visual_read and data['previousTap']:
                         # A tap the client reports sending must be checked even after a timeout.
+                        before = vision_picker.digest(req['crops'][1]) if compare_tap else b''
+                        can_retry = (compare_tap and self.visual_tap.retryable
+                                     and self.visual_tap.image == before
+                                     and self.visual_tap.offered == data['previousTap'])
                         self.visual_tap = vision_picker.TapReceipt(
-                            number, self.revision, data['previousTap'], '', awaiting=True)
+                            number, self.revision, data['previousTap'], '', awaiting=True, image=before,
+                            retryable=can_retry)
                     if identity or stage == 'sku_entry':
                         # A resumed observation supersedes any unconsumed plan.
                         self.plan = self.audit = self.chosen = self.checked_cart = None
@@ -1126,25 +1143,41 @@ class CompareSession:
                         receipt = dict(self._receipt(), requestId=key, providerMs=provider_ms)
                         if not response.get('ok'):
                             return dict(receipt, ok=False, error='model', issue='provider')
+                        if visual_read:
+                            receipt['pickerTrace'] = vision_picker.diagnostics(None)
                         try:
                             output = json.loads(response['content'])
+                            if visual_read:
+                                receipt['pickerTrace'] = vision_picker.diagnostics(output)
                             if check_specs:
                                 missing = compare_observe.missing_spec(output)
                                 if missing and not allow_gaps:
                                     if visual_read:
+                                        receipt['pickerTrace']['reason'] = 'missing'
                                         return dict(receipt, result=vision_picker.reobserve(data))
                                     return dict(receipt, result=dict(action='MISSING', missingSpec=missing))
                             if visual_read:
-                                value = vision_picker.validate(data, output, _UNSAFE_TITLE)
-                                if value['confirmed']:
+                                if tap_review:
+                                    value = vision_picker.review_action(data, output, self.visual_tap, _UNSAFE_TITLE)
+                                    receipt['pickerTrace']['sheetOpen'] = output['sheetOpen']
+                                else:
+                                    value = vision_picker.validate(data, output, _UNSAFE_TITLE)
+                                if value.get('retap') or value['confirmed']:
                                     self.visual_tap = vision_picker.TapReceipt(
-                                        number, self.revision, value['target'], data['previousTap'])
+                                        number, self.revision, value['target'], data['previousTap'],
+                                        image=vision_picker.digest(req['crops'][-1]) if tap_review else b'',
+                                        previous_image=before if compare_tap else b'',
+                                        retryable=tap_review and value['action']=='PICK' and not value.get('retap'))
+                                if value['action'] == 'REOBSERVE':
+                                    receipt['pickerTrace']['reason'] = 'unclear' if not value['confirmed'] else 'observe'
                             else:
                                 value = compare_observe.validate(
                                     stage, data, output,
                                     allow_plain=stage == 'sku_entry' and allow_plain, image_match=image_match,
                                     allow_gaps=allow_gaps)
-                        except (KeyError, TypeError, ValueError):
+                        except (KeyError, TypeError, ValueError) as exc:
+                            if visual_read:
+                                receipt['pickerTrace'].update(reason='format', field=vision_picker.invalid_field(exc))
                             retry = vision_picker.reobserve(data) if visual_read else {'action': 'REOBSERVE'}
                             return dict(receipt, issue='observation', result=retry)
                         if (scan and stage == 'sku_view' and value['action'] == 'READY'
@@ -1247,7 +1280,8 @@ class CompareSession:
                                      and self.deadline - self.clock() > 2)
                             if retry:
                                 self.rank_correction = (self.count, rank_key)
-                            return dict(receipt, ok=False, error='model', issue=issue, retryRank=retry)
+                            field = 'json' if issue == 'invalid_json' else cart_selection.rank_field(output, cards)
+                            return dict(receipt, ok=False, error='model', issue=issue, retryRank=retry, field=field)
                         if vision and stage == 'panel' and planning and issue in ('schema', 'invalid_json', 'action', 'dimensions'):
                             field = ('nextAction' if issue == 'action' else 'dimensions' if issue == 'dimensions' else
                                      compare_observe.panel_field(output, schema, data['controls']))

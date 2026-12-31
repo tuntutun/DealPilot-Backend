@@ -6,9 +6,18 @@ internal object TaobaoResults {
     private val prefix=Regex("""^(?:天猫(?:奢品)?|百亿补贴|淘宝|补贴|广告|官方补贴)[\s·|｜,，]*""")
     private val price=Regex("""[¥￥]\s*\d+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?元""")
     private val splitter=Regex("""[\r\n｜|]""")
+    // Taobao exposes a product, price and sales counter as one accessibility
+    // label. Only parse a trailing statistic inside the text of a result card.
+    private val sales=Regex("""\s*(?:全网)?\d+(?:\.\d+)?[千万亿]?\+?人付款$""")
+    private val footer=Regex("""(?:进店|官方频道)$|^(?:更多|月涨粉|好评率)""")
+    private val tailPrice=Regex("""\s+\d+(?:\.\d+)?元$""")
 
     private fun product(raw:String,shop:String,minLength:Int=5):String? {
-        val text=raw.trim().replaceFirst(prefix,"").trim()
+        val label=raw.trim()
+        if (footer.containsMatchIn(label)) return null
+        val display=if (sales.containsMatchIn(label))
+            label.replace(sales,"").replace(tailPrice,"") else label
+        val text=display.replaceFirst(prefix,"").trim()
             .substringBefore('￥').substringBefore('¥').substringBefore("新人到手价")
             .substringBefore("已售").trim().take(110)
         return text.takeIf { it.length>=minLength && it.count(Char::isLetter)>=2 &&
@@ -59,19 +68,18 @@ internal object TaobaoResults {
     }
     private val accessory=Regex("适用|兼容|替换|配件|保护套|手机壳|贴膜|鞋带|鞋垫")
 
-    fun rankFailure(answer:org.json.JSONObject)=answer.opt("ok")==false &&
-        answer.optString("error")=="model" && answer.optString("issue") in setOf("schema","invalid_json") &&
-        answer.opt("retryRank") is Boolean && !answer.has("result") && !answer.has("nextAction") &&
-        answer.optInt("calls")>0 && answer.optString("requestId").isNotBlank()
-
     fun collapsed(cells:List<Cell>,width:Int,height:Int):Boolean {
         val top=cells.filter { it.y in 1..height/8 }
-        val tabs=listOf("全部","天猫","店铺").map { name ->
-            top.singleOrNull { it.label==name && it.rect.width>0 } ?: return false
+        val names=if (top.any { it.label=="上新" }) listOf("全部","天猫","店铺","上新")
+            else listOf("全部","天猫","店铺")
+        val tabs=names.map { name ->
+            top.singleOrNull { (it.label==name || name=="全部" && it.label=="已选中，全部") &&
+                it.rect.width>0 } ?: return false
         }
-        return tabs[0].x<width/3 && tabs[1].x in width/3..2*width/3 && tabs[2].x>2*width/3 &&
+        return tabs.indices.all { tabs[it].x in it*width/tabs.size until (it+1)*width/tabs.size } &&
             tabs.maxOf { it.y }-tabs.minOf { it.y }<=height/35 &&
-            tabs.drop(1).none { it.selected || it.checked==true }
+            tabs.drop(1).none { it.selected || it.checked==true } &&
+            top.none { it.label.startsWith("已选中，") && it.label!="已选中，全部" }
     }
 
     // The sticky controls can resize or detach the scroll source within the

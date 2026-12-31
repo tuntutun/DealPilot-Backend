@@ -19,6 +19,40 @@ class CandidateLandingTest {
                                   at:Long=1573,now:Long=at,stop:ComparePlatformStop?=null)=
         passiveCandidateRefresh(site,window,dx,dy,at,now,stop)
 
+    private fun visibleCandidate()=confirmed().apply {
+        replay=CartReplay("near",true,object:ReplayJournal {
+            override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
+            override fun clear(operation:String)=error("unexpected receipt")
+        })
+        capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("skuVision",1)
+            .put("detailPicker",1).put("visualPicker",1).put("panelScan",1)
+            .put("cartFlow",1).put("imageMatch",1).put("visionPicker",1)
+            .put("pickerReadBudget",SCAN_READ_BUDGET).put("pickerReads",0).put("calls",0))
+    }
+
+    @Test fun detailLayoutCanFinishDuringEntryReadOnlyInTheOriginalWindow() {
+        fun CompareRun.layout(at:Long,dy:Int=0,w:Int=1)=
+            passiveCandidateRefresh(Store.JD,w,0,dy,1000+at,1000+at,null,allowShift=true)
+        val page=screen(Store.JD,2,node("加入购物车",230,1740))
+        val late=visibleCandidate()
+        assertTrue(late.layout(833))
+        late.visit.readingDetail(page)
+        assertTrue(late.layout(1853,1))
+        late.visit.verifyLanding(page)
+        val repeat=visibleCandidate()
+        for ((at,dy) in listOf(798L to 0,975L to 0,1652L to 1,1884L to 0,2261L to 0))
+            assertTrue(repeat.layout(at,dy))
+        repeat.visit.verifyLanding(page)
+        assertFalse(repeat.layout(2262,w=2))
+        fun arrived()=visibleCandidate().apply { visit.readingDetail(page) }
+        assertTrue(arrived().layout(2600,1))
+        assertFalse(arrived().layout(3201))
+        assertFalse(arrived().layout(2600,2))
+        assertFalse(arrived().apply { written=true }.layout(1000))
+        assertFalse(arrived().apply { revision++ }.layout(1000))
+        assertFalse(arrived().apply { visit.cancelLanding() }.layout(1000))
+    }
+
     @Test fun tinyLayoutShiftAfterJdDetailMustFinishTheSameRead() {
         fun CompareRun.shift(at:Long,dy:Int=1,window:Int=1) =
             passiveCandidateRefresh(Store.JD,window,0,dy,at,at,null,allowShift=true)

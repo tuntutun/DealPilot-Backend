@@ -4,8 +4,8 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** The model sees the source and the current pass. Only the last frame may
- * supply a gesture. A new selection, expansion or resume starts a fresh pass. */
+/** The previous tap image is comparison-only. Only the last frame may supply
+ * a gesture. A new selection, expansion or resume starts a fresh pass. */
 internal class VisionPicker(session:ComparisonSession,private val engine:ReplayEngine):ComparisonAgent(session) {
     private val replay=requireNotNull(run.replay)
     private val revision=run.revision
@@ -45,7 +45,8 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
     }
 
     private data class Decision(val action:String,val confirmed:Boolean,val touch:PickerTouch?=null,
-                                val selected:List<String> = emptyList())
+                                val selected:List<String> = emptyList(),val retap:Boolean=false,
+                                val reason:String="",val sheetOpen:Boolean=false)
 
     // Treat missing, malformed or contradictory receipts as an instruction
     // to look again, never as a confirmation of a pending tap.
@@ -72,21 +73,45 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             if (label.length !in 1..48 || label.isBlank() || label.any(Char::isISOControl)) return null
             label
         }
-        return Decision(action,confirmed,touch,selected)
+        if (result.has("retap") && (result.opt("retap")!=true || action!="PICK" || confirmed)) return null
+        return Decision(action,confirmed,touch,selected,result.opt("retap")==true)
     }
 
-    private suspend fun decide(pages:List<PickerFrame>,previous:String,stalled:Boolean):Decision {
+    private suspend fun decide(pages:List<PickerFrame>,picker:PickerSession,stalled:Boolean):Decision {
         guard()
+        val previous=picker.previousTap
         val context=JSONObject().put("id",id).put("visible",JSONArray()).put("options",JSONArray())
             .put("picked",JSONArray()).put("panelPages",pages.size).put("atBottom",false)
             .put("visionPicker",1).put("previousTap",previous).put("stalled",stalled)
+        val images=mutableListOf(sourceItem.reference)
+        if (run.tapReview) {
+            context.put("tapReview",1).put("recheck",picker.recheck)
+            if (previous.isNotEmpty()) {
+                val before=picker.beforeTap ?: changed()
+                if (pages.size!=1 || !before.sameVisionSheet(pages.last())) changed()
+                images+=ui.encode(before.crop)
+            }
+        }
+        images+=pages.map { ui.encode(it.crop) }
         status(if (previous.isEmpty()) target.title+" · 正在查看规格" else target.title+" · 正在核对刚才的选择")
         val answer=run.observeCurrent(pages.last().page) {
-            model("sku_view",context,listOf(sourceItem.reference)+pages.map { ui.encode(it.crop) })
+            turn("sku_view",context,images,null)
         }
         guard()
         if (answer==null) throw CompareHold("规格还在滚动，请等页面停稳后继续","panel_moving")
-        val decision=parse(answer) ?: Decision("REOBSERVE",false)
+        val trace=answer.pickerTrace
+        fun tag(key:String)=trace?.optString(key)?.takeIf { it.matches(Regex("[A-Za-z_]{1,24}")) }.orEmpty()
+        val reason=tag("reason").takeIf { it in setOf("format","unclear","observe") }.orEmpty()
+        val parsed=parse(answer.result)
+        val decision=parsed?.copy(reason=reason,sheetOpen=run.tapReview && trace?.opt("sheetOpen")==true)
+            ?: Decision("REOBSERVE",false,reason="format")
+        if (trace!=null) log("sku_decision frame="+pages.last().page.frame+" raw="+tag("rawAction")+
+            " prior="+tag("tapState")+" reason="+tag("reason")+" field="+tag("field")+
+            " opened="+decision.sheetOpen)
+        if (decision.retap && (!run.tapReview || tag("tapState")!="MISSED" || tag("rawAction")!="PICK" ||
+                previous.isEmpty() || decision.touch?.target!=previous || !picker.retryableTap ||
+                previous in picker.retried || picker.beforeTap?.sameVisionContent(pages.last())!=true))
+            throw CompareHold("未确认上次点按未生效，未重复点击","picker_unchanged")
         log("sku_view id=$id vision=true pages="+pages.size+" action="+decision.action+
             " pending="+previous.isNotEmpty()+" confirmed="+decision.confirmed+" stalled=$stalled")
         return decision
@@ -99,8 +124,13 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             // A locally vetoed proposal is an unsent action. Preserve the
             // prior confirmation and report stalled on the next fresh read.
             if (!PickerTouch.validTarget(touch.target)) return false
-            if (touch.target in picker.visionTaps)
+            if (touch.target in picker.visionTaps && !decision.retap)
                 throw CompareHold("这个选项已点过，请核对当前选择","picker_unchanged")
+            if (decision.retap) {
+                picker.retried+=touch.target
+                picker.retryableTap=false
+                log("sku_retry id=$id reason=confirmed_miss frame="+live.page.frame)
+            }
             PickerMove(live,null,touch=touch)
         } else PickerMove(live,null,motion=PanelMotion(forward=decision.action=="SCROLL"),visualMotion=true)
         var sent=false
@@ -111,6 +141,10 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             // leave the next model turn awaiting verification, not replay.
             if (touch!=null && (sent || move.dispatched!=false)) {
                 picker.previousTap=touch.target
+                if (run.tapReview) {
+                    picker.beforeTap=live
+                    picker.retryableTap=sent && move.dispatched==true && !touch.expand && !decision.retap
+                }
                 picker.visionTaps+=touch.target
             }
         }
@@ -130,22 +164,51 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         var noMovement=0
         var verified=false
         while (true) {
-            val decision=decide(pages,picker.previousTap,stalled)
+            if (picker.unresolvedFrame?.sameVisionContent(live)!=true) {
+                picker.unresolvedReads=0
+                picker.recheck=""
+                picker.unresolvedFrame=null
+            }
+            if (picker.unresolvedReads>=3)
+                throw CompareHold("规格画面没有变化，请手动核对或切换选项后继续","picker_unresolved")
+            val decision=decide(pages,picker,stalled)
             val action=decision.action
             if (action=="OTHER") {
                 if (replay.pickerPending) engine.inspectPickerOutcome()
                 changed()
             }
-            if (decision.confirmed) picker.previousTap=""
-            if (!decision.confirmed || action=="REOBSERVE") {
-                if (retry || !run.canReadPicker)
-                    throw CompareHold("尚未确认当前选择，请核对规格后继续","picker_unresolved")
+            if (decision.confirmed) {
+                picker.previousTap=""
+                picker.beforeTap=null
+                picker.retryableTap=false
+            }
+            // A valid sheet can be open while its options are still unclear.
+            // Require an independent local sheet marker before allowing a skip.
+            if (action=="REOBSERVE" && replay.pickerPending && decision.sheetOpen &&
+                live.page.sheetCanClose && SkuEntry.reviewSheet(live.page) && !SkuEntry.directResult(live.page)) {
+                replay.sheetSeen()
+                log("sku_opened id=$id picker=true pendingSelection=true window="+picker.window)
+                verified=true
+            }
+            if ((!decision.confirmed && !decision.retap) || action=="REOBSERVE") {
+                picker.unresolvedReads++
+                picker.unresolvedFrame=live
+                picker.recheck=decision.reason.ifEmpty { if (decision.confirmed) "observe" else "unclear" }
+                if (retry || picker.unresolvedReads>=3 || !run.canReadPicker)
+                    throw CompareHold(when (picker.recheck) {
+                        "format" -> "规格判断格式有误，未执行新动作"
+                        "unclear" -> "未确认刚才的选项是否生效，请核对选中状态"
+                        else -> "还没看清可选规格，请展开或调整规格区域后继续"
+                    },"picker_unresolved")
                 retry=true
                 delay(300)
                 live=read(live)
                 pages[pages.lastIndex]=live
                 continue
             }
+            picker.unresolvedFrame=null
+            picker.recheck=""
+            picker.unresolvedReads=0
             if (!verified) {
                 replay.sheetSeen()
                 log("sku_opened id=$id picker=true vision=true window="+picker.window)
@@ -174,6 +237,7 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             }
             if (!run.canReadPicker) throw CompareHold("剩余次数不足以核对操作结果，未继续操作","picker_unresolved")
             if (!dispatch(picker,live,decision)) {
+                if (decision.retap) throw CompareHold("复点位置未通过校验，请手动核对","picker_changed")
                 if (retry) throw CompareHold("规格位置尚未确认，未继续操作","picker_changed")
                 retry=true
                 stalled=true

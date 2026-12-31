@@ -11,6 +11,7 @@ internal object CandidateBinding {
     private val edition=Regex("""(?<![a-z0-9])(?:pro|max|ultra|mini|lite|plus)(?![a-z0-9])""")
     private val accessory=Regex("适用|兼容|替换|配件|保护套|手机壳|贴膜|钢化膜|鞋带|鞋垫")
     private val shopBadge=Regex("""^(?:超级店|本周上新|逛过的店|\d{1,2}年老店|店铺粉丝\d+(?:\.\d+)?[千万]?)""")
+    private val returningBuyers=Regex("""^店铺回头客\s*\d+(?:\.\d+)?[千万]?\+?\s*""")
     private val recommendations=Regex("猜你喜欢|看了又看|为你推荐|商品推荐|相似商品|商品评价|图文详情")
     fun productEnd(cells:List<Cell>,height:Int)=cells.asSequence()
         .filter { recommendations.containsMatchIn(it.label) && (it.y>height*.18 || it.label !in setOf("商品评价","图文详情")) }
@@ -40,9 +41,10 @@ internal object CandidateBinding {
 
     // Only normalize listing decorations for read-only comparisons. Payment and
     // cart operations must still prove the merchant from the actual live store.
-    fun shopKey(raw:String):String {
+    fun shopKey(raw:String,site:Store?=null):String {
         val label=GuidedSurface.navigationLabel(raw)
-        val name=label.replaceFirst(shopBadge,"").trim()
+        val name=if (site==Store.JD && returningBuyers.containsMatchIn(label))
+            label.replaceFirst(returningBuyers,"").trim() else label.replaceFirst(shopBadge,"").trim()
         return (if (ComparePage.shopName.matches(name)) name else label).storeKey()
     }
 
@@ -118,8 +120,9 @@ internal object CandidateBinding {
         val end=productEnd(cells,p.height)
         val words=cells.filter { it.y<end && it.y<p.height*.90 && it.label.length in 1..160 }
             .map { it.label }.distinct()
-        val shops=words.filter { ComparePage.shopName.matches(it) }.map(::shopKey).distinct()
-        val shop=shopKey(wanted.shop)
+        val site=Store.JD.takeIf { p.pkg==it.pkg }
+        val shops=words.filter { ComparePage.shopName.matches(it) }.map { shopKey(it,site) }.distinct()
+        val shop=shopKey(wanted.shop,site)
         val sameShop=shop.isNotBlank() && shops.singleOrNull()==shop
         if (shops.size>1 || shops.isNotEmpty() && shop.isNotBlank() && !sameShop) return Evidence.SHOP
         val title=normalize(wanted.title)

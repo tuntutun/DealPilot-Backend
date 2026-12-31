@@ -125,8 +125,14 @@ internal data class PickerMove(val before:PickerFrame,val label:String?,val alte
 // the same sheet. Resumption always takes a new screenshot before acting.
 internal class PickerSession(val detail:ComparePage,var window:Int,val moves:MutableList<PickerMove>,
                              val progress:JdPickerProgress=JdPickerProgress()) {
-    // Keep dispatch receipts across a pause, never the old image or its box.
+    // Only for visual comparison. A before image is never a current page or a tap box.
     var previousTap=""
+    var beforeTap:PickerFrame?=null
+    var retryableTap=false
+    val retried=mutableSetOf<String>()
+    var unresolvedFrame:PickerFrame?=null
+    var unresolvedReads=0
+    var recheck=""
     val visionTaps=mutableSetOf<String>()
     var rescans=0
     /** A rewind was refused once in this sheet; later resumes read from where it is. */

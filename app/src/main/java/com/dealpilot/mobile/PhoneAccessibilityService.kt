@@ -360,6 +360,11 @@ class PhoneAccessibilityService : AccessibilityService() {
         } }
     }
 
+    // Picker retries need actual completion. Acceptance alone still requires
+    // a new observation, but a lost callback must never authorize a retap.
+    internal suspend fun tapPickerOption(point:Box, guard:()->Unit, onDispatch:()->Unit) =
+        dispatchTap(point,guard,onDispatch)
+
     private suspend fun dispatchTap(point: Box, guard: ()->Unit, onDispatch: ()->Unit): Boolean {
         guard()
         require(point.width==1 && point.height==1)

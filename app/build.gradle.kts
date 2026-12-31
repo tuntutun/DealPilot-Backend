@@ -11,8 +11,8 @@ android {
         applicationId = "com.dealpilot.mobile"
         minSdk = 30
         targetSdk = 35
-        versionCode = 159
-        versionName = "0.6.47-server"
+        versionCode = 160
+        versionName = "0.6.48-server"
         buildConfigField("String", "BACKEND_COMMIT", "\"$backendCommit\"")
         // The kernel runs on the DealPilot server; the phone reaches it over HTTPS with
         // this certificate public-key pin (self-signed until the server has a filed domain).
