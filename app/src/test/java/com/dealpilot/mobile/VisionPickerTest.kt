@@ -7,7 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisionPickerTest {
-    private class Sheet(val site:Store=Store.JD,val review:Boolean=false):ComparePort {
+    private class Sheet(val site:Store=Store.JD,val review:Boolean=false,val split:Boolean=false):ComparePort {
         val run=CompareRun(if (site==Store.JD) Store.TB else Store.JD,site,CompareClock { 0L },emptyList(),0,true)
         val replay=CartReplay("near",true,object:ReplayJournal {
             override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
@@ -23,6 +23,7 @@ class VisionPickerTest {
         val checks=mutableListOf<String>()
         val photos=mutableListOf<List<String>>()
         val answers=ArrayDeque<JSONObject>()
+        var traceChange:(JSONObject)->Unit={}
         var receipt="sent"
         var backs=0
 
@@ -40,19 +41,24 @@ class VisionPickerTest {
             run.capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("skuVision",1)
                 .put("detailPicker",1).put("visualPicker",1).put("panelScan",1).put("pickerGroups",1)
                 .put("cartFlow",1).put("imageMatch",1).put("visionPicker",1).put("pickerReadBudget",SCAN_READ_BUDGET)
-                .put("pickerReads",0).put("calls",0).put("tapReview",if (review) 1 else 0))
+                .put("pickerReads",0).put("calls",0).put("tapReview",if (review) 1 else 0)
+                .put("splitPicker",if (split) 1 else 0))
         }
 
         fun answer(action:String,target:String="",confirmed:Boolean=true) {
             val box=if (target.isNotEmpty()) listOf(200,430,530,500) else listOf(0,0,0,0)
-            answers+=JSONObject().put("action",action).put("target",target).put("confirmed",confirmed)
-                .put("box",JSONArray(box)).put("selected",if (action=="READY") JSONArray(listOf("405","42.5")) else JSONArray())
+            val result=JSONObject().put("action",action).put("confirmed",confirmed)
+            if (!split || target.isNotEmpty()) result.put("target",target).put("box",JSONArray(box))
+            if (action=="READY") result.put("selected",JSONArray(listOf("405","42.5")))
+            else if (!split) result.put("selected",JSONArray())
+            answers+=result
         }
         private suspend fun request(name:String,payload:JSONObject):JSONObject {
             assertEquals("compare_vision",name)
             assertEquals("sku_view",payload.getString("stage"))
             val context=payload.getJSONObject("context")
-            assertEquals(if (review) 11 else 9,context.length())
+            assertEquals(if (split) 12 else if (review) 11 else 9,context.length())
+            if (split) assertEquals(1,context.getInt("splitPicker"))
             if (review) {
                 assertEquals(1,context.getInt("tapReview"))
                 checks+=context.getString("recheck")
@@ -72,9 +78,16 @@ class VisionPickerTest {
             val result=answers.removeFirst()
             val reply=JSONObject().put("calls",run.calls+1).put("pickerReads",run.calls+1)
                 .put("pickerReadBudget",SCAN_READ_BUDGET).put("result",result)
-            if (review) reply.put("pickerTrace",JSONObject().put("sheetOpen",true))
-            if (result.optBoolean("retap")) reply.put("pickerTrace",JSONObject()
-                .put("tapState","MISSED").put("rawAction","PICK"))
+            if (review) {
+                val state=when {
+                    result.optBoolean("retap") -> "MISSED"
+                    previous.last().isEmpty() -> "NONE"
+                    else -> "APPLIED"
+                }
+                val trace=JSONObject().put("sheetOpen",true).put("tapState",state).put("rawAction",result.getString("action"))
+                traceChange(trace)
+                reply.put("pickerTrace",trace)
+            }
             return reply
         }
         suspend fun inspect() {
@@ -128,6 +141,56 @@ class VisionPickerTest {
         override suspend fun readCart(site:Store,p:ComparePage,target:CartTarget):Observation=error("unexpected cart")
     }
 
+    @Test fun directionsNeedNoTapBoxAndEachGestureGetsANewImage()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) with(Sheet(site,review=true,split=true)) {
+            answer("SCROLL")
+            answer("PICK","42.5")
+            answer("BACKWARD")
+            answer("EXPAND","展开款式")
+            answer("READY")
+            inspect()
+            assertEquals(listOf("down","42.5","up","expand"),actions)
+            assertEquals(listOf("","","42.5","","展开款式"),previous)
+            assertEquals(listOf(listOf("v0"),listOf("v0","v1"),listOf("v1","v2"),
+                listOf("v2","v3"),listOf("v3","v4")),photos)
+            val route=requireNotNull(replay.visual)
+            assertEquals(listOf("v4"),route.photos(route.chosen).map(::encode))
+            assertEquals(listOf("405","42.5"),route.chosen.visionSelection)
+            assertFalse(run.written)
+        }
+    }
+
+    @Test fun splitActionsRejectMixedOrMissingFieldsAndClosedSheets()=runBlocking {
+        for (mode in listOf("mixed","box","selected","closed","direction","retap")) with(Sheet(review=true,split=true)) {
+            repeat(2) {
+                when (mode) {
+                    "mixed" -> answer("SCROLL","42.5")
+                    "box" -> answer("PICK")
+                    "selected" -> { answer("READY"); answers.last().remove("selected") }
+                    "closed" -> { answer("SCROLL"); traceChange={ it.put("sheetOpen",false) } }
+                    "direction" -> { answer("BACKWARD"); traceChange={ it.put("rawAction","SCROLL") } }
+                    "retap" -> { answer("SCROLL",confirmed=false); answers.last().put("retap",true) }
+                }
+            }
+            hold("picker_unresolved")
+            assertTrue(actions.isEmpty())
+            assertEquals(listOf("","format"),checks)
+            assertTrue(replay.pickerPending)
+        }
+    }
+
+    @Test fun unclearTapCannotBeClearedByADirection()=runBlocking {
+        with(Sheet(review=true,split=true)) {
+            answer("PICK","405")
+            repeat(2) { answer("SCROLL") }
+            traceChange={ if (it.optString("rawAction")=="SCROLL") it.put("tapState","UNCLEAR") }
+            hold("picker_unresolved")
+            assertEquals(listOf("405"),actions)
+            assertEquals("405",run.visit.picker?.previousTap)
+            assertEquals(listOf("v0","v1"),photos.last())
+        }
+    }
+
     @Test fun compareBeforeAndAfterButBindOnlyTheCurrentSelection()=runBlocking {
         for (site in listOf(Store.TB,Store.JD)) with(Sheet(site,review=true)) {
             answer("PICK","405")
@@ -149,7 +212,7 @@ class VisionPickerTest {
     }
 
     @Test fun aMissCanRepeatOneOrdinaryOptionOnlyWithCompletionAndUnchangedSheet()=runBlocking {
-        with(Sheet(review=true)) {
+        for (split in listOf(false,true)) with(Sheet(review=true,split=split)) {
             receipt="stalled"
             answer("PICK","405")
             miss()
@@ -158,17 +221,19 @@ class VisionPickerTest {
             assertEquals(listOf("405","405"),actions)
             assertEquals(listOf("","405","405"),previous)
         }
-        for (mode in listOf("timeout","expand","changed","other")) with(Sheet(review=true)) {
-            receipt=when (mode) {
-                "changed" -> "sent"
-                "timeout" -> "timeout"
-                else -> "stalled"
+        for (mode in listOf("timeout","expand","changed","other","closed"))
+            for (split in listOf(false,true)) with(Sheet(review=true,split=split)) {
+                receipt=when (mode) {
+                    "changed" -> "sent"
+                    "timeout" -> "timeout"
+                    else -> "stalled"
+                }
+                answer(if (mode=="expand") "EXPAND" else "PICK","405")
+                if (mode=="closed") traceChange={ if (it.optString("tapState")=="MISSED") it.put("sheetOpen",false) }
+                miss(if (mode=="other") "42.5" else "405")
+                hold("picker_unchanged")
+                assertEquals(1,actions.size)
             }
-            answer(if (mode=="expand") "EXPAND" else "PICK","405")
-            miss(if (mode=="other") "42.5" else "405")
-            hold("picker_unchanged")
-            assertEquals(1,actions.size)
-        }
     }
 
     @Test fun readingUnclearOptionsNeedsSeparateSheetEvidenceToPermitSkipping()=runBlocking {
@@ -284,7 +349,7 @@ class VisionPickerTest {
     }
 
     @Test fun noAutomaticReverseOrRetryOnAStalledSheet()=runBlocking {
-        with(Sheet()) {
+        for (split in listOf(false,true)) with(Sheet(review=split,split=split)) {
             receipt="stalled"
             repeat(2) { answer("SCROLL") }
             hold("panel_incomplete")

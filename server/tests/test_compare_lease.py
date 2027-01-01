@@ -1783,6 +1783,120 @@ class LeaseTest(unittest.TestCase):
         context.update(previousTap=output['target'])
         return panel, context, output
 
+    def split_turn(self):
+        self.image_candidate(['绿黑', '42.5'], visionPicker=1)
+        context, output = self.visual_turn()
+        context.update(tapReview=1, recheck='', splitPicker=1)
+        touch = {k: output[k] for k in ('kind', 'box', 'target')}
+        assessment = {k: output[k] for k in ('selected', 'stock', 'allSelected', 'selectedQty', 'noExtras', 'evidence')}
+        view = dict(action='SCROLL', touch=[], assessment=[], sheetOpen=True, tapState='NONE', missingSpec='')
+        return context, view, touch, assessment
+
+    def test_split_motion_has_no_touch_or_selection_and_cannot_prepare_an_add(self):
+        context, view, touch, assessment = self.split_turn()
+        for bad in (True, 2, '1'):
+            self.assertFalse(self.vision('sku_view', 1, dict(context, splitPicker=bad), view)['ok'])
+        self.assertFalse(self.vision('sku_view', 1, dict(self.visual_turn()[0], splitPicker=1), view)['ok'])
+        for direction in ('SCROLL', 'BACKWARD'):
+            for extra in ([], [touch], [dict(touch, target='加入购物车', box=[-1])]):
+                reply = self.vision('sku_view', 1, context, dict(view, action=direction, touch=extra))
+                self.assertEqual(1, reply['splitPicker'])
+                self.assertEqual(dict(action=direction, confirmed=True), reply['result'])
+                self.assertEqual(bool(extra), reply['pickerTrace'].get('extraTouch', False))
+                self.assertNotIn('加入购物车', str(reply))
+                self.assertEqual('', self.session.visual_tap.offered)
+                self.assertIsNone(self.session.visual_ready)
+                self.assertIsNone(self.session.panel_ready)
+        schema = self.ark.answer.call_args.args[0]['schema']
+        self.assertEqual(set(view), set(schema['required']))
+        self.assertFalse(schema['additionalProperties'])
+        for field, item in (('touch', touch), ('assessment', assessment)):
+            part = schema['properties'][field]
+            self.assertEqual(1, part['maxItems'])
+            self.assertEqual(set(item), set(part['items']['required']))
+        for extra in ({}, dict(touch=[touch], assessment=[assessment])):
+            direction = dict(action='SCROLL', sheetOpen=True, tapState='NONE', missingSpec='', **extra)
+            reply = self.vision('sku_view', 1, context, direction)
+            self.assertEqual(dict(action='SCROLL', confirmed=True), reply['result'])
+            self.assertEqual(bool(extra), reply['pickerTrace'].get('extraAssessment', False))
+            self.assertIsNone(self.session.visual_ready)
+        self.assertFalse(self.control('prepare', 1, kind='add', candidate=1, operation='d'*32, qty=1,
+                                      target='jd', audit='c'*32)['ok'])
+
+    def test_split_only_accepts_scoped_actions_and_real_tap_regions(self):
+        context, view, touch, assessment = self.split_turn()
+        pick = dict(view, action='PICK', touch=[touch], assessment=[assessment])
+        for bad in (dict(view, sheetOpen=False), dict(view, action='ADD'), dict(view, tapState='APPLIED'),
+                    dict(view, retap=True), dict(view, confirmed=True), dict(view, missingSpec=1),
+                    dict(pick, touch=[]), dict(pick, touch=[touch]*2), dict(pick, assessment=[]),
+                    dict(pick, touch=[dict(touch, box=[0, 0, 1])]), dict(pick, touch=[dict(touch, target='数量')]),
+                    dict(pick, touch=[dict(touch, kind='DISCLOSURE')]), dict(pick, action='EXPAND'),
+                    dict(pick, assessment=[dict(assessment, stock='TARGET_OUT')])):
+            result = self.vision('sku_view', 1, context, bad)['result']
+            self.assertEqual(dict(action='REOBSERVE', confirmed=True), result, bad)
+            self.assertIsNone(self.session.visual_tap)
+            self.assertIsNone(self.session.visual_ready)
+        reply = self.vision('sku_view', 1, context, pick)
+        self.assertEqual(dict(action='PICK', confirmed=True, target=touch['target'], box=touch['box']), reply['result'])
+
+    def test_split_motion_cannot_bypass_previous_tap_or_authorize_a_second_retry(self):
+        context, view, touch, assessment = self.split_turn()
+        pick = dict(view, action='PICK', touch=[touch], assessment=[assessment])
+        self.assertEqual('PICK', self.vision('sku_view', 1, context, pick)['result']['action'])
+        prior = dict(context, previousTap=touch['target'])
+        self.assertFalse(self.vision('sku_view', 1, prior, dict(view, tapState='APPLIED'))['ok'])
+        for state in ('UNCLEAR', 'MISSED', 'NONE'):
+            reply = self.vision('sku_view', 1, prior, dict(view, tapState=state), 3)
+            self.assertEqual(dict(action='REOBSERVE', confirmed=False), reply['result'])
+            self.assertTrue(self.session.visual_tap.awaiting)
+            self.assertFalse(self.vision('sku_view', 1, context, view)['ok'])
+        miss = dict(pick, tapState='MISSED')
+        self.assertTrue(self.vision('sku_view', 1, prior, miss, 3)['result']['retap'])
+        self.assertEqual('REOBSERVE', self.vision('sku_view', 1, prior, miss, 3)['result']['action'])
+        reply = self.vision('sku_view', 1, prior, dict(view, tapState='APPLIED'), 3)
+        self.assertEqual(dict(action='SCROLL', confirmed=True), reply['result'])
+        self.assertEqual('', self.session.visual_tap.offered)
+        self.assertIsNone(self.session.visual_ready)
+
+    def test_split_ready_and_out_still_require_independent_evidence(self):
+        context, view, touch, assessment = self.split_turn()
+        proof = dict(assessment, selected=['绿黑', '42.5'], stock='AVAILABLE', selectedQty=1,
+                     allSelected=True, noExtras=True, evidence='已选绿黑和42.5，数量一')
+        ready = dict(view, action='READY', assessment=[proof])
+        for bad in (dict(view, action='READY'), dict(ready, touch=[touch]), dict(ready, action='OUT'),
+                    dict(ready, assessment=[proof]*2), dict(ready, assessment=[dict(proof, selected=[])]),
+                    dict(ready, assessment=[dict(proof, evidence='')]), dict(ready, assessment=[dict(proof, selectedQty=2)]),
+                    dict(ready, assessment=[dict(proof, noExtras=False)]), dict(ready, assessment=[dict(proof, allSelected=False)])):
+            self.assertEqual('REOBSERVE', self.vision('sku_view', 1, context, bad)['result']['action'])
+            self.assertIsNone(self.session.panel_ready)
+        out = dict(view, action='OUT', assessment=[dict(assessment, stock='TARGET_OUT', evidence='目标不可选')])
+        self.assertEqual(dict(action='OUT', confirmed=True), self.vision('sku_view', 1, context, out)['result'])
+        self.assertIsNone(self.session.visual_ready)
+        self.assertEqual(dict(action='READY', selected=proof['selected'], confirmed=True),
+                         self.vision('sku_view', 1, context, ready)['result'])
+        self.assertIsNotNone(self.session.visual_ready)
+        self.assertFalse(self.control('prepare', 1, kind='add', candidate=1, operation='d'*32, qty=1,
+                                      target='jd', audit='c'*32)['ok'])
+        self.assertEqual('SCROLL', self.vision('sku_view', 1, context, view)['result']['action'])
+        self.assertIsNone(self.session.visual_ready)
+        self.assertIsNone(self.session.panel_ready)
+
+    def test_review_phone_gets_padded_motion_without_model_coordinates(self):
+        context, _, _, _ = self.split_turn()
+        context.pop('splitPicker')
+        _, flat = self.visual_turn()
+        flat.pop('confirmed')
+        flat.update(kind='NONE', sheetOpen=True, tapState='NONE')
+        for direction in ('SCROLL', 'BACKWARD'):
+            for target, box in (('向下查看', [0]*4), ('', [60, 200, 780, 900]), ('', [0]*3)):
+                move = dict(flat, action=direction, target=target, box=box)
+                reply = self.vision('sku_view', 1, context, move)
+                self.assertEqual(dict(action=direction, target='', box=[0]*4, selected=[], confirmed=True), reply['result'])
+                self.assertTrue(reply['pickerTrace']['extraTouch'])
+                self.assertIsNone(self.session.visual_ready)
+        for bad in (dict(move, kind='OPTION'), dict(move, sheetOpen=False), dict(move, tapState='APPLIED')):
+            self.assertEqual('REOBSERVE', self.vision('sku_view', 1, context, bad)['result']['action'])
+
     def test_tap_evidence_is_bound_but_not_used_as_a_ready_page(self):
         panel, context, output = self.start_tap_review(target='绿黑')
         count = self.ark.answer.call_count
@@ -1919,6 +2033,12 @@ class LeaseTest(unittest.TestCase):
                                                  dict(scroll, action='BACKWARD'), 3)['result']['action'])
 
     def test_visual_ready_binds_all_images_and_controls_before_independent_preadd(self):
+        self.check_visual_preadd(split=False)
+
+    def test_split_ready_binds_all_images_and_controls_before_independent_preadd(self):
+        self.check_visual_preadd(split=True)
+
+    def check_visual_preadd(self, split):
         context = self.image_candidate(['黑色'], '尺码', visionPicker=1)
         selected = ['曜石黑', '42.5 码']
         controls = [dict(id=i, label=label, selected=True) for i, label in enumerate(selected, 1)]
@@ -1928,6 +2048,10 @@ class LeaseTest(unittest.TestCase):
         ready = dict(output, action='READY', kind='NONE', target='', box=[0]*4, selected=selected,
                      evidence='两项已选，数量1，未选附加服务', stock='AVAILABLE', noExtras=True,
                      selectedQty=1, allSelected=True, missingSpec='尺码')
+        if split:
+            picker.update(tapReview=1, recheck='', splitPicker=1)
+            proof = {k: ready[k] for k in ('selected', 'stock', 'allSelected', 'selectedQty', 'noExtras', 'evidence')}
+            ready = dict(action='READY', touch=[], assessment=[proof], tapState='NONE', sheetOpen=True, missingSpec='尺码')
         mapping = dict(match='near', specs=['曜石黑', 'EU42.5'], identity='same', missingSpec='',
                        evidence='两项均高亮', reason='来源没有尺码',
                        dimensions=[dict(sourceIndex=1, targetIndex=1, verdict='equal', evidence='黑色色卡')])

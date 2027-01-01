@@ -398,7 +398,7 @@ class CompareSession:
             if self.image_match:
                 result.update(imageMatch=1)
                 if self.vision_picker:
-                    result.update(visionPicker=1, tapReview=1)
+                    result.update(visionPicker=1, tapReview=1, splitPicker=1)
         return result
 
     def _receipt(self):
@@ -1164,7 +1164,7 @@ class CompareSession:
                                     value = vision_picker.validate(data, output, _UNSAFE_TITLE)
                                 if value.get('retap') or value['confirmed']:
                                     self.visual_tap = vision_picker.TapReceipt(
-                                        number, self.revision, value['target'], data['previousTap'],
+                                        number, self.revision, value.get('target', ''), data['previousTap'],
                                         image=vision_picker.digest(req['crops'][-1]) if tap_review else b'',
                                         previous_image=before if compare_tap else b'',
                                         retryable=tap_review and value['action']=='PICK' and not value.get('retap'))
