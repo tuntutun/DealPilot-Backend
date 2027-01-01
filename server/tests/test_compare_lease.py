@@ -1792,6 +1792,47 @@ class LeaseTest(unittest.TestCase):
         view = dict(action='SCROLL', touch=[], assessment=[], sheetOpen=True, tapState='NONE', missingSpec='')
         return context, view, touch, assessment
 
+    def test_picker_reports_unsent_box_then_the_model_can_scroll_and_relocate(self):
+        context, view, touch, assessment = self.split_turn()
+        self.assertEqual(1, self.status()['pickerFeedback'])
+        context.update(pickerFeedback=1, tapBounds=[0, 295, 1000, 931], tapRejected='')
+        clipped = dict(touch, box=[576, 915, 702, 947])
+        pick = dict(view, action='PICK', touch=[clipped], assessment=[assessment])
+        self.assertEqual(clipped['box'], self.vision('sku_view', 1, context, pick)['result']['box'])
+        veto = dict(context, stalled=True, tapRejected='BELOW')
+        reply = self.vision('sku_view', 1, veto, view)
+        self.assertEqual(dict(action='SCROLL', confirmed=True), reply['result'])
+        turn = self.ark.answer.call_args.args[0]
+        self.assertEqual(context['tapBounds'], turn['input']['tapBounds'])
+        self.assertEqual('BELOW', turn['input']['tapRejected'])
+        self.assertIn('点击框超过可点区下边', turn['instructions'])
+        self.assertIn('先 SCROLL', turn['instructions'])
+        self.assertEqual('', self.session.visual_tap.offered)
+        self.assertIsNone(self.session.visual_ready)
+        after = self.vision('sku_view', 1, dict(context, panelPages=2), dict(pick, touch=[touch]), 3)
+        self.assertEqual(touch['box'], after['result']['box'])
+        self.assertFalse(after['result'].get('retap', False))
+        self.assertNotIn('上次点按未发送', self.ark.answer.call_args.args[0]['instructions'])
+
+    def test_picker_feedback_is_typed_and_never_clears_a_pending_comparison(self):
+        context, view, touch, assessment = self.split_turn()
+        context.update(pickerFeedback=1, tapBounds=[0, 295, 1000, 931], tapRejected='')
+        count = self.ark.answer.call_count
+        for bad in (dict(pickerFeedback=True), dict(tapBounds=None), dict(tapBounds=[0, 1, 2]),
+                    dict(tapBounds=[0, 80, True, 190]), dict(tapBounds=[0, 3, 1001, 17]),
+                    dict(tapBounds=[0, 45, 1000, 45]), dict(tapRejected='free text'),
+                    dict(stalled=True, tapRejected='BELOW')):
+            self.assertFalse(self.vision('sku_view', 1, dict(context, **bad), view)['ok'])
+        self.assertEqual(count, self.ark.answer.call_count)
+        pick = dict(view, action='PICK', touch=[touch], assessment=[assessment])
+        self.assertEqual('PICK', self.vision('sku_view', 1, context, pick)['result']['action'])
+        prior = dict(context, previousTap=touch['target'])
+        unclear = dict(view, tapState='UNCLEAR', action='REOBSERVE')
+        self.assertFalse(self.vision('sku_view', 1, dict(prior, stalled=True, tapRejected='BLOCKED'), unclear, 3)['ok'])
+        self.assertFalse(self.vision('sku_view', 1, prior, unclear, 3)['result']['confirmed'])
+        self.assertFalse(self.vision('sku_view', 1, dict(context, stalled=True, tapRejected='BLOCKED'), view)['ok'])
+        self.assertTrue(self.session.visual_tap.awaiting)
+
     def test_split_motion_has_no_touch_or_selection_and_cannot_prepare_an_add(self):
         context, view, touch, assessment = self.split_turn()
         for bad in (True, 2, '1'):

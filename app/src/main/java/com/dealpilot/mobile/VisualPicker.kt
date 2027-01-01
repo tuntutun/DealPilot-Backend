@@ -120,6 +120,7 @@ internal data class PickerMove(val before:PickerFrame,val label:String?,val alte
     // null means an interrupted port could not report whether it sent the tap.
     // Never replay such a tap or tell the model the option has been selected.
     var dispatched:Boolean?=null
+    var tapRefusal:PickerRefusal?=null
 }
 // Retain progress only after the model and the live window have confirmed
 // the same sheet. Resumption always takes a new screenshot before acting.

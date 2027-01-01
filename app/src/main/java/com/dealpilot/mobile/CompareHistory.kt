@@ -16,6 +16,9 @@ internal object CompareHistory {
         runCatching { JSONObject(it) }.getOrNull()
     }
     fun current(c:Context) = read(c,"current")
+    fun previouslyAdded(c:Context,run:CompareRun):Boolean =
+        prefs(c).all.keys.asSequence().filter { it.startsWith("row_") }
+            .mapNotNull { read(c,it) }.any { run.priorAddition(it) }
     fun stopRequest(c:Context) = read(c,"stop")
     fun alignStop(c:Context,id:String,revision:Int) {
         val stop=stopRequest(c) ?: return

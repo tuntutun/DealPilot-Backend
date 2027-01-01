@@ -398,7 +398,7 @@ class CompareSession:
             if self.image_match:
                 result.update(imageMatch=1)
                 if self.vision_picker:
-                    result.update(visionPicker=1, tapReview=1, splitPicker=1)
+                    result.update(visionPicker=1, tapReview=1, splitPicker=1, pickerFeedback=1, shopLookup=1)
         return result
 
     def _receipt(self):

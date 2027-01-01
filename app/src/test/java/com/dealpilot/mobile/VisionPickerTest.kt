@@ -7,7 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisionPickerTest {
-    private class Sheet(val site:Store=Store.JD,val review:Boolean=false,val split:Boolean=false):ComparePort {
+    private class Sheet(val site:Store=Store.JD,val review:Boolean=false,val split:Boolean=false,
+                        val feedback:Boolean=false):ComparePort {
         val run=CompareRun(if (site==Store.JD) Store.TB else Store.JD,site,CompareClock { 0L },emptyList(),0,true)
         val replay=CartReplay("near",true,object:ReplayJournal {
             override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
@@ -21,6 +22,7 @@ class VisionPickerTest {
         val previous=mutableListOf<String>()
         val stalled=mutableListOf<Boolean>()
         val checks=mutableListOf<String>()
+        val vetoes=mutableListOf<String>()
         val photos=mutableListOf<List<String>>()
         val answers=ArrayDeque<JSONObject>()
         var traceChange:(JSONObject)->Unit={}
@@ -42,7 +44,7 @@ class VisionPickerTest {
                 .put("detailPicker",1).put("visualPicker",1).put("panelScan",1).put("pickerGroups",1)
                 .put("cartFlow",1).put("imageMatch",1).put("visionPicker",1).put("pickerReadBudget",SCAN_READ_BUDGET)
                 .put("pickerReads",0).put("calls",0).put("tapReview",if (review) 1 else 0)
-                .put("splitPicker",if (split) 1 else 0))
+                .put("splitPicker",if (split) 1 else 0).put("pickerFeedback",if (feedback) 1 else 0))
         }
 
         fun answer(action:String,target:String="",confirmed:Boolean=true) {
@@ -57,7 +59,12 @@ class VisionPickerTest {
             assertEquals("compare_vision",name)
             assertEquals("sku_view",payload.getString("stage"))
             val context=payload.getJSONObject("context")
-            assertEquals(if (split) 12 else if (review) 11 else 9,context.length())
+            assertEquals(if (feedback && split) 15 else if (split) 12 else if (review) 11 else 9,context.length())
+            if (feedback && split) {
+                assertEquals(1,context.getInt("pickerFeedback"))
+                assertEquals("[0,175,1000,883]",context.getJSONArray("tapBounds").toString())
+                vetoes+=context.getString("tapRejected")
+            }
             if (split) assertEquals(1,context.getInt("splitPicker"))
             if (review) {
                 assertEquals(1,context.getInt("tapReview"))
@@ -139,6 +146,40 @@ class VisionPickerTest {
         override suspend fun product(site:Store,p:ComparePage):ProductRead=error("unexpected product")
         override suspend fun cards(site:Store,p:ComparePage,cards:List<Listing>):List<Candidate> =error("unexpected search")
         override suspend fun readCart(site:Store,p:ComparePage,target:CartTarget):Observation=error("unexpected cart")
+    }
+
+    @Test fun clippedTapReportsUnsentAndOnlyTheModelDecidesWhetherToScroll()=runBlocking {
+        for (scroll in listOf(true,false)) with(Sheet(review=true,split=true,feedback=true)) {
+            answer("PICK","42.5")
+            answers.last().put("box",JSONArray(listOf(576,915,702,947)))
+            if (scroll) answer("SCROLL")
+            answer("PICK","42.5")
+            answer("READY")
+            inspect()
+            assertEquals(if (scroll) listOf("down","42.5") else listOf("42.5"),actions)
+            assertEquals(if (scroll) listOf("","BELOW","","") else listOf("","BELOW",""),vetoes)
+            assertEquals(listOf(false,true),stalled.take(2))
+            assertEquals(listOf("",""),previous.take(2))
+            assertEquals("42.5",previous.last())
+            assertFalse(run.written)
+        }
+    }
+
+    @Test fun dispatchUncertaintyIsNeverReportedAsAnUnsentTap()=runBlocking {
+        with(Sheet(review=true,split=true,feedback=true)) {
+            receipt="timeout"
+            answer("PICK","42.5")
+            answer("READY")
+            inspect()
+            assertEquals(listOf("",""),vetoes)
+            assertEquals(listOf("","42.5"),previous)
+            assertEquals(listOf("42.5"),actions)
+        }
+        with(Sheet(review=true,feedback=true)) {
+            answer("READY")
+            inspect()
+            assertFalse(run.pickerFeedback)
+        }
     }
 
     @Test fun directionsNeedNoTapBoxAndEachGestureGetsANewImage()=runBlocking {

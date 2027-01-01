@@ -11,6 +11,7 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
     private val revision=run.revision
     private val id=requireNotNull(run.candidate).getInt("id")
     private val sourceItem=requireNotNull(run.brief)
+    private var tapRejected:PickerRefusal?=null
 
     private fun guard() {
         run.visit.guard()
@@ -103,6 +104,12 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         if (run.tapReview) {
             context.put("tapReview",1).put("recheck",picker.recheck)
             if (run.splitPicker) context.put("splitPicker",1)
+            if (run.pickerFeedback) {
+                val bounds=pages.last().stamp?.tapBounds().orEmpty()
+                context.put("pickerFeedback",1).put("tapBounds",JSONArray(bounds))
+                    .put("tapRejected",tapRejected?.name.orEmpty())
+                log("sku_bounds frame="+pages.last().page.frame+" area="+bounds+" rejected="+tapRejected?.name.orEmpty())
+            }
             if (previous.isNotEmpty()) {
                 val before=picker.beforeTap ?: changed()
                 if (pages.size!=1 || !before.sameVisionSheet(pages.last())) changed()
@@ -142,13 +149,22 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
 
     private suspend fun dispatch(picker:PickerSession,live:PickerFrame,decision:Decision):Boolean {
         guard()
+        tapRejected=null
         val touch=decision.touch
         val move=if (touch!=null) {
             // A locally vetoed proposal is an unsent action. Preserve the
             // prior confirmation and report stalled on the next fresh read.
-            if (!PickerTouch.validTarget(touch.target)) return false
+            if (!PickerTouch.validTarget(touch.target)) {
+                tapRejected=PickerRefusal.INVALID
+                return false
+            }
             if (touch.target in picker.visionTaps && !decision.retap)
                 throw CompareHold("这个选项已点过，请核对当前选择","picker_unchanged")
+            if (run.pickerFeedback) touch.refusal(live)?.let {
+                tapRejected=it
+                log("sku_option sent=false reason="+it.name+" frame="+live.page.frame)
+                return false
+            }
             if (decision.retap) {
                 picker.retried+=touch.target
                 picker.retryableTap=false
@@ -179,11 +195,14 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             }
         }
         log("sku_motion id=$id action="+decision.action+" dispatched="+move.dispatched+" completed=$sent")
+        if (touch!=null && !sent && move.dispatched==false)
+            tapRejected=move.tapRefusal ?: PickerRefusal.UNSENT
         if (decision.action=="PICK" && (sent || move.dispatched==true)) log("sku_pick id=$id vision=true sent=true")
         return sent || move.dispatched!=false
     }
 
     suspend fun inspect(detail:ComparePage) {
+        tapRejected=null
         var live=read(null)
         val picker=run.visit.picker ?: PickerSession(detail,live.page.window,mutableListOf()).also { run.visit.picker=it }
         run.visit.cancelLanding()

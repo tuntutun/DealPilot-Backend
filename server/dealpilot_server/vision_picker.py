@@ -15,6 +15,15 @@ ASSESSMENT = {'selected', 'stock', 'allSelected', 'noExtras', 'selectedQty', 'ev
 FIELDS = {'id', 'visible', 'options', 'picked', 'panelPages', 'atBottom', 'visionPicker', 'previousTap', 'stalled'}
 PUBLIC = {'action', 'target', 'box', 'confirmed', 'selected'}
 TAP_STATES = ('NONE', 'APPLIED', 'MISSED', 'UNCLEAR')
+TAP_REJECTIONS = {
+    'ABOVE': '点击框超过可点区上边，若目标仍在上边缘，先 BACKWARD。',
+    'BELOW': '点击框超过可点区下边，若目标仍在下边缘，先 SCROLL。',
+    'OUTSIDE': '点击框超出可点区左右边界。',
+    'BLOCKED': '点击框与禁止触碰的区域重叠。',
+    'INVALID': '控件描述或点击框尺寸无效。',
+    'CHANGED': '画面变化或位置无法稳定核对。',
+    'UNSENT': '手机未能发出手势。',
+}
 NON_OPTION = re.compile(r'数量|增减件数|服务|保障|运费|优惠券|收起|购物车|立即买|配送|换新|^([+＋−－-]|确认|确定|关闭|返回)$')
 
 
@@ -46,6 +55,27 @@ def digest(raw):
     return hashlib.sha256(raw.encode()).digest()
 
 
+def _feedback(data, pending):
+    bounds, reason = data['tapBounds'], data['tapRejected']
+    if (type(data['pickerFeedback']) is not int or data['pickerFeedback'] != 1
+            or not isinstance(bounds, list) or len(bounds) not in (0, 4)
+            or any(type(n) is not int or not 0 <= n <= 1000 for n in bounds)
+            or bounds and (bounds[0] >= bounds[2] or bounds[1] >= bounds[3])
+            or not isinstance(reason, str) or reason and reason not in TAP_REJECTIONS):
+        raise ValueError('invalid picker feedback')
+    prompt = (' tapBounds 是最后一张图中点选的外边界，坐标与 box 一样按千分制，区域内仍有禁点控件。'
+              '只有可选控件完整露出、整个 box 落在边界内才可 PICK 或 EXPAND。'
+              '若目标只露一部分、贴着底栏或被遮挡，优先滚动，等新图完整露出再选。'
+              '不要把越界框硬裁成小框。tapBounds 为空时不可点选或展开。')
+    if reason:
+        if (not data['stalled'] or data['previousTap'] or data['panelPages'] != 1
+                or not pending or pending.candidate != data['id'] or not pending.offered):
+            raise ValueError('unbound tap rejection')
+        prompt += (' 上次点按未发送，' + TAP_REJECTIONS[reason] +
+                   '不能推断已选或缺货。根据末图决定滚动方向或重新定位，不重复原框。')
+    return prompt
+
+
 def contract(data, listing, store, source, pending, revision, crops=None):
     review = 'tapReview' in data
     split = 'splitPicker' in data
@@ -54,6 +84,8 @@ def contract(data, listing, store, source, pending, revision, crops=None):
         if not review or type(data['splitPicker']) is not int or data['splitPicker'] != 1:
             raise ValueError('invalid split picker')
         fields = fields | {'splitPicker'}
+        if 'pickerFeedback' in data:
+            fields = fields | {'pickerFeedback', 'tapBounds', 'tapRejected'}
     if review and (type(data['tapReview']) is not int or data['tapReview'] != 1
                    or data.get('recheck') not in ('', 'format', 'unclear', 'observe')):
         raise ValueError('invalid review')
@@ -81,7 +113,7 @@ def contract(data, listing, store, source, pending, revision, crops=None):
         '其后是同一目标候选的本轮规格窗截图，按时间排列，可能向任一方向滚动或重看。最后一张是当前图。'
         '按来源实物和 source 已选信息，结合目标图、款式、型号、规格表、选中标志，判断商品和任意属性是否对应。'
         '允许有证据的别名和换算。没有本地识别表，不按属性顺序操作。'
-        '当前图有明确匹配且尚未选中的可选项，先 PICK 一个；已选的不要再点。'
+        '当前图有完整可见、可安全点击、明确匹配且尚未选中的可选项，先 PICK 一个；已选的不要再点。'
         '只可 EXPAND 规格组内的展开按钮。PICK 的 kind=OPTION，EXPAND 的 kind=DISCLOSURE。'
         'target 写与组名关联的简短文字或可定位的视觉描述，区分不同组的同名按钮。'
         'box 只框末图中可见、可点、安全的控件内部，'
@@ -122,18 +154,20 @@ def contract(data, listing, store, source, pending, revision, crops=None):
                    '先判断上次动作是否生效，再决定下一步。无上次动作时 tapState=NONE，'
                    '即使还有规格未选也可先点当前图中能确定的一项。'
                    '只有看不清、加载中或无法判断上次动作时才重看。'
-                   '一个可匹配的选项已露出时无需等待其他组露出。'
+                   '一个可匹配的选项完整可点时无需等待其他组露出。'
                    '同一属性在不同平台可有不同名称，结合图片核实，不凭名字猜测。')
         if previous:
             prompt += (' 本次三张图依次是来源、点击前、点击后。第二张只用于对比，不得从中取坐标或沿用旧选中项。'
                        '仅按末图选中框、商品图和文字判断 previousTap。它已生效就填 APPLIED，即使别的属性还不匹配。'
-                       '例如颜色已生效、尺码仍为旧值，应填 APPLIED 并用 PICK 定位目标尺码。'
+                       '例如颜色已生效、尺码仍为旧值，应填 APPLIED，再根据目标尺码是否完整可点决定滚动或点选。'
                        '同一商品同一选项明确仍未选中、可用且非加载中，才填 MISSED，并从末图重新框选该选项，'
                        'target 原样返回 previousTap。展开操作或不确定时不要重试，填 UNCLEAR 并 REOBSERVE。')
         if data['recheck'] == 'format':
             prompt += ' 上次动作格式无效，请按所选动作的要求纠正必填项，不得猜测成功。'
         elif data['recheck']:
             prompt += ' 请集中复核末图中已选与待选项。目标未露出且下方还有选项时向下看，不重复等待静止画面。'
+        if 'pickerFeedback' in data:
+            prompt += _feedback(data, pending)
         props = schema['properties']
         if split:
             # Strict provider schemas require every key. Empty lists make the

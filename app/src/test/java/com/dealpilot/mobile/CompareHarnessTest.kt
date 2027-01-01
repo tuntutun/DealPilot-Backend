@@ -564,6 +564,7 @@ class CompareHarnessTest {
             scene="sourceCart"
             val run=CompareRun(orig,dest,CompareClock { 0 },emptyList(),0,true)
             run.replay=CartReplay(add,check,object: ReplayJournal {
+                override fun previouslyAdded(run:CompareRun)=priorAdd
                 override fun store(operation:String,site:Store,kind:String)=journal.add(operation)
                 override fun clear(operation:String) { assertTrue(journal.remove(operation)) }
             })
@@ -621,6 +622,7 @@ class CompareHarnessTest {
         var pauseScan=false
         var unreadableRows=false
         var existingSku=false
+        var priorAdd=false
         var sourceMissing=0
         var missingInPicker=false
         var specGap=""
@@ -1916,6 +1918,19 @@ class CompareHarnessTest {
             assertEquals(0,run.index)
             assertEquals(0,phone.adds+phone.checks+phone.inventoryReads+phone.visualClicks)
         }
+    }
+
+    @Test fun previousRunWithAnUnresolvedAddNeedsFreshCartEvidenceNotAnotherAdd()=runBlocking {
+        val phone=visualReplay(Store.TB,Store.JD).apply {
+            cartFlow=true; ordinary=true; priorAdd=true; present=true; marked=true
+        }
+        val (run,h)=phone.harness()
+        h.confirm(run)
+        assertEquals("两边购物车已核对",h.execute())
+        assertEquals(0,phone.adds+phone.checks)
+        assertTrue(phone.permissions.isEmpty())
+        assertEquals(1,phone.inventoryReads)
+        assertTrue(phone.calls.contains("cart_match"))
     }
 
     @Test fun explicitExistingSkuAndLostDispatchNeverSubmitAgain() = runBlocking {

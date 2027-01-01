@@ -147,6 +147,10 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         private set
     var splitPicker=false
         private set
+    var pickerFeedback=false
+        private set
+    var shopLookup=false
+        private set
     fun legacySpecConflict(left:List<String>,right:List<String>) =
         !imageMatch && CompareResult.conflicts(left,right)
     val panelScan get() = cartFlow && pickerBudget==SCAN_READ_BUDGET
@@ -197,6 +201,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         visionPicker=imageMatch && reply.opt("visionPicker")==1
         tapReview=visionPicker && reply.opt("tapReview")==1
         splitPicker=tapReview && reply.opt("splitPicker")==1
+        pickerFeedback=splitPicker && reply.opt("pickerFeedback")==1
+        shopLookup=visionPicker && reply.opt("shopLookup")==1
         cartRead.scanPanels=panelScan
         cartRead.visionPicker=visionPicker
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1

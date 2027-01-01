@@ -7,6 +7,7 @@ import java.util.UUID
 internal interface ReplayJournal {
     fun store(operation: String, site: Store, kind: String): Boolean
     fun clear(operation: String)
+    fun previouslyAdded(run:CompareRun):Boolean=false
 }
 
 internal class CartReplay(add: String, check: Boolean, val journal: ReplayJournal, val reviewed: String = "",
@@ -27,6 +28,7 @@ internal class CartReplay(add: String, check: Boolean, val journal: ReplayJourna
             CartReplay("near", true, journal, reviewed, oneTap = true)
     }
     val cartArrival=CartArrival()
+    var resultDismissed=false
     var visual:PickerRoute?=null
     var viaPicker=false
     var inPlace=false
@@ -148,7 +150,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         return true
     }
 
-    private suspend fun cart() {
+    private suspend fun cart(landing:ComparePage?=null) {
         if (replay.cartArrival.sent) {
             log("cart_entry resume_after_dispatch")
             ui.awaitCart(site)
@@ -167,7 +169,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
                 }
             }
         }
-        var p=ui.readCartEntry(site,log)
+        var p=landing ?: ui.readCartEntry(site,log)
         if (isCart(p)) return
         if (p.sheet && !p.inlineSpecs) {
             if (!p.sheetCanClose || p.window!=replay.window || !r.visit.panelSent && !p.explicitSheet) {
@@ -267,6 +269,38 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         }
     }
 
+    private suspend fun afterAdd():ComparePage {
+        val operation=replay.pending
+        val revision=r.revision
+        fun guard() {
+            if (r.revision!=revision || r.interrupted || r.pause.isNotEmpty() ||
+                r.step!=CompareStep.RECONCILE || replay.pending!=operation || replay.kind!="add")
+                throw CompareHold("请核对购物车后继续，不会再加购","add_changed")
+        }
+        suspend fun observe():ComparePage {
+            val p=if (r.cartFlow) ui.stableAddLanding(site,log,::guard) else ui.readCartEntry(site,log)
+            guard()
+            if (p.addFailed()) {
+                replay.note="加购失败"
+                receipt("failed")
+                throw CompareExit("加购失败，未重试")
+            }
+            return p
+        }
+        var page=observe()
+        if (r.cartFlow && page.addResultBar()!=null) {
+            if (!replay.resultDismissed) {
+                replay.resultDismissed=true
+                log("cart_entry dismiss_add_result")
+                ui.closeAddResult(site,page)
+                page=observe()
+            }
+            if (page.addResultBar()!=null)
+                throw CompareHold("请收起加购提示，打开购物车后继续","add_result_visible")
+        }
+        return page
+    }
+
     suspend fun inspect() {
         val after = r.step==CompareStep.RECONCILE
         status(when {
@@ -279,13 +313,9 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             receipt(replay.outcome)
             if (!observed) throw CompareExit("操作未完成，请查看购物车")
         }
-        if (replay.pending.isNotBlank() && replay.kind=="add" && ui.page(site).cells.any {
-            it.label in setOf("加入购物车失败","加购失败","加入购物车失败，请稍后重试") }) {
-            replay.note="加购失败"
-            receipt("failed")
-            throw CompareExit("加购失败，未重试")
-        }
-        cart()
+        val pendingAdd=replay.pending.isNotBlank() && replay.kind=="add"
+        val landing=if (pendingAdd && !replay.cartArrival.sent) afterAdd() else null
+        cart(landing)
         val read=inventory()
         val mark=read.mark
         if (mark==null) {
@@ -312,7 +342,8 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         if (mark.checked && (read.selected!=r.qty || mark.row.qty!=read.selected))
             throw CompareHold("请在${site.title}只勾选目标商品，底部结算应为${r.qty}件。未改数量","cart_checkout_count")
         if (replay.pending.isNotEmpty()) {
-            if (replay.kind=="add" && !wanted.matches(listOf(mark.row.title,mark.row.sku)))
+            if (replay.kind=="add" && !wanted.matches(listOf(mark.row.title,mark.row.sku)) &&
+                !(mark.checked && replay.targetFocus?.matchesCheckedSku(site,wanted,mark.row)==true))
                 throw CompareHold("加购待确认，请核对商品和规格，不会再次加购")
             if (replay.kind=="check" && !mark.checked) throw CompareHold("勾选待确认，请只勾选目标商品后继续")
             receipt("observed")
@@ -587,8 +618,9 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             result.optString("specGap").takeIf(String::isNotBlank)?.let { replay.plan!!.put("specGap",it) }
         }
         if (!stillSelected(sheet)) throw CompareHold("复核后选择已变，未加购")
-        if (r.cartFlow && result.optBoolean("alreadyInCart")) {
-            log("preadd already_in_cart=true")
+        if (r.cartFlow && (result.optBoolean("alreadyInCart") || replay.journal.previouslyAdded(r))) {
+            log("preadd cart_only reason="+if (result.optBoolean("alreadyInCart")) "visible" else "prior_add")
+            replay.note="正在核对上次加购，未重复加购"
             replay.inPlace=false
             replay.locked=true
             r.step=CompareStep.INVENTORY
