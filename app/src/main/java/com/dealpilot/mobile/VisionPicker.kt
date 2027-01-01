@@ -53,19 +53,36 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
     private fun parse(result:JSONObject):Decision? {
         val action=result.opt("action") as? String ?: return null
         val confirmed=result.opt("confirmed") as? Boolean ?: return null
-        val target=result.opt("target") as? String ?: return null
-        val raw=result.optJSONArray("box") ?: return null
-        if (raw.length()!=4) return null
-        val values=(0..3).map { raw.opt(it) as? Int ?: return null }
-        val touch=if (action=="PICK" || action=="EXPAND") {
-            if (target.length !in 1..48 || target.isBlank() || target.any(Char::isISOControl) ||
-                values.any { it !in 0..1000 } || values[0]>=values[2] || values[1]>=values[3]) return null
-            PickerTouch(target,Box(values[0],values[1],values[2],values[3]),action=="EXPAND")
-        } else {
-            if (target.isNotEmpty() || values.any { it!=0 } ||
-                action !in setOf("SCROLL","BACKWARD","READY","OUT","OTHER","REOBSERVE")) return null
-            null
+        val tap=action=="PICK" || action=="EXPAND"
+        if (!tap && action !in setOf("SCROLL","BACKWARD","READY","OUT","OTHER","REOBSERVE")) return null
+        val retap=result.has("retap")
+        if (retap && (result.opt("retap")!=true || action!="PICK" || confirmed)) return null
+        if (run.splitPicker) {
+            // Direction-only receipts have no coordinates or selected values.
+            val fields=mutableSetOf("action","confirmed")
+            when {
+                tap -> {
+                    fields.addAll(listOf("target","box"))
+                    if (retap) fields.add("retap")
+                }
+                action=="READY" -> fields.add("selected")
+            }
+            if (result.keys().asSequence().toSet()!=fields) return null
+            if (!tap && action!="READY") return Decision(action,confirmed)
         }
+        var touch:PickerTouch?=null
+        if (tap || !run.splitPicker) {
+            val target=result.opt("target") as? String ?: return null
+            val raw=result.optJSONArray("box") ?: return null
+            if (raw.length()!=4) return null
+            val values=(0..3).map { raw.opt(it) as? Int ?: return null }
+            if (tap) {
+                if (target.length !in 1..48 || target.isBlank() || target.any(Char::isISOControl) ||
+                    values.any { it !in 0..1000 } || values[0]>=values[2] || values[1]>=values[3]) return null
+                touch=PickerTouch(target,Box(values[0],values[1],values[2],values[3]),action=="EXPAND")
+            } else if (target.isNotEmpty() || values.any { it!=0 }) return null
+        }
+        if (run.splitPicker && tap) return Decision(action,confirmed,touch,retap=retap)
         val selection=result.optJSONArray("selected") ?: return null
         if (selection.length()>12 || action=="READY" && selection.length()==0) return null
         val selected=(0 until selection.length()).map {
@@ -73,8 +90,7 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             if (label.length !in 1..48 || label.isBlank() || label.any(Char::isISOControl)) return null
             label
         }
-        if (result.has("retap") && (result.opt("retap")!=true || action!="PICK" || confirmed)) return null
-        return Decision(action,confirmed,touch,selected,result.opt("retap")==true)
+        return Decision(action,confirmed,touch,selected,retap)
     }
 
     private suspend fun decide(pages:List<PickerFrame>,picker:PickerSession,stalled:Boolean):Decision {
@@ -86,6 +102,7 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         val images=mutableListOf(sourceItem.reference)
         if (run.tapReview) {
             context.put("tapReview",1).put("recheck",picker.recheck)
+            if (run.splitPicker) context.put("splitPicker",1)
             if (previous.isNotEmpty()) {
                 val before=picker.beforeTap ?: changed()
                 if (pages.size!=1 || !before.sameVisionSheet(pages.last())) changed()
@@ -102,13 +119,19 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         val trace=answer.pickerTrace
         fun tag(key:String)=trace?.optString(key)?.takeIf { it.matches(Regex("[A-Za-z_]{1,24}")) }.orEmpty()
         val reason=tag("reason").takeIf { it in setOf("format","unclear","observe") }.orEmpty()
-        val parsed=parse(answer.result)
+        val expectedState=if (previous.isEmpty()) "NONE" else "APPLIED"
+        val parsed=parse(answer.result)?.takeIf {
+            !run.splitPicker || !it.confirmed || it.action=="OTHER" ||
+                (it.action=="REOBSERVE" && previous.isEmpty()) ||
+                (trace?.opt("sheetOpen")==true && tag("rawAction")==it.action && tag("tapState")==expectedState)
+        }
         val decision=parsed?.copy(reason=reason,sheetOpen=run.tapReview && trace?.opt("sheetOpen")==true)
             ?: Decision("REOBSERVE",false,reason="format")
         if (trace!=null) log("sku_decision frame="+pages.last().page.frame+" raw="+tag("rawAction")+
             " prior="+tag("tapState")+" reason="+tag("reason")+" field="+tag("field")+
-            " opened="+decision.sheetOpen)
-        if (decision.retap && (!run.tapReview || tag("tapState")!="MISSED" || tag("rawAction")!="PICK" ||
+            " opened="+decision.sheetOpen+" extraTouch="+trace.optBoolean("extraTouch")+
+            " extraAssessment="+trace.optBoolean("extraAssessment"))
+        if (decision.retap && (!run.tapReview || !decision.sheetOpen || tag("tapState")!="MISSED" || tag("rawAction")!="PICK" ||
                 previous.isEmpty() || decision.touch?.target!=previous || !picker.retryableTap ||
                 previous in picker.retried || picker.beforeTap?.sameVisionContent(pages.last())!=true))
             throw CompareHold("未确认上次点按未生效，未重复点击","picker_unchanged")
@@ -132,7 +155,14 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
                 log("sku_retry id=$id reason=confirmed_miss frame="+live.page.frame)
             }
             PickerMove(live,null,touch=touch)
-        } else PickerMove(live,null,motion=PanelMotion(forward=decision.action=="SCROLL"),visualMotion=true)
+        } else {
+            val motion=when (decision.action) {
+                "SCROLL" -> PanelMotion(forward=true)
+                "BACKWARD" -> PanelMotion(forward=false)
+                else -> changed()
+            }
+            PickerMove(live,null,motion=motion,visualMotion=true)
+        }
         var sent=false
         try {
             sent=ui.movePicker(target,move)

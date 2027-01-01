@@ -8,8 +8,11 @@ from .compare_observe import _enum, _object
 
 ACTIONS = ('PICK', 'EXPAND', 'SCROLL', 'BACKWARD', 'READY', 'OUT', 'OTHER', 'REOBSERVE')
 TAPS = {'PICK': 'OPTION', 'EXPAND': 'DISCLOSURE'}
+MOTIONS = ('SCROLL', 'BACKWARD')
+VIEW_ONLY = (*MOTIONS, 'OTHER', 'REOBSERVE')
+TOUCH = {'kind', 'target', 'box'}
+ASSESSMENT = {'selected', 'stock', 'allSelected', 'noExtras', 'selectedQty', 'evidence'}
 FIELDS = {'id', 'visible', 'options', 'picked', 'panelPages', 'atBottom', 'visionPicker', 'previousTap', 'stalled'}
-PROOF = {'kind', 'stock', 'allSelected', 'noExtras', 'selectedQty', 'evidence'}
 PUBLIC = {'action', 'target', 'box', 'confirmed', 'selected'}
 TAP_STATES = ('NONE', 'APPLIED', 'MISSED', 'UNCLEAR')
 NON_OPTION = re.compile(r'数量|增减件数|服务|保障|运费|优惠券|收起|购物车|立即买|配送|换新|^([+＋−－-]|确认|确定|关闭|返回)$')
@@ -45,10 +48,16 @@ def digest(raw):
 
 def contract(data, listing, store, source, pending, revision, crops=None):
     review = 'tapReview' in data
+    split = 'splitPicker' in data
+    fields = FIELDS | {'tapReview', 'recheck'} if review else FIELDS
+    if split:
+        if not review or type(data['splitPicker']) is not int or data['splitPicker'] != 1:
+            raise ValueError('invalid split picker')
+        fields = fields | {'splitPicker'}
     if review and (type(data['tapReview']) is not int or data['tapReview'] != 1
                    or data.get('recheck') not in ('', 'format', 'unclear', 'observe')):
         raise ValueError('invalid review')
-    if (set(data) != (FIELDS | {'tapReview', 'recheck'} if review else FIELDS)
+    if (set(data) != fields
             or type(data['visionPicker']) is not int or data['visionPicker'] != 1
             or data['atBottom'] is not False or type(data['stalled']) is not bool
             or any(data[k] != [] for k in ('visible', 'options', 'picked'))):
@@ -78,7 +87,6 @@ def contract(data, listing, store, source, pending, revision, crops=None):
         'box 只框末图中可见、可点、安全的控件内部，'
         '依次为左、上、右、下，以末图左上为原点、右下为[1000,1000]，不使用其他图坐标。'
         '禁止点数量、加购、购买、确认、地址、服务、赠品、优惠及任何非规格控件。'
-        '其它动作 kind=NONE，target 为空串，box=[0,0,0,0]。'
         '需看下方选 SCROLL，证据表明上方有待核规格才选 BACKWARD。stalled 只说明动作未推进，'
         '不代表已到底、需反向或缺货。非对应规格窗选 OTHER，看不清或加载中选 REOBSERVE。'
         'selected 只列本轮图片中确有已选证据且未被后续联动改变的实际选项，不照抄来源、待点击项或历史。'
@@ -97,6 +105,14 @@ def contract(data, listing, store, source, pending, revision, crops=None):
         kind=_enum('NONE', *TAPS.values()), stock=_enum('AVAILABLE', 'TARGET_OUT', 'UNKNOWN'),
         allSelected=dict(type='boolean'), noExtras=dict(type='boolean'), selectedQty=dict(type='integer'),
         evidence=dict(type='string', maxLength=120))
+    if split:
+        prompt += (' 先选 action。向下看 SCROLL、向上看 BACKWARD、重看 REOBSERVE、非规格窗 OTHER 时，'
+                   'touch=[]、assessment=[]。只决定看哪里，不填坐标或已选结论，滑动后根据新图再判断。'
+                   'PICK 或 EXPAND 时 touch 只放一个控件（kind、target、box），READY 或 OUT 时 touch=[]。'
+                   '这四个动作的 assessment 都要放一份末图核对结果，含 selected、stock、allSelected、'
+                   'noExtras、selectedQty、evidence。')
+    else:
+        prompt += ' 除 PICK 和 EXPAND 外，kind=NONE，target 为空串，box=[0,0,0,0]。'
     if not review:
         prompt += (' previousTap 空时 confirmed=true；非空时仅根据新图判断那一项是否已选或已展开，检查联动变化。'
                    '无法确认则 confirmed=false 且仅 REOBSERVE，不能依据上次点击推断成功。')
@@ -115,11 +131,19 @@ def contract(data, listing, store, source, pending, revision, crops=None):
                        '同一商品同一选项明确仍未选中、可用且非加载中，才填 MISSED，并从末图重新框选该选项，'
                        'target 原样返回 previousTap。展开操作或不确定时不要重试，填 UNCLEAR 并 REOBSERVE。')
         if data['recheck'] == 'format':
-            prompt += ' 上次动作格式无效，请按 schema 纠正 kind、坐标范围、选项名称和必填项，不得猜测成功。'
+            prompt += ' 上次动作格式无效，请按所选动作的要求纠正必填项，不得猜测成功。'
         elif data['recheck']:
             prompt += ' 请集中复核末图中已选与待选项。目标未露出且下方还有选项时向下看，不重复等待静止画面。'
-        fields = dict(schema['properties'])
-        del fields['confirmed']
+        props = schema['properties']
+        if split:
+            # Strict provider schemas require every key. Empty lists make the
+            # entire click region and selection proof absent on a view turn.
+            touch = _object(kind=_enum(*TAPS.values()), target=props['target'], box=props['box'])
+            assessment = _object(**{k: v for k, v in props.items() if k in ASSESSMENT})
+            fields = dict(action=props['action'], touch=dict(type='array', maxItems=1, items=touch),
+                          assessment=dict(type='array', maxItems=1, items=assessment))
+        else:
+            fields = {k: v for k, v in props.items() if k != 'confirmed'}
         schema = _object(**fields, sheetOpen=dict(type='boolean'),
                          tapState=_enum(*(TAP_STATES[1:] if previous else ('NONE',))))
     return dict(data, source=source, title=listing[0], shop=listing[1]), prompt, schema
@@ -131,13 +155,19 @@ def diagnostics(output):
     action = obj.get('action')
     state = obj.get('tapState')
     legacy = obj.get('confirmed')
-    return dict(rawAction=action if action in ACTIONS else 'INVALID',
-                tapState=state if state in TAP_STATES else 'INVALID',
-                rawConfirmed=legacy if type(legacy) is bool else None)
+    trace = dict(rawAction=action if action in ACTIONS else 'INVALID',
+                 tapState=state if state in TAP_STATES else 'INVALID',
+                 rawConfirmed=legacy if type(legacy) is bool else None)
+    if action in MOTIONS and (obj.get('touch', []) != [] or obj.get('target', '') != ''
+                              or obj.get('box', [0]*4) != [0]*4):
+        trace['extraTouch'] = True
+    if action in MOTIONS and obj.get('assessment', []) != []:
+        trace['extraAssessment'] = True
+    return trace
 
 
 def invalid_field(exc):
-    if str(exc) in PUBLIC | PROOF | {'sheetOpen'}:
+    if str(exc) in PUBLIC | TOUCH | ASSESSMENT | {'sheetOpen', 'touch', 'assessment'}:
         return str(exc)
     if isinstance(exc, KeyError) and exc.args == ('missingSpec',):
         return 'missingSpec'
@@ -145,6 +175,39 @@ def invalid_field(exc):
             'invalid variant control': 'control', 'unexpected tap': 'box', 'unconfirmed stock': 'stock',
             'unconfirmed variant': 'ready', 'invalid visual action': 'action',
             'vision picker result': 'fields'}.get(str(exc), 'schema')
+
+
+def _single(items, keys, field):
+    if (not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict)
+            or set(items[0]) != keys):
+        raise ValueError(field)
+    return items[0]
+
+
+def _split_action(output):
+    action = output.get('action')
+    if action not in ACTIONS:
+        raise ValueError('invalid visual action')
+    fields = {'action', 'touch', 'assessment'}
+    if action in MOTIONS:
+        # Only a direction survives. Never parse, store or forward incidental
+        # tap coordinates or selection evidence on a scroll.
+        if not set(output) <= fields:
+            raise ValueError('vision picker result')
+        return dict(action=action)
+    if set(output) != fields:
+        raise ValueError('vision picker result')
+    if action in VIEW_ONLY:
+        if output['touch'] != [] or output['assessment'] != []:
+            raise ValueError('vision picker result')
+        return dict(action=action)
+    assessment = _single(output['assessment'], ASSESSMENT, 'assessment')
+    if action in TAPS:
+        touch = _single(output['touch'], TOUCH, 'touch')
+        return dict(action=action, **touch, **assessment)
+    if output['touch'] != []:
+        raise ValueError('touch')
+    return dict(action=action, **assessment)
 
 
 def review_action(data, output, pending, unsafe):
@@ -158,12 +221,22 @@ def review_action(data, output, pending, unsafe):
     previous = data['previousTap']
     if state not in (TAP_STATES[1:] if previous else ('NONE',)):
         raise ValueError('tap state')
+    confirmed = state != 'UNCLEAR' and (opened or not previous)
+    if data.get('splitPicker'):
+        output = _split_action(output)
+        if output['action'] in VIEW_ONLY:
+            if state == 'MISSED':
+                raise ValueError('retap refused')
+            return dict(action=output['action'], confirmed=True) if confirmed else reobserve(data)
+    elif output.get('action') in MOTIONS and output.get('kind') == 'NONE':
+        # 0.6.48 still needs a padded reply. No model coordinate is forwarded.
+        output.update(target='', box=[0]*4, selected=[])
     retry = state == 'MISSED'
     if retry and (not pending.retryable or pending.offered != previous or output.get('action') != 'PICK'
                   or output.get('target') != previous or output.get('allSelected') is not False
                   or previous in output.get('selected', [])):
         raise ValueError('retap refused')
-    output['confirmed'] = state != 'UNCLEAR' and (opened or not previous)
+    output['confirmed'] = confirmed
     value = validate(data, output, unsafe)
     if retry:
         value.update(retap=True, confirmed=False)
@@ -171,6 +244,8 @@ def review_action(data, output, pending, unsafe):
 
 
 def reobserve(data):
+    if data.get('splitPicker'):
+        return dict(action='REOBSERVE', confirmed=not data['previousTap'])
     return dict(action='REOBSERVE', target='', box=[0]*4, confirmed=not data['previousTap'], selected=[])
 
 
@@ -179,13 +254,18 @@ def validate(data, output, unsafe):
         return (isinstance(text, str) and bool(text.strip()) and not re.search(r'[\x00-\x1f\x7f-\x9f]', text)
                 and len(text.encode('utf-16-le')) <= 96 and not unsafe.search(''.join(text.split())))
 
-    if not isinstance(output, dict) or set(output) != PUBLIC | PROOF:
-        raise ValueError('vision picker result')
-    action, target, box = output['action'], output['target'], output['box']
-    selected, qty, stock = output['selected'], output['selectedQty'], output['stock']
-    if action not in ACTIONS:
+    if not isinstance(output, dict) or output.get('action') not in ACTIONS:
         raise ValueError('invalid visual action')
-    if output['kind'] != TAPS.get(action, 'NONE'):
+    split = data.get('splitPicker')
+    action = output['action']
+    with_touch = not split or action in TAPS
+    fields = ASSESSMENT | {'action', 'confirmed'}
+    if with_touch:
+        fields |= TOUCH
+    if set(output) != fields:
+        raise ValueError('vision picker result')
+    selected, qty, stock = output['selected'], output['selectedQty'], output['stock']
+    if with_touch and output['kind'] != TAPS.get(action, 'NONE'):
         raise ValueError('kind')
     if type(qty) is not int or not 0 <= qty <= 999:
         raise ValueError('selectedQty')
@@ -198,22 +278,31 @@ def validate(data, output, unsafe):
         raise ValueError('evidence')
     if not isinstance(selected, list) or len(selected) > 12 or not all(map(label, selected)):
         raise ValueError('selected')
-    if not isinstance(box, list) or len(box) != 4 or any(type(n) is not int or not 0 <= n <= 1000 for n in box):
-        raise ValueError('box')
+    if with_touch:
+        target, box = output['target'], output['box']
+        if not isinstance(box, list) or len(box) != 4 or any(type(n) is not int or not 0 <= n <= 1000 for n in box):
+            raise ValueError('box')
     if not output['confirmed']:
         return reobserve(data)
     if action in TAPS:
         if (stock == 'TARGET_OUT' or not label(target) or NON_OPTION.search(''.join(target.split()))
                 or box[0] >= box[2] or box[1] >= box[3] or box == [0, 0, 1000, 1000]):
             raise ValueError('invalid variant control')
-    elif target != '' or any(box):
+    elif with_touch and (target != '' or any(box)):
         raise ValueError('unexpected tap')
     if action == 'READY' and (not selected or not output['allSelected'] or not output['noExtras']
                               or stock != 'AVAILABLE' or qty != data['source']['qty']):
         raise ValueError('unconfirmed variant')
     if action == 'OUT' and stock != 'TARGET_OUT':
         raise ValueError('unconfirmed stock')
-    return {k: output[k] for k in PUBLIC}
+    if not split:
+        return {k: output[k] for k in PUBLIC}
+    value = dict(action=action, confirmed=True)
+    if action in TAPS:
+        value.update(target=target, box=box)
+    if action == 'READY':
+        value['selected'] = selected
+    return value
 
 
 def review_prompt(stage, prompt):
