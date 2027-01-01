@@ -3,6 +3,7 @@ package com.dealpilot.mobile
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class CandidateLandingTest {
     private fun landing(site:Store=Store.JD,op:ReadAction=ReadAction.DETAIL):CompareRun {
@@ -26,8 +27,121 @@ class CandidateLandingTest {
         })
         capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("skuVision",1)
             .put("detailPicker",1).put("visualPicker",1).put("panelScan",1)
-            .put("cartFlow",1).put("imageMatch",1).put("visionPicker",1)
+            .put("cartFlow",1).put("imageMatch",1).put("visionPicker",1).put("tapReview",1)
             .put("pickerReadBudget",SCAN_READ_BUDGET).put("pickerReads",0).put("calls",0))
+    }
+
+    @Test fun aForegroundZeroCanOnlyFinishTheNewJdProductRead() {
+        fun opening()=visibleCandidate().apply { visit.accepted(ReadAction.DETAIL,Store.JD,10179,revision) }
+        fun CompareRun.refresh(front:Boolean=true,dy:Int=0,at:Long=1597)=
+            passiveCandidateRefresh(Store.JD,1,0,dy,at,at+106,null,allowShift=true,foreground={ front })
+        assertFalse(opening().refresh(front=false))
+        assertFalse(opening().refresh(at=1901))
+        assertFalse(opening().refresh(dy=1))
+        assertFalse(opening().apply { revision++ }.refresh())
+        assertFalse(opening().apply { visit.destination(Store.JD,1,"VideoLiveRoomActivity",1300) }.refresh())
+        val detail=screen(Store.JD,2,node("加入购物车",230,1740))
+        val arrived=opening()
+        assertTrue(arrived.refresh())
+        arrived.visit.verifyLanding(detail)
+        arrived.visit.readingDetail(detail)
+        for (p in listOf(screen(Store.JD,3),sampleCart(Store.JD,4),screen(Store.TB,5),
+                ComparePage(JSONObject(detail.state.toString()).put("windowId",2),6))) {
+            val r=opening()
+            assertTrue(r.refresh())
+            try { r.visit.verifyLanding(p); fail("wrong detail") }
+            catch (e:CompareHold) { assertEquals("candidate_window_changed",e.observation) }
+        }
+    }
+
+    private fun optionPage(n:Long)=screen(Store.JD,n,node("尺码",50,790),node("加入购物车",230,1740,340))
+    private fun snapshot(page:ComparePage,phase:Int=0)=
+        VisualPicker.visionFrame(page,emptyList(),byteArrayOf(phase.toByte())) { x,y ->
+            if ((x/18+y/18+phase)%2==0) 0x222222 else 0xeeeeee
+        }
+    private fun selecting()=visibleCandidate().apply {
+        visit.accepted(ReadAction.PANEL,Store.JD,1,revision)
+        visit.cancelLanding()
+        // A fresh option can be dispatched after the original panel's revision has changed.
+        revision+=2
+        visit.picker=PickerSession(optionPage(1),1,mutableListOf()).apply {
+            beforeTap=snapshot(optionPage(96))
+            previousTap="尺码42"
+            retryableTap=true
+        }
+    }
+    @Test fun postTapLayoutMayRecheckOnceButNeverAcknowledgesOrReplaysTheTap() {
+        for (dy in listOf(-201,-202)) {
+            val r=selecting()
+            val ack=OptionTap(1,96,2,r.revision,1000)
+            assertTrue(ack.reflow(r,1,0,dy,1131,1234))
+            assertFalse(ack.reflow(r,1,0,dy,1142,1245))
+            assertEquals("尺码42",r.visit.picker?.previousTap)
+            assertFalse(r.written)
+        }
+        fun rejects(window:Int=1,dx:Int=0,dy:Int=-201,at:Long=1131,now:Long=1234,change:CompareRun.()->Unit={}) {
+            val r=selecting()
+            val ack=OptionTap(1,96,2,r.revision,1000)
+            r.visit.optionTap=ack
+            r.change()
+            assertFalse(ack.reflow(r,window,dx,dy,at,now))
+        }
+        rejects(window=2)
+        rejects(dx=3)
+        rejects(dy=201)
+        rejects(dy=-600)
+        rejects(at=999)
+        rejects(at=1450,now=1460)
+        rejects(now=1401)
+        rejects { visit.destination(Store.JD,3,"SkuDialog",1100) }
+        rejects { visit.picker!!.retryableTap=false }
+        rejects { visit.picker!!.beforeTap=null }
+        rejects { visit.picker!!.previousTap="" }
+        rejects { pause="用户接管" }
+        rejects { written=true }
+        rejects { replay!!.pending="add" }
+        rejects { replay!!.locked=true }
+        rejects { interrupted=true }
+        rejects { candidate=JSONObject().put("id",3) }
+        rejects { revision++ }
+        rejects { visit.block() }
+    }
+
+    @Test fun layoutRequiresTwoStablePostTapFramesBeforeModelReview()=runBlocking {
+        for (change in listOf(false,true)) {
+            val run=selecting()
+            var reads=0
+            val phone=object:ComparePort {
+                override fun page(store:Store)=optionPage(103)
+                override suspend fun readPicker(site:Store,p:ComparePage)=snapshot(p,if (++reads==2 && change) 1 else 0)
+                override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
+                    move.dispatched=true
+                    return true
+                }
+                override suspend fun waitPage(store:Store,ready:(ComparePage)->Boolean):ComparePage=error("no wait")
+                override suspend fun act(site:Store,old:ComparePage,op:ReadAction,n:JSONObject?,q:String):Boolean=error("no tap")
+                override suspend fun back(site:Store)=error("no back")
+                override suspend fun launch(store:Store)=error("no launch")
+                override suspend fun product(site:Store,p:ComparePage):ProductRead=error("no upload")
+                override suspend fun cards(site:Store,p:ComparePage,cards:List<Listing>):List<Candidate> =error("no search")
+                override suspend fun readCart(site:Store,p:ComparePage,target:CartTarget):Observation=error("no price")
+            }
+            val device=ComparisonDevice(run,phone)
+            val before=requireNotNull(run.visit.picker?.beforeTap)
+            assertTrue(device.movePicker(Store.JD,PickerMove(before,null,touch=PickerTouch("尺码42",Box(450,525,558,569)))))
+            assertTrue(requireNotNull(run.visit.optionTap).reflow(run,1,0,-201,1131,1234))
+            try {
+                val result=device.readPicker(Store.JD,optionPage(102))
+                assertFalse(change)
+                assertEquals(103L,requireNotNull(result).page.frame)
+                assertNull(run.visit.optionTap)
+            } catch (e:CompareHold) {
+                assertTrue(change)
+                assertEquals("panel_moving",e.observation)
+            }
+            assertEquals(2,reads)
+            assertEquals("尺码42",run.visit.picker?.previousTap)
+        }
     }
 
     @Test fun detailLayoutCanFinishDuringEntryReadOnlyInTheOriginalWindow() {

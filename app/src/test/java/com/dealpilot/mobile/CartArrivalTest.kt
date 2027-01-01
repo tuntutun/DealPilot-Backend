@@ -155,6 +155,93 @@ class CartArrivalTest {
         override suspend fun readCart(site:Store,p:ComparePage,target:CartTarget)=error("read")
     }
 
+    private fun result(frame:Long,cta:String="去购物车结算",y:Int=1800) =
+        screen(Store.JD,frame,node("继续逛",120,1800,250,90,true),node(cta,535,y,390,90,true))
+
+    @Test fun afterAddWaitsAcrossFirstWindowSwitchAndRequiresTwoMatchingObservations()=runBlocking {
+        val phone=Device(Store.JD)
+        var reads=0
+        val port=object : ComparePort by phone {
+            override suspend fun cartEntry(site:Store):ComparePage = when (++reads) {
+                1 -> throw CompareHold("switch","window_switch")
+                2 -> phone.detail
+                3 -> result(3)
+                4 -> throw CompareHold("moving","frame_changed")
+                else -> result(reads.toLong())
+            }
+        }
+        val page=port.stableAddLanding(Store.JD,{},{},{})
+        assertEquals(6,reads)
+        assertTrue(page.sameAddResult(result(5)))
+        assertFalse(page.sameAddResult(result(6)))
+        assertFalse(page.sameAddResult(result(5,"去结算")))
+        assertFalse(page.sameAddResult(result(5,y=1570)))
+        assertEquals(0,phone.taps)
+        val denied=object : ComparePort by phone {
+            override suspend fun cartEntry(site:Store):ComparePage=throw CompareHold("login","login")
+        }
+        try { denied.stableAddLanding(Store.JD,{},{},{}); fail() }
+        catch (e:CompareHold) { assertEquals("login",e.observation) }
+    }
+
+    @Test fun resultBackIsSingleUseAcrossResumeAndOnlyTheCartCanConfirm()=runBlocking {
+        val run=runFor(Store.JD)
+        val replay=run.replay!!
+        run.capabilities(JSONObject().put("toolPlan",1).put("cartVision",1).put("skuVision",1)
+            .put("detailPicker",1).put("visualPicker",1).put("cartFlow",1)
+            .put("pickerReadBudget",PICKER_READ_BUDGET).put("pickerReads",0).put("calls",0))
+        run.step=CompareStep.RECONCILE
+        run.written=true
+        replay.locked=true
+        replay.kind="add"
+        replay.pending="op"
+        var backs=0
+        var receipts=0
+        val phone=Device(Store.JD)
+        val port=object : ComparePort by phone {
+            override suspend fun cartEntry(site:Store)=if (phone.cart) phone.page(site) else result(3)
+            override suspend fun closeAddResult(site:Store,old:ComparePage) {
+                assertTrue(result(4).sameAddResult(old))
+                backs++
+            }
+        }
+        val engine=ReplayEngine(run,ComparisonDevice(run,port),{ _,payload ->
+            assertEquals("receipt",payload.getString("action"))
+            assertEquals("observed",payload.getString("outcome"))
+            receipts++
+            payload
+        },{},{})
+        repeat(2) {
+            try { engine.inspect(); fail() }
+            catch (e:CompareHold) { assertEquals("add_result_visible",e.observation) }
+            assertEquals("op",replay.pending)
+            assertEquals(1,backs)
+            assertEquals(0,receipts)
+            run.revision++
+        }
+        phone.cart=true
+        engine.inspect()
+        assertEquals(1,receipts)
+        assertEquals(0,phone.taps)
+        assertEquals(CompareStep.CART_TARGET,run.step)
+    }
+
+    @Test fun onlyRecentMatchingWritesTriggerReadOnlyRecovery() {
+        val run=runFor(Store.JD)
+        run.rowStamp="店铺|标题|鞋码42"
+        val row=JSONObject().put("id","older").put("source",run.source.code).put("target",run.target.code)
+            .put("written",true).put("updated",run.started-500).put("rowStamp",run.rowStamp).put("effect","加购待确认")
+        assertTrue(run.priorAddition(row))
+        assertFalse(run.priorAddition(row.put("effect","未加购")))
+        assertFalse(run.priorAddition(row.put("effect","已加购").put("rowStamp","店铺|标题|鞋码42.5")))
+        assertFalse(run.priorAddition(row.put("rowStamp",run.rowStamp).put("updated",run.started-86_400_001L)))
+        run.selection=JSONObject().put("item","IM4136-405").put("specs",JSONArray(listOf("鞋码：42")))
+        row.put("updated",run.started-500).put("rowStamp","行文案改变").put("item","IM4136-405")
+            .put("specs",JSONArray(listOf("鞋码：42")))
+        assertTrue(run.priorAddition(row))
+        assertFalse(run.priorAddition(row.put("specs",JSONArray(listOf("鞋码：42.5")))))
+    }
+
     @Test fun resumeWaitsForTheSentNavigationThenReconcilesWithoutRetapping()=runBlocking {
         for (site in stores) for (written in listOf(false,true)) {
             val run=runFor(site)

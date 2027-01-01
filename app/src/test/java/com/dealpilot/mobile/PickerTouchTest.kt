@@ -17,6 +17,21 @@ class PickerTouchTest {
     private fun read(page:ComparePage=plain,words:List<Cell> = emptyList(),pixel:(Int,Int)->Int=::image)=
         VisualPicker.visionFrame(page,words,byteArrayOf(7),pixel)
 
+    @Test fun lastCropBoundsExposeTheClippedRowButNeverMakeItClickable() {
+        val p=ComparePage(screen(Store.JD,1,node("",0,978,1280,1520).put("verticalScroll",true))
+            .state.put("width",1280).put("height",2772),1)
+        val frame=read(p)
+        assertEquals(listOf(0,295,1000,931),frame.stamp?.tapBounds())
+        for (box in listOf(Box(440,924,545,959),Box(445,915,555,955),Box(576,915,702,947))) {
+            val clipped=pick.copy(box=box)
+            assertEquals(PickerRefusal.BELOW,clipped.refusal(frame))
+            assertNull(clipped.point(frame,frame))
+        }
+        assertEquals(PickerRefusal.ABOVE,pick.copy(box=Box(220,255,340,315)).refusal(frame))
+        assertNull(pick.copy(box=Box(450,525,558,569)).refusal(frame))
+        assertEquals(PickerRefusal.BLOCKED,pick.refusal(read(words=listOf(Cell("加入购物车",chip)))))
+    }
+
     @Test fun proposedBoxIsRelativeToLastCropWithoutAnyOcrOrNativeOption() {
         for (site in Store.entries) {
             val a=read(screen(site,1))
