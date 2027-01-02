@@ -133,7 +133,9 @@ def test_offer_reader_screens_come_from_the_task_context(tmp_path):
     """0.6.0+: a scan read by one offer_reader call saves no per-screen page_info input."""
     t = task('T-BATCH', 'COMPLETED')
     t['context']['guided_readings'] = {
-        'source': {'offers': {'section': 'offers', 'ref': 'o1'}, 'offers:2': {'section': 'offers', 'ref': 'o2'},
+        'source': {'offers': {'section': 'offers', 'ref': 'o1',
+                              'native': {'surface': {'bounds': [0, 0, 9, 9]}, 'viewer_name': '优惠明细',
+                                         'offers': [{'text': 'OLD_OBSERVED_ROW'}], 'batch_scope': 'detail'}}, 'offers:2': {'section': 'offers', 'ref': 'o2'},
                    'detail': {'section': 'detail', 'ref': 'd1'}, 'cart': {'section': 'cart', 'ref': 'c1'},
                    'offers:gone': {'section': 'offers', 'ref': 'missing'}, 'offers:bad': {'section': 'offers', 'ref': '../x'}},
         'target': {'offers': {'ref': 'o3'}}}
@@ -148,7 +150,17 @@ def test_offer_reader_screens_come_from_the_task_context(tmp_path):
     got = {e['file']: (e['stage'], e['subtask']) for e in meta['evidence']}
     assert got == {'screen-o1.png': ('offer', 'READ_OFFER_SCREENS'), 'screen-o2.png': ('offer', 'READ_OFFER_SCREENS'),
                    'screen-o3.png': ('offer', 'READ_OFFER_SCREENS'), 'screen-c1.png': ('checkout', 'CART_FACTS')}
-    assert meta['format'] == phone_sync.FORMAT == 2
+    assert meta['format'] == phone_sync.FORMAT == 3
+    viewers = {e['file']: e.get('viewer') for e in meta['evidence']}
+    assert viewers['screen-o1.png'] == {'surface': True, 'name': '优惠明细'}
+    assert viewers['screen-o2.png'] is None and viewers['screen-c1.png'] is None
+    assert 'OLD_OBSERVED_ROW' not in (out / 'phone-a' / 'T-BATCH' / 'phone_case.json').read_text()
+
+
+def test_import_keeps_only_the_viewer_binding():
+    assert phone_cases.phone_viewer({'surface': True, 'name': '优惠明细', 'offers': ['x']}) == {'surface': True, 'name': '优惠明细'}
+    assert phone_cases.phone_viewer({'surface': 'yes', 'name': ' '}) is None
+    assert phone_cases.phone_viewer('bad') is None
 
 
 def test_format_change_reexports_unchanged_tasks(setup):
