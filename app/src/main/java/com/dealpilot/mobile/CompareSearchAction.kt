@@ -16,6 +16,7 @@ private fun ComparePage.interceptsTap(node:JSONObject,op:ReadAction,point:Box,ot
     val interactive=other.optBoolean("clickable") || other.optBoolean("editable") || !other.isNull("checked")
     val dangerous=CommerceControlPolicy.blockedControls(listOf(label(other)))
     if (descendant(node,other)) return interactive && dangerous
+    if (op==ReadAction.DETAIL && pkg==Store.TB.pkg && TaobaoResults.priceOrAdd(label(other))) return true
     if (descendant(other,node)) {
         if (op==ReadAction.SEARCH && pkg!=Store.JD.pkg && node.box()==other.box() &&
             homeSearchNode(node) && homeSearchNode(other)) return false

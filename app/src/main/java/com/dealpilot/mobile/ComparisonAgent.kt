@@ -94,6 +94,28 @@ internal abstract class ComparisonAgent(protected val session:ComparisonSession)
         return Decision(answer.getJSONObject("result"),pickerTrace=answer.optJSONObject("pickerTrace"))
     }
 
+    /** Re-nominate a selected row after back, without navigation or opening any controls. */
+    protected suspend fun checkReturnedSource(frame:CartFrame):CartFocus? {
+        if (!run.returnCheck || run.step!=CompareStep.CART_SOURCE || run.clock.onTarget ||
+            run.calls>=run.stageLimit("cart_locate") || !run.cartRead.returning(source)) return null
+        val revision=run.revision
+        val page=ui.readCartEntry(source,log)
+        if (page.pkg!=source.pkg || page.window!=frame.page.window || !page.isCartSurface() ||
+            page.sheet || page.detail || page.protected || page.blocked) return null
+        status("正在重新定位"+source.title+"原勾选行，不再打开规格")
+        val (scene,decision)=run.observeCurrent(page) {
+            val scene=ui.cartScene(source,page)
+            val context=scene.context(1).put("returnCheck",true)
+            scene to model("cart_locate",context,listOf(ui.encode(scene.photo)))
+        } ?: return null
+        if (revision!=run.revision || run.pause.isNotBlank() || run.interrupted ||
+            run.step!=CompareStep.CART_SOURCE || run.current!=source || !run.cartRead.returning(source) ||
+            scene.window!=page.window || scene.site!=source) return null
+        val focus=scene.choice(decision,rowRead=true,returnCheck=true)
+        log("cart_return action="+decision.optString("action")+" bound="+(focus!=null)+" frame="+page.frame)
+        return focus
+    }
+
     protected suspend fun cartSelection(site: Store): CartEvidence {
         if (ui.pendingCartRead(site)) return ui.cartEvidence(site,status)
         var page=cartEntry(site)

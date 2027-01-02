@@ -54,7 +54,8 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         val action=result.opt("action") as? String ?: return null
         val confirmed=result.opt("confirmed") as? Boolean ?: return null
         val tap=action=="PICK" || action=="EXPAND"
-        if (!tap && action !in setOf("SCROLL","BACKWARD","READY","OUT","OTHER","REOBSERVE")) return null
+        if (!tap && action !in setOf("SCROLL","BACKWARD","READY","OUT","OTHER","REOBSERVE") &&
+            !(run.pickerAlternatives && action=="ABSENT")) return null
         val retap=result.has("retap")
         if (retap && (result.opt("retap")!=true || action!="PICK" || confirmed)) return null
         if (run.splitPicker) {
@@ -93,7 +94,7 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         return Decision(action,confirmed,touch,selected,retap)
     }
 
-    private suspend fun decide(pages:List<PickerFrame>,picker:PickerSession,stalled:Boolean):Decision {
+    private suspend fun decide(pages:List<PickerFrame>,picker:PickerSession,stalled:Boolean,blockedScroll:String):Decision {
         guard()
         val previous=picker.previousTap
         val context=JSONObject().put("id",id).put("visible",JSONArray()).put("options",JSONArray())
@@ -103,6 +104,7 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         if (run.tapReview) {
             context.put("tapReview",1).put("recheck",picker.recheck)
             if (run.splitPicker) context.put("splitPicker",1)
+            if (run.pickerAlternatives) context.put("pickerAlternatives",1).put("blockedScroll",blockedScroll)
             if (previous.isNotEmpty()) {
                 val before=picker.beforeTap ?: changed()
                 if (pages.size!=1 || !before.sameVisionSheet(pages.last())) changed()
@@ -136,7 +138,8 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
                 previous in picker.retried || picker.beforeTap?.sameVisionContent(pages.last())!=true))
             throw CompareHold("未确认上次点按未生效，未重复点击","picker_unchanged")
         log("sku_view id=$id vision=true pages="+pages.size+" action="+decision.action+
-            " pending="+previous.isNotEmpty()+" confirmed="+decision.confirmed+" stalled=$stalled")
+            " pending="+previous.isNotEmpty()+" confirmed="+decision.confirmed+" stalled=$stalled"+
+            " blockedScroll="+blockedScroll.ifEmpty { "none" })
         return decision
     }
 
@@ -188,6 +191,9 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
         val picker=run.visit.picker ?: PickerSession(detail,live.page.window,mutableListOf()).also { run.visit.picker=it }
         run.visit.cancelLanding()
         val pages=mutableListOf(live)
+        // A -> B -> A means the motion out of A has already been tried.
+        // It says nothing about the stock or completeness of a variant group.
+        val scrolls=mutableListOf<Pair<PickerFrame,String>>()
         var retry=false
         var stalled=false
         var lastScroll=""
@@ -201,7 +207,18 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             }
             if (picker.unresolvedReads>=3)
                 throw CompareHold("规格画面没有变化，请手动核对或切换选项后继续","picker_unresolved")
-            val decision=decide(pages,picker,stalled)
+            val tried=scrolls.filter { (before,_) ->
+                before.crop.contentEquals(live.crop) || before.sameVisionContent(live)
+            }.map { it.second }.distinct()
+            // Once a loop is confirmed, avoid another exploratory scroll if
+            // only two full model turns (24 s each) remain for this and the next listing.
+            val reserveNext=tried.isNotEmpty() && pages.size>=3 && run.clock.remaining<=48_000L &&
+                run.order.drop(run.index+1).any { it.optString("match") in setOf("same","near") }
+            val blockedScroll=when {
+                reserveNext || tried.size>1 -> "BOTH"
+                else -> tried.singleOrNull().orEmpty()
+            }
+            val decision=decide(pages,picker,stalled,blockedScroll)
             val action=decision.action
             if (action=="OTHER") {
                 if (replay.pickerPending) engine.inspectPickerOutcome()
@@ -252,13 +269,17 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
                     log("sku_ready id=$id vision=true pages="+pages.size+" selected="+decision.selected.size)
                     return
                 }
-                "OUT" -> {
+                "OUT","ABSENT" -> {
                     val current=read(live)
-                    if (!run.canSkip || !live.sameVisionContent(current)) changed()
+                    if (!run.canSkip || !live.sameVisionContent(current) ||
+                        SkuEntry.directResult(live.page) || SkuEntry.directResult(current.page)) changed()
                     ui.back(target)
+                    if (action=="ABSENT") throw CompareNext("这件商品的完整规格组未列出目标选项")
                     throw CompareNext("目标规格当前无货或不可选")
                 }
                 "SCROLL","BACKWARD" -> {
+                    if (action==blockedScroll || blockedScroll=="BOTH")
+                        throw CompareHold("已看过这个区域，未能确认目标规格，请核对当前面板","panel_incomplete")
                     if (pages.size>=10 || noMovement>=2 || stalled && action==lastScroll)
                         throw CompareHold("未能继续查看规格，请核对当前面板","panel_incomplete")
                 }
@@ -283,10 +304,12 @@ internal class VisionPicker(session:ComparisonSession,private val engine:ReplayE
             val next=read(live)
             if (decision.touch!=null) {
                 pages.clear()
+                scrolls.clear()
                 stalled=false
                 lastScroll=""
                 noMovement=0
             } else {
+                if (run.pickerAlternatives) scrolls+=live to action
                 stalled=live.crop.contentEquals(next.crop) || live.sameVisionContent(next)
                 noMovement=if (stalled) noMovement+1 else 0
                 lastScroll=action

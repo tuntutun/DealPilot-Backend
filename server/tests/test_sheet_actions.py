@@ -54,6 +54,37 @@ class SheetActionTest(unittest.TestCase):
     def sent(self):
         return self.ark.answer.call_args.args[0]
 
+    def return_check(self, action='READ_ROW', **fields):
+        cells = [dict(id=1, text='', kind='checked', x=30, y=500),
+                 dict(id=2, text=self.row['title'], kind='text', x=550, y=420),
+                 dict(id=3, text=self.row['rowSpec'], kind='arrow', x=550, y=495)]
+        data = dict(cells=cells, attempt=1, returnCheck=True)
+        data.update(fields)
+        answer = dict(action=action, mark=1, title=2, spec=3)
+        self.ark.answer.return_value = dict(ok=True, content=json.dumps(answer))
+        return self.session.call('compare_vision', dict(self.token, stage='cart_locate', revision=0,
+                                                       context=data, crops=[self.image]))
+
+    def test_only_one_read_only_return_check_after_sheet_done(self):
+        self.assertEqual(1, self.admit()['returnCheck'])
+        self.assertFalse(self.return_check()['ok'])
+        selected = self.ask(dict(self.product, sheetAction='DONE', sheetReason='已选'))['result']
+        for bad in (dict(returnCheck=False), dict(attempt=2), dict(rowRead=True), dict(qty=2)):
+            self.assertFalse(self.return_check(**bad)['ok'])
+        receipt = self.return_check()
+        self.assertEqual('READ_ROW', receipt['result']['action'])
+        self.assertNotIn('OPEN_SPEC', self.sent()['schema']['properties']['action']['enum'])
+        self.assertEqual('target', self.session.phase)
+        self.assertEqual(selected, self.session.source_selection)
+        self.assertFalse(self.return_check()['ok'])
+        self.assertEqual(2, self.ark.answer.call_count)
+
+    def test_return_check_rejects_model_navigation_even_with_an_arrow(self):
+        self.admit()
+        self.ask(dict(self.product, sheetAction='DONE', sheetReason='已选'))
+        self.assertEqual(dict(action='REOBSERVE'), self.return_check('OPEN_SPEC')['result'])
+        self.assertFalse(self.return_check()['ok'])
+
     def test_admission_offers_the_mode_and_the_switch_withdraws_it(self):
         self.assertEqual(1, self.admit()['sheetActions'])
         with patch.dict(os.environ, {'DP_SHEET_ACTIONS': '0'}):

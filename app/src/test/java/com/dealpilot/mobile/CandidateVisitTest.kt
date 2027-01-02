@@ -163,6 +163,15 @@ class CandidateVisitTest {
         }
 
         override suspend fun act(site:Store, old:ComparePage, op:ReadAction, n:JSONObject?, q:String):Boolean {
+            if (site==Store.TB && scene==Scene.MOVED && op==ReadAction.BACKWARD) {
+                assertTrue(q.isNotBlank())
+                assertEquals(task.activeQuery,q)
+                assertSame(old.find(op),n)
+                assertEquals(1,old.window)
+                actions+=op
+                scene=Scene.LIST
+                return true
+            }
             assertEquals(ReadAction.DISMISS_AD,op)
             assertSame(old.find(op),n)
             actions+=op
@@ -432,6 +441,21 @@ class CandidateVisitTest {
             phone.interrupted()
             assertEquals(listOf(ReadAction.DETAIL),phone.actions)
         }
+    }
+
+    @Test fun taobaoSeeksTheRankedCardWithItsQueryAndRebindsOnlyBeforeDispatch()=runBlocking {
+        fun moved(window:Int)=Phone(Store.TB,ReadAction.DETAIL).apply {
+            scene=Scene.MOVED
+            val wanted=task.cards.values.elementAt(6)
+            task.cards[wanted.listing.key]=wanted.copy(screen=1,resultWindow=window)
+            rebindFailures=1
+        }
+        val phone=moved(1)
+        phone.interrupted()
+        assertEquals(listOf(ReadAction.BACKWARD,ReadAction.DETAIL),phone.actions)
+        val changed=moved(2)
+        assertEquals("results_window",changed.resumeAndHold().observation)
+        assertTrue(changed.actions.isEmpty())
     }
 
     @Test fun jdResultPopupGetsOneVerifiedCloseAndUnsentCardCanRebind()=runBlocking {

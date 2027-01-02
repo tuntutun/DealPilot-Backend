@@ -317,6 +317,25 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
                 move.visualMotion==(move.touch!=null) || move.motion?.expand!=null)) return false
         return port.movePicker(site,move)
     }
+    private fun requirePendingAdd(site:Store) {
+        requireSite(site)
+        val replay=run.replay ?: throw pendingAddHold(site)
+        if (!run.postAddVision || run.target!=site || run.step!=CompareStep.RECONCILE ||
+            !run.written || !replay.locked || replay.kind!="add" || replay.pending.isEmpty() ||
+            replay.cartArrival.sent) throw pendingAddHold(site)
+    }
+    override suspend fun addLanding(site:Store):AddLanding? {
+        requirePendingAdd(site)
+        return port.addLanding(site)
+    }
+    override suspend fun dismissAddSuccess(site:Store,old:AddLanding,guard:()->Unit):Boolean {
+        requirePendingAdd(site)
+        if (old.page.pkg!=site.pkg || !old.success || run.replay?.dismissalSent!=false) return false
+        return port.dismissAddSuccess(site,old) {
+            requirePendingAdd(site)
+            guard()
+        }
+    }
     override suspend fun closeCartSheet(site:Store,old:ComparePage) {
         requireSite(site)
         check(site==run.target && run.step in setOf(CompareStep.INVENTORY,CompareStep.RECONCILE))

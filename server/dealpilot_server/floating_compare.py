@@ -132,6 +132,7 @@ class CompareSession:
         self.pending = None
         self.revision = 0
         self.count = self.platform_calls = 0
+        self.after_add_turns = self.post_add_rows = 0
         self.panel_ready = None
         self.panel_gap = ''
         self.panel_missing = ''
@@ -162,6 +163,8 @@ class CompareSession:
         lost = 0 if item['paused'] else min(elapsed, item['lease'])
         self.task, self.revision, self.count = item['task'], item['revision'], item['calls']
         self.platform_calls = item.get('platformCalls', 0)
+        self.after_add_turns = item.get('afterAddTurns', 0)
+        self.post_add_rows = item.get('postAddRows', 0)
         self.picker_budget = item.get('pickerReadBudget', 0)
         self.picker_reads = item.get('pickerReads', 0)
         self.cart_flow = item.get('cartFlow', 0)
@@ -193,6 +196,7 @@ class CompareSession:
             active = dict(task=self.task, instance=self.instance, source=self.origin,
                           target=self.destination, mode=self.mode, observing=self.observing,
                           revision=self.revision, calls=self.count, platformCalls=self.platform_calls,
+                          afterAddTurns=self.after_add_turns, postAddRows=self.post_add_rows,
                           pickerReadBudget=self.picker_budget, pickerReads=self.picker_reads, cartFlow=self.cart_flow,
                           imageMatch=self.image_match, visionPicker=self.vision_picker, checkpoint=self.checkpoint,
                           # Keep the protocol-2 fields readable by an older worker on rollback.
@@ -325,6 +329,7 @@ class CompareSession:
         self.task, self.revision = req['task'], 0
         self.paused = self.pending = None
         self.count, self.platform_calls, self.phase = 0, 0, 'selection'
+        self.after_add_turns = self.post_add_rows = 0
         self.panel_ready = None
         self.panel_gap = ''
         self.panel_missing = ''
@@ -356,7 +361,7 @@ class CompareSession:
                            platformPlan=1, platformCalls=self.platform_calls, identityPlan=int(self.destination == 'jd'),
                            popupPlan=int(self.destination == 'jd'))
             if self.cart_flow and self.observing and sheet_actions_enabled():
-                receipt.update(sheetActions=1)
+                receipt.update(sheetActions=1, returnCheck=1)
             if self.cart_flow and self.observing and row_read_enabled():
                 receipt.update(rowRead=1)
             if search_link_enabled():
@@ -377,14 +382,14 @@ class CompareSession:
 
     @property
     def call_limit(self):
-        # Only admitted picker reads expand the shared allowance. The new
-        # checkout stages also have a bounded, separate tail reservation.
-        return BASE_CALLS + self.picker_reads + 5 * self.cart_flow
+        # Post-add observations become available only after the single add permit was issued.
+        extra = 5 if self.vision_picker and self.cart_flow and 'add' in self.issued else 0
+        return BASE_CALLS + self.picker_reads + 5 * self.cart_flow + extra
 
     def stage_limit(self, stage):
         if not self.cart_flow:
             return self.call_limit
-        reserve = {'panel': 4, 'preadd': 3, 'cart_row': 2,
+        reserve = {'panel': 4, 'preadd': 3, 'after_add': 3, 'cart_row': 2,
                    'cart_locate': 1 if self.on_target else 5, 'cart_match': 0,
                    'sku_view': 4 if self.picker_reads < self.picker_budget else 5}
         return self.call_limit - reserve.get(stage, 5)
@@ -398,7 +403,9 @@ class CompareSession:
             if self.image_match:
                 result.update(imageMatch=1)
                 if self.vision_picker:
-                    result.update(visionPicker=1, tapReview=1, splitPicker=1)
+                    result.update(visionPicker=1, tapReview=1, splitPicker=1, pickerAlternatives=1)
+                    if self.cart_flow:
+                        result.update(postAddVision=1)
         return result
 
     def _receipt(self):
@@ -418,6 +425,16 @@ class CompareSession:
 
     def _record(self, record):
         write_record(self.directory / 'compare-operations.json', record)
+
+    def _pending_add(self, operation):
+        if (not self.cart_flow or not self.vision_picker or not self.on_target or self.phase != 'panel'
+                or not self.plan or 'add' not in self.issued or not isinstance(operation, str)
+                or not ID.fullmatch(operation)):
+            return False
+        log = self._journal()
+        return (log.get('task') == self.task and log.get('target') == self.destination
+                and log.get('kind') == 'add' and log.get('candidate') == self.chosen
+                and log.get('pending') == operation == log.get('operation'))
 
     def _operation(self, req, now):
         # No UI selector, coordinate or price is ever accepted from the model.
@@ -681,9 +698,12 @@ class CompareSession:
             if scan and stage in ('selection', 'cart_match', 'sku_view', 'panel', 'preadd') and not pages:
                 if stage not in ('selection', 'cart_match') or not isinstance(data, dict) or data.get('rowOnly') is not True:
                     return denied('images')
-            observe = stage in ('cart_locate', 'cart_row', 'sku_entry', 'sku_view', 'cover')
+            observe = stage in ('cart_locate', 'cart_row', 'sku_entry', 'sku_view', 'cover', 'after_add')
+            post_add_row = stage == 'cart_row' and isinstance(data, dict) and ('operation' in data or 'canScroll' in data)
             vision = req.get('cartVision') == 1 and self.replay and bool(self.instance)
             if observe:
+                if (stage == 'after_add' or post_add_row) and type(req.get('cartVision')) is not int:
+                    return denied('scope')
                 if (not vision or fn != 'compare_vision' or 'toolPlan' in req or not isinstance(data, dict)
                         or len(json.dumps(data)) > 40000):
                     return denied('scope')
@@ -695,10 +715,26 @@ class CompareSession:
                             return denied('order')
                         data, prompt, schema = compare_observe.cover(data, store)
                         self.cover_turns += 1
+                    elif stage == 'after_add':
+                        if (not self._pending_add(data.get('operation'))
+                                or self.after_add_turns >= compare_observe.POST_ADD_LIMIT):
+                            return denied('order')
+                        data, prompt, schema = compare_observe.after_add(data, store)
                     elif stage == 'cart_row':
                         if not (self.cart_flow and self.phase == 'panel' and self.on_target and self.plan):
                             return denied('order')
-                        data, prompt, schema = compare_observe.cart(data, store, self.plan)
+                        if post_add_row and (not self._pending_add(data.get('operation'))
+                                             or self.post_add_rows >= compare_observe.POST_ADD_LIMIT):
+                            return denied('order')
+                        data, prompt, schema = compare_observe.cart(data, store, self.plan, post_add=post_add_row)
+                    elif stage == 'cart_locate' and data.get('returnCheck') is True:
+                        # One read-only nomination after a sheet DONE, before leaving the source.
+                        if (self.on_target or self.phase != 'target' or not self.source_selection
+                                or not self.cart_flow or not self.observing or not sheet_actions_enabled()
+                                or ('return_check', 0) not in self.looked):
+                            return denied('order')
+                        data, prompt, schema = compare_observe.cart(data, store, return_check=True)
+                        self.looked.remove(('return_check', 0))
                     elif stage == 'cart_locate':
                         if not (self.phase == 'selection' and not self.on_target or
                                 self.phase == 'panel' and self.on_target and self.plan):
@@ -796,7 +832,10 @@ class CompareSession:
                                not valid_detail_titles(data['detailTitles'])):
                 return denied('selection')
             if observe:
-                count = 2 + int(data.get('toolbar') is True) if stage == 'sku_entry' else 1
+                if stage == 'sku_entry':
+                    count = 2 + int(data.get('toolbar') is True)
+                elif stage == 'after_add':
+                    count = 2
             elif identity:
                 count = 2
                 data, prompt, schema = compare_decisions.page_identity(self.listings[data['id']], lines)
@@ -1091,6 +1130,10 @@ class CompareSession:
                     self.plan_correction = self.panel_correction = self.rank_correction = None
                     if platform:
                         self.platform_calls += 1
+                    if stage == 'after_add':
+                        self.after_add_turns += 1
+                    if post_add_row:
+                        self.post_add_rows += 1
                     if stage == 'sku_view' and self.picker_reads < self.picker_budget:
                         self.picker_reads += 1
                     if visual_read and data['previousTap']:
@@ -1179,6 +1222,10 @@ class CompareSession:
                             if visual_read:
                                 receipt['pickerTrace'].update(reason='format', field=vision_picker.invalid_field(exc))
                             retry = vision_picker.reobserve(data) if visual_read else {'action': 'REOBSERVE'}
+                            if stage == 'after_add':
+                                retry = {'action': 'STOP'}
+                            elif post_add_row:
+                                retry = dict(action='STOP', mark=0, title=0, spec=0, shop=0)
                             return dict(receipt, issue='observation', result=retry)
                         if (scan and stage == 'sku_view' and value['action'] == 'READY'
                                 and (visual_read or data['atBottom'] or value.get('groupVerified') is True)):
@@ -1326,6 +1373,8 @@ class CompareSession:
                         if self.cart_mode:
                             result['query'] = cart_selection.product_query(result['query'], result)
                             self.source_selection = result
+                            if sheet:
+                                self.looked.add(('return_check', 0))
                             if image_match:
                                 self.source_crop = hashlib.sha256(req['crops'][0].encode()).digest()
                             if self.instance:

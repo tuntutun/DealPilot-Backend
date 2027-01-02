@@ -61,6 +61,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var setup = false
     private var reviewed = ""
     private val journal = object : ReplayJournal {
+        override fun previouslyAdded(run:CompareRun)=CompareHistory.previouslyAdded(service,run)
         override fun store(operation: String, site: Store, kind: String): Boolean =
             prefs.edit().putString("pending",operation).putString("pendingSite",site.title)
                 .putString("pendingKind",kind).commit()
@@ -909,6 +910,7 @@ internal class FloatingCompare(private val service: MobileService, private val p
                             "page_identity" -> "核对京东搜索卡和当前商品"
                             "panel" -> "核对候选规格"
                             "preadd" -> "加购前复核"
+                            "after_add" -> "核对加购后页面"
                             else -> "核对目标购物车"
                         }
                         r.event("model",stage,"本单已识别 "+r.calls+" 次")
@@ -1211,7 +1213,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                 }
                 if (command!="confirm" && pauseCall?.isActive==true) { toast("正在同步暂停，请稍后继续"); return }
                 if (phone.compareStore()!=r.current && r.step!=CompareStep.OPEN) { openPaused(r.current); return }
-                if (r.cartMode && r.step == CompareStep.CART_SOURCE) needsRestart = true
+                // A resume inside a visit may still have a sent tap or back to observe.
+                if (r.cartMode && r.step == CompareStep.CART_SOURCE && !r.cartRead.pending(r.source)) needsRestart = true
                 if (r.step==CompareStep.RESTORE && r.replay?.locked==false && r.replay?.inPlace!=true)
                     r.step=CompareStep.INVENTORY
                 if (r.cartMode && r.step == CompareStep.CART_TARGET_TOTAL) {
@@ -1290,11 +1293,13 @@ internal class FloatingCompare(private val service: MobileService, private val p
         r.revision++
         r.clock.resume()
         r.pause = ""
+        r.holdCode = ""
         r.selection = null
         r.brief = null
         r.rowStamp=""
         r.replay?.apply { identified=false; priceVerified=true }
         r.reselected = true
+        r.cartRead.clear()
         r.sourceShop = ""
         r.first = null
         r.firstNote = "待核"
@@ -1380,7 +1385,8 @@ internal class FloatingCompare(private val service: MobileService, private val p
                         else -> "继续"
                     }
                     if (stop==null && !r.interrupted) {
-                        if (confirm) actions += "restart" to "重新识别"
+                        if (confirm || r.step==CompareStep.CART_SOURCE && r.cartRead.returning(r.source))
+                            actions += "restart" to "重新识别"
                         if (!r.cartMode && !r.clock.onTarget && r.pause.isNotEmpty() && r.step != CompareStep.START && !needsRestart)
                             actions += "restart" to "按当前选择重比"
                         if (r.canSkip) actions += "skip" to "跳过这件"

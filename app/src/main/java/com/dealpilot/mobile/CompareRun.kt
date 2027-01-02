@@ -115,6 +115,8 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     /** The source cart may read a complete row summary without opening the spec sheet. */
     var rowRead=false
         private set
+    var returnCheck=false
+        private set
     var platformMemory=PlatformMemory()
         private set
     var platformPlan=false
@@ -147,13 +149,18 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         private set
     var splitPicker=false
         private set
+    var postAddVision=false
+        private set
+    var pickerAlternatives=false
+        private set
     fun legacySpecConflict(left:List<String>,right:List<String>) =
         !imageMatch && CompareResult.conflicts(left,right)
     val panelScan get() = cartFlow && pickerBudget==SCAN_READ_BUDGET
     val stockRecheck get()=pickerBudget>0
     var cartFlow=false
         private set
-    val callLimit get() = 11 + pickerReads + if (cartFlow) 5 else 0
+    val callLimit get() = 11 + pickerReads + (if (cartFlow) 5 else 0) +
+        (if (postAddVision && replay?.addIssued==true) 5 else 0)
     // One panel audit, one submit audit, a row fallback, the selected-row
     // observation and the final cart comparison. Earlier turns cannot spend these.
     fun stageLimit(stage:String):Int {
@@ -162,7 +169,7 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
             "cart_match" -> 0
             "cart_locate" -> if (clock.onTarget) 1 else 5
             "cart_row" -> 2
-            "preadd" -> 3
+            "preadd", "after_add" -> 3
             "panel" -> 4
             "sku_view" -> if (pickerReads<pickerBudget) 4 else 5
             else -> 5
@@ -197,11 +204,14 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
         visionPicker=imageMatch && reply.opt("visionPicker")==1
         tapReview=visionPicker && reply.opt("tapReview")==1
         splitPicker=tapReview && reply.opt("splitPicker")==1
+        postAddVision=visionPicker && reply.opt("postAddVision")==1
+        pickerAlternatives=splitPicker && reply.opt("pickerAlternatives")==1
         cartRead.scanPanels=panelScan
         cartRead.visionPicker=visionPicker
         sheetActions=cartFlow && cartVision && reply.optInt("sheetActions")==1
         cartRead.sheetActions=sheetActions
         rowRead=cartFlow && cartVision && reply.optInt("rowRead")==1
+        returnCheck=sheetActions && reply.opt("returnCheck")==1
         pickerReads=0
         navigationPlan=toolPlan && reply.optInt("navigationPlan")==1
         platformPlan=toolPlan && reply.optInt("platformPlan")==1
@@ -255,6 +265,38 @@ internal class CompareRun(val source: Store, val target: Store, val clock: Compa
     var resumeSelection: JSONObject? = null
     var rowStamp=""
     var previousId=""
+    /** A previous dispatch can veto another add. Only fresh cart evidence can confirm a row. */
+    fun priorAddition(row:JSONObject):Boolean {
+        val oldId=row.optString("id")
+        if (oldId.isBlank() || oldId==id || row.opt("written")!=true ||
+            row.opt("source")!=source.code || row.opt("target")!=target.code ||
+            rowStamp.isBlank() || rowStamp=="||") return false
+        val effect=row.optString("effect")
+        val uncertain=effect.startsWith("加购待确认") || effect.startsWith("已点加购入口") ||
+            effect.startsWith("请核对目标购物车") || effect.startsWith("未确认入车结果")
+        if (!uncertain && !effect.startsWith("已加购") && !effect.startsWith("购物车已有匹配商品")) return false
+        val updated=row.optLong("updated")
+        if (updated<=0 || updated>started || started-updated>86_400_000L &&
+            !(uncertain && !replay?.reviewed.isNullOrBlank())) return false
+
+        val stamp=rowStamp.split('|')
+        if (row.opt("rowStamp")==rowStamp && stamp.size==3 && stamp[1].isNotBlank() && stamp[2].isNotBlank())
+            return true
+        // Truncated source summaries may change between runs. Require a model
+        // code and the full set of source attributes, never just a similar title.
+        val selected=selection ?: return false
+        val item=selected.optString("item").keyText()
+        if (CandidateBinding.modelHints(item).isEmpty() || row.optString("item").keyText()!=item) return false
+        fun attributes(value:JSONObject):List<String>? {
+            val specs=value.optJSONArray("specs") ?: return null
+            if (specs.length()==0) return null
+            return (0 until specs.length()).map {
+                (specs.opt(it) as? String)?.keyText()?.takeIf(String::isNotBlank) ?: return null
+            }.sorted()
+        }
+        val expected=attributes(selected) ?: return false
+        return expected==attributes(row)
+    }
     var written = false
     var interrupted = false
     var revision = 0

@@ -7,7 +7,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisionPickerTest {
-    private class Sheet(val site:Store=Store.JD,val review:Boolean=false,val split:Boolean=false):ComparePort {
+    private class Sheet(val site:Store=Store.JD,val review:Boolean=false,val split:Boolean=false,
+                        val alternatives:Boolean=false):ComparePort {
         val run=CompareRun(if (site==Store.JD) Store.TB else Store.JD,site,CompareClock { 0L },emptyList(),0,true)
         val replay=CartReplay("near",true,object:ReplayJournal {
             override fun store(operation:String,site:Store,kind:String):Boolean=error("unexpected write")
@@ -20,6 +21,8 @@ class VisionPickerTest {
         val actions=mutableListOf<String>()
         val previous=mutableListOf<String>()
         val stalled=mutableListOf<Boolean>()
+        val blocked=mutableListOf<String>()
+        var nextImage:(Int)->Int={ it+1 }
         val checks=mutableListOf<String>()
         val photos=mutableListOf<List<String>>()
         val answers=ArrayDeque<JSONObject>()
@@ -42,7 +45,7 @@ class VisionPickerTest {
                 .put("detailPicker",1).put("visualPicker",1).put("panelScan",1).put("pickerGroups",1)
                 .put("cartFlow",1).put("imageMatch",1).put("visionPicker",1).put("pickerReadBudget",SCAN_READ_BUDGET)
                 .put("pickerReads",0).put("calls",0).put("tapReview",if (review) 1 else 0)
-                .put("splitPicker",if (split) 1 else 0))
+                .put("splitPicker",if (split) 1 else 0).put("pickerAlternatives",if (alternatives) 1 else 0))
         }
 
         fun answer(action:String,target:String="",confirmed:Boolean=true) {
@@ -57,7 +60,11 @@ class VisionPickerTest {
             assertEquals("compare_vision",name)
             assertEquals("sku_view",payload.getString("stage"))
             val context=payload.getJSONObject("context")
-            assertEquals(if (split) 12 else if (review) 11 else 9,context.length())
+            assertEquals(if (alternatives) 14 else if (split) 12 else if (review) 11 else 9,context.length())
+            if (alternatives) {
+                assertEquals(1,context.getInt("pickerAlternatives"))
+                blocked+=context.getString("blockedScroll")
+            }
             if (split) assertEquals(1,context.getInt("splitPicker"))
             if (review) {
                 assertEquals(1,context.getInt("tapReview"))
@@ -127,7 +134,7 @@ class VisionPickerTest {
                 actions+=if (requireNotNull(move.motion).forward) "down" else "up"
             }
             move.dispatched=receipt!="rejected"
-            if (receipt!="stalled") image++
+            if (receipt!="stalled") image=nextImage(image)
             if (receipt=="cancel") throw CompareHold("interrupted","test_pause")
             return receipt=="sent" || receipt=="stalled"
         }
@@ -370,6 +377,68 @@ class VisionPickerTest {
             assertEquals("405",run.visit.picker?.previousTap)
             assertEquals(listOf("405"),actions)
             assertEquals(1,photos.size)
+        }
+    }
+
+    @Test fun revisitingAGroupLetsTheModelSkipOnlyThisListingOnBothStores()=runBlocking {
+        for (site in listOf(Store.JD,Store.TB)) with(Sheet(site,true,true,true)) {
+            run.order=listOf(requireNotNull(run.candidate),JSONObject().put("id",1).put("match","same"))
+            if (site==Store.TB) run.clock.align(JSONObject().put("remainingMs",47_000))
+            nextImage={ 1-it }
+            answer("SCROLL")
+            answer("BACKWARD")
+            answer("ABSENT")
+            try { inspect(); fail("expected next candidate") } catch (e:CompareNext) {
+                assertFalse(e.hint.contains("无货"))
+                run.skip(e.hint)
+            }
+            assertEquals(listOf("","",if (site==Store.TB) "BOTH" else "SCROLL"),blocked)
+            assertEquals(listOf("v0","v1","v0"),photos.last())
+            assertEquals(listOf("down","up"),actions)
+            assertEquals(1,backs)
+            assertEquals(1,run.index)
+            assertEquals(1,run.order[run.index].getInt("id"))
+            assertNull(replay.visual)
+            assertFalse(run.written)
+        }
+    }
+
+    @Test fun repeatedScrollIsNotEvidenceAndCannotMoveAgain()=runBlocking {
+        with(Sheet(review=true,split=true,alternatives=true)) {
+            nextImage={ 1-it }
+            answer("BACKWARD")
+            answer("SCROLL")
+            answer("BACKWARD")
+            hold("panel_incomplete")
+            assertEquals(listOf("up","down"),actions)
+            assertEquals("BACKWARD",blocked.last())
+            assertEquals(0,backs)
+        }
+    }
+
+    @Test fun pickingOnARevisitedViewStartsAFreshPass()=runBlocking {
+        with(Sheet(review=true,split=true,alternatives=true)) {
+            nextImage={ 1-it }
+            answer("SCROLL")
+            answer("BACKWARD")
+            answer("PICK","42.5")
+            answer("BACKWARD")
+            answer("READY")
+            inspect()
+            assertEquals(listOf("","","SCROLL","",""),blocked)
+            assertEquals(listOf("down","up","42.5","up"),actions)
+            assertEquals(0,backs)
+        }
+    }
+
+    @Test fun absenceRequiresNegotiationValidReceiptAndStableGroup()=runBlocking {
+        for (mode in listOf("legacy","mixed","closed","unstable")) with(Sheet(Store.JD,true,true,mode!="legacy")) {
+            repeat(2) { answer("ABSENT",if (mode=="mixed") "42.5" else "") }
+            if (mode=="closed") traceChange={ it.put("sheetOpen",false) }
+            if (mode=="unstable") traceChange={ image++ }
+            hold(if (mode=="unstable") "picker_changed" else "picker_unresolved")
+            assertTrue(actions.isEmpty())
+            assertEquals(0,backs)
         }
     }
 

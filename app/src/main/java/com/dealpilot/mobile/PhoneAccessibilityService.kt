@@ -210,7 +210,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val mask=compareMask(site,window).excludingRibbon(comparison?.pinnedRibbon(),box)
         if (!mask.pane.contains(box)) throw CompareHold("请让${field}完整显示")
         mask.requireIsolated()
-        if (site==Store.JD && action==ReadAction.DETAIL) mask.requireJdCard(box,field)
+        if (action==ReadAction.DETAIL) mask.requireResultCard(site,box,field)
         else if (site==Store.TB && (action==ReadAction.HOME || action==ReadAction.CART &&
                 box.top>mask.pane.bottom-mask.pane.height/5 && box.height<=mask.pane.height/8))
             mask.requireTaobaoTab(box,field)

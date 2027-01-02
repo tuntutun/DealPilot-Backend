@@ -7,7 +7,7 @@ import org.json.JSONObject
 /** A transient, masked shopping area. IDs only refer to cells on this observation.
  * Nothing returned by the network is a touch coordinate or a purchase control. */
 internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:Int, val area:Box,
-                             val parts:List<Part>, val photo:ByteArray) {
+                             val parts:List<Part>, val photo:ByteArray, val inventoryCanScroll:Boolean=false) {
     data class Part(val cell:Cell, val arrow:Box?)
     fun context(attempt:Int,rowRead:Boolean=false):JSONObject {
         val items=parts.mapIndexed { i,part ->
@@ -40,7 +40,7 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
     }
 
     /** rowRead lets the model skip an available arrow when the row summary is complete. */
-    fun choice(decision:JSONObject,rowRead:Boolean=false):CartFocus? {
+    fun choice(decision:JSONObject,rowRead:Boolean=false,returnCheck:Boolean=false):CartFocus? {
         val read=when (decision.optString("action")) {
             "OPEN_SPEC" -> false
             "READ_ROW" -> true
@@ -50,26 +50,33 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
         val mark=part("mark")?.cell ?: return null
         val title=part("title")?.cell ?: return null
         val spec=part("spec") ?: return null
-        if (decision.has("qty")) return null
+        if (decision.has("qty") || returnCheck && !read) return null
         if (mark.checked!=true || title.checked!=null || spec.cell.checked!=null ||
             title==spec.cell || !read && spec.arrow==null || read && spec.arrow!=null && !rowRead ||
             !CartFocus.plausible(title,spec.cell,mark,w) || !CartSku.specLine(spec.cell,w,h)) return null
-        // Without an arrow nothing can be opened later, so an elided summary is never read.
-        if (read && spec.arrow==null && (spec.cell.text.contains("…") || spec.cell.text.contains(".."))) return null
-        return CartFocus(site,window,title.text,spec.cell.text,read,openable=spec.arrow!=null)
+        // A truncated summary cannot establish a selection alone. On return we already have the sheet.
+        if (!returnCheck && read && spec.arrow==null && (spec.cell.text.contains("…") || spec.cell.text.contains(".."))) return null
+        return CartFocus(site,window,title.text,spec.cell.text,read,openable=!returnCheck && spec.arrow!=null)
     }
 
     companion object {
+        private val endOfCart=Regex("为您推荐|你可能还喜欢|更多推荐|好物推荐|推荐商品|没有更多了|到底了")
+        fun inventoryEnd(cells:List<Cell>,h:Int)=minOf(CandidateBinding.productEnd(cells,h),
+            cells.filter { endOfCart.containsMatchIn(it.label) }.minOfOrNull { it.rect.top } ?: h)
+
         fun prepare(site:Store,window:Int,w:Int,h:Int,cells:List<Cell>,
                     arrow:(Cell)->Box?,crop:(Box)->ByteArray) = prepare(site,window,w,h,cells,false,arrow,crop)
 
         fun prepare(site:Store,window:Int,w:Int,h:Int,cells:List<Cell>,inventory:Boolean,
                     arrow:(Cell)->Box?, crop:(Box)->ByteArray):CartScene {
             val foot=cells.singleOrNull { CartSku.checkoutCount(it,w,h)!=null }
-            val bottom=minOf(foot?.rect?.top ?: h*85/100,h*85/100).coerceAtLeast(h/3)
+            val end=if (inventory) inventoryEnd(cells,h) else h
+            val bottom=minOf(end,foot?.rect?.top ?: h*85/100,h*85/100).coerceAtLeast(if (inventory) 0 else h/3)
+            if (inventory && bottom<=h/9)
+                throw CompareHold("请露出购物车商品区域，未查看推荐列表","cart_recommendations")
             val marks=cells.filter { (it.checked==true || inventory && it.checked==false) &&
                 it.x<w*.16 && it.y in h/9 until bottom }
-            val size=minOf(h*66/100,maxOf(w*3/5,h*36/100))
+            val size=if (inventory) minOf(h*66/100,bottom-h/9) else minOf(h*66/100,maxOf(w*3/5,h*36/100))
             val center=if (inventory) h/9+size/2 else marks.maxOfOrNull { it.y } ?: h/2
             val top=(center-size/2).coerceIn(h/9,maxOf(h/9,bottom-size))
             val box=Box(0,top,w,minOf(bottom,top+size))
@@ -79,8 +86,13 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
                     c.text.none { it.isISOControl() } && !ComparePage.personal.containsMatchIn(c.text) &&
                     !ComparePage.gate.containsMatchIn(c.text) && !c.text.contains("验证码"))
             }.distinctBy { it.rect to it.text }.sortedBy { abs(it.y-center) }.take(80)
-                .sortedBy { it.y }.map { Part(it,if (CartSku.specLine(it,w,h)) arrow(it) else null) }.toList()
-            return CartScene(site,window,w,h,box,parts,crop(box))
+                .sortedBy { it.y }.map { c ->
+                    val target=if (CartSku.specLine(c,w,h)) arrow(c) else null
+                    Part(c,target?.takeIf { CartSpecArrow.aligned(w,c,it,cells) })
+                }.toList()
+            val canScroll=inventory && foot!=null && end==h && parts.any { it.cell.checked!=null } &&
+                cells.none { Regex("计算中|更新中|正在加载|加载失败|网络异常").containsMatchIn(it.text) }
+            return CartScene(site,window,w,h,box,parts,crop(box),canScroll)
         }
     }
 }
@@ -137,8 +149,10 @@ internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,v
 
 /** Rebind the model's semantic choice from fresh evidence, including after a scroll.
  * Don't cache the old position, a bitmap or a price. */
-internal data class CartFocus(val site:Store, val window:Int, val title:String, val summary:String,
-                              val readOnly:Boolean, val openable:Boolean=false) {
+internal data class CartFocus @JvmOverloads constructor(
+    val site:Store, val window:Int, val title:String, val summary:String,
+    val readOnly:Boolean, val openable:Boolean=false, val returnCheck:Boolean=false
+) {
     companion object {
         fun plausible(name:Cell,spec:Cell,mark:Cell,w:Int):Boolean =
             name.text.count { it.isLetterOrDigit() }>=2 && name.rect.left>w/5 && spec.y>name.y &&
@@ -146,13 +160,29 @@ internal data class CartFocus(val site:Store, val window:Int, val title:String, 
                 !ComparePage.personal.containsMatchIn(name.text) && !ComparePage.gate.containsMatchIn(name.text) &&
                 !Regex("结算|付款|下单|删除|已下架|已失效|[￥¥]").containsMatchIn(name.text)
     }
+    // A clipped ellipsis can alternate between "「.", "…" and no glyph in OCR.
+    // Never use a prefix, drop a letter/digit or relax the pre-tap comparison.
+    private fun sameOnReturn(first:String,second:String):Boolean {
+        val a=first.keyText()
+        val b=second.keyText()
+        if (a==b) return true
+        val text=a.trimEnd('…','.','「')
+        return text.count { it.isLetterOrDigit() }>=6 && text==b.trimEnd('…','.','「') &&
+            maxOf(a.length,b.length)-text.length<=4
+    }
+    fun forReturn(saved:SkuRow):CartFocus? {
+        if (!readOnly || !sameOnReturn(saved.title,title) || !sameOnReturn(saved.sku,summary)) return null
+        return copy(title=saved.title,summary=saved.sku,readOnly=true,openable=false,returnCheck=true)
+    }
     fun bind(w:Int,h:Int,cells:List<Cell>,arrow:(Cell)->Box?):SkuRow {
         fun reject(reason:String):Nothing=throw CompareHold("正在重看勾选商品和规格","focus_"+reason)
+        fun matches(actual:String,expected:String) = if (returnCheck && readOnly && !openable)
+            sameOnReturn(actual,expected) else actual.keyText()==expected.keyText()
         val (foot,qty)=CartSku.selectedCheckout(site,w,h,cells)
         val body=cells.filter { it.y>h*.09 && it.y<minOf(foot.rect.top-h/80,h*85/100) }
         val marks=body.filter { it.checked==true && it.x<w*.16 && !Regex("全选|全店|店铺").containsMatchIn(it.text) }
-        val names=body.filter { it.checked==null && it.text.keyText()==title.keyText() }
-        val specs=body.filter { it.text.keyText()==summary.keyText() && CartSku.specLine(it,w,h) }
+        val names=body.filter { it.checked==null && matches(it.text,title) }
+        val specs=body.filter { matches(it.text,summary) && CartSku.specLine(it,w,h) }
         val rows=marks.flatMap { mark -> names.flatMap { name -> specs.mapNotNull { spec ->
             if (!plausible(name,spec,mark,w)) return@mapNotNull null
             if (body.any { it!==mark && it.checked!=null && it.x<w*.16 && it.y in name.rect.top..spec.y+w/6 })
@@ -169,8 +199,7 @@ internal data class CartFocus(val site:Store, val window:Int, val title:String, 
         // An absent arrow permits a read of the row summary only. Never dispatch that box.
         val target=if (readOnly) spec.rect else arrow(spec) ?: reject("arrow")
         val region=Box(w/10,name.rect.top-h/160,w*97/100,minOf(foot.rect.top-h/100,spec.rect.bottom+h/110))
-        if (!region.contains(target) || !readOnly && (target.x !in w*32/100..w*95/100 ||
-                abs(target.y-spec.y)>spec.rect.height/2 || target.x !in spec.rect.right-w/38..spec.rect.right+w/13))
+        if (!region.contains(target) || !readOnly && !CartSpecArrow.aligned(w,spec,target,cells))
             reject("region")
         if (body.any { it.x>w*.6 && it.y in name.rect.top..spec.y+w/6 &&
                 (it.text.contains("失效") || it.text.contains("已下架")) }) reject("inactive")

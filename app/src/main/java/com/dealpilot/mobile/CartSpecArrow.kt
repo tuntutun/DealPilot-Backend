@@ -5,12 +5,29 @@ import kotlin.math.abs
 /** Find one grey > (Taobao) or v (JD) at the end of the locally read specification.
  * A price chevron, coloured label or neighbouring row must not supply a tap point. */
 internal object CartSpecArrow {
+    // OCR may put the ellipsis in the gap between a long summary and its arrow.
+    // Widen only the search for this layout. A text glyph alone is never a target.
+    private fun atEdge(w:Int,line:Box) = line.width>=w*2/5 && line.right>=w*82/100
+    private val separator=Regex("""[.。…「>＞〉›⌄∨﹀▼▾\s]+""")
+    fun aligned(w:Int,spec:Cell,arrow:Box,cells:List<Cell>):Boolean {
+        val line=spec.rect
+        val gap=arrow.x-line.right
+        if (arrow.x !in w*32/100..w*95/100 || abs(arrow.y-spec.y)>line.height/2 ||
+            gap < -w/38 || gap>w/10) return false
+        if (gap>w/13 && (!atEdge(w,line) || arrow.x<w*90/100)) return false
+        // Don't cross a price, control or another label to reach a chevron.
+        val path=Box(minOf(line.right,arrow.left),arrow.top,arrow.right,arrow.bottom)
+        return cells.none { it!==spec && it.rect.overlaps(path) &&
+            (it.checked!=null || it.text.isNotBlank() && !separator.matches(it.text)) }
+    }
+
     fun find(w: Int, h: Int, line: Box, pixel: (Int,Int)->Int): Box? {
         if (line.left<0 || line.top<0 || line.right>w || line.bottom>h || line.width<=0 || line.height<=0) return null
         val padding=maxOf(3,w/260)
         val left = maxOf(line.left,line.right-w/30)
         val top = maxOf(0,line.top-padding)
-        val width = minOf(w*96/100, line.right+w/12)-left
+        val reach=if (atEdge(w,line)) w/10 else w/12
+        val width = minOf(w*96/100, line.right+reach)-left
         val height = minOf(h,line.bottom+padding)-top
         if (width<=0 || height<=0 || height>h/12 || width>w/7) return null
         val field=BooleanArray(width*height) { i ->
