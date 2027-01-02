@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal interface ReplayJournal {
+    fun previouslyAdded(run:CompareRun):Boolean=false
     fun store(operation: String, site: Store, kind: String): Boolean
     fun clear(operation: String)
 }
@@ -31,7 +32,12 @@ internal class CartReplay(add: String, check: Boolean, val journal: ReplayJourna
     var viaPicker=false
     var inPlace=false
     var targetFocus:CartRowFocus?=null
+    var addIssued=false
+    var landingReads=0
+    var rowReads=0
+    var dismissalSent=false
     var plainPicker=false
+    var priorReview=false
     var pickerPending=false
     fun pickerSent() {
         pickerPending=true
@@ -84,6 +90,8 @@ internal data class ReplaySheet(val window: Int, val shop: String, val item: Str
 /** Final confirmation and check operations use a single-use permit. */
 internal interface ReplayPort {
     suspend fun inventory(site: Store, target: CartTarget): Inventory = error("inventory")
+    suspend fun addLanding(site:Store):AddLanding?=null
+    suspend fun dismissAddSuccess(site:Store,old:AddLanding,guard:()->Unit):Boolean=false
     suspend fun targetScene(site:Store):CartScene?=null
     suspend fun bindTarget(site:Store,target:CartTarget,focus:CartRowFocus):Inventory?=null
     suspend fun addOne(site: Store, target: CartTarget, sheet: ReplaySheet): Boolean = error("add")
@@ -125,7 +133,10 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
         log("prepare $kind $id")
         val grant=request("compare_control",bound("prepare").put("audit",audit))
         if (grant.optString("operation")!=id) throw CompareExit("操作授权未确认")
-        if (kind=="add") replay.note="加购待确认"
+        if (kind=="add") {
+            replay.addIssued=true
+            replay.note="加购待确认"
+        }
         r.written=true
         log("dispatch $kind $id")
         if (!send()) {
@@ -143,7 +154,11 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             // Persist the receipt before dispatch waits for Android's animation.
             replay.cartArrival.sent(site,page.window,r.visit.uptime?.invoke() ?: 0L)
         }
-        if (!accepted) return false
+        if (!accepted) {
+            // A stale toolbar can have disappeared because the cart opened by itself.
+            val now=ui.readCartEntry(site,log)
+            return now.isCartSurface() && !now.sheet
+        }
         ui.awaitCart(site)
         return true
     }
@@ -207,6 +222,19 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
 
     // A plain toolbar tap can add a default SKU. Never synthesize an approved
     // panel plan from that outcome, even if the expected item is in the cart.
+    suspend fun inspectPriorEntry():Nothing {
+        // A plain add entry may submit the default SKU before a panel appears.
+        // There is no approved plan yet. Open the cart for review, never check a row.
+        replay.priorReview=true
+        replay.locked=true
+        replay.note="已拦截同款重复加购，请核对购物车"
+        r.step=CompareStep.INVENTORY
+        status("同款近期已发出过加购，正在打开"+site.title+"购物车")
+        log("prior_add before_plain_entry")
+        cart()
+        throw CompareExit(replay.note)
+    }
+
     suspend fun inspectPickerOutcome():Nothing {
         check(replay.pickerPending)
         replay.locked=true
@@ -246,6 +274,12 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             ui.bindTarget(site,wanted,previous)?.let { return it }
             replay.targetFocus=null
         }
+        if (r.postAddVision && replay.kind=="add" && replay.pending.isNotEmpty()) {
+            status("正在核对"+site.title+"购物车里的店铺、商品和规格")
+            return readAddedRow(r,ui,site,wanted,replay.pending,request,log).also {
+                replay.targetFocus=it.mark?.focus
+            }
+        }
         try {
             return ui.inventory(site,wanted)
         } catch (e:CompareHold) {
@@ -268,6 +302,7 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
     }
 
     suspend fun inspect() {
+        if (replay.priorReview) inspectPriorEntry()
         val after = r.step==CompareStep.RECONCILE
         status(when {
             after -> "回到${site.title}购物车核对商品和件数"
@@ -279,13 +314,23 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             receipt(replay.outcome)
             if (!observed) throw CompareExit("操作未完成，请查看购物车")
         }
-        if (replay.pending.isNotBlank() && replay.kind=="add" && ui.page(site).cells.any {
-            it.label in setOf("加入购物车失败","加购失败","加入购物车失败，请稍后重试") }) {
-            replay.note="加购失败"
-            receipt("failed")
-            throw CompareExit("加购失败，未重试")
-        }
-        cart()
+        if (replay.pending.isNotBlank() && replay.kind=="add" && !replay.cartArrival.sent) {
+            val landing=if (r.postAddVision) {
+                status("正在核对"+site.title+"加购后的页面，不会重复加购")
+                resolveAddLanding(r,ui,request,log)
+            } else ui.readCartEntry(site,log)
+            if (landing.addFailed()) {
+                replay.note="加购失败"
+                receipt("failed")
+                throw CompareExit("加购失败，未重试")
+            }
+            if (r.postAddVision) {
+                if (!isCart(landing)) {
+                    val node=landing.find(ReadAction.CART)
+                    if (node==null || !openCart(landing,node)) throw pendingAddHold(site)
+                }
+            } else cart()
+        } else cart()
         val read=inventory()
         val mark=read.mark
         if (mark==null) {
@@ -587,8 +632,10 @@ internal class ReplayEngine(private val r: CompareRun, private val ui: ComparePo
             result.optString("specGap").takeIf(String::isNotBlank)?.let { replay.plan!!.put("specGap",it) }
         }
         if (!stillSelected(sheet)) throw CompareHold("复核后选择已变，未加购")
-        if (r.cartFlow && result.optBoolean("alreadyInCart")) {
-            log("preadd already_in_cart=true")
+        val visible=result.optBoolean("alreadyInCart")
+        if (r.cartFlow && (visible || replay.journal.previouslyAdded(r))) {
+            log("preadd already_in_cart=$visible prior_add="+!visible)
+            replay.note="待核对购物车，未重复加购"
             replay.inPlace=false
             replay.locked=true
             r.step=CompareStep.INVENTORY

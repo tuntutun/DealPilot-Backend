@@ -42,6 +42,7 @@ internal class CartArrival {
     private var sentAt=0L
     private var activity=-1
     private var inspected=-1
+    private var direct:Pair<Store,Int>?=null
     private var lastLayout=0L
     private var distance=0
     private var settled=false
@@ -55,6 +56,7 @@ internal class CartArrival {
         from=-1
         activity=-1
         inspected=-1
+        direct=null
         layouts=0
         distance=0
         lastLayout=0
@@ -122,7 +124,10 @@ internal class CartArrival {
     fun candidate(store:Store,p:ComparePage):Boolean =
         site==store && from>=0 && p.pkg==store.pkg && p.window>=0 &&
             (activity<0 || activity==from || activity==p.window) && (inspected<0 || inspected==p.window) &&
-            p.state.optBoolean("screenReady") && !p.state.optBoolean("truncated") &&
+            inspectable(store,p)
+
+    private fun inspectable(store:Store,p:ComparePage)=
+            p.pkg==store.pkg && p.window>=0 && p.state.optBoolean("screenReady") && !p.state.optBoolean("truncated") &&
             !p.isCartSurface() && !p.sheet && !p.detail && !p.resultsHeader && !p.blocked && !p.protected &&
             !ComparePopup.modal(p) && !GuidedSurface.offerSurface(p.state)
 
@@ -132,7 +137,15 @@ internal class CartArrival {
         return true
     }
 
-    fun inspection(store:Store,p:ComparePage)=inspected>=0 && inspected==p.window && candidate(store,p)
+    // A visual cart may appear without a toolbar tap. Never mint a tap receipt or
+    // suppress user callbacks. Every subsequent row read still verifies live cart pixels.
+    fun directCart(store:Store,seen:AddLanding):Boolean {
+        if (sent || !seen.visualCart || !inspectable(store,seen.page)) return false
+        direct=store to seen.page.window
+        return true
+    }
+    fun inspection(store:Store,p:ComparePage)=inspected>=0 && inspected==p.window && candidate(store,p) ||
+        !sent && direct==(store to p.window) && inspectable(store,p)
 }
 
 /** A confirmed cart tap may expose a new WebView window before Android reports its activity.

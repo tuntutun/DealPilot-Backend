@@ -42,6 +42,7 @@ internal class CartReadFlow(private val target:Store?=null) {
         var returning:CartVisitRead?=null
         var bounds:Box?=null
         var selection:org.json.JSONObject?=null
+        var returnAttempted=false
     }
     private var visit:Visit?=null
     var scanPanels=false
@@ -53,6 +54,8 @@ internal class CartReadFlow(private val target:Store?=null) {
     val judging get()=sheetActions && judge!=null
     /** Admitted by the server (rowRead=1): the model judges the row before any sheet is opened. */
     var rowJudge:(suspend (CartEvidence, List<String>) -> SheetStep)?=null
+    /** One nomination after a completed source selection. Never dispatch a second visit. */
+    var returnJudge:(suspend (CartFrame) -> CartFocus?)?=null
     fun scanArea(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.bounds
     /** The cart window in which the reader tapped the current row's spec arrow. */
     fun visitOrigin(site:Store)=visit?.takeIf { it.site==site && it.kind==CartVisit.OPTIONS }?.frame?.page?.window
@@ -63,6 +66,7 @@ internal class CartReadFlow(private val target:Store?=null) {
     fun focused(site:Store)=focus?.takeIf { it.site==site }
     fun needsTitle(site:Store,row:SkuRow) = site==target && focused(site)==null && CartTitle.incomplete(row.title)
     fun pending(site:Store) = visit?.site==site
+    fun returning(site:Store) = visit?.let { it.site==site && it.returning!=null }==true
     fun clear() { visit=null; focus=null }
     // If the user closed the sheet while paused, require an explicit re-read on a verified cart.
     // Never treat a cart that is still visible behind an opening panel as a failed tap.
@@ -140,7 +144,23 @@ internal class CartReadFlow(private val target:Store?=null) {
         }
         suspend fun returned():CartFrame {
             progress("正在确认返回的是"+site.title+"原商品、原规格和原件数")
-            val fresh=ui.stableRow(site,frame.row)
+            val fresh=try { ui.stableRow(site,frame.row) } catch (failure:CompareHold) {
+                val active=visit ?: throw failure
+                val ask=returnJudge ?: throw failure
+                if (failure.observation!="focus_binding" || failure.restart || site==target ||
+                    active.kind!=CartVisit.OPTIONS || active.returning==null || active.selection==null ||
+                    focused(site)==null) throw failure
+                if (active.returnAttempted)
+                    throw CompareHold("原商品仍无法确认，请核对勾选行后重新识别","focus_return_unconfirmed")
+                active.returnAttempted=true
+                val choice=ask(frame)
+                if (visit!==active || choice==null || choice.site!=site || choice.window!=frame.page.window)
+                    throw CompareHold("没能重新定位原商品，请核对勾选行后重新识别","focus_return_unconfirmed")
+                focus=choice.forReturn(frame.row)
+                    ?: throw CompareHold("返回后商品或规格已变化，请核对勾选行后重新识别","row_changed",true)
+                // Keep the original selection and image. The new binding may read only.
+                ui.stableRow(site,frame.row)
+            }
             if (!frame.row.sameProduct(fresh.row)) throw CompareHold("返回后勾选的商品、规格或件数已变化，请重新核对","row_changed",true)
             visit=null
             return fresh

@@ -75,11 +75,17 @@ internal data class CompareMask(val pane: Box, val layers: List<CompareLayer>) {
 
     // A card tap is separately checked at the final physical point.
     // Require the middle and at least 90% of the whole card to be unobstructed.
-    fun requireJdCard(box:Box,field:String) {
+    fun requireResultCard(site:Store,box:Box,field:String) {
         val overlap=layers.filter { it.box.overlaps(box) }
         if (overlap.isEmpty()) return
         val edge=overlap.singleOrNull()?.takeIf(::shortcut)?.box
-        if (edge!=null && box.width>=pane.width/3 && box.height>=pane.height/10) {
+        // Only Taobao's wide list rows can tolerate a shortcut on the right.
+        // Keep narrow tiles, the thumbnail side and all controls fully protected.
+        if (edge!=null && box.height>=pane.height/10 && when (site) {
+                Store.JD -> box.width>=pane.width/3
+                Store.TB -> box.width>=pane.width*2/3 && edge.right>=pane.right-pane.width/40
+                Store.TM -> false
+            }) {
             val middle=Box(box.left+box.width/4,box.top+box.height/4,
                 box.right-box.width/4,box.bottom-box.height/4)
             val w=minOf(box.right,edge.right)-maxOf(box.left,edge.left)

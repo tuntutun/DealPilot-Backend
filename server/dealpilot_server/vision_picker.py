@@ -12,6 +12,7 @@ MOTIONS = ('SCROLL', 'BACKWARD')
 VIEW_ONLY = (*MOTIONS, 'OTHER', 'REOBSERVE')
 TOUCH = {'kind', 'target', 'box'}
 ASSESSMENT = {'selected', 'stock', 'allSelected', 'noExtras', 'selectedQty', 'evidence'}
+ABSENCE = {'specIndex', 'first', 'last', 'complete', 'noHidden', 'stable', 'targetMissing', 'evidence'}
 FIELDS = {'id', 'visible', 'options', 'picked', 'panelPages', 'atBottom', 'visionPicker', 'previousTap', 'stalled'}
 PUBLIC = {'action', 'target', 'box', 'confirmed', 'selected'}
 TAP_STATES = ('NONE', 'APPLIED', 'MISSED', 'UNCLEAR')
@@ -54,6 +55,13 @@ def contract(data, listing, store, source, pending, revision, crops=None):
         if not review or type(data['splitPicker']) is not int or data['splitPicker'] != 1:
             raise ValueError('invalid split picker')
         fields = fields | {'splitPicker'}
+    alternatives = 'pickerAlternatives' in data
+    if alternatives:
+        if (not split or type(data['pickerAlternatives']) is not int or data['pickerAlternatives'] != 1
+                or data.get('blockedScroll') not in ('', *MOTIONS, 'BOTH')
+                or data['previousTap'] and data['blockedScroll']):
+            raise ValueError('invalid picker alternatives')
+        fields = fields | {'pickerAlternatives', 'blockedScroll'}
     if review and (type(data['tapReview']) is not int or data['tapReview'] != 1
                    or data.get('recheck') not in ('', 'format', 'unclear', 'observe')):
         raise ValueError('invalid review')
@@ -142,6 +150,29 @@ def contract(data, listing, store, source, pending, revision, crops=None):
             assessment = _object(**{k: v for k, v in props.items() if k in ASSESSMENT})
             fields = dict(action=props['action'], touch=dict(type='array', maxItems=1, items=touch),
                           assessment=dict(type='array', maxItems=1, items=assessment))
+            if alternatives:
+                prompt += (' 先核对来源明确指定的属性，绝不以默认值或接近值代替。'
+                           '先选对影响该组的上游选项并等联动稳定。末图清楚显示整组首尾、所有选项和组边界，'
+                           '没有遮挡、截断、折叠、横滑或更多入口，已排除别名和换算，目标仍未列出时，'
+                           '立即选 ABSENT，仅跳过当前候选，不表示无货。不要去其它组反复翻找。'
+                           '有明确目标但不可选才 OUT。来源未指定、仅本屏未见、滑动无变化均不能 ABSENT。'
+                           '有折叠先 EXPAND，有未看区域再滑动，证据不足 REOBSERVE。'
+                           'ABSENT 时 touch=[]、assessment=[]，absence 只填一项，specIndex 是来源 source.specs'
+                           '中的序号（从 1 开始），first、last 是首末选项，complete、noHidden、stable、'
+                           'targetMissing 分别明确整组完整、无隐藏、联动稳定、未列出目标，evidence 简述边界与选择依据。'
+                           '其他动作一律 absence=[]。')
+                blocked = data['blockedScroll']
+                if blocked:
+                    prompt += (' 本轮已回到看过的区域或滑动未推进，blockedScroll 指不可重复的方向，BOTH 指双向。'
+                               '结合已看图片和末图决定下一步，禁止由重复画面推断缺货或缺项。')
+                allowed = [a for a in ACTIONS if a not in MOTIONS or blocked not in (a, 'BOTH')]
+                fields['action'] = _enum(*allowed, 'ABSENT')
+                edge = dict(type='string', maxLength=48)
+                proof = _object(specIndex=dict(type='integer'), first=edge, last=edge,
+                                complete=dict(type='boolean'), noHidden=dict(type='boolean'),
+                                stable=dict(type='boolean'), targetMissing=dict(type='boolean'),
+                                evidence=props['evidence'])
+                fields['absence'] = dict(type='array', maxItems=1, items=proof)
         else:
             fields = {k: v for k, v in props.items() if k != 'confirmed'}
         schema = _object(**fields, sheetOpen=dict(type='boolean'),
@@ -155,7 +186,7 @@ def diagnostics(output):
     action = obj.get('action')
     state = obj.get('tapState')
     legacy = obj.get('confirmed')
-    trace = dict(rawAction=action if action in ACTIONS else 'INVALID',
+    trace = dict(rawAction=action if action in (*ACTIONS, 'ABSENT') else 'INVALID',
                  tapState=state if state in TAP_STATES else 'INVALID',
                  rawConfirmed=legacy if type(legacy) is bool else None)
     if action in MOTIONS and (obj.get('touch', []) != [] or obj.get('target', '') != ''
@@ -167,7 +198,7 @@ def diagnostics(output):
 
 
 def invalid_field(exc):
-    if str(exc) in PUBLIC | TOUCH | ASSESSMENT | {'sheetOpen', 'touch', 'assessment'}:
+    if str(exc) in PUBLIC | TOUCH | ASSESSMENT | {'sheetOpen', 'touch', 'assessment', 'absence', 'blockedScroll'}:
         return str(exc)
     if isinstance(exc, KeyError) and exc.args == ('missingSpec',):
         return 'missingSpec'
@@ -182,6 +213,26 @@ def _single(items, keys, field):
             or set(items[0]) != keys):
         raise ValueError(field)
     return items[0]
+
+
+def _absence(data, output, proof, state):
+    # This is a verdict about one listing only. It conveys neither inventory
+    # nor a selection and can never become panel evidence or an add plan.
+    if (state not in ('NONE', 'APPLIED') or output != dict(action='ABSENT', touch=[], assessment=[])):
+        raise ValueError('absence')
+    group = _single(proof, ABSENCE, 'absence')
+    specs = data['source']['specs']
+    index = group['specIndex']
+    if (type(index) is not int or not 1 <= index <= len(specs)
+            or any(group[k] is not True for k in ('complete', 'noHidden', 'stable', 'targetMissing'))):
+        raise ValueError('absence')
+    for key in ('first', 'last', 'evidence'):
+        text = group[key]
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= (120 if key == 'evidence' else 48):
+            raise ValueError('absence')
+    if specs[index-1].strip() in (group['first'].strip(), group['last'].strip()):
+        raise ValueError('absence')
+    return dict(action='ABSENT', confirmed=True)
 
 
 def _split_action(output):
@@ -223,6 +274,14 @@ def review_action(data, output, pending, unsafe):
         raise ValueError('tap state')
     confirmed = state != 'UNCLEAR' and (opened or not previous)
     if data.get('splitPicker'):
+        if data.get('pickerAlternatives'):
+            proof = output.pop('absence', [])
+            if output.get('action') == 'ABSENT':
+                return _absence(data, output, proof, state)
+            if proof != []:
+                raise ValueError('absence')
+            if output.get('action') in MOTIONS and data['blockedScroll'] in (output['action'], 'BOTH'):
+                raise ValueError('blockedScroll')
         output = _split_action(output)
         if output['action'] in VIEW_ONLY:
             if state == 'MISSED':

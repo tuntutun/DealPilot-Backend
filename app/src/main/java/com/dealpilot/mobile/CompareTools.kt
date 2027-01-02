@@ -696,6 +696,33 @@ internal class CompareTools(
         sendBack(site)
     }
 
+    override suspend fun addLanding(site:Store):AddLanding? {
+        val p=cartObservation(site,"after_add")
+        if (!p.state.optBoolean("screenReady") || p.state.optBoolean("truncated")) return null
+        if (p.addFailed() || p.isCartSurface() && !p.sheet) return AddLanding(p,p.cells,emptyList())
+        return capture(site,p,true,CartReadSequence(site)) { image,lines,mask ->
+            val words=lines+mask.visible(p.cells)
+            val photos=listOf(5 to 30, 78 to 96).map { (from,to) ->
+                CompareImages.crop(image,Box(0,p.height*from/100,p.width,p.height*to/100),lines+p.cells)
+            }
+            AddLanding(p,words,photos)
+        }
+    }
+
+    override suspend fun dismissAddSuccess(site:Store,old:AddLanding,guard:()->Unit):Boolean {
+        if (!old.success) return false
+        val seen=addLanding(site) ?: return false
+        if (!seen.success || !seen.same(old)) return false
+        beforeInteraction()
+        val now=live(site).page
+        if (now.identity!=seen.page.identity || now.frame<=seen.page.frame || now.isCartSurface() ||
+            now.sheet!=seen.page.sheet || now.detail!=seen.page.detail || now.resultsHeader ||
+            !now.state.optBoolean("screenReady") || now.addFailed()) return false
+        guard()
+        sendBack(site)
+        return true
+    }
+
     override suspend fun closeCartSheet(site:Store,old:ComparePage) {
         beforeInteraction()
         val fresh=live(site).page
@@ -805,6 +832,8 @@ internal class CompareTools(
                 CompareLive(verified,tree.views)
             } else tree
             val recovery=op==ReadAction.RECOVER_SEARCH || op==ReadAction.RETURN_RESULTS
+            if (site==Store.TB && op==ReadAction.BACKWARD && q.isNotEmpty() && q!=query())
+                throw CompareHold("搜索词已变化，未翻动列表","query_unbound")
             if (op==ReadAction.DETAIL && query().isNotBlank() &&
                 !old.sameResultPage(current.page,query()))
                 throw CompareHold("未确认本次搜索页，未打开商品","query_unbound")
@@ -1112,8 +1141,7 @@ internal class CompareTools(
             trace("results frame="+frame.frame+" visible="+regions.size+" requested="+cards.size)
             val words=p.cells+frame.cells
             regions.mapNotNull { (listing,box) ->
-                if (site==Store.JD) mask.requireJdCard(box,"候选商品")
-                else mask.requireVisible(box,"候选商品")
+                mask.requireResultCard(site,box,"候选商品")
                 val row=if (listing.visualAnchor==null) listing else {
                     val title=TaobaoResults.imageTitle(box,lines,listing.shop) ?: return@mapNotNull null
                     listing.copy(title=title)
@@ -1348,7 +1376,7 @@ internal class CompareTools(
             val item=try {
                 val focus=cartFlow.focused(site)
                 if (focus!=null) {
-                    if (!quote && !afterReturn && focus.window!=p.window)
+                    if ((focus.returnCheck || !quote && !afterReturn) && focus.window!=p.window)
                         throw CompareHold("重新核对当前购物车","focus_window")
                     focus.bind(p.width,p.height,cells,arrow)
                 } else CartSku.locate(site,p.width,p.height,cells,arrow)

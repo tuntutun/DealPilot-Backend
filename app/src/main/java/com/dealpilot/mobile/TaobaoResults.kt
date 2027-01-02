@@ -12,6 +12,11 @@ internal object TaobaoResults {
     private val footer=Regex("""(?:进店|官方频道)$|^(?:更多|月涨粉|好评率)""")
     private val tailPrice=Regex("""\s+\d+(?:\.\d+)?元$""")
 
+    // An inert price caption can sit on top of a commerce button. A combined
+    // accessibility label starting with a product title is not a price button.
+    fun priceOrAdd(label:String):Boolean = label=="+" || label=="＋" ||
+        price.find(label)?.range?.first==0
+
     private fun product(raw:String,shop:String,minLength:Int=5):String? {
         val label=raw.trim()
         if (footer.containsMatchIn(label)) return null

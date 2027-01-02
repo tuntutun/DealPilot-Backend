@@ -653,6 +653,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 return
             }
             val picker=action=="OPEN_ADD_PICKER"
+            if (run.cartFlow && picker && (probe.reason=="plain" || imageAdd!=null) &&
+                replay.journal.previouslyAdded(run)) engine.inspectPriorEntry()
             val button=if (picker) fresh.let(SkuEntry::picker) else fresh.find(ReadAction.PANEL)
             if (button==null && imageAdd==null) { page=fresh.withPrompt(null); continue }
             status(if (picker) "正在点「加入购物车」并核对是否弹出规格窗" else "正在展开商品规格")
@@ -737,6 +739,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                     page=session.resolveJdPopup(ui.page(target))
                 }
             }
+            val resultWindow=run.cards[wanted.key]?.resultWindow?.takeIf { target==Store.TB && it>=0 }
             var refreshes=0
             suspend fun reread(reason:String):ComparePage {
                 if (refreshes++>=3 || visit.detailSent)
@@ -749,6 +752,8 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             }
             while (true) {
                 page=session.resolveJdPopup(page)
+                if (resultWindow!=null && page.window!=resultWindow)
+                    throw CompareHold("窗口已切换，请确认搜索列表后继续","results_window")
                 val cards=page.listings()
                 if (page.resultQueryMatches(run.activeQuery)==false)
                     throw CompareHold("请回到刚才的搜索列表再继续")
@@ -790,7 +795,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 visit.moves++
                 if (forward) status("正在往下找第 ${run.index+1} 件商品")
                 log("candidate_seek $tag direction=$direction attempt="+visit.moves)
-                if (!ui.act(target,page,direction,q=if (forward) run.activeQuery else ""))
+                // Sticky Taobao headers can resize or detach the list on either direction.
+                // Keep this scroll bound to the active search, including the return trip.
+                val q=if (forward || target==Store.TB) run.activeQuery else ""
+                if (target==Store.TB && (q.isBlank() || !page.sameResultPage(page,q)) ||
+                    !ui.act(target,page,direction,q=q))
                     throw CompareHold("商品列表已更新，未点击，请核对后继续")
                 val fresh=ui.next(target)
                 if (fresh.identity!=page.identity)

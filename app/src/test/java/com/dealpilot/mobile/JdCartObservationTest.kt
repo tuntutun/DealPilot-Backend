@@ -26,16 +26,16 @@ class JdCartObservationTest {
     @Test fun edgeOfAReboundProductCardIsDifferentFromAnActionButton() {
         val mask=CompareMask(display,listOf(bubble))
         val card=Box(650,1080,1260,1820)
-        mask.requireJdCard(card,"候选商品卡")
+        mask.requireResultCard(Store.JD,card,"候选商品卡")
         fun blocked(check:()->Unit) {
             try { check(); fail("must remain obstructed") } catch (_:CompareObstruction) {}
         }
         blocked { mask.requireVisible(card,"勾选框") }
-        blocked { mask.requireJdCard(bubble.box,"小按钮") }
-        blocked { mask.requireJdCard(Box(810,1500,1280,1830),"大面积遮挡") }
-        blocked { mask.copy(layers=listOf(bubble.copy(source=CoverSource.OTHER))).requireJdCard(card,"其他应用") }
-        blocked { mask.copy(layers=listOf(bubble,bubble.copy(id=1))).requireJdCard(card,"多个窗口") }
-        blocked { mask.copy(layers=listOf(bubble.copy(box=Box(900,1300,1050,1450)))).requireJdCard(card,"中央") }
+        blocked { mask.requireResultCard(Store.JD,bubble.box,"小按钮") }
+        blocked { mask.requireResultCard(Store.JD,Box(810,1500,1280,1830),"大面积遮挡") }
+        blocked { mask.copy(layers=listOf(bubble.copy(source=CoverSource.OTHER))).requireResultCard(Store.JD,card,"其他应用") }
+        blocked { mask.copy(layers=listOf(bubble,bubble.copy(id=1))).requireResultCard(Store.JD,card,"多个窗口") }
+        blocked { mask.copy(layers=listOf(bubble.copy(box=Box(900,1300,1050,1450)))).requireResultCard(Store.JD,card,"中央") }
     }
 
     @Test fun detailCartWithPassiveCountRebindsOnlyOnANormalPage() {

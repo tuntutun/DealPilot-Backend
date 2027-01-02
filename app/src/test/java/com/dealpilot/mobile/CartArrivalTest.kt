@@ -155,6 +155,121 @@ class CartArrivalTest {
         override suspend fun readCart(site:Store,p:ComparePage,target:CartTarget)=error("read")
     }
 
+    private fun pending(site:Store)=runFor(site).apply {
+        capabilities(JSONObject().apply {
+            for (name in listOf("toolPlan","cartVision","skuVision","detailPicker","visualPicker","panelScan",
+                "imageMatch","visionPicker","postAddVision","cartFlow")) put(name,1)
+            put("pickerReadBudget",SCAN_READ_BUDGET).put("pickerReads",0)
+        })
+        step=CompareStep.RECONCILE
+        written=true
+        requireNotNull(replay).apply {
+            locked=true
+            pending="pending-operation"
+            addIssued=true
+            kind="add"
+        }
+        assertTrue(postAddVision)
+        assertEquals(21,callLimit)
+    }
+
+    private val successOcr=listOf(Cell("加入购物车成功",Box(280,315,720,380)),
+        Cell("继续逛",Box(130,1790,350,1850)),Cell("去购物车结算",Box(610,1792,940,1853)))
+    private val photos=listOf(byteArrayOf(1),byteArrayOf(2))
+
+    @Test fun directVisualArrivalNeverCreatesAToolbarReceipt() {
+        for (site in stores) {
+            val p=screen(site,11)
+            val arrival=CartArrival()
+            val cart=AddLanding(p,listOf(Cell("购物车(9)",Box(60,120,380,180)),
+                Cell("结算(2)",Box(705,1750,950,1840))),photos)
+            assertFalse(arrival.directCart(site,AddLanding(p,successOcr,photos)))
+            assertTrue(arrival.directCart(site,cart))
+            assertFalse(arrival.sent)
+            assertTrue(arrival.inspection(site,screen(site,12)))
+            assertFalse(arrival.inspection(site,screen(site,13,node("立即购买",550,1760))))
+            arrival.reset()
+            assertFalse(arrival.inspection(site,screen(site,14)))
+        }
+    }
+
+    @Test fun missingNodesAndCheckoutTextAloneCannotAuthorizeBack() {
+        val sparse=screen(Store.JD,10,node("",100,400))
+        fun read(lines:List<Cell>)=AddLanding(sparse,lines,photos)
+        assertFalse(read(emptyList()).readable)
+        assertFalse(read(successOcr.drop(1)).success)
+        assertFalse(read(successOcr.dropLast(1)).success)
+        assertFalse(read(successOcr+Cell("提交订单",Box(610,1692,940,1753))).success)
+        assertTrue(read(successOcr).success)
+        assertFalse(read(successOcr).same(read(successOcr)))
+        assertFalse(AddLanding(sampleCart(Store.JD,11),successOcr,photos).success)
+    }
+
+    @Test fun firstWindowCanDisappearAndOneNodeSuccessCanBeDismissedOnce()=runBlocking {
+        val run=pending(Store.JD)
+        var reads=0L
+        var backs=0
+        val phone=object:ComparePort by Device(run.target) {
+            override fun encode(bytes:ByteArray)="crop"
+            override suspend fun addLanding(site:Store):AddLanding {
+                if (++reads==1L) throw CompareHold("moving","window_switch")
+                if (reads<4) return AddLanding(screen(site,reads),emptyList(),photos)
+                return if (backs==0) AddLanding(screen(site,reads,node("",120,300)),successOcr,photos)
+                else AddLanding(sampleCart(site,reads),emptyList(),emptyList())
+            }
+            override suspend fun dismissAddSuccess(site:Store,old:AddLanding,guard:()->Unit):Boolean {
+                assertTrue(old.success)
+                guard()
+                backs++
+                return true
+            }
+        }
+        val page=resolveAddLanding(run,ComparisonDevice(run,phone),{ fn,payload ->
+            assertEquals("compare_vision",fn)
+            assertEquals("after_add",payload.getString("stage"))
+            assertEquals(2,payload.getJSONArray("crops").length())
+            assertEquals("pending-operation",payload.getJSONObject("context").getString("operation"))
+            assertTrue(reads>=5)
+            JSONObject().put("calls",1).put("result",JSONObject().put("action","DISMISS_SUCCESS"))
+        },{},{})
+        assertTrue(page.isCartSurface())
+        assertEquals(1,backs)
+        assertEquals("pending-operation",run.replay!!.pending)
+    }
+
+    @Test fun toolbarRequiresFreshDecisionAndNeverAcceptsInjectedOrStaleActions()=runBlocking {
+        for (site in stores) for (action in listOf("stale","CHECKOUT","DISMISS_SUCCESS","OPEN_CART","WAIT")) {
+            val run=pending(site)
+            var reads=0L
+            val phone=object:ComparePort by Device(site) {
+                override fun encode(bytes:ByteArray)="crop"
+                override suspend fun addLanding(site:Store):AddLanding {
+                    val p=screen(site,++reads,node("购物车",45,1700,105,80,true),node("加入购物车",400,1700,410,80,true))
+                    return AddLanding(p,p.cells,photos)
+                }
+            }
+            try {
+                val page=resolveAddLanding(run,phone,{ _,payload ->
+                    val offered=payload.getJSONObject("context").getJSONArray("choices").toString()
+                    assertTrue(offered.contains("OPEN_CART"))
+                    assertFalse(offered.contains("DISMISS_SUCCESS"))
+                    if (action=="stale") run.revision++
+                    JSONObject().put("calls",run.calls+1).put("result",JSONObject().put("action",
+                        if (action=="stale") "OPEN_CART" else action))
+                },{},{})
+                assertEquals("OPEN_CART",action)
+                assertNotNull(page.find(ReadAction.CART))
+                assertEquals(4L,reads)
+            } catch (e:CompareHold) {
+                assertNotEquals("OPEN_CART",action)
+                assertEquals("add_pending",e.observation)
+                assertEquals(if (action=="WAIT") 3 else 1,run.replay!!.landingReads)
+            }
+            assertFalse(run.replay!!.dismissalSent)
+            assertEquals("pending-operation",run.replay!!.pending)
+        }
+    }
+
     @Test fun resumeWaitsForTheSentNavigationThenReconcilesWithoutRetapping()=runBlocking {
         for (site in stores) for (written in listOf(false,true)) {
             val run=runFor(site)

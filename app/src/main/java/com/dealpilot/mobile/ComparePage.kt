@@ -374,8 +374,9 @@ internal class ComparePage(val state: JSONObject, val frame: Long, val jdMainFra
             return bound.takeIf { BoundButton.same(n,bound) && old.jdEntryPoint(n)!=null && jdEntryPoint(bound)!=null }
         }
         if (query.isNotEmpty() && (op==ReadAction.FORWARD ||
-                op==ReadAction.BACKWARD && old.collapsedTaobaoResults)) {
-            if (op==ReadAction.BACKWARD && !collapsedTaobaoResults) return refuse("header_visible")
+                op==ReadAction.BACKWARD && pkg==Store.TB.pkg)) {
+            if (op==ReadAction.BACKWARD && old.collapsedTaobaoResults && !collapsedTaobaoResults)
+                return refuse("header_visible")
             if (old.find(op)!==n || !old.sameResultPage(this,query)) return refuse("results_context")
             // Scroll the current results container, even when the sticky header moved it.
             return scrollNode(op==ReadAction.FORWARD)?.takeIf { it.optBoolean("enabled") && !it.optBoolean("editable") }

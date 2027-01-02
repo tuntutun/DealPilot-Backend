@@ -1792,6 +1792,76 @@ class LeaseTest(unittest.TestCase):
         view = dict(action='SCROLL', touch=[], assessment=[], sheetOpen=True, tapState='NONE', missingSpec='')
         return context, view, touch, assessment
 
+    def test_absent_is_negotiated_and_only_skips_this_candidate(self):
+        context, view, _, _ = self.split_turn()
+        group = dict(specIndex=2, first='40', last='46', complete=True, noHidden=True,
+                     stable=True, targetMissing=True, evidence='尺码组标题至下方数量之间列全，未列目标半码')
+        absent = dict(view, action='ABSENT', absence=[group])
+        legacy = self.vision('sku_view', 1, context, absent)
+        self.assertEqual(1, legacy['pickerAlternatives'])
+        self.assertEqual('REOBSERVE', legacy['result']['action'])
+        old = self.ark.answer.call_args.args[0]['schema']['properties']
+        self.assertNotIn('ABSENT', old['action']['enum'])
+        self.assertNotIn('absence', old)
+        for bad in (True, 0, 2, '1'):
+            self.assertFalse(self.vision('sku_view', 1, dict(context, pickerAlternatives=bad, blockedScroll=''),
+                                         absent)['ok'])
+        context.update(pickerAlternatives=1, blockedScroll='')
+        self.assertFalse(self.vision('sku_view', 1, dict(context, blockedScroll=True), absent)['ok'])
+        result = self.vision('sku_view', 1, context, absent)
+        self.assertEqual(dict(action='ABSENT', confirmed=True), result['result'])
+        self.assertEqual('ABSENT', result['pickerTrace']['rawAction'])
+        self.assertTrue(result['pickerTrace']['sheetOpen'])
+        schema = self.ark.answer.call_args.args[0]['schema']
+        self.assertEqual(set(absent), set(schema['required']))
+        self.assertEqual(set(group), set(schema['properties']['absence']['items']['required']))
+        self.assertIsNone(self.session.visual_ready)
+        self.assertIsNone(self.session.panel_ready)
+        self.assertFalse(self.control('prepare', 1, kind='add', candidate=1, operation='d'*32, qty=1,
+                                      target='jd', audit='c'*32)['ok'])
+        self.assertTrue(self.control('skip', 2)['ok'])
+
+    def test_absent_requires_full_visible_stable_group_and_a_known_source_spec(self):
+        context, view, touch, assessment = self.split_turn()
+        context.update(pickerAlternatives=1, blockedScroll='')
+        group = dict(specIndex=2, first='40', last='46', complete=True, noHidden=True,
+                     stable=True, targetMissing=True, evidence='上下边界清楚，已列全')
+        absent = dict(view, action='ABSENT', absence=[group])
+        bad = [dict(absent, absence=[dict(group, **change)]) for change in
+               (dict(specIndex=True), dict(specIndex=3), dict(complete=False), dict(noHidden=False),
+                dict(stable=False), dict(targetMissing=False), dict(first=''), dict(last='42.5'),
+                dict(evidence=' '))]
+        bad.extend([dict(absent, sheetOpen=False), dict(absent, touch=[touch]), dict(absent, assessment=[assessment]),
+                    dict(absent, absence=[]), dict(absent, action='OUT'), dict(absent, action='SCROLL')])
+        for value in bad:
+            self.assertEqual('REOBSERVE', self.vision('sku_view', 1, context, value)['result']['action'], value)
+            self.assertIsNone(self.session.visual_ready)
+        pick = dict(view, action='PICK', touch=[touch], assessment=[assessment], absence=[])
+        self.assertEqual('PICK', self.vision('sku_view', 1, context, pick)['result']['action'])
+        prior = dict(context, previousTap=touch['target'])
+        for state in ('MISSED', 'UNCLEAR'):
+            reply = self.vision('sku_view', 1, prior, dict(absent, tapState=state), 3)
+            self.assertEqual(dict(action='REOBSERVE', confirmed=False), reply['result'])
+            self.assertTrue(self.session.visual_tap.awaiting)
+
+    def test_repeated_scroll_excludes_only_the_tried_directions_and_never_implies_absence(self):
+        context, view, _, _ = self.split_turn()
+        context.update(pickerAlternatives=1, blockedScroll='SCROLL', panelPages=3)
+        view.update(absence=[])
+        for blocked in ('SCROLL', 'BACKWARD', 'BOTH'):
+            context.update(blockedScroll=blocked)
+            for motion in ('SCROLL', 'BACKWARD'):
+                reply = self.vision('sku_view', 1, context, dict(view, action=motion), 4)
+                allowed = self.ark.answer.call_args.args[0]['schema']['properties']['action']['enum']
+                self.assertIn('ABSENT', allowed)
+                if blocked in (motion, 'BOTH'):
+                    self.assertNotIn(motion, allowed)
+                    self.assertEqual('REOBSERVE', reply['result']['action'])
+                else:
+                    self.assertIn(motion, allowed)
+                    self.assertEqual(motion, reply['result']['action'])
+                self.assertIsNone(self.session.visual_ready)
+
     def test_split_motion_has_no_touch_or_selection_and_cannot_prepare_an_add(self):
         context, view, touch, assessment = self.split_turn()
         for bad in (True, 2, '1'):
@@ -2038,7 +2108,7 @@ class LeaseTest(unittest.TestCase):
     def test_split_ready_binds_all_images_and_controls_before_independent_preadd(self):
         self.check_visual_preadd(split=True)
 
-    def check_visual_preadd(self, split):
+    def prepare_visual_add(self, split=True):
         context = self.image_candidate(['黑色'], '尺码', visionPicker=1)
         selected = ['曜石黑', '42.5 码']
         controls = [dict(id=i, label=label, selected=True) for i, label in enumerate(selected, 1)]
@@ -2093,8 +2163,14 @@ class LeaseTest(unittest.TestCase):
         refreshed = review([self.image, self.image, self.image+'AAAA'])
         self.assertTrue(refreshed['result']['confirmed'])
         op = dict(kind='add', operation='e'*32, candidate=1, target='jd', qty=1, audit=refreshed['requestId'])
+        prior = self.session.call_limit
         self.assertTrue(self.control('prepare', 1, **op)['ok'])
+        self.assertEqual(prior + 5, self.session.call_limit)
         self.assertFalse(self.control('prepare', 1, **op)['ok'])
+        return context, mapping, op
+
+    def check_visual_preadd(self, split):
+        context, mapping, op = self.prepare_visual_add(split)
         self.assertTrue(self.control('receipt', 1, **op, outcome='observed')['ok'])
         row = dict(mapping, item=context['title'], shop=context['shop'], equivalent=False, origin='selected',
                    samePlan=True, planEvidence='同店同品，尺码与核价计划一致')
@@ -2102,6 +2178,76 @@ class LeaseTest(unittest.TestCase):
         self.assertFalse(self.vision('cart_match', 1, cart, dict(row, samePlan=False), 3)['ok'])
         matched = self.vision('cart_match', 1, cart, row, 3)['result']
         self.assertEqual(('near', '来源未提供尺码'), (matched['match'], matched['specGap']))
+
+    def test_post_add_requires_real_pending_operation_and_preserves_receipt(self):
+        _, _, op = self.prepare_visual_add()
+        self.assertEqual(1, self.session._admission()['postAddVision'])
+        limit = self.session.call_limit
+        self.assertEqual((limit-3, limit-2), (self.session.stage_limit('after_add'), self.session.stage_limit('cart_row')))
+        data = dict(operation=op['operation'], attempt=1, choices=['WAIT', 'STOP', 'DISMISS_SUCCESS'])
+        answer = dict(action='DISMISS_SUCCESS')
+        before = self.session.count
+        for change in (dict(operation='d'*32), dict(operation=1), dict(attempt=0), dict(attempt=True),
+                       dict(attempt=4), dict(x=123), dict(choices=['WAIT']), dict(choices=['STOP']),
+                       dict(choices=['WAIT', 'STOP', 'ADD']), dict(choices=['WAIT', 'STOP', 'STOP'])):
+            self.assertFalse(self.vision('after_add', 1, dict(data, **change), answer)['ok'])
+        for count in (0, 1, 3):
+            self.assertFalse(self.vision('after_add', 1, data, answer, count)['ok'])
+        journal = self.session._journal()
+        for change in (dict(task='b'*32), dict(kind='check'), dict(target='tb'), dict(pending='')):
+            with mock.patch.object(self.session, '_journal', return_value=dict(journal, **change)):
+                self.assertFalse(self.vision('after_add', 1, data, answer)['ok'])
+        for capability in (0, True):
+            with mock.patch.dict(self.token, cartVision=capability):
+                self.assertFalse(self.vision('after_add', 1, data, answer)['ok'])
+        self.assertEqual(before, self.session.count)
+        self.assertEqual(answer, self.vision('after_add', 1, data, answer)['result'])
+        sent = self.ark.answer.call_args.args[0]
+        self.assertNotIn('operation', sent['input'])
+        self.assertEqual(2, len(sent['images']))
+        self.assertEqual(data['choices'], sent['schema']['properties']['action']['enum'])
+        self.assertIn('去购物车结算', sent['instructions'])
+        self.assertEqual(op['operation'], self.status()['pending']['operation'])
+        cart = dict(data, attempt=2, choices=['WAIT', 'STOP', 'IN_CART'])
+        self.assertEqual('IN_CART', self.vision('after_add', 1, cart, dict(action='IN_CART'))['result']['action'])
+        self.assertTrue(self.control('receipt', 1, **op, outcome='observed')['ok'])
+        self.assertFalse(self.vision('after_add', 1, data, answer)['ok'])
+        self.assertFalse(self.control('prepare', 1, **op)['ok'])
+
+    def test_post_add_is_bounded_across_resume_and_never_grants_an_unoffered_action(self):
+        _, _, op = self.prepare_visual_add()
+        data = dict(operation=op['operation'], attempt=1, choices=['WAIT', 'STOP'])
+        for bad in (dict(action='OPEN_CART'), dict(action='WAIT', x=0)):
+            self.assertEqual(dict(action='STOP'), self.vision('after_add', 1, data, bad)['result'])
+        self.assertTrue(self.control('pause', 2)['ok'])
+        self.assertTrue(self.control('resume', 3)['ok'])
+        data.update(attempt=3, choices=['WAIT', 'STOP', 'OPEN_CART'])
+        self.assertEqual('OPEN_CART', self.vision('after_add', 3, data, dict(action='OPEN_CART'))['result']['action'])
+        self.assertFalse(self.vision('after_add', 3, data, dict(action='WAIT'))['ok'])
+        self.reset()
+        self.assertEqual(3, self.session.after_add_turns)
+        self.assertFalse(self.status()['canRecover'])
+        self.assertEqual(op['operation'], self.status()['pending']['operation'])
+
+    def test_post_add_rows_only_offer_next_when_scrollable_and_bind_four_unique_ids(self):
+        ctx, _, op = self.prepare_visual_add()
+        cells = [dict(id=i, x=100, y=200, kind='unchecked' if i == 1 else 'text', text=text)
+                 for i, text in enumerate(('', ctx['title'], '曜石黑 EU42.5', ctx['shop']), 1)]
+        data = dict(attempt=1, cells=cells, operation=op['operation'], canScroll=True)
+        move = dict(action='NEXT', mark=0, title=0, spec=0, shop=0)
+        self.assertFalse(self.vision('cart_row', 1, dict(cells=cells, attempt=1, canScroll=True), move, 1)['ok'])
+        for bad in (dict(operation='f'*32), dict(canScroll=1), dict(attempt=4), dict(qty=1)):
+            self.assertFalse(self.vision('cart_row', 1, dict(data, **bad), move, 1)['ok'])
+        self.assertEqual(move, self.vision('cart_row', 1, data, move, 1)['result'])
+        sent = self.ark.answer.call_args.args[0]
+        self.assertNotIn('operation', sent['input'])
+        self.assertIn('NEXT', sent['schema']['properties']['action']['enum'])
+        self.assertEqual('STOP', self.vision('cart_row', 1, dict(data, canScroll=False), move, 1)['result']['action'])
+        self.assertNotIn('NEXT', self.ark.answer.call_args.args[0]['schema']['properties']['action']['enum'])
+        found = dict(action='FOUND', mark=1, title=2, spec=3, shop=4)
+        self.assertEqual(found, self.vision('cart_row', 1, dict(data, attempt=3), found, 1)['result'])
+        self.assertFalse(self.vision('cart_row', 1, data, found, 1)['ok'])
+        self.assertFalse(self.control('prepare', 1, **op)['ok'])
 
     def test_image_observe_matches_current_picture_in_either_order_without_literal_article_veto(self):
         context = self.image_candidate(['IM4136-405', '43'])
