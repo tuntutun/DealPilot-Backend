@@ -50,11 +50,9 @@ internal object CandidateBinding {
 
     // Some search cards have no merchant text. Only use a single merchant
     // actually displayed on this candidate's detail or picker for cart lookup.
-    private val shopAction=Regex("关注店铺|进入店铺|查看店铺|推荐店铺|全部店铺|收藏店铺|浏览店铺")
-    fun observedShop(detail:ComparePage,words:List<String>,checked:Pair<ComparePage,String>?=null):String? =
-        (identityRows(detail).map { it.label }+words+listOfNotNull(checked?.takeIf { it.first===detail }?.second))
-            .filter { ComparePage.shopName.matches(it) && !shopAction.containsMatchIn(it) &&
-                ComparePage.safeText(it) && shopKey(it).isNotBlank() }
+    fun observedShop(detail:ComparePage,words:List<String>):String? =
+        (detail.cells.filter { it.y<detail.height*.90 }.map { it.label }+words)
+            .filter { ComparePage.shopName.matches(it) && ComparePage.safeText(it) && shopKey(it).isNotBlank() }
             .distinctBy(::shopKey).singleOrNull()
 
     enum class Evidence(val hint:String) {

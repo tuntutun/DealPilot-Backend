@@ -34,11 +34,9 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
         val shop=item("shop") ?: return null
         if (mark.checked==null || listOf(shop,title,spec).any { it.checked!=null } ||
             !CartFocus.plausible(title,spec,mark,w) || !CartSku.specLine(spec,w,h) ||
-            shop.y>=title.y || shop.text.storeKey()!=target.shop.storeKey()) return null
-        val compact=site==Store.JD && mark.checked==true &&
-            target.compactSku(shop.text,title.text,spec.text)
-        if (!compact && !target.matches(listOf(title.text,spec.text))) return null
-        return CartRowFocus(site,window,shop.text,title.text,spec.text,compact)
+            shop.y>=title.y || shop.text.storeKey()!=target.shop.storeKey() ||
+            !target.matches(listOf(title.text,spec.text))) return null
+        return CartRowFocus(site,window,shop.text,title.text,spec.text)
     }
 
     /** rowRead lets the model skip an available arrow when the row summary is complete. */
@@ -87,31 +85,9 @@ internal data class CartScene(val site:Store, val window:Int, val w:Int, val h:I
     }
 }
 
-// JD may display the complete article number only in the comma-separated
-// SKU summary. Keep decimal points and hyphens intact and match whole fields.
-private fun CartTarget.compactSku(header:String,name:String,summary:String):Boolean {
-    val code=item.trim().lowercase()
-    if (!Regex("""[a-z]{1,8}\d{3,8}-[a-z0-9]{2,8}""").matches(code) ||
-        shop.storeKey().isBlank() || shop.storeKey()!=header.storeKey()) return false
-    val brand=header.storeKey().substringBefore("京东")
-    if (brand.length<2 || !name.keyText().contains(brand) || name.keyText()==brand ||
-        CandidateBinding.modelHints(name).any { it!=code }) return false
-    val expected=specs.map { it.substringAfter('：').substringAfter(':').trim().lowercase() }
-    val actual=summary.split('，',',').map { it.trim().lowercase() }
-    return expected.size>=2 && code in expected && expected.none { it.isBlank() } &&
-        expected.distinct().size==expected.size && actual.sorted()==expected.sorted() &&
-        !CompareResult.conflicts(specs,actual)
-}
-
 /** The model nominates text only. Reconstruct a unique row from fresh local
  * evidence on every read. A failed binding can never mean an empty cart. */
-internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,val title:String,val spec:String,
-                                private val compact:Boolean=false) {
-    fun matchesCheckedSku(current:Store,target:CartTarget,row:SkuRow):Boolean =
-        compact && current==Store.JD && site==current && row.qty>0 && row.qty==target.qty &&
-            shop.storeKey()==row.shop.storeKey() && title.keyText()==row.title.keyText() &&
-            spec.keyText()==row.sku.keyText() && target.compactSku(row.shop,row.title,row.sku)
-
+internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,val title:String,val spec:String) {
     // Compare the same live text pixels immediately before tapping a ring.
     // Exclude thumbnails, promotional timers, totals and the floating ball.
     fun stamp(row:SkuRow,pixel:(Int,Int)->Int):Long {
@@ -144,9 +120,8 @@ internal data class CartRowFocus(val site:Store,val window:Int,val shop:String,v
             val crop=Box(w/10,name.rect.top-h/160,w*97/100,minOf(foot.rect.top-h/100,line.rect.bottom+h/110))
             val row=SkuRow(name.text,line.text,header.text,if (mark.checked==true) count else 0,
                 crop,line.rect,null,titleBox=name.rect,summaryOnly=true)
-            val matches=if (compact) mark.checked==true && matchesCheckedSku(site,target,row)
-                else target.owns(row) && target.matches(listOf(row.title,row.sku))
-            if (!Box(0,0,w,h).contains(name.rect) || !crop.contains(line.rect) || !matches)
+            if (!Box(0,0,w,h).contains(name.rect) || !crop.contains(line.rect) ||
+                !target.owns(row) || !target.matches(listOf(row.title,row.sku)))
                 return@mapNotNull null
             CartMark(row,mark.rect,mark.checked==true,this)
         } }

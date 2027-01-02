@@ -147,9 +147,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             CompareStep.CART_TARGET -> {
                 val evidence = cartSelection(target)
                 run.replay?.let {
-                    val wanted=it.target(run.qty)
-                    if (evidence.row.qty!=run.qty || !wanted.owns(evidence.row) &&
-                        it.targetFocus?.matchesCheckedSku(target,wanted,evidence.row)!=true)
+                    if (!it.target(run.qty).owns(evidence.row) || evidence.row.qty!=run.qty)
                         throw CompareHold("请只勾选刚才找到的商品，核对规格和件数后继续")
                 }
                 status("按${source.title}的选择核对${target.title}规格\n${run.itemText}")
@@ -555,17 +553,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             val probe=SkuEntry.probe(page)
             fun review(p:ComparePage)=run.imageMatch && run.panelScan && !run.visit.soughtSpecs && SkuEntry.reviewSheet(p)
             val reviewing=review(page)
-            val lookup=run.shopLookup && current().listing.shop.isBlank() && !reviewing && !run.visit.soughtSpecs
-            val merchant=if (lookup) CandidateBinding.observedShop(page,photo.localEvidence.map { it.label }) else null
-            val shopRead=lookup && run.visit.soughtShop
-            val findShop=lookup && merchant==null && !shopRead && attempt<=2 &&
-                run.calls+1<run.stageLimit("sku_entry")
             val imageAdd=photo.addLabel?.takeIf { run.panelScan && run.allowPlainPicker &&
                 (probe.reason=="missing" || reviewing && photo.toolbar!=null && SkuEntry.imageEntry(page)) }
             fun choices(p:ComparePage)=when {
                 review(p) -> SkuEntry.reviewChoices(attempt>=2)
-                run.panelScan -> SkuEntry.addChoices(SkuEntry.picker(p)!=null || imageAdd!=null,attempt>=2,
-                    findShop && imageAdd==null && SkuEntry.canSeek(p))
+                run.panelScan -> SkuEntry.addChoices(SkuEntry.picker(p)!=null || imageAdd!=null,attempt>=2)
                 else -> SkuEntry.choices(p,run.visit.hasPanel,attempt>=2,seek,
                     canRetrySeek=run.detailPicker && attempt==2)
             }
@@ -585,7 +577,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 throw CompareHold("没有定位到可用的「加入购物车」，请露出详情页底栏","add_entry_missing")
             }
             if (probe.reason=="unavailable") log("sku_block $tag reason="+SkuEntry.blockedBy(page))
-            val visible=(listOfNotNull(merchant,photo.prompt?.text)+photo.words+photo.localEvidence.map { it.text }).filter {
+            val visible=(listOfNotNull(photo.prompt?.text)+photo.words+photo.localEvidence.map { it.text }).filter {
                 ComparePage.safeText(it) && !Regex("""[\p{Cc}]|登录|验证|密码|www\.""").containsMatchIn(it)
             }.distinct().take(32)
             val ctx=JSONObject().put("id",id).put("sheet",page.sheet).put("inline",page.inlineSpecs)
@@ -595,13 +587,11 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 ctx.put("entry",if (imageAdd!=null && !reviewing) "plain" else probe.reason).put("toolbar",photo.toolbar!=null)
                     .put("sought",run.visit.soughtSpecs)
                 if (run.detailPicker) ctx.put("detailPicker",true)
-                if (shopRead) ctx.put("shopRead",true)
                 photo.toolbar?.let { images+=ui.encode(it) }
             }
             log("sku_offer $tag attempt=$attempt entry=${probe.reason} toolbar=${photo.toolbar!=null} "+
                 "choices="+options.joinToString(",")+" identified="+replay.identified+" plainAllowed="+run.allowPlainPicker)
-            status(if (shopRead) "正在核对"+target.title+"商品和店铺"
-                else if (reviewing) "正在核对"+target.title+"商品和规格窗"
+            status(if (reviewing) "正在核对"+target.title+"商品和规格窗"
                 else if (run.panelScan) "正在核对"+target.title+"商品和底部「加入购物车」"
                 else "正在核对"+target.title+"商品和选规格入口")
             val result=run.observeCurrent(page) { model("sku_entry",ctx,images) }
@@ -612,13 +602,12 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             val verdict=result?.optString("verdict").orEmpty()
             val surface=result?.optString("surface").orEmpty()
             val action=if (reviewing) SkuEntry.reviewAction(requested,verdict,surface,photo.toolbar!=null)
-                else if (shopRead) requested
                 else SkuEntry.action(requested,verdict,options,run.allowPlainPicker)
             val changed=CandidateBinding.entryChange(page,fresh)
             val retry=when {
                 result==null -> "scroll"
                 action=="REOBSERVE" -> if (verdict.isEmpty()) "invalid" else "requested"
-                action=="SKIP" && verdict!="DIFFERENT" && !shopRead && "FIND_SHOP" !in options -> "unresolved"
+                action=="SKIP" && verdict!="DIFFERENT" -> "unresolved"
                 !sameEvidence(page,fresh) -> "selection"
                 changed!=null -> "changed_$changed"
                 reviewing && action=="OPEN_ADD_PICKER" && (imageAdd==null || !SkuEntry.imageEntry(fresh)) -> "toolbar"
@@ -634,8 +623,6 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             }
             if (action=="SKIP" && verdict=="DIFFERENT")
                 throw CompareNext("当前商品与刚打开的搜索卡不一致")
-            if (action=="SKIP" || shopRead && merchant==null)
-                throw CompareNext("未确认可回查的店铺，未加购")
             if ((if (reviewing) requested else action) !in options || verdict!="MATCH")
                 throw CompareHold("商品入口与当前页面不符，未点击","entry_unbound")
             if (reviewing && action=="INSPECT") {
@@ -644,21 +631,20 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
                 log("sku_opened $tag observed=true window="+fresh.window)
                 return FullPicker(session,engine).inspect(fresh)
             }
-            val seekShop=action=="FIND_SHOP"
-            if (run.panelScan && action!="OPEN_ADD_PICKER" && !seekShop)
+            if (run.panelScan && action!="OPEN_ADD_PICKER")
                 throw CompareHold("需要先确认当前商品的加购按钮","entry_unbound")
-            if (action=="FIND_SPEC" || seekShop) {
-                val node=fresh.scrollNode(true) ?: throw CompareHold("未找到可滚动的区域，请停在当前商品后继续")
-                status("正在查找"+target.title+if (seekShop) "商品的店铺名称" else "商品的规格栏")
-                // Reserve before dispatch: a pause can cancel the animation wait after Android has scrolled.
-                if (seekShop) run.visit.soughtShop=true else run.visit.soughtSpecs=true
+            if (action=="FIND_SPEC") {
+                val node=fresh.scrollNode(true) ?: throw CompareHold("未找到可展开规格的区域，请停在当前商品后继续")
+                status("正在查找"+target.title+"商品的规格栏")
+                // A pause can cancel the animation wait after Android has scrolled.
+                // Only an explicit refusal releases the reservation for a retry.
+                run.visit.soughtSpecs=true
                 val sent=ui.act(target,fresh,ReadAction.FORWARD,node)
-                log("sku_seek $tag sent=$sent action=$action")
-                if (!sent && seekShop) throw CompareNext("无法补查商品店铺，未加购")
                 if (!sent) run.visit.soughtSpecs=false
                 observeAfterSeek=sent && attempt==2
+                log("sku_seek $tag sent=$sent")
                 val next=session.resolveJdPopup(ui.next(target))
-                if (fresh.identity!=next.identity) throw CompareHold("查找时商品窗口已变化","entry_window")
+                if (fresh.identity!=next.identity) throw CompareHold("查找规格时商品窗口已变化","entry_window")
                 page=next
                 continue
             }
@@ -672,7 +658,6 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
             status(if (picker) "正在点「加入购物车」并核对是否弹出规格窗" else "正在展开商品规格")
             val onSent:()->Unit={
                 replay.viaPicker=picker
-                if (lookup) run.visit.shopEvidence=merchant?.let { fresh to it }
                 if (run.cartFlow) pickerOrigin=fresh
                 replay.plainPicker=picker && (probe.reason=="plain" || imageAdd!=null)
                 if (replay.plainPicker) replay.pickerSent()
@@ -1025,7 +1010,7 @@ internal sealed class PlatformReproductionAgent(session:ComparisonSession):Compa
         val listing=current().listing
         val frame=route.chosen
         val shop=if (run.imageMatch && listing.shop.isBlank())
-            CandidateBinding.observedShop(route.detail,frame.words,run.visit.shopEvidence).orEmpty() else listing.shop
+            CandidateBinding.observedShop(route.detail,frame.words).orEmpty() else listing.shop
         val visible=if (listing.shop.isBlank() && shop.isNotBlank())
             (listOf(shop)+frame.words).distinct().take(32) else frame.words
         val controls=if (run.visionPicker) {

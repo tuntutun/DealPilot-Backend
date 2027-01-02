@@ -1,6 +1,5 @@
 package com.dealpilot.mobile
 
-import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 /** One immutable handoff per confirmed selection. Never carry a live node to another store. */
@@ -38,7 +37,6 @@ internal class CandidateVisit {
         var extraLayouts=0
         var recognized=false
         var deferred=false
-        var pendingDetail=false
         fun initial(at:Long)=at-start in 0L..900L
         fun allows(at:Long)=initial(at) || refreshAt?.let { at-it in 0L..650L }==true
     }
@@ -67,9 +65,6 @@ internal class CandidateVisit {
     var moves=0
     var picker:PickerSession?=null
     var soughtSpecs=false
-    var soughtShop=false
-    var shopEvidence:Pair<ComparePage,String>?=null
-    var optionTap:OptionTap?=null
     /** Set only when a platform check (JD 安全验证) interrupted this candidate's own tap. */
     var checkBlocked=false
         private set
@@ -101,8 +96,6 @@ internal class CandidateVisit {
         moves=0
         picker=null
         soughtSpecs=false
-        soughtShop=false
-        shopEvidence=null
     }
     fun accepted(op:ReadAction,site:Store?=null,window:Int=-1,revision:Int=-1) {
         when(op) {
@@ -114,11 +107,10 @@ internal class CandidateVisit {
         landing=if (site!=null && window>=0 && !blocked)
             uptime?.invoke()?.let { Landing(site,op,it,window) } else null
     }
-    fun cancelLanding() { landing=null; optionTap=null }
+    fun cancelLanding() { landing=null }
 
     fun readingDetail(page:ComparePage) {
         val t=landing ?: return
-        if (t.pendingDetail) verifyLanding(page)
         if (t.op!=ReadAction.DETAIL || t.stale || page.pkg!=t.site.pkg || t.window!=page.window ||
             !t.destination || page.sheet || page.isCartSurface()) return cancelLanding()
         t.recognized=true
@@ -141,7 +133,6 @@ internal class CandidateVisit {
 
     // A new window ID alone is no evidence that a product was opened.
     fun destination(site:Store?,window:Int,name:String?,eventAt:Long) {
-        optionTap?.let { if (site!=Store.JD || it.window!=window) it.stale=true }
         val t=landing ?: return
         if (eventAt<t.start) return
         val activity=name?.substringAfterLast('.')
@@ -154,7 +145,7 @@ internal class CandidateVisit {
                 t.site!=Store.JD && activity=="TBXSkuActivity"
             else -> false
         }
-        if (t.stale || site!=t.site || window<0 || eventAt<t.last || t.pendingDetail && t.window!=window ||
+        if (t.stale || site!=t.site || window<0 || eventAt<t.last ||
             !t.destination && !t.initial(eventAt) || t.destination && window!=t.window ||
             !matches && (window!=t.window || activity?.endsWith("Activity")==true ||
                 activity?.endsWith("Dialog")==true || activity=="PopupWindow")) {
@@ -164,20 +155,6 @@ internal class CandidateVisit {
             t.destination=true
             t.last=eventAt
         }
-    }
-
-    // A JD item window may emit its first layout before the activity callback.
-    // Defer only an initial zero from the foreground root. The pending detail
-    // read must independently establish what actually opened in that window.
-    fun pendingDetailLayout(window:Int,eventAt:Long,now:Long,foreground:()->Boolean):Boolean {
-        val t=landing ?: return false
-        if (t.site!=Store.JD || t.op!=ReadAction.DETAIL || t.stale || t.destination || t.pendingDetail ||
-            window<0 || window==t.window || !t.initial(now) || eventAt<t.last || now-eventAt !in 0..250L ||
-            !foreground()) return false
-        t.pendingDetail=true
-        t.window=window
-        t.deferred=true
-        return true
     }
 
     fun passive(site:Store,window:Int,eventAt:Long,now:Long,passiveInput:Boolean):Boolean {
@@ -224,14 +201,6 @@ internal class CandidateVisit {
         val t=landing ?: return
         if (t.deferred && (t.stale || page.window!=t.window || page.pkg!=t.site.pkg))
             throw CompareHold("商品窗口已变化，请核对当前页面后继续","candidate_window_changed")
-        if (t.pendingDetail) {
-            if (!page.detail || page.protected || page.blocked || page.resultsHeader || page.isCartSurface() ||
-                page.jdMainFrame || page.jdSearchHome || page.state.optBoolean("protectedShop") ||
-                !page.state.optBoolean("screenReady"))
-                throw CompareHold("未确认刚打开的商品详情，请核对后继续","candidate_window_changed")
-            t.destination=true
-            t.pendingDetail=false
-        }
     }
     fun guard() {
         if (blocked) throw CompareHold("已停止打开此候选，请核对平台提示后跳过或结束任务","visit_blocked")
@@ -241,8 +210,7 @@ internal class CandidateVisit {
 /** Called only for TYPE_VIEW_SCROLLED. Clicks, text edits and user takeover
  * still use the normal pause path, which cancels this transition. */
 internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy:Int,eventAt:Long,now:Long,
-                                               stop:ComparePlatformStop?,allowShift:Boolean=false,
-                                               foreground:()->Boolean={false}):Boolean {
+                                               stop:ComparePlatformStop?,allowShift:Boolean=false):Boolean {
     if (step!=CompareStep.NEXT || candidate==null || current!=target || site!=target ||
         stop!=null || visit.blocked || interrupted || pause.isNotEmpty() || visit.sentRevision!=revision ||
         written || replay?.locked==true || !replay?.pending.isNullOrEmpty() ||
@@ -252,39 +220,9 @@ internal fun CompareRun.passiveCandidateRefresh(site:Store?,window:Int,dx:Int,dy
     }
     if (allowShift && visit.layoutShift(window,dy,eventAt,now)) return true
     if (allowShift && visionPicker && visit.extraLayout(window,dy,eventAt,now)) return true
-    if (allowShift && visionPicker && dy==0 && site==Store.JD && !visit.hasPanel)
-        visit.pendingDetailLayout(window,eventAt,now,foreground)
     if (dy==0) return visit.passive(target,window,eventAt,now,allowShift)
     visit.cancelLanding()
     return false
-}
-
-/** A completed visual option tap may be followed by one automatic JD layout.
- * It only requests fresh evidence. It neither acknowledges the selection nor
- * forgives another scroll, input, or a different window. */
-internal class OptionTap(val window:Int,val frame:Long,val candidate:Int,val revision:Int,val completed:Long) {
-    var stale=false
-    var shifted=false
-        private set
-
-    fun bound(run:CompareRun):Boolean {
-        val picker=run.visit.picker ?: return false
-        return !stale && run.tapReview && run.current==Store.JD && run.target==Store.JD &&
-            run.step==CompareStep.NEXT && run.revision==revision && run.candidate?.optInt("id")==candidate &&
-            run.visit.hasPanel && !run.visit.blocked && !run.written && !run.interrupted && run.pause.isEmpty() &&
-            run.replay?.locked==false && run.replay?.pickerPending==false && run.replay?.pending.isNullOrEmpty() &&
-            picker.window==window && picker.beforeTap?.page?.frame==frame && picker.previousTap.isNotEmpty() &&
-            picker.retryableTap
-    }
-
-    fun reflow(run:CompareRun,window:Int,dx:Int,dy:Int,eventAt:Long,received:Long):Boolean {
-        if (shifted || window!=this.window || !bound(run) || dx!=0 || dy>=0 ||
-            eventAt-completed !in 0..340L || received-eventAt !in 0..200L || received-completed>480L) return false
-        val before=run.visit.picker?.beforeTap ?: return false
-        if (dy < -before.page.height/8) return false
-        shifted=true
-        return true
-    }
 }
 
 /** The run mutex serializes owners. The platform is derived from the current
@@ -362,29 +300,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
     override suspend fun readPicker(site:Store,p:ComparePage):PickerFrame? {
         requireSite(site)
         if (site!=run.target || !run.visualPicker || !run.visit.canReadPanel(p,run.visionPicker)) return null
-        val receipt=run.visit.optionTap
-        if (receipt?.shifted!=true) {
-            run.visit.optionTap=null
-            return port.readPicker(site,p)
-        }
-        fun moving():Nothing=throw CompareHold("规格画面仍在变化，请停稳后继续核对","panel_moving")
-        fun checkPage(page:ComparePage) {
-            requireSite(site)
-            if (!receipt.bound(run) || page.window!=receipt.window || !PickerTouch.readable(page) ||
-                page.pkg!=site.pkg || page.state.optBoolean("protectedShop")) moving()
-        }
-        checkPage(p)
-        val first=port.readPicker(site,p) ?: moving()
-        delay(150)
-        val current=port.next(site)
-        checkPage(current)
-        val second=port.readPicker(site,current) ?: moving()
-        if (run.visit.optionTap!==receipt || !receipt.bound(run) || p.identity!=first.page.identity ||
-            current.identity!=second.page.identity ||
-            !first.sameVisionContent(second) || !first.acceptsQuantity(run.qty) || !second.acceptsQuantity(run.qty))
-            moving()
-        run.visit.optionTap=null
-        return second
+        return port.readPicker(site,p)
     }
     override suspend fun movePicker(site:Store,move:PickerMove):Boolean {
         requireSite(site)
@@ -399,23 +315,7 @@ internal class ComparisonDevice(private val run:CompareRun, private val port:Com
                 run.candidate==null || run.pause.isNotBlank() || run.interrupted || run.visit.blocked ||
                 !run.replay?.pending.isNullOrEmpty() || move.visualMotion!=(move.motion!=null) ||
                 move.visualMotion==(move.touch!=null) || move.motion?.expand!=null)) return false
-        run.visit.optionTap=null
-        val revision=run.revision
-        val candidate=run.candidate?.optInt("id")
-        val sent=port.movePicker(site,move)
-        if (sent && move.dispatched==true && move.touch?.expand==false && site==Store.JD &&
-            run.tapReview && candidate!=null && run.revision==revision && run.pause.isEmpty() && !run.interrupted) {
-            run.visit.uptime?.invoke()?.let { now ->
-                run.visit.optionTap=OptionTap(move.before.page.window,move.before.page.frame,candidate,revision,now)
-            }
-        }
-        return sent
-    }
-    override suspend fun closeAddResult(site:Store,old:ComparePage) {
-        requireSite(site)
-        check(site==Store.JD && site==run.target && run.step==CompareStep.RECONCILE &&
-            run.replay?.let { it.pending.isNotEmpty() && it.kind=="add" && it.resultDismissed }==true)
-        port.closeAddResult(site,old)
+        return port.movePicker(site,move)
     }
     override suspend fun closeCartSheet(site:Store,old:ComparePage) {
         requireSite(site)

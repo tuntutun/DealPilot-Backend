@@ -7,50 +7,6 @@ import org.junit.Test
 
 class CartVisionTest {
     private val arrow=Box(611,470,626,478)
-    @Test fun compactJdSummaryRequiresModelNominationAndAFreshSingleCheckedRow() {
-        val shop="耐克（NIKE）京东自营旗舰店"
-        val title="耐克NIKE男子篮球鞋 JA 4 EP减震"
-        val sku="IM4136-405，42"
-        val wanted=CartTarget(shop,"IM4136-405",listOf("颜色分类：IM4136-405","鞋码：42"),1)
-        fun page(line:String=sku,name:String=title,header:String=shop,checked:Boolean=true,count:Int=1):ComparePage {
-            val p=sampleCart(Store.JD,1,count=count,qty=1,selected=checked,sku=line)
-            p.nodes[1].put("text",header)
-            p.nodes[2].put("text",name)
-            return ComparePage(p.state,2)
-        }
-        fun nominate(p:ComparePage,site:Store=Store.JD,target:CartTarget=wanted):CartRowFocus? {
-            val scene=CartScene.prepare(site,p.window,p.width,p.height,p.cells,true,{ null },{ byteArrayOf(1) })
-            fun id(top:Int)=scene.parts.indexOfFirst { it.cell.rect.top==top }+1
-            return scene.targetChoice(JSONObject().put("action","FOUND").put("mark",id(451))
-                .put("shop",id(256)).put("title",id(370)).put("spec",id(452)),target)
-        }
-        val p=page()
-        val focus=requireNotNull(nominate(p))
-        fun read(cells:List<Cell>)=focus.bind(p.width,p.height,cells,wanted)
-        val mark=requireNotNull(read(p.cells)?.mark)
-        assertTrue(mark.checked && mark.row.summaryOnly)
-        assertTrue(focus.matchesCheckedSku(Store.JD,wanted,mark.row))
-        assertFalse(wanted.owns(mark.row))
-        assertFalse(wanted.matches(listOf(title,sku)))
-        assertFalse(CartRowFocus(Store.JD,p.window,shop,title,sku).matchesCheckedSku(Store.JD,wanted,mark.row))
-        assertFalse(focus.matchesCheckedSku(Store.TB,wanted,mark.row))
-        assertFalse(focus.matchesCheckedSku(Store.JD,wanted,mark.row.copy(title=title+" 其他款")))
-        assertNull(nominate(p,Store.TB))
-        assertNull(nominate(page(checked=false,count=0)))
-        assertNull(nominate(page(header="其他旗舰店")))
-        assertNull(nominate(page(name="其他品牌篮球鞋")))
-        assertNull(nominate(page(name=title+" IM4136-406")))
-        assertNull(nominate(p,target=wanted.copy(specs=wanted.specs+"尺码：43")))
-        for (line in listOf("IM4136-405，42.5","IM4136-405，142","IM4136-405，42，43",
-                "IM4136-40542","IM4136-405，4，2","IM4136-4050，42","XIM4136-405，42","IM4136-405")) {
-            assertNull(line,nominate(page(line)))
-            assertNull(line,read(page(line).cells))
-        }
-        assertNull(read(page(checked=false,count=0).cells))
-        assertNull(read(page(count=2).cells))
-        assertNull(read(p.cells+Cell("",Box(45,810,105,875),checked=true)))
-    }
-
     @Test fun nominatedRowCanLackAnArrowButNeedsLocalShopSkuCheckboxAndFooter() {
         for (site in listOf(Store.TB,Store.JD)) {
             val target=CartTarget("跑鞋旗舰店","X201",listOf("曜石黑","EU42"),2)

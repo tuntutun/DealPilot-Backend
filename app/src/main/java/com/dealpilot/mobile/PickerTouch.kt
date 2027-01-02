@@ -2,9 +2,6 @@ package com.dealpilot.mobile
 
 import kotlin.math.abs
 
-/** A reason for an unsent proposal. Never a post-tap selection verdict. */
-internal enum class PickerRefusal { ABOVE, BELOW, OUTSIDE, BLOCKED, INVALID, CHANGED, UNSENT }
-
 /** Only a variant or a disclosure. A model proposal never authorizes the footer. */
 internal data class PickerTouch(val target:String,val box:Box,val expand:Boolean=false) {
     // Coordinates refer to the LAST image, after the picker crop, not to the screen.
@@ -15,12 +12,6 @@ internal data class PickerTouch(val target:String,val box:Box,val expand:Boolean
         fun x(n:Int)=crop.left+crop.width*n/1000
         fun y(n:Int)=crop.top+crop.height*n/1000
         return Box(x(box.left),y(box.top),x(box.right),y(box.bottom))
-    }
-
-    fun refusal(frame:PickerFrame):PickerRefusal? {
-        val r=bounds(frame.page) ?: return PickerRefusal.INVALID
-        val stamp=frame.stamp ?: return PickerRefusal.CHANGED
-        return stamp.refusal(r)
     }
 
     fun point(before:PickerFrame,live:PickerFrame):Box? {
@@ -131,28 +122,7 @@ internal class PickerStamp(p:ComparePage,body:Box,lines:List<Cell>,pixel:(Int,In
         }
     }
 
-    // Use the same crop as PickerTouch.bounds. Round inwards, never extend
-    // the sheet to include the fixed footer. Internal barriers still apply.
-    fun tapBounds():List<Int> {
-        if (crop.width<=0 || crop.height<=0) return emptyList()
-        fun scale(value:Int,size:Int,up:Boolean)=
-            ((value*1000 + if (up) size-1 else 0)/size).coerceIn(0,1000)
-        val l=scale(region.left-crop.left,crop.width,true)
-        val t=scale(region.top-crop.top,crop.height,true)
-        val r=scale(region.right-crop.left,crop.width,false)
-        val b=scale(region.bottom-crop.top,crop.height,false)
-        return if (l<r && t<b) listOf(l,t,r,b) else emptyList()
-    }
-
-    fun refusal(box:Box):PickerRefusal?=when {
-        box.bottom>region.bottom -> PickerRefusal.BELOW
-        box.top<region.top -> PickerRefusal.ABOVE
-        !region.contains(box) -> PickerRefusal.OUTSIDE
-        blocked.any { it.overlaps(box) } -> PickerRefusal.BLOCKED
-        else -> null
-    }
-
-    fun allows(box:Box)=refusal(box)==null
+    fun allows(box:Box)=region.contains(box) && blocked.none { it.overlaps(box) }
 
     fun samePatch(other:PickerStamp,r:Box):Boolean {
         val margin=step*3
