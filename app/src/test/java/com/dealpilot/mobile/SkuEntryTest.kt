@@ -25,29 +25,6 @@ class SkuEntryTest {
         assertNull(CandidateBinding.observedShop(item(Store.TB),listOf("不同旗舰店")))
     }
 
-    @Test fun lookupSkipsNavigationAndRecommendationsAndOnlyBindsTheCheckedDetail() {
-        val page=gallery()
-        assertNull(CandidateBinding.observedShop(page,listOf("关注店铺","专柜品质 关注店铺","查看店铺")))
-        val recommended=screen(Store.JD,2,node("猜你喜欢",80,440),node("其他旗舰店",120,700))
-        assertNull(CandidateBinding.observedShop(recommended,emptyList()))
-        val checked=page to "运动旗舰店"
-        assertEquals("运动旗舰店",CandidateBinding.observedShop(page,emptyList(),checked))
-        assertNull(CandidateBinding.observedShop(gallery(),emptyList(),checked))
-        assertNull(CandidateBinding.observedShop(page,listOf("其他旗舰店"),checked))
-    }
-
-    @Test fun modelShopLookupIsReadOnlyAndNeverConvertedIntoAnAdd() {
-        val page=gallery(node("",0,110,1000,1500).put("verticalScroll",true).put("scrollForward",true)).forPicker(true)
-        assertTrue(SkuEntry.canSeek(page))
-        val options=SkuEntry.addChoices(true,false,true)
-        assertTrue("FIND_SHOP" in options)
-        for (action in listOf("FIND_SHOP","SKIP","REOBSERVE"))
-            assertEquals(action,SkuEntry.action(action,"MATCH",options,true))
-        assertFalse("FIND_SHOP" in SkuEntry.addChoices(false,false,true))
-        assertFalse("FIND_SHOP" in SkuEntry.addChoices(true,true))
-        assertFalse(SkuEntry.canSeek(gallery().forPicker(true)))
-    }
-
     @Test fun jdGalleryIsNeitherAnOpenPickerNorEvidenceOfTheSelectedSize() {
         val p=gallery().forPicker(true)
         assertTrue(p.detail)

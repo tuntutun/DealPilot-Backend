@@ -61,7 +61,6 @@ internal class FloatingCompare(private val service: MobileService, private val p
     private var setup = false
     private var reviewed = ""
     private val journal = object : ReplayJournal {
-        override fun previouslyAdded(run:CompareRun)=CompareHistory.previouslyAdded(service,run)
         override fun store(operation: String, site: Store, kind: String): Boolean =
             prefs.edit().putString("pending",operation).putString("pendingSite",site.title)
                 .putString("pendingKind",kind).commit()
@@ -228,20 +227,9 @@ internal class FloatingCompare(private val service: MobileService, private val p
             trace(r,"cart_refresh recheck window="+e.windowId+" dy="+e.scrollDeltaY)
             return
         }
-        if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && site==Store.JD && e.action==0 &&
-            !window.touching() && r.visit.optionTap!=null && phone.compareSafety.current(r)==null &&
-            expected?.let { it.site==site && it.type==AccessibilityEvent.TYPE_VIEW_CLICKED &&
-                it.window==e.windowId && SystemClock.elapsedRealtime()<=it.until }==true &&
-            phone.compareForegroundWindow(site,e.windowId) &&
-            r.visit.optionTap?.reflow(r,e.windowId,e.scrollDeltaX,e.scrollDeltaY,
-                e.eventTime,SystemClock.uptimeMillis())==true) {
-            trace(r,"sku_layout recheck=true window="+e.windowId+" dy="+e.scrollDeltaY)
-            return
-        }
         if (e.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED && e.action==0 && !window.touching() &&
             r.passiveCandidateRefresh(site,e.windowId,e.scrollDeltaX,e.scrollDeltaY,e.eventTime,
-                SystemClock.uptimeMillis(),phone.compareSafety.current(r),allowShift=true,
-                foreground={ phone.compareForegroundWindow(Store.JD,e.windowId) })) {
+                SystemClock.uptimeMillis(),phone.compareSafety.current(r),allowShift=true)) {
             trace(r,"candidate_refresh window="+e.windowId+" dx=0 dy="+e.scrollDeltaY)
             return
         }

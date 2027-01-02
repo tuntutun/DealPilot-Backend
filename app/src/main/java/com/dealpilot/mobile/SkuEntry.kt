@@ -177,8 +177,7 @@ internal object SkuEntry {
         return add
     }
 
-    fun addChoices(available:Boolean,again:Boolean,findShop:Boolean=false)=buildList {
-        if (available && findShop) add("FIND_SHOP")
+    fun addChoices(available:Boolean,again:Boolean)=buildList {
         if (available) add("OPEN_ADD_PICKER")
         if (!again) add("REOBSERVE")
         add("SKIP")
@@ -202,7 +201,6 @@ internal object SkuEntry {
     }
 
     fun action(requested:String,verdict:String,options:List<String>,authorized:Boolean):String {
-        if ("FIND_SHOP" in options) return requested
         if (authorized && verdict=="MATCH" && "OPEN_ADD_PICKER" in options &&
             requested in setOf("INSPECT","OPEN_SPEC","SKIP","FIND_SPEC"))
             return "OPEN_ADD_PICKER"

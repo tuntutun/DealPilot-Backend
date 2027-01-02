@@ -68,9 +68,6 @@ internal interface ComparePort : ReplayPort {
     /** Open a search-results link in the store. False when the store cannot open it. */
     suspend fun launchSearchLink(store: Store, url: String): Boolean = false
     suspend fun back(site: Store)
-    suspend fun closeAddResult(site:Store,old:ComparePage) {
-        throw CompareHold("请收起加购提示后继续","add_result_changed")
-    }
     suspend fun closeCartSheet(site:Store,old:ComparePage) {
         if (!page(site).sameCartSheet(old)) throw CompareHold("规格面板已变化，未执行返回","cart_sheet_changed")
         back(site)
@@ -538,10 +535,7 @@ internal class CompareTools(
         val button=submitQty?.let { old.boundSubmit(fresh,it) ?: return refused("submit_binding") }
         val target=when {
             button!=null -> button.rect
-            move.touch!=null -> move.touch.point(old,fresh) ?: run {
-                move.tapRefusal=move.touch.refusal(old) ?: move.touch.refusal(fresh) ?: PickerRefusal.CHANGED
-                return refused("vision_region")
-            }
+            move.touch!=null -> move.touch.point(old,fresh) ?: return refused("vision_region")
             move.label!=null -> VisualPicker.rebound(old,fresh,move.label)?.rect ?: return refused(when {
                 !old.sameProductAndCount(fresh) -> "product_or_count"
                 !old.sameChoice(fresh) -> "selection"
@@ -699,13 +693,6 @@ internal class CompareTools(
                 requireCartPixels(p,lines+mask.visible(p.cells))
             }
         } else if (p.nodes.isEmpty()) throw CompareHold("请手动返回上一页")
-        sendBack(site)
-    }
-
-    override suspend fun closeAddResult(site:Store,old:ComparePage) {
-        beforeInteraction()
-        if (site!=Store.JD || !live(site).page.sameAddResult(old))
-            throw CompareHold("加购提示已变化，请打开购物车后继续","add_result_changed")
         sendBack(site)
     }
 
@@ -1336,12 +1323,7 @@ internal class CompareTools(
             requireCartPixels(p,words)
             if (CartSku.panel(words,p.width,p.height)!=null) return@capture null
             val cells=CompareImages.cart(image,lines,p,mask,bridge::imageText)
-            val read=focus.bind(p.width,p.height,cells,target) ?: run {
-                val total=cells.mapNotNull { CartSku.checkoutCount(it,p.width,p.height) }.singleOrNull()
-                if (total!=null && total>target.qty)
-                    throw CompareHold(site.title+"购物车已勾选"+total+"件，请只勾选目标商品"+target.qty+"件，未改动其他行","cart_checkout_count")
-                return@capture null
-            }
+            val read=focus.bind(p.width,p.height,cells,target) ?: return@capture null
             val mark=read.mark ?: return@capture null
             mask.footer(cells,p.width,p.height,false)
             mask.requireVisible(mark.box,"商品勾选框")
